@@ -1,4 +1,4 @@
-import type { SessionActionPreview, StreamEvent, SyncCheckpoint } from './types.ts'
+import type { SessionActionPreview, StreamEvent, SyncCheckpoint } from './types.js'
 
 export type EventStreamOptions = {
   signal: AbortSignal

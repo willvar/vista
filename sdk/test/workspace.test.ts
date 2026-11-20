@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createConversationState, reduceConversationEvent } from './conversation.ts'
-import { compareSessionOrder, mergeSessionSnapshot, sessionHasUnread, sessionNeedsAttention, sessionSnapshotIsCurrent } from './workspace.ts'
-import type { Session } from '../client/types'
+import { createConversationState, reduceConversationEvent } from '../dist/state/conversation.js'
+import { compareSessionOrder, mergeSessionSnapshot, sessionHasUnread, sessionNeedsAttention, sessionSnapshotIsCurrent } from '../dist/state/workspace.js'
+import type { Session } from '../dist/types.js'
 
 const session: Session = { id: 'a', title: 'New session', modelKey: '', open: true, running: true, executing: false, createdAt: '' }
 

@@ -1,7 +1,6 @@
-import { streamSSE } from './sse.ts'
-import type { NetworkConfiguration } from './network.ts'
-import type { ServerStatus, SessionListSnapshot, ModelCatalog, OMPCatalogInfo, LoginUpdate, MCPState, ResourceStorageStatus, ServerConfig } from './types.ts'
-import type { ModelDiagnosticSummary } from './modelDiagnostics.ts'
+import { streamSSE } from './sse.js'
+import type { VistaClient } from './vista.js'
+import type { ServerStatus, SessionListSnapshot, ModelCatalog, ModelDiagnosticSummary, NetworkConfiguration, OMPCatalogInfo, LoginUpdate, MCPState, ResourceStorageStatus, ServerConfig } from './types.js'
 
 export const stateTopics = ['sessions', 'status', 'models', 'catalog', 'provider-login', 'mcp', 'storage', 'diagnostics', 'statistics', 'skills', 'connection-statistics', 'server-config', 'network'] as const
 export type StateTopic = typeof stateTopics[number]
@@ -22,10 +21,9 @@ type Listener = {
 const snapshotKeys = { sessions: 'sessions', status: 'status', models: 'models', catalog: 'catalog',
   'provider-login': 'providerLogins', mcp: 'mcp', storage: 'storage', diagnostics: 'diagnostics', statistics: undefined, skills: undefined, 'connection-statistics': undefined, 'server-config': 'serverConfig', network: 'network' } as const
 type Options = {
-  open: (metrics: boolean, signal: AbortSignal) => Promise<Response>
+  client: Pick<VistaClient, 'openWorkspaceEvents' | 'request'>
   status: (status: StateConnection) => void
   metrics: (status: ServerStatus) => void
-  interests?: (id: string, topics: StateTopic[], timezone: string, signal: AbortSignal) => Promise<void>
   reconnectDelayMs?: number
   idleTimeoutMs?: number
 }
@@ -35,6 +33,7 @@ function validStatus(status: ServerStatus) {
 }
 
 export function createWorkspaceSync(options: Options) {
+  const { client } = options
   const listeners = new Set<Listener>()
   let connection: AbortController | undefined
   let metrics = false
@@ -84,7 +83,7 @@ export function createWorkspaceSync(options: Options) {
     let subscriptionId = '', sentInterests = '', updatingInterests = false
     let subscriptionSignal: AbortSignal | undefined
     const updateInterests = async () => {
-      if (!options.interests || !subscriptionId || !subscriptionSignal || subscriptionSignal.aborted || updatingInterests || !current()) return
+      if (!subscriptionId || !subscriptionSignal || subscriptionSignal.aborted || updatingInterests || !current()) return
       updatingInterests = true
       try {
         while (current()) {
@@ -93,7 +92,8 @@ export function createWorkspaceSync(options: Options) {
           if (key === sentInterests) break
           const id = subscriptionId, signal = subscriptionSignal!
           try {
-            await options.interests(id, topics, Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', signal)
+            const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+            await client.request('/events/subscriptions', { method: 'PUT', body: JSON.stringify({ id, topics, timezone }), signal })
           } catch (error) { if (!signal.aborted) throw error }
           if (!current() || !subscriptionId || subscriptionSignal?.aborted) break
           if (id === subscriptionId) sentInterests = key
@@ -105,7 +105,7 @@ export function createWorkspaceSync(options: Options) {
     // Batch component mounts/unmounts without reconnecting the shared stream.
     interestsChanged = () => { queueMicrotask(() => { void updateInterests() }) }
     options.status({ phase: 'connecting' })
-    void streamSSE(signal => options.open(metrics, signal), {
+    void streamSSE(signal => client.openWorkspaceEvents(metrics, signal), {
       signal: owner.signal,
       reconnectDelayMs: options.reconnectDelayMs,
       idleTimeoutMs: options.idleTimeoutMs,

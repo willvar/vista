@@ -1,5 +1,5 @@
-import type { ConversationSnapshot, SessionActionPreview, StreamEvent, SyncCheckpoint } from './types.ts'
-import type { VistaClient } from './vista.ts'
+import type { ConversationSnapshot, SessionActionPreview, StreamEvent, SyncCheckpoint } from './types.js'
+import type { VistaClient } from './vista.js'
 
 export type ConversationSyncStatus = {
   phase: 'connecting' | 'recovering' | 'ready' | 'error' | 'stopped'
@@ -10,7 +10,7 @@ export type ConversationSyncDiagnostics = {
   sessionId: string; scope?: number; cursor: number; lastActivityAt?: string; checkpoint?: SyncCheckpoint; history: SyncDiagnostic[]
 }
 type Options = {
-  client: VistaClient; sessionId: string; scope?: number; signal: AbortSignal
+  client: Pick<VistaClient, 'request' | 'streamEvents'>; sessionId: string; scope?: number; signal: AbortSignal
   cursor: () => number; replySequence: () => number
   inputQueue: () => { count: number; paused: boolean }
   applyEvent: (event: StreamEvent, live: boolean) => void
@@ -26,7 +26,7 @@ type Options = {
 export function createConversationSync(options: Options) {
   const { client, sessionId, signal } = options
   const base = `/sessions/${encodeURIComponent(sessionId)}`
-  let initialized = false, dirty = true, snapshotRequired = true, disposed = false
+  let initialized = false, dirty = true, snapshotRequired = true
   let stopped = false
   let stream: AbortController | undefined
   let repair: Promise<void> | undefined
@@ -49,7 +49,7 @@ export function createConversationSync(options: Options) {
       return await client.request<T>(path, { signal: controller.signal })
     } finally { clearTimeout(timer); signal.removeEventListener('abort', abort) }
   }
-  function active() { return !disposed && !signal.aborted }
+  function active() { return !signal.aborted }
   function validate(snapshot: ConversationSnapshot) {
     if (!snapshot || snapshot.session?.id !== sessionId || !Number.isSafeInteger(snapshot.throughSequence) || snapshot.throughSequence < 0
       || !Array.isArray(snapshot.messages) || !Array.isArray(snapshot.events) || !Array.isArray(snapshot.queuedInputs)
@@ -184,16 +184,7 @@ export function createConversationSync(options: Options) {
     options.status({ phase: initialized ? 'recovering' : 'connecting' })
     launch()
   }
-  const foreground = () => { if (document.visibilityState === 'visible') reconnect('foreground') }
-  const online = () => reconnect('online')
-  const dispose = () => {
-    disposed = true; stream?.abort()
-    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', foreground)
-    if (typeof window !== 'undefined') window.removeEventListener('online', online)
-  }
-  signal.addEventListener('abort', dispose, { once: true })
-  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', foreground)
-  if (typeof window !== 'undefined') window.addEventListener('online', online)
+  signal.addEventListener('abort', () => stream?.abort(), { once: true })
   return { start, reconnect, diagnostic }
 }
 

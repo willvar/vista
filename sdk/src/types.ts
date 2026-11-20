@@ -88,7 +88,7 @@ export type ServerConfig = {
   version: string
   source: 'file' | 'default'
   runningPort: number
-  schema: import('@jsonforms/core').JsonSchema
+  schema: Record<string, unknown>
 }
 export type MemoryConfig = { budgetMiB: number; workerMiB: number; concurrentRuns: number; backgroundJobsPerSession: number }
 export type ServerStatus = {
@@ -120,3 +120,45 @@ export type QuestionReplyInput = { runId: string; callId?: string; answers: Ques
 export type SendMessageInput = { content?: string; images?: Array<{ mediaType: string; hash: string; bytes: number; name?: string }>; questionReply?: QuestionReplyInput; modelKey?: string; reasoningEffort?: string }
 export type SendMessageResult = { runId?: string; message?: Message; input?: QueuedInput; event: StreamEvent }
 export type ModelSpeedStats = { count: number; failures: number; medianMs: number | null; p90Ms: number | null; lowConfidence: boolean }
+
+export type ProxyProfile = {
+  id: string; name: string; protocol: 'http' | 'https' | 'socks5'; server: string; port: number
+  authentication: 'none' | 'password'; connectIp?: string; insecureSkipVerify?: boolean; hasCredentials?: boolean
+  username?: string; password?: string
+}
+export type NetworkSettings = { globalProxy: string; profiles: ProxyProfile[] }
+export type NetworkConfiguration = { config: NetworkSettings; revision: string; version: string }
+export type NetworkReference = { kind: 'global' | 'provider'; name: string; key?: string }
+export type NetworkCheck = { ok: boolean; route?: string; stage: string; httpStatus: number; error: string; checkedAt: string; target: string }
+
+export type ModelDiagnosticSummary = {
+  id: string
+  sessionId: string
+  runId: string
+  taskId?: string
+  turn?: number
+  purpose?: string
+  provider: string
+  protocol: string
+  model: string
+  startedAt: string
+  durationMs: number
+  error?: string
+  truncated: boolean
+}
+
+type CapturedBody = { content: string; encoding: string; bytes: number; truncated: boolean }
+export type ModelDiagnosticRecord = ModelDiagnosticSummary & {
+  finishReason?: string
+  parsing?: {
+    line?: number; event?: number; reasoningFields?: string[]
+    reasoningFragments: number; reasoningBlocks: number; reasoningBytes: number; visibleReasoningBytes: number
+  }
+  exchanges: {
+    method: string; url: string; requestHeaders: Record<string, string[]>; request: CapturedBody
+    status: number; responseHeaders?: Record<string, string[]>; response: CapturedBody
+    startedMs: number; headersMs: number; durationMs: number
+    chunks: { offset: number; bytes: number; atMs: number }[]
+    timingsTruncated: boolean; eof: boolean; readError?: string; error?: string
+  }[]
+}

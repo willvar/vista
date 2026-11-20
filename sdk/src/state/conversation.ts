@@ -1,8 +1,9 @@
-import type { Artifact, Job, Message, ModelDraft, ModelInfo, ModelResultView, OutputView, QueuedInput, RunProgress, Session, StreamEvent } from '../client/types'
-import { jobActive } from './jobs.ts'
-import { reduceMainOutputEvent, type MainOutputRecord } from './mainOutputs.ts'
-import { isInputQueueEvent, projectInputQueue, reduceInputQueue } from './inputQueue.ts'
-import { isTimelineEvent } from './conversationTimeline.ts'
+import type { Artifact, ConversationSnapshot, Job, Message, ModelDraft, ModelInfo, ModelResultView, OutputView, QueuedInput, RunClock, RunProgress, Session, StreamEvent } from '../types.js'
+import { reduceMainOutputEvent, type MainOutputRecord } from './mainOutputs.js'
+import { isInputQueueEvent, projectInputQueue, reduceInputQueue } from './inputQueue.js'
+import { isTimelineEvent } from './events.js'
+
+export function jobActive(job: Job) { return job.status === 'starting' || job.status === 'running' }
 
 export type ReplyTraceSegment = {
   key: string
@@ -89,7 +90,7 @@ export type ConversationState = {
   activeRunID: string
   activeRunSequence: number
   runProgress: RunProgress | null
-  runClock: import('../client/types').RunClock | null
+  runClock: RunClock | null
   summaryStart: { runId: string; sequence: number; model?: ModelInfo } | null
   jobs: Job[]
   artifacts: Artifact[]
@@ -245,4 +246,57 @@ export function reduceConversationEvent(state: ConversationState, event: StreamE
   if (event.kind === 'artifact' && data?.id) next.artifacts = [data as Artifact, ...next.artifacts.filter(item => item.id !== data.id)].slice(0, 200)
   if (event.kind === 'model_request' && runId && !depth && !data?.purpose) next.modelByRun = { ...next.modelByRun, [runId]: { key: data.key || '', provider: data.provider, id: data.id, reasoningEffort: data.reasoningEffort } }
   return next.messages.length ? pruneConversationWindow(next) : next
+}
+
+// Rebuild the cached conversation at the server boundary without discarding
+// a newer local send acknowledgement or the consumer's current history window.
+export function restoreConversationSnapshot(old: ConversationState, snapshot: ConversationSnapshot, session = snapshot.session): ConversationState {
+  if (snapshot.throughSequence < old.lastEvent) return old
+  let next = createConversationState(session)
+  next.messages = snapshot.messages
+  const latestUser = snapshot.messages.filter(message => message.role === 'user').at(-1)
+  next.activeRunID = snapshot.currentRun?.id || latestUser?.runId || snapshot.messages.at(-1)?.runId || ''
+  next.activeRunSequence = latestUser?.sequence || 0
+  next.runClock = snapshot.currentRun || (next.activeRunID ? { id: next.activeRunID, startedAt: snapshot.messages.find(message => message.role === 'user' && message.runId === next.activeRunID)?.createdAt || '' } : null)
+  next.latestMessageSequence = snapshot.messages.at(-1)?.sequence || 0
+  next.hasOlder = snapshot.hasOlder
+  next.jobs = old.jobs; next.artifacts = old.artifacts
+  for (const event of snapshot.events) next = reduceConversationEvent(next, event)
+  next.lastEvent = snapshot.throughSequence
+  // The transaction owns the queue at this boundary, including inputs whose
+  // lifecycle records are outside the recent event window. Retain only HTTP
+  // confirmations that this snapshot has not covered yet.
+  next.queuedInputs = snapshot.queuedInputs
+  next.inputQueuePaused = !!snapshot.session.inputQueuePaused
+  next.inputConfirmations = old.inputConfirmations.filter(event => event.sequence > snapshot.throughSequence)
+  const queue = projectInputQueue(next)
+  // The database snapshot wins over older lifecycle records in its event window.
+  next.selected = { ...session, inputQueuePaused: queue.paused, pendingInputCount: queue.items.length }
+  if (!session.executing && next.activeRunID) {
+    next.finishedRuns = { ...next.finishedRuns, [next.activeRunID]: true }
+    next.runProgress = { runId: next.activeRunID, phase: 'finished' }
+  }
+  const rollback = (snapshot.revertedSequence || 0) > old.lastEvent
+  if (old.hasNewer && !rollback) {
+    next.messages = old.messages
+    next.hasOlder = old.hasOlder
+    next.hasNewer = (next.messages.at(-1)?.sequence || 0) < next.latestMessageSequence
+  } else if (!rollback) {
+    const window = new Map(old.messages.filter(message => message.sequence < (snapshot.messages[0]?.sequence || 0)).map(message => [message.id, message]))
+    for (const message of next.messages) window.set(message.id, message)
+    next.messages = [...window.values()].sort((a, b) => a.sequence - b.sequence)
+    next.hasOlder = old.hasOlder
+  }
+  // A POST acknowledgement can finish after the snapshot's read boundary.
+  for (const message of old.messages.filter(message => message.sequence > snapshot.throughSequence)) next = appendMessage(next, message)
+  if (old.activeRunSequence > snapshot.throughSequence) {
+    next.activeRunID = old.activeRunID; next.activeRunSequence = old.activeRunSequence
+    next.runProgress = old.runProgress
+    next.runClock = old.runClock
+    next.selected = { ...next.selected!, executing: old.selected?.executing || false }
+  }
+  const unchanged = new Set(next.messages.filter(message => old.messages.some(previous => previous.id === message.id
+    && previous.content === message.content && previous.outputTurn === message.outputTurn && previous.outputBytes === message.outputBytes)).map(message => message.id))
+  next.modelOutput = Object.fromEntries(Object.entries(old.modelOutput).filter(([id]) => unchanged.has(id)))
+  return pruneConversationWindow(next)
 }

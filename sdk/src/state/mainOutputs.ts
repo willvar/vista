@@ -1,5 +1,5 @@
-import type { MainOutput, Message, ModelInfo, OutputView, StreamEvent } from '../client/types.ts'
-import { isTimelineEvent } from './conversationTimeline.ts'
+import type { MainOutput, Message, ModelInfo, OutputView, StreamEvent } from '../types.js'
+import { isTimelineEvent } from './events.js'
 
 export type MainOutputSpan = { sequence: number; lastSequence: number; createdAt: string; offset: number; endOffset: number; closed?: boolean }
 export type MainOutputRecord = MainOutput & {

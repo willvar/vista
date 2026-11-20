@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { confirmInputEvent, projectInputQueue, reduceInputQueue } from './inputQueue.ts'
-import { createConversationState, reduceConversationEvent } from './conversation.ts'
-import type { StreamEvent } from '../client/types.ts'
+import { confirmInputEvent, projectInputQueue, reduceInputQueue } from '../dist/state/inputQueue.js'
+import { createConversationState, reduceConversationEvent } from '../dist/state/conversation.js'
+import type { StreamEvent } from '../dist/types.js'
 
 function* permutations<T>(values: T[]): Generator<T[]> {
   if (!values.length) { yield []; return }

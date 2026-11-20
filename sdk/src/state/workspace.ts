@@ -1,4 +1,4 @@
-import type { Session } from '../client/types'
+import type { Session } from '../types.js'
 
 export type SessionSnapshotBoundary = { sessionId: string; eventSequence: number }
 

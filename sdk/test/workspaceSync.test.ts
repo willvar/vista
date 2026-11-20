@@ -1,22 +1,30 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createWorkspaceSync, stateTopics, type StateConnection, type WorkspaceSnapshots } from './workspaceSync.ts'
-import type { ServerStatus } from './types.ts'
+import { createWorkspaceSync, stateTopics, type StateConnection, type StateTopic, type WorkspaceSnapshots } from '../dist/workspaceSync.js'
+import type { ServerStatus } from '../dist/types.js'
+import { createVistaClient } from '../dist/vista.js'
 
 const encoder = new TextEncoder()
-function fixture(interests?: Parameters<typeof createWorkspaceSync>[0]['interests']) {
+function fixture(interests?: (id: string, topics: StateTopic[], timezone: string) => Promise<void>) {
   const sinks: ReadableStreamDefaultController<Uint8Array>[] = []
   const connections: StateConnection[] = []
   const metrics: ServerStatus[] = []
   const flags: boolean[] = []
-  const sync = createWorkspaceSync({
-    async open(debug, signal) {
-      flags.push(debug)
-      const body = new ReadableStream<Uint8Array>({ start(sink) { sinks.push(sink); signal.addEventListener('abort', () => { try { sink.close() } catch {} }, { once: true }) } })
-      return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
-    },
+  const client = createVistaClient({ fetch: async (path, init) => {
+    assert.ok(init?.signal)
+    if (path === '/api/events/subscriptions') {
+      assert.equal(init.method, 'PUT')
+      const { id, topics, timezone } = JSON.parse(String(init.body))
+      await interests?.(id, topics, timezone)
+      return new Response(null, { status: 204 })
+    }
+    assert.match(String(path), /^\/api\/events(?:\?metrics=1)?$/)
+    flags.push(path === '/api/events?metrics=1')
+    const body = new ReadableStream<Uint8Array>({ start(sink) { sinks.push(sink); init.signal!.addEventListener('abort', () => { try { sink.close() } catch {} }, { once: true }) } })
+    return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+  } })
+  const sync = createWorkspaceSync({ client,
     status: value => connections.push(value), metrics: value => metrics.push(value), reconnectDelayMs: 1,
-    interests,
   })
   const point = (changes: Record<string, number> = {}, epoch = 'server-a', index = sinks.length - 1, snapshots: WorkspaceSnapshots & { subscriptionId?: string } = {}) => {
     const revisions = Object.fromEntries(stateTopics.map(topic => [topic, changes[topic] ?? 0]))

@@ -1,4 +1,4 @@
-import type { QueuedInput, StreamEvent } from '../client/types.ts'
+import type { QueuedInput, StreamEvent } from '../types.js'
 
 export type InputQueue = { items: QueuedInput[]; paused: boolean }
 export type InputQueueSource = { queuedInputs: QueuedInput[]; inputQueuePaused: boolean; inputConfirmations: StreamEvent[] }

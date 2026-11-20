@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { appendMessage, createConversationState, messageResults, runResults, reduceConversationEvent, replyTraceSegments, trailingTraceSegment } from './conversation.ts'
-import type { Message, Session, StreamEvent } from '../client/types'
+import { appendMessage, createConversationState, messageResults, runResults, reduceConversationEvent, replyTraceSegments, trailingTraceSegment } from '../dist/state/conversation.js'
+import type { Message, Session, StreamEvent } from '../dist/types.js'
 
 const session: Session = { id: 'session-a', title: 'Example', modelKey: '', open: true, running: true, executing: true, createdAt: '' }
 const message = (id: string, sequence: number, runId: string, role = 'user'): Message => ({ id, sequence, runId, role, content: id, createdAt: '' })

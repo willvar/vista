@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseSSE, streamSessionEvents } from './sse.ts'
-import { createVistaClient } from './vista.ts'
+import { parseSSE, streamSessionEvents } from '../dist/sse.js'
+import { createVistaClient } from '../dist/vista.js'
 
 const encoder = new TextEncoder()
 const event = (sequence: number, content = '') => `data: ${JSON.stringify({ sequence, kind: 'model_delta', data: { content } })}\n\n`
@@ -31,13 +31,13 @@ test('reconnection uses the current cursor and ignores repeated events', async (
   const cursors: number[] = []
   const received: number[] = []
   let cursor = 0
-  const client = createVistaClient(async (url, options) => {
+  const client = createVistaClient({ fetch: async (url, options) => {
     assert.equal(new Headers(options?.headers).get('Authorization'), null)
     const after = Number(String(url).split('after=')[1])
     cursors.push(after)
     const frames = cursors.length === 1 ? event(1) + event(1) : event(3) + event(4) + event(5)
     return sseResponse(body(encoder.encode(frames)))
-  })
+  } })
   await client.streamEvents('session-id', {
     signal: controller.signal, after: () => cursor, reconnectDelayMs: 1,
     onEvent(item) {

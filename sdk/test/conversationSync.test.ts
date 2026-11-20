@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import { createConversationSync, type ConversationSyncStatus, type ConversationSyncDiagnostics } from './conversationSync.ts'
-import type { EventStreamOptions } from './sse.ts'
-import type { ConversationSnapshot, StreamEvent } from './types.ts'
-import type { VistaClient } from './vista.ts'
-import { VistaAPIError } from './vista.ts'
+import { createConversationSync, type ConversationSyncStatus, type ConversationSyncDiagnostics } from '../dist/conversationSync.js'
+import type { EventStreamOptions } from '../dist/sse.js'
+import type { ConversationSnapshot, StreamEvent } from '../dist/types.js'
+import type { VistaClient } from '../dist/vista.js'
+import { VistaAPIError } from '../dist/vista.js'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -23,14 +23,12 @@ function fixture(t: TestContext, read?: (path: string) => Promise<unknown> | und
   let cursor = 0, reply = 0, failEvent = false, queueCount = 0, queuePaused = false
   let status: ConversationSyncStatus = { phase: 'connecting' }
   let diagnostics: ConversationSyncDiagnostics | undefined
-  const client: VistaClient = {
+  const client: Pick<VistaClient, 'request' | 'streamEvents'> = {
     async request<T>(path: string, options?: RequestInit): Promise<T> {
       assert.equal(options?.method, undefined, 'Recovery must only read saved state')
       requests.push(path)
       return (await (read?.(path) ?? Promise.resolve(path.endsWith('/snapshot') ? snapshot() : []))) as T
     },
-    async *requestStream() { throw new Error('Unexpected streamed request') },
-    async image() { throw new Error('Recovery must not request images') },
     async streamEvents(_id, options) { streams.push(options); await options.beforeConnect?.() },
   }
   const sync = createConversationSync({ client, sessionId: 's', signal: controller.signal,
