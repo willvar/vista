@@ -36,9 +36,10 @@ type desktopState struct{ appearanceInitialized bool }
 func startupError(error) {}
 
 func (d *desktop) open(address string) *application.WebviewWindow {
-	options := windowOptions()
+	options := d.presentationOptions()
 	options.URL, options.Hidden = "about:blank", true
 	w := d.app.Window.NewWithOptions(options)
+	d.recordWindowEvents(w)
 	w.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) { d.hideOnClose(w, event) })
 	var once sync.Once
 	w.OnWindowEvent(events.Linux.WindowLoadFinished, func(_ *application.WindowEvent) {

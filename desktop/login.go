@@ -17,9 +17,10 @@ import (
 const desktopID = "io.github.willvar.VistaDesktop"
 
 func (d *desktop) addLoginItem(menu *application.Menu) {
-	const label = "Launch at login"
+	label := d.labels().login
 	current, err := loginEnabled(d.loginExecutable)
 	entry := menu.AddCheckbox(label, current)
+	d.tray.labels[4] = entry
 	if err != nil {
 		entry.SetEnabled(false)
 		d.app.Logger.Warn("Could not read Vista's login setting", "error", err)

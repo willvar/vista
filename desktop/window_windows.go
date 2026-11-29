@@ -24,12 +24,13 @@ func (d *desktop) platformOptions(options *application.Options) error {
 }
 
 func (d *desktop) open(address string) *application.WebviewWindow {
-	options := windowOptions()
+	options := d.presentationOptions()
 	options.URL, options.Hidden = address, d.home == nil && d.startInTray
 	options.Windows.NavigationPolicy = d.navigate
 	options.Permissions[application.PermissionGeolocation] = application.PermissionDeny
 	options.Permissions[application.PermissionNotifications] = application.PermissionDeny
 	w := d.app.Window.NewWithOptions(options)
+	d.recordWindowEvents(w)
 	w.RegisterHook(events.Windows.WindowClosing, func(event *application.WindowEvent) { d.hideOnClose(w, event) })
 	return w
 }

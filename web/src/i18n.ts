@@ -1,7 +1,7 @@
 import { createI18n } from 'vue-i18n'
 import { loadLocaleMessages } from './i18n/loaders.ts'
 import { pluralRules } from './i18n/plurals.ts'
-import { browserLanguage, isLanguagePreference, type LanguagePreference } from './i18n/languages.ts'
+import { browserLanguage, isLanguagePreference, languageInfo, type LanguagePreference } from './i18n/languages.ts'
 
 export { browserLanguage, type LanguagePreference } from './i18n/languages.ts'
 const storageKey = 'vista-language'
@@ -22,6 +22,19 @@ function effectiveLanguage(preference: LanguagePreference) {
 
 export const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: {}, pluralRules })
 let languageRevision = 0
+let trayLocaleURL = ''
+let currentCatalog = ''
+
+function syncDesktopLanguage() {
+  const wails = (window as Window & { _wails?: { flags?: { vistaDesktopLocaleOrigin?: unknown } } })._wails
+  if (wails?.flags?.vistaDesktopLocaleOrigin !== window.location.origin || !currentCatalog) return
+  const url = `${window.location.origin}/__vista_desktop_locale/${currentCatalog}`
+  if (url === trayLocaleURL) return
+  trayLocaleURL = url
+  // The desktop's existing navigation policy consumes this; there is no native bridge.
+  window.location.assign(url)
+}
+window.addEventListener('wails:runtime-config-ready', syncDesktopLanguage)
 
 async function applyLanguage(preference: LanguagePreference, persist: boolean) {
   const revision = ++languageRevision
@@ -37,7 +50,9 @@ async function applyLanguage(preference: LanguagePreference, persist: boolean) {
   i18n.global.setLocaleMessage('en', fallback)
   i18n.global.setLocaleMessage(language, messages)
   i18n.global.locale.value = language
+  currentCatalog = languageInfo(language).catalog
   document.documentElement.lang = language
+  syncDesktopLanguage()
 }
 
 export function initializeLanguage() { return applyLanguage(readLanguagePreference(), false) }

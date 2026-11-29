@@ -31,9 +31,10 @@ func (d *desktop) setup(executable string, status serviceStatus) {
 }
 
 func (d *desktop) open(address string) *application.WebviewWindow {
-	options := windowOptions()
+	options := d.presentationOptions()
 	options.URL, options.Hidden = "about:blank", true
 	w := d.app.Window.NewWithOptions(options)
+	d.recordWindowEvents(w)
 	w.RegisterHook(events.Mac.WindowShouldClose, func(event *application.WindowEvent) { d.hideOnClose(w, event) })
 	var once sync.Once
 	w.OnWindowEvent(events.Mac.WebViewDidFinishNavigation, func(_ *application.WindowEvent) {
