@@ -111,9 +111,10 @@ type QueuedInput struct {
 }
 
 type Store struct {
-	library resources.Library
-	db      *sql.DB // Connection ownership and SQLite setup only.
-	orm     *gorm.DB
+	snapshotObserver *snapshotObserver
+	library          resources.Library
+	db               *sql.DB // Connection ownership and SQLite setup only.
+	orm              *gorm.DB
 }
 
 type sessionRow struct {
@@ -225,6 +226,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("recover database startup state: %w", err)
 	}
+	result.snapshotObserver = newSnapshotObserver(path)
 	return result, nil
 }
 
@@ -265,7 +267,7 @@ func OpenReadOnly(path string) (*Store, error) {
 	}
 	return &Store{db: db, orm: orm, library: resources.Library{StateDir: filepath.Dir(path)}}, nil
 }
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error { return errors.Join(s.snapshotObserver.close(), s.db.Close()) }
 func (s *Store) Create(ctx context.Context, id, title string) (Session, error) {
 	item := Session{ID: id, Title: title, Open: true, CreatedAt: time.Now().UTC().Format(time.RFC3339)}
 	err := s.orm.WithContext(ctx).Create(&sessionRow{ID: id, Title: title, IsOpen: 1, CreatedAt: item.CreatedAt}).Error

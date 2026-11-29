@@ -8,6 +8,14 @@ import "gorm.io/gorm"
 // intervals and always has one open interval for its own future writes.
 const openHistoryEnd = "9223372036854775807"
 
+// Shared by the general history view and the session-scoped snapshot reads.
+const liveRunVisible = `l.from_sequence IS NULL
+   OR EXISTS(SELECT 1 FROM messages m WHERE m.session_id=r.session_id AND m.run_id=r.id AND m.sequence>=l.from_sequence)
+   OR EXISTS(SELECT 1 FROM events e WHERE e.session_id=r.session_id AND e.kind='run_started' AND e.sequence>=l.from_sequence AND json_extract(e.data,'$.runId')=+r.id)`
+
+const frozenRunVisible = `EXISTS(SELECT 1 FROM messages m WHERE m.session_id=r.session_id AND m.run_id=r.id AND m.sequence>=b.from_sequence AND m.sequence<b.before_sequence)
+    OR EXISTS(SELECT 1 FROM events e WHERE e.session_id=r.session_id AND json_extract(e.data,'$.runId')=+r.id AND e.sequence>=b.from_sequence AND e.sequence<b.before_sequence)`
+
 var branchHistorySchema = []string{
 	`CREATE TABLE IF NOT EXISTS branch_history_spans (
   branch_id TEXT NOT NULL REFERENCES conversation_branches(branch_id) ON DELETE CASCADE,
@@ -71,9 +79,7 @@ var branchHistorySchema = []string{
 	`CREATE VIEW IF NOT EXISTS history_runs AS
  SELECT r.session_id,r.id,r.created_at,r.finished_at,r.status,r.rowid AS run_order FROM runs r
  LEFT JOIN live_history_starts l ON l.session_id=r.session_id
- WHERE l.from_sequence IS NULL
-   OR EXISTS(SELECT 1 FROM messages m WHERE m.session_id=r.session_id AND m.run_id=r.id AND m.sequence>=l.from_sequence)
-   OR EXISTS(SELECT 1 FROM events e WHERE e.session_id=r.session_id AND e.kind='run_started' AND e.sequence>=l.from_sequence AND json_extract(e.data,'$.runId')=+r.id)
+ WHERE ` + liveRunVisible + `
  UNION ALL
  SELECT b.branch_id,r.id,r.created_at,
  COALESCE((SELECT e.created_at FROM history_events e WHERE e.session_id=b.branch_id AND e.kind='run_finished'
@@ -81,8 +87,7 @@ var branchHistorySchema = []string{
  COALESCE((SELECT json_extract(e.data,'$.status') FROM history_events e WHERE e.session_id=b.branch_id AND e.kind='run_finished'
     AND json_extract(e.data,'$.runId')=+r.id ORDER BY e.sequence DESC LIMIT 1),'interrupted'),r.rowid
  FROM frozen_history_ranges b JOIN runs r ON r.session_id=b.source_id JOIN sessions s ON s.id=b.branch_id
- WHERE EXISTS(SELECT 1 FROM messages m WHERE m.session_id=r.session_id AND m.run_id=r.id AND m.sequence>=b.from_sequence AND m.sequence<b.before_sequence)
-    OR EXISTS(SELECT 1 FROM events e WHERE e.session_id=r.session_id AND json_extract(e.data,'$.runId')=+r.id AND e.sequence>=b.from_sequence AND e.sequence<b.before_sequence)
+ WHERE ` + frozenRunVisible + `
  GROUP BY b.branch_id,r.id`,
 	`CREATE VIEW IF NOT EXISTS history_jobs AS
  SELECT j.id,j.session_id,j.run_id,j.directory,j.command,j.output_path,j.status,j.bytes,j.exit_code,j.complete,j.error,j.created_at,j.finished_at FROM jobs j

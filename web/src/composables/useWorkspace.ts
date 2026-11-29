@@ -84,9 +84,9 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
   }
   const openSessions = computed(() => {
     const byId = new Map(sessions.value.map(item => [item.id, item]))
-    return sidebar.snapshot.value?.items.map(item => byId.get(item.id) ?? item) ?? []
+    return sidebar.visibleItems.value.map(item => byId.get(item.id) ?? item)
   })
-  const openTotal = computed(() => sidebar.snapshot.value?.total ?? serverStatus.value?.sessions.open ?? 0)
+  const openTotal = computed(() => (sidebar.snapshot.value?.total ?? serverStatus.value?.sessions.open ?? 0) - sidebar.hiddenCount.value)
   const closedSessions = computed(() => serverStatus.value?.sessions.closed ?? 0)
   const totalSessions = computed(() => serverStatus.value?.sessions.total ?? openTotal.value)
   const settingsOpen = computed(() => route.name === 'settings' || String(route.name).startsWith('settings-'))
@@ -261,6 +261,7 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
     const { sessionIds } = await client.request<{ sessionIds: string[] }>(`/sessions/${item.id}/group${kind === 'close' ? '/close' : ''}`, {
       method: kind === 'delete' ? 'DELETE' : 'POST',
     })
+    if (scopeActive()) sidebar.acknowledgeRemoval(sessionIds)
     if (kind === 'delete') for (const id of sessionIds) forgetLocalDraft(id)
     return sessionIds
   }

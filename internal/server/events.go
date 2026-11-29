@@ -87,23 +87,6 @@ func messagesWithResultData(items []store.Message, events []store.Event, boundar
 	return out
 }
 
-func (a *App) conversationSnapshot(w http.ResponseWriter, r *http.Request, id string) {
-	w.Header().Set("Cache-Control", "no-store")
-	snapshot, err := a.store.ConversationSnapshot(r.Context(), id)
-	if err != nil {
-		http.Error(w, "could not load conversation snapshot", 500)
-		return
-	}
-	messages := messagesWithResultData(snapshot.Messages, snapshot.Results, snapshot.Boundaries, snapshot.Efforts)
-	for index, event := range snapshot.Events {
-		snapshot.Events[index] = summaryOutputEvent(event)
-	}
-	jsonOut(w, struct {
-		store.ConversationSnapshot
-		Messages []messageWithResults `json:"messages"`
-	}{snapshot, messages})
-}
-
 type eventHub struct {
 	mu          sync.Mutex
 	clients     map[string]map[*eventSubscriber]struct{}

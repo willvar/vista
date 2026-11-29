@@ -15,6 +15,10 @@ import (
 )
 
 func init() {
+	sqlite.MustRegisterDeterministicScalarFunction("vista_fold", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, _ := args[0].(string)
+		return strings.ToLower(text), nil
+	})
 	// SQLite's built-in lower/LIKE only fold ASCII. Preserve Unicode title
 	// search when moving filtering from the browser into the database.
 	sqlite.MustRegisterDeterministicScalarFunction("vista_contains", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {

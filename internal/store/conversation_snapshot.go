@@ -37,6 +37,35 @@ type RunClock struct {
 	LastActivityAt string `json:"lastActivityAt,omitempty"`
 }
 
+// Scope run discovery before resolving inherited finish events. The generic
+// history view can expand the inherited history for each candidate run.
+const snapshotRunSources = `WITH target(session_id) AS (VALUES (?)), live AS (
+ SELECT r.id,r.created_at,r.status,r.rowid AS run_order FROM target t JOIN runs r USING(session_id)
+ LEFT JOIN live_history_starts l ON l.session_id=r.session_id
+ WHERE ` + liveRunVisible + `
+), frozen AS (
+ SELECT r.id,r.created_at,r.rowid AS run_order FROM target t
+ JOIN frozen_history_ranges b ON b.branch_id=t.session_id JOIN runs r ON r.session_id=b.source_id
+ WHERE ` + frozenRunVisible + `
+ GROUP BY r.id
+)`
+
+const snapshotLatestRunStatus = snapshotRunSources + `, finishes AS MATERIALIZED (
+ SELECT json_extract(data,'$.runId') AS run_id, json_extract(data,'$.status') AS status,
+ ROW_NUMBER() OVER(PARTITION BY json_extract(data,'$.runId') ORDER BY sequence DESC) AS recency
+ FROM history_events WHERE session_id=(SELECT session_id FROM target) AND kind='run_finished'
+), ordered AS (
+ SELECT id,status,created_at FROM live UNION ALL
+ SELECT f.id,COALESCE(e.status,'interrupted'),f.created_at FROM frozen f
+ LEFT JOIN finishes e ON e.run_id=+f.id AND e.recency=1
+) SELECT status FROM ordered ORDER BY created_at DESC,id DESC LIMIT 1`
+
+const snapshotLatestConversationRun = snapshotRunSources + `, visible AS MATERIALIZED (
+ SELECT run_id FROM history_messages WHERE session_id=(SELECT session_id FROM target) AND role='user'
+ UNION SELECT json_extract(data,'$.runId') FROM history_events WHERE session_id=(SELECT session_id FROM target) AND kind='run_started'
+), ids AS (SELECT id,run_order FROM live UNION ALL SELECT id,run_order FROM frozen)
+ SELECT r.id FROM ids r JOIN visible v ON v.run_id=+r.id ORDER BY r.run_order DESC LIMIT 1`
+
 func (s *Store) checkpoint(ctx context.Context, id string) (SyncCheckpoint, error) {
 	session, err := s.Get(ctx, id)
 	if err != nil {
@@ -57,7 +86,7 @@ func (s *Store) checkpoint(ctx context.Context, id string) (SyncCheckpoint, erro
  COALESCE((SELECT MAX(sequence) FROM events WHERE session_id=? AND kind='conversation_reverted'),0) AS reverted_sequence,
  EXISTS(SELECT 1 FROM conversation_history_versions WHERE session_id=?) AS has_history_versions,
  COALESCE((SELECT sequence FROM history_messages WHERE session_id=? AND role='assistant' ORDER BY sequence DESC LIMIT 1),0) AS latest_reply_sequence,
- COALESCE((SELECT status FROM history_runs WHERE session_id=? ORDER BY created_at DESC,id DESC LIMIT 1),'') AS latest_run_status,
+ COALESCE((`+snapshotLatestRunStatus+`),'') AS latest_run_status,
  (SELECT COUNT(*) FROM queued_inputs WHERE session_id=? AND status IN ('queued','paused')) AS pending_input_count,
  EXISTS(SELECT 1 FROM runs WHERE session_id=? AND status='running') AS executing,
  (EXISTS(SELECT 1 FROM jobs WHERE session_id=? AND status IN ('starting','running')) OR
@@ -113,12 +142,8 @@ func (s *Store) ConversationSnapshot(ctx context.Context, id string) (Conversati
 		}
 		// Runtime continuations have no user row. Derive the latest conversational
 		// execution from its durable start instead of reusing the previous user run.
-		// Strip the outer column affinity so SQLite can seek the JSON expression index.
 		var latest struct{ ID string }
-		if err = view.orm.Raw(`SELECT r.id FROM history_runs r WHERE r.session_id=? AND
-   (EXISTS(SELECT 1 FROM history_messages m WHERE m.session_id=r.session_id AND m.run_id=r.id AND m.role='user') OR
-    EXISTS(SELECT 1 FROM history_events e WHERE e.session_id=r.session_id AND e.kind='run_started' AND json_extract(e.data,'$.runId')=+r.id))
-   ORDER BY r.run_order DESC LIMIT 1`, id).Scan(&latest).Error; err != nil {
+		if err = view.orm.Raw(snapshotLatestConversationRun, id).Scan(&latest).Error; err != nil {
 			return err
 		}
 		if latest.ID != "" {
@@ -147,14 +172,14 @@ func (s *Store) ConversationSnapshot(ctx context.Context, id string) (Conversati
 				Data      json.RawMessage
 				CreatedAt string
 			}
-			if err = view.orm.Raw(`WITH root AS NOT MATERIALIZED (
+			if err = view.orm.Raw(`WITH root AS MATERIALIZED (
  SELECT sequence,kind FROM history_events WHERE session_id=? AND json_extract(data,'$.runId')=?
  AND COALESCE(json_extract(data,'$.depth'),0)=0 AND COALESCE(json_extract(data,'$.taskId'),'main') IN ('','main')
  AND COALESCE(json_extract(data,'$.purpose'),'')=''
+ AND kind IN ('model_request','model_retry','model_delta','model_reasoning_delta','model_result','tool','run_finished')
  ) SELECT sequence,kind,CAST(data AS BLOB) AS data,created_at FROM history_events WHERE session_id=? AND sequence IN (
-  (SELECT sequence FROM root WHERE kind='model_request' ORDER BY sequence DESC LIMIT 1),
-  (SELECT sequence FROM root WHERE kind IN ('model_retry','model_delta','model_reasoning_delta','model_result','tool','run_finished')
-   ORDER BY sequence DESC LIMIT 1)
+  (SELECT MAX(sequence) FROM root WHERE kind='model_request'),
+  (SELECT MAX(sequence) FROM root WHERE kind<>'model_request')
  ) ORDER BY sequence`, id, activeRun, id).Scan(&root).Error; err != nil {
 				return err
 			}

@@ -76,19 +76,21 @@ func (s *Store) modelResultEvents(ctx context.Context, sessionID string, ranges 
 	if len(ranges) == 0 {
 		return out, nil
 	}
-	args := make([]any, 0, len(ranges)*3+2)
+	args := make([]any, 0, len(ranges)*3+1)
 	for _, r := range ranges {
 		args = append(args, r.runID, r.after, r.through)
 	}
-	args = append(args, sessionID, sessionID)
-	// A summary can overlap a formal reply's range. Deduplicate only sequences
-	// and fetch each stored body once, in the original timeline order.
+	args = append(args, sessionID)
+	// Scan the relevant slice of branch history once. A summary can overlap a
+	// formal reply's range, so test membership rather than joining each match.
 	query := `WITH bounds(run_id,after,through) AS (VALUES ` + strings.TrimSuffix(strings.Repeat("(?,?,?),", len(ranges)), ",") + `)
- SELECT sequence,kind,CAST(data AS BLOB) AS data,created_at FROM history_events WHERE session_id=? AND sequence IN (
-  SELECT DISTINCT e.sequence FROM bounds CROSS JOIN history_events e
-  WHERE e.session_id=? AND e.kind='model_result' AND json_extract(e.data,'$.runId')=bounds.run_id
-    AND e.sequence>bounds.after AND e.sequence<=bounds.through
- ) ORDER BY sequence`
+ SELECT e.sequence,e.kind,CAST(e.data AS BLOB) AS data,e.created_at FROM history_events e
+ WHERE e.session_id=? AND e.kind='model_result'
+ AND e.sequence>(SELECT MIN(after) FROM bounds) AND e.sequence<=(SELECT MAX(through) FROM bounds)
+ AND EXISTS (
+  SELECT 1 FROM bounds b WHERE b.run_id=json_extract(e.data,'$.runId')
+    AND e.sequence>b.after AND e.sequence<=b.through
+ ) ORDER BY e.sequence`
 	rows, err := s.orm.WithContext(ctx).Raw(query, args...).Rows()
 	if err != nil {
 		return nil, err

@@ -121,6 +121,10 @@ func TestReadSessionReadsFullCrossSessionAnswerWithoutOpening(t *testing.T) {
 	if err != nil || !strings.Contains(out, target) || strings.Contains(out, "private prompt") || strings.Contains(out, "short preview") {
 		t.Fatalf("metadata only: %s %v", out, err)
 	}
+	out, err = r.execute(ctx, scriptedToolCall("search", "search_messages", `{"query":"PRIVATE PROMPT","sessionId":"`+target+`"}`))
+	if err != nil || !strings.Contains(out, target) || !strings.Contains(out, "private prompt") {
+		t.Fatalf("search archived: %s %v", out, err)
+	}
 	out, err = r.readSession(ctx, scriptedToolCall("browse", "read_session", `{"sessionId":"`+target+`"}`))
 	if err != nil || !strings.Contains(out, "short preview") {
 		t.Fatalf("browse archived: %s %v", out, err)
