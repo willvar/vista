@@ -349,8 +349,7 @@ func (a *App) stateMutations(next http.Handler) http.Handler {
 			case len(parts) == 1 && r.Method == http.MethodDelete:
 				a.invalidateResourceStorage()
 				a.updates.notify("sessions", "status")
-			case len(parts) == 1 && r.Method == http.MethodPatch,
-				len(parts) == 2 && parts[1] == "read":
+			case len(parts) == 2 && parts[1] == "read":
 				a.updates.notify("sessions")
 			case len(parts) == 2 && (parts[1] == "open" || parts[1] == "close" || parts[1] == "retry"):
 				a.updates.notify("sessions", "status")

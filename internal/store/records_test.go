@@ -67,7 +67,7 @@ func TestNewSessionTitleUsesFirstMessageBeforeReplyAndRespectsManualRename(t *te
 	if item, err := s.Get(ctx, session); err != nil || item.Title != "Build error investigation" {
 		t.Fatalf("generated title missing: %+v %v", item, err)
 	}
-	if err := s.Rename(ctx, session, "Build investigation"); err != nil {
+	if _, err := s.Rename(ctx, session, "Build investigation"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.BeginRun(ctx, session, "run-2", "user-2", "something else"); err != nil {
@@ -98,7 +98,7 @@ func TestManualPlaceholderRenameBlocksLateGeneratedTitle(t *testing.T) {
 	if _, err := s.FinishRun(ctx, session, "run", "answer", "succeeded", "Hello"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Rename(ctx, session, "New session"); err != nil {
+	if _, err := s.Rename(ctx, session, "New session"); err != nil {
 		t.Fatal(err)
 	}
 	if event, err := s.SetGeneratedTitle(ctx, session, "user", "Greeting"); err != nil || event != nil {
@@ -408,5 +408,55 @@ func TestReplyKeepsConfiguredConnectionAcrossPagesAndReopen(t *testing.T) {
 	next, err := s.NextHistoryMessage(ctx, session, forward[2].Sequence, forward[3].Sequence+1)
 	if err != nil || next.ModelKey != "other-luna" {
 		t.Fatalf("next history message: %+v %v", next, err)
+	}
+}
+
+func TestOnlyRootCanGenerateGroupTitle(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(filepath.Join(t.TempDir(), "automatic-group-title.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, branch := "root", "00000000-0000-4000-8000-000000000018"
+	_, err = s.Create(ctx, root, "New session")
+	must(err)
+	_, _, err = s.BeginRun(ctx, root, "root-run", "root-input", "Original topic")
+	must(err)
+	_, err = s.FinishRun(ctx, root, "root-run", "root-reply", "succeeded", "Answer")
+	must(err)
+	_, err = s.Fork(ctx, root, branch, "root-input")
+	must(err)
+	// A legacy child can still contain the placeholder and have its own first input.
+	must(s.orm.WithContext(ctx).Model(&sessionRow{}).Where("id=?", branch).Update("title", "New session").Error)
+	_, _, err = s.BeginRun(ctx, branch, "child-run", "child-input", "Different topic")
+	must(err)
+	if _, eligible, err := s.FirstMessageTitleCandidate(ctx, branch, "child-input"); err != nil || eligible {
+		t.Fatalf("child was eligible to generate a title: %t, %v", eligible, err)
+	}
+	if event, err := s.SetGeneratedTitle(ctx, branch, "child-input", "Child model title"); err != nil || event != nil {
+		t.Fatalf("child result was saved: %+v, %v", event, err)
+	}
+	if _, eligible, err := s.FirstMessageTitleCandidate(ctx, root, "root-input"); err != nil || !eligible {
+		t.Fatalf("untitled root was not eligible: %t, %v", eligible, err)
+	}
+	if event, err := s.SetGeneratedTitle(ctx, root, "root-input", "Suggested title"); err != nil || event == nil {
+		t.Fatalf("root result not saved: %+v, %v", event, err)
+	}
+	item, err := s.Get(ctx, branch)
+	must(err)
+	if item.Title != "Suggested title" {
+		t.Fatalf("child did not see generated root title: %q", item.Title)
+	}
+	_, err = s.Rename(ctx, branch, "New session") // Manual even if it matches the placeholder.
+	must(err)
+	if event, err := s.SetGeneratedTitle(ctx, root, "root-input", "Late model result"); err != nil || event != nil {
+		t.Fatalf("late result overwrote manual group title: %+v, %v", event, err)
 	}
 }

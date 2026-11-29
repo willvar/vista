@@ -823,17 +823,24 @@ func (a *App) session(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "title must be one line and at most 200 bytes", 400)
 				return
 			}
-			if err := a.store.Rename(r.Context(), item.ID, title); err != nil {
+			event, err := a.store.Rename(r.Context(), item.ID, title)
+			if errors.Is(err, store.ErrNotFound) {
+				http.NotFound(w, r)
+				return
+			}
+			if err != nil {
 				http.Error(w, err.Error(), 500)
 				return
 			}
-			item.Title = title
+			item.Title, item.TitleThroughSequence = title, event.Sequence
+			a.notifySessionTitle(event.SessionID)
 		} else {
 			if err := a.store.SetPinned(r.Context(), item.ID, *input.Pinned); err != nil {
 				http.Error(w, err.Error(), 500)
 				return
 			}
 			item.Pinned = *input.Pinned
+			a.updates.notify("sessions")
 		}
 		jsonOut(w, item)
 		return
@@ -1066,7 +1073,7 @@ func (a *App) session(w http.ResponseWriter, r *http.Request) {
 				jsonOut(w, inputs)
 				return
 			case "events":
-				a.eventStream(w, r, item.ID)
+				a.eventStream(w, r, item.ID, item.BranchRootID)
 				return
 			case "event-page":
 				a.eventPage(w, r, item.ID)

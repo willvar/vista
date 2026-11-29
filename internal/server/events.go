@@ -106,33 +106,42 @@ func (a *App) conversationSnapshot(w http.ResponseWriter, r *http.Request, id st
 
 type eventHub struct {
 	mu          sync.Mutex
-	clients     map[string]map[chan struct{}]struct{}
+	clients     map[string]map[*eventSubscriber]struct{}
 	subscribers int
+}
+
+type eventSubscriber struct {
+	rootID string
+	wake   chan struct{}
+	title  chan struct{}
 }
 
 const maxSessionEventStreams = 8
 const maxEventStreams = 128
 const streamEventPageSize = 16
 
-func (h *eventHub) subscribe(id string) (<-chan struct{}, func(), bool) {
+func (h *eventHub) subscribe(id, rootID string) (*eventSubscriber, func(), bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.subscribers >= maxEventStreams || len(h.clients[id]) >= maxSessionEventStreams {
 		return nil, nil, false
 	}
 	if h.clients == nil {
-		h.clients = map[string]map[chan struct{}]struct{}{}
+		h.clients = map[string]map[*eventSubscriber]struct{}{}
 	}
-	ch := make(chan struct{}, 1)
+	if rootID == "" {
+		rootID = id
+	}
+	client := &eventSubscriber{rootID: rootID, wake: make(chan struct{}, 1), title: make(chan struct{}, 1)}
 	if h.clients[id] == nil {
-		h.clients[id] = map[chan struct{}]struct{}{}
+		h.clients[id] = map[*eventSubscriber]struct{}{}
 	}
-	h.clients[id][ch] = struct{}{}
+	h.clients[id][client] = struct{}{}
 	h.subscribers++
-	return ch, func() {
+	return client, func() {
 		h.mu.Lock()
-		if _, subscribed := h.clients[id][ch]; subscribed {
-			delete(h.clients[id], ch)
+		if _, subscribed := h.clients[id][client]; subscribed {
+			delete(h.clients[id], client)
 			h.subscribers--
 			if len(h.clients[id]) == 0 {
 				delete(h.clients, id)
@@ -143,14 +152,32 @@ func (h *eventHub) subscribe(id string) (<-chan struct{}, func(), bool) {
 }
 func (h *eventHub) notify(id string) {
 	h.mu.Lock()
-	for ch := range h.clients[id] {
+	for client := range h.clients[id] {
 		select {
-		case ch <- struct{}{}:
+		case client.wake <- struct{}{}:
 		default:
 		}
 	}
 	h.mu.Unlock()
 }
+
+// A title change refreshes the existing checkpoints of active group members,
+// not their durable histories. The bounded notification coalesces rapid edits.
+func (h *eventHub) titleChanged(rootID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, subscribers := range h.clients {
+		for client := range subscribers {
+			if client.rootID == rootID {
+				select {
+				case client.title <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}
+}
+
 func (h *eventHub) subscriberCount() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -291,7 +318,7 @@ func (a *App) eventPage(w http.ResponseWriter, r *http.Request, id string) {
 	compactEventPage(r, items)
 	jsonOut(w, items)
 }
-func (a *App) eventStream(w http.ResponseWriter, r *http.Request, id string) {
+func (a *App) eventStream(w http.ResponseWriter, r *http.Request, id, rootID string) {
 	after, err := parseAfter(r)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
@@ -302,7 +329,7 @@ func (a *App) eventStream(w http.ResponseWriter, r *http.Request, id string) {
 		http.Error(w, "stream unsupported", 500)
 		return
 	}
-	wake, unsubscribe, ok := a.hub.subscribe(id)
+	client, unsubscribe, ok := a.hub.subscribe(id, rootID)
 	if !ok {
 		http.Error(w, "too many event streams", http.StatusServiceUnavailable)
 		return
@@ -340,6 +367,11 @@ func (a *App) eventStream(w http.ResponseWriter, r *http.Request, id string) {
 		return true
 	}
 	for {
+		select {
+		case <-client.title:
+			syncDue = true
+		default:
+		}
 		if syncDue {
 			point, err := a.store.Checkpoint(r.Context(), id)
 			if err != nil {
@@ -412,7 +444,9 @@ func (a *App) eventStream(w http.ResponseWriter, r *http.Request, id string) {
 			return
 		case <-a.ctx.Done():
 			return
-		case <-wake:
+		case <-client.wake:
+		case <-client.title:
+			syncDue = true
 		case <-heartbeat.C:
 			syncDue = true
 		}

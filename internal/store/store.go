@@ -43,6 +43,10 @@ type Session struct {
 	LatestRunStatus     string `json:"latestRunStatus"`
 	PendingInputCount   int    `json:"pendingInputCount"`
 
+	// A title belongs to the root, even when this row describes a branch.
+	TitleThroughSequence int64  `json:"titleThroughSequence"`
+	TitleCreatedAt       string `json:"titleCreatedAt,omitempty"` // Root creation time for a branch's localized default title.
+
 	BranchRootID string              `json:"branchRootId,omitempty"`
 	BranchGroup  *SessionBranchGroup `json:"branchGroup,omitempty"` // List rows only.
 }
@@ -267,20 +271,6 @@ func (s *Store) Create(ctx context.Context, id, title string) (Session, error) {
 	err := s.orm.WithContext(ctx).Create(&sessionRow{ID: id, Title: title, IsOpen: 1, CreatedAt: item.CreatedAt}).Error
 	return item, err
 }
-func (s *Store) Rename(ctx context.Context, id, title string) error {
-	tx, err := s.begin(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := sessionRowsAffected(tx.Model(&sessionRow{}).Where("id=?", id).Update("title", title)); err != nil {
-		return err
-	}
-	if _, err := appendEvent(ctx, tx, id, "session_renamed", map[string]string{"title": title}); err != nil {
-		return err
-	}
-	return tx.Commit().Error
-}
 
 // List optionally scopes summaries to open or closed conversations before the
 // limit is applied. An omitted filter preserves the administrative API's list.
@@ -300,18 +290,18 @@ func (s *Store) list(ctx context.Context, open ...bool) ([]Session, error) {
 
 func (s *Store) RuntimeSessions(ctx context.Context) ([]Session, error) {
 	db := s.orm.WithContext(ctx)
-	return readSessions(db, db.Table("sessions").Where("is_open=1"), -1, 0, SessionSearch{Sort: SessionCreatedNewest})
+	return readSessions(db, db.Table("sessions").Where("sessions.is_open=1"), -1, 0, SessionSearch{Sort: SessionCreatedNewest})
 }
 
 func readSessions(db, query *gorm.DB, limit, offset int, search SessionSearch) ([]Session, error) {
 	var rows []struct {
-		Session             sessionRow `gorm:"embedded"`
+		View                titledSessionRow `gorm:"embedded"`
 		UpdatedAt           string
 		LatestReplySequence int64
 		LatestRunStatus     string
 		PendingInputCount   int
 	}
-	columns := `sessions.*,
+	columns := titledSessionColumns + `,
   COALESCE((SELECT sequence FROM history_messages WHERE session_id=sessions.id AND role='assistant' ORDER BY sequence DESC LIMIT 1),0) AS latest_reply_sequence,
   COALESCE((SELECT status FROM history_runs WHERE session_id=sessions.id ORDER BY created_at DESC,id DESC LIMIT 1),'') AS latest_run_status,
   (SELECT COUNT(*) FROM queued_inputs WHERE session_id=sessions.id AND status IN ('queued','paused')) AS pending_input_count`
@@ -320,7 +310,7 @@ func readSessions(db, query *gorm.DB, limit, offset int, search SessionSearch) (
 		// Read markers, pins and open/closed state do not append content events.
 		columns += `, COALESCE((SELECT created_at FROM history_events WHERE session_id=sessions.id ORDER BY sequence DESC LIMIT 1),sessions.created_at) AS updated_at`
 	}
-	if err := query.Select(columns).
+	if err := withSessionTitle(query).Select(columns).
 		Order(search.order()).Limit(limit).Offset(offset).Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -330,7 +320,7 @@ func readSessions(db, query *gorm.DB, limit, offset int, search SessionSearch) (
 	}
 	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
-		ids = append(ids, row.Session.ID)
+		ids = append(ids, row.View.Session.ID)
 	}
 	var runningRuns, runningJobs, runningTasks []string
 	if err := db.Table("runs").Distinct("session_id").Where("session_id IN ? AND status = ?", ids, "running").Pluck("session_id", &runningRuns).Error; err != nil {
@@ -351,7 +341,7 @@ func readSessions(db, query *gorm.DB, limit, offset int, search SessionSearch) (
 		running[id] = true
 	}
 	for _, row := range rows {
-		item := sessionFromRow(row.Session)
+		item := row.View.session()
 		item.UpdatedAt = row.UpdatedAt
 		item.Running, item.Executing = running[item.ID], executing[item.ID]
 		item.LatestReplySequence, item.LatestRunStatus, item.PendingInputCount = row.LatestReplySequence, row.LatestRunStatus, row.PendingInputCount
@@ -405,12 +395,8 @@ func deleteSessionRows(tx *gorm.DB, id string) error {
 	return nil
 }
 func (s *Store) Get(ctx context.Context, id string) (Session, error) {
-	var row struct {
-		Session      sessionRow `gorm:"embedded"`
-		BranchRootID string
-	}
-	err := s.orm.WithContext(ctx).Table("sessions").Select(`sessions.*,
- COALESCE((SELECT root_id FROM conversation_branches WHERE branch_id=sessions.id),'') AS branch_root_id`).
+	var row titledSessionRow
+	err := withSessionTitle(s.orm.WithContext(ctx).Table("sessions")).Select(titledSessionColumns).
 		Where("sessions.id = ?", id).Take(&row).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -418,9 +404,7 @@ func (s *Store) Get(ctx context.Context, id string) (Session, error) {
 		}
 		return Session{}, err
 	}
-	item := sessionFromRow(row.Session)
-	item.BranchRootID = row.BranchRootID
-	return item, nil
+	return row.session(), nil
 }
 
 // Keep driver absence compatible while exposing a storage-level identity to

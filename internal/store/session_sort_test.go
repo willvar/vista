@@ -88,7 +88,7 @@ func TestSessionSortAppliesBeforePaginationAndKeepsPinsFirst(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.Items[0].UpdatedAt != "2026-02-01T12:00:00.1Z" {
 		t.Fatalf("read/pin/open changed recent update: %+v %v", page, err)
 	}
-	if err := s.Rename(ctx, "s01", "Renamed content"); err != nil {
+	if _, err := s.Rename(ctx, "s01", "Renamed content"); err != nil {
 		t.Fatal(err)
 	}
 	page, err = s.SessionPage(ctx, Pagination{}, SessionSearch{Text: "Renamed", Sort: SessionUpdatedNewest})

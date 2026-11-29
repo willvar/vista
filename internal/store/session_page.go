@@ -120,9 +120,9 @@ func (s *Store) SessionPage(ctx context.Context, page Pagination, search Session
 		query := sessionGroupQuery(tx, open)
 		if text := strings.TrimSpace(search.Text); text != "" {
 			if search.UntitledLabel == "" {
-				query = query.Where("vista_contains(title, ?)", text)
+				query = query.Where("vista_contains(sessions.title, ?)", text)
 			} else {
-				query = query.Where("vista_contains(CASE WHEN title='New session' THEN ? ELSE title END, ?)", search.UntitledLabel, text)
+				query = query.Where("vista_contains(CASE WHEN sessions.title='New session' THEN ? ELSE sessions.title END, ?)", search.UntitledLabel, text)
 			}
 		}
 		var total int64

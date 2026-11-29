@@ -84,7 +84,7 @@ func TestStoreMixedTransactionRollsBackStateAndEvent(t *testing.T) {
 	if err != nil || len(events) != 0 {
 		t.Fatalf("event escaped rollback: %+v %v", events, err)
 	}
-	if err := s.Rename(ctx, "session", "committed"); err != nil {
+	if _, err := s.Rename(ctx, "session", "committed"); err != nil {
 		t.Fatal(err)
 	}
 	item, err = s.Get(ctx, "session")
