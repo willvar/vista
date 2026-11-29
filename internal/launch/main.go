@@ -38,6 +38,9 @@ func Run(openDesktop func(bool) error, startupError func(error)) {
 	var openingDesktop bool
 	command := newRootCommand(func(tray bool) error {
 		openingDesktop = true
+		if err := detachDesktopConsole(); err != nil {
+			return err
+		}
 		return openDesktop(tray)
 	})
 	if desktopLaunch {

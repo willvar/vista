@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -181,6 +183,31 @@ func TestTrayRequiresPairedCompanion(t *testing.T) {
 	}
 }
 
+// A separate process probes attachment without detaching the test runner.
+func TestDesktopConsoleProbe(t *testing.T) {
+	raw := os.Getenv("VISTA_TEST_CONSOLE_PID")
+	if raw == "" {
+		return
+	}
+	pid, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil || pid == 0 {
+		t.Fatalf("invalid desktop PID: %q", raw)
+	}
+	kernel := windows.NewLazySystemDLL("kernel32.dll")
+	free := kernel.NewProc("FreeConsole")
+	if ok, _, err := free.Call(); ok == 0 {
+		t.Fatalf("detach console probe: %v", err)
+	}
+	ok, _, err := kernel.NewProc("AttachConsole").Call(uintptr(pid))
+	if ok != 0 {
+		free.Call()
+		t.Fatal("desktop process still has a console")
+	}
+	if !errors.Is(err, windows.ERROR_INVALID_HANDLE) {
+		t.Fatalf("probe desktop console: %v", err)
+	}
+}
+
 func TestNativeWindowsTray(t *testing.T) {
 	binary := os.Getenv("VISTA_TEST_DESKTOP")
 	service := binary
@@ -233,6 +260,8 @@ func TestNativeWindowsTray(t *testing.T) {
 	}
 	defer output.Close()
 	cmd := exec.Command(binary)
+	// Reproduce allocation of a fresh console for the no-argument GUI launch.
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
 	cmd.Stdout, cmd.Stderr = output, output
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -265,6 +294,17 @@ func TestNativeWindowsTray(t *testing.T) {
 		before, err = readStatus(base)
 		return err == nil && before.PID != pid && len(findTray(before.PID)) == 0 && len(windowsOf(0, before.PID, "VistaDesktopControls", "")) == 0
 	})
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	probe := exec.CommandContext(ctx, exe, "-test.run=^TestDesktopConsoleProbe$")
+	probe.Env = append(os.Environ(), "VISTA_TEST_CONSOLE_PID="+strconv.Itoa(pid))
+	if out, err := probe.CombinedOutput(); err != nil {
+		t.Fatalf("console probe: %v\n%s", err, out)
+	}
 	secondary := exec.Command(binary)
 	if err := secondary.Run(); err != nil {
 		t.Fatalf("second desktop activation: %v", err)
