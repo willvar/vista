@@ -99,10 +99,18 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/(?:Statistics|Usage)|^internal\/(?:activity|usage)/, ['statistics']],
 ]
 
+// These files orchestrate verification and publication, but are not inputs to
+// the running application. Keep smoke; CI separately checks these contracts.
+const releaseInfrastructure = new Set([
+  '.github/release-signers', '.github/workflows/validate.yml', 'scripts/ci_release.py',
+  'web/scripts/e2e-coverage.ts',
+])
+
 export function browserScope(paths: readonly string[], available: readonly string[]) {
   const selected = new Set<string>()
   const frontendSourceChanged = paths.some(path => /^(?:web|sdk)\/src\//.test(path) && !/\.(?:test|spec)\.ts$/.test(path))
   for (const path of paths) {
+    if (releaseInfrastructure.has(path)) continue
     if (/^(?:docs\/|\.vista\/)|(?:\.md|LICENSE|NOTICE)$/.test(path) || /^licenses\//.test(path)) continue
     if (frontendSourceChanged && /^internal\/server\/assets\//.test(path)) continue
     if (/^web\/e2e\/[^/]+\.spec\.ts$/.test(path)) { selected.add(path.slice('web/e2e/'.length)); continue }

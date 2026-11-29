@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
+import time
 from urllib.parse import urlencode
 
 from ci_native import ROOT, TARGETS, build_version, sha256
@@ -64,6 +66,23 @@ def check_tag(version, source):
         raise ValueError("release tag has no release notes")
 
 
+def verify_release_tag(version, source, repo, expected=None):
+    check_tag(version, source)
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo, re.ASCII):
+        raise ValueError("release tag verification requires OWNER/REPO")
+    ref = "refs/tags/" + version
+    local = git("rev-parse", ref)
+    if expected is not None and local != expected:
+        raise ValueError("the local release tag changed since planning")
+    git("-c", "gpg.format=ssh", "-c", f"gpg.ssh.allowedSignersFile={ROOT / '.github/release-signers'}",
+        "verify-tag", ref)
+    remote = subprocess.check_output(["gh", "api", f"repos/{repo}/git/ref/tags/{version}",
+                                     "--jq", ".object.sha"], text=True).strip()
+    if remote != local:
+        raise ValueError("the remote release tag changed or does not match checkout")
+    return local
+
+
 def github_entries(endpoint, field, **query):
     parameters = urlencode({**query, "per_page": 100})
     pages = json.loads(subprocess.check_output([
@@ -118,14 +137,17 @@ def timestamp(text):
     return datetime.fromisoformat(text).timestamp()
 
 
-def deep_history(repo, source):
+def main_runs(repo, source):
     actions, runs = source_runs(repo, source, "push", branch="main")
+    return actions, [run for run in runs if run.get("head_branch") == "main" and run["display_title"] == "Validate main"]
+
+
+def deep_history(repo, source):
+    actions, runs = main_runs(repo, source)
     completed = []
     # An aggregate can fail because a runner never reached the actual test.
     test_steps = {name: steps for name, steps in DEEP_STEPS.items() if name != "Fast CI"}
     for run in runs:
-        if run.get("head_branch") != "main" or run["display_title"] != "Validate main":
-            continue
         for jobs in validation_attempts(actions, run, test_steps):
             if (run["status"] == "completed" and run["run_attempt"] == 1 and run["conclusion"] == "success"
                     and passed_jobs(jobs, DEEP_STEPS, exact=False)):
@@ -138,14 +160,54 @@ def eligible_deep(history, before):
                 if before - DEEP_MAX_AGE_SECONDS <= completed <= before), default=None)
 
 
-def find_candidate(repo, version, source, tagged_at=None):
+def candidate_failure_steps():
+    steps = {**CANDIDATE_STEPS, **{name: CANDIDATE_STEPS[name] | REUSE_STEPS[name] for name in BROWSER_JOBS}}
+    # Evidence lookup is not a test assertion.
+    del steps["Plan candidate validation"]
+    return steps
+
+
+def check_tag_history(repo, source):
+    actions, runs = source_runs(repo, source, "push")
+    for run in runs:
+        if re.fullmatch(r"Publish v[0-9]+\.[0-9]+\.[0-9]+", run["display_title"]):
+            # Inspect previous attempts too; rerunning a tag cannot erase a test failure.
+            for _ in validation_attempts(actions, run, candidate_failure_steps()):
+                pass
+
+
+def wait_for_runs(repo, runs):
+    for run in runs:
+        if run["status"] != "completed":
+            print(f"Waiting for exact-source CI run {run['id']}", file=sys.stderr, flush=True)
+            # The planning job bounds the total wait. Re-read test outcomes
+            # afterwards to distinguish infrastructure failures from assertions.
+            endpoint = f"repos/{repo}/actions/runs/{run['id']}"
+            while True:
+                status = subprocess.check_output(["gh", "api", endpoint, "--jq", ".status"], text=True).strip()
+                if status == "completed":
+                    break
+                time.sleep(20)
+
+
+def plan_tag(repo, version, source):
+    require_release_version(version)
+    _, mains = main_runs(repo, source)
+    wait_for_runs(repo, mains)
+    _, candidates = source_runs(repo, source, "workflow_dispatch")
+    wait_for_runs(repo, [run for run in candidates if run["display_title"] == f"Release candidate {version}"])
+    check_tag_history(repo, source)
+    candidate = find_candidate(repo, version, source, required=False)
+    deep = None if candidate else eligible_deep(deep_history(repo, source), time.time())
+    return candidate, deep
+
+
+def find_candidate(repo, version, source, *, required=True):
     require_release_version(version)
     actions, runs = source_runs(repo, source, "workflow_dispatch")
     history = deep_history(repo, source)  # Also reject known main failures even on the fallback path.
     ignored = {"Publish tested archives", "Browser smoke", "Fast CI"}
-    failure_steps = {**CANDIDATE_STEPS, **{name: CANDIDATE_STEPS[name] | REUSE_STEPS[name] for name in BROWSER_JOBS}}
-    # Evidence lookup itself is not a test assertion.
-    failure_steps.pop("Plan candidate validation")
+    failure_steps = candidate_failure_steps()
     eligible = []
     for run in runs:
         title = re.fullmatch(r"Release candidate (v[0-9]+\.[0-9]+\.[0-9]+)", run["display_title"])
@@ -167,14 +229,16 @@ def find_candidate(repo, version, source, tagged_at=None):
             full = passed_jobs(jobs, CANDIDATE_STEPS, ignored)
             reused = (passed_jobs(jobs, REUSE_STEPS, ignored | CORE_STEPS.keys())
                       and eligible_deep(history, timestamp(run["created_at"])))
-            if (full or reused) and (tagged_at is None or timestamp(run["updated_at"]) <= tagged_at):
+            if full or reused:
                 eligible.append(run_id)
     native_names = sorted(f"native-{target.replace('/', '-')}" for target in TARGETS)
     for run_id in sorted(eligible, reverse=True):
         artifacts = github_entries(f"{actions}/runs/{run_id}/artifacts", "artifacts")
         if sorted(item["name"] for item in artifacts if not item["expired"] and item["name"].startswith("native-")) == native_names:
             return run_id
-    raise ValueError(f"no complete first-attempt candidate for {version} at {source} with retained native archives; run the full candidate check before signing the tag")
+    if required:
+        raise ValueError(f"no complete first-attempt candidate for {version} at {source} with retained native archives")
+    return None
 
 
 def collect(version, source, artifacts, output, tag_notes=None):
@@ -237,11 +301,28 @@ def main():
     modes.add_argument("--candidate", action="store_true", help="Verify candidate archives without a tag")
     modes.add_argument("--find-candidate", metavar="OWNER/REPO", help="Print the promotable GitHub run ID")
     modes.add_argument("--find-deep", metavar="OWNER/REPO", help="Print reusable main run ID, or nothing")
+    modes.add_argument("--plan-tag", metavar="OWNER/REPO", help="Wait for reusable release evidence and plan tag validation")
+    modes.add_argument("--verify-release-tag", metavar="OWNER/REPO", help="Verify signature and remote identity; print the tag object")
+    modes.add_argument("--check-release-history", metavar="OWNER/REPO", help="Reject known exact-source test failures before publishing")
+    parser.add_argument("--tag-object", help="Require the remote signed tag object captured by planning")
     parser.add_argument("--before", help="GitHub creation timestamp for the candidate run")
-    parser.add_argument("--check-tag", action="store_true", help="Check only the tag, or require the candidate to predate it")
+    parser.add_argument("--check-tag", action="store_true", help="Require an annotated tag pointing at the supplied source")
     parser.add_argument("--artifacts", type=Path, default=ROOT / ".vista/ci/artifacts")
     parser.add_argument("--output", type=Path, default=ROOT / ".vista/ci/release")
     args = parser.parse_args()
+    if args.tag_object and not args.verify_release_tag:
+        parser.error("--tag-object requires --verify-release-tag")
+    if args.verify_release_tag:
+        print(verify_release_tag(args.version, args.source, args.verify_release_tag, args.tag_object))
+        return
+    if args.plan_tag:
+        candidate, deep = plan_tag(args.plan_tag, args.version, args.source)
+        print(f"candidate_run={candidate or ''}\ndeep_run={deep or ''}")
+        return
+    if args.check_release_history:
+        check_tag_history(args.check_release_history, args.source)
+        find_candidate(args.check_release_history, args.version, args.source, required=False)
+        return
     if args.find_deep:
         if not args.before or args.check_tag:
             parser.error("--find-deep needs --before and does not accept --check-tag")
@@ -257,8 +338,7 @@ def main():
     if args.check_tag or not (args.candidate or args.find_candidate):
         check_tag(args.version, args.source)
     if args.find_candidate:
-        tagged_at = int(git("for-each-ref", "--format=%(taggerdate:unix)", f"refs/tags/{args.version}")) if args.check_tag else None
-        print(find_candidate(args.find_candidate, args.version, args.source, tagged_at))
+        print(find_candidate(args.find_candidate, args.version, args.source))
     elif not args.check_tag:
         require_release_version(args.version)
         notes = None if args.candidate else git("for-each-ref", "--format=%(contents)", f"refs/tags/{args.version}")

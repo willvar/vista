@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from ci_release import CANDIDATE_STEPS, DEEP_STEPS, REUSE_STEPS, TARGETS, find_candidate, github_entries
+from ci_release import CANDIDATE_STEPS, DEEP_STEPS, REUSE_STEPS, TARGETS, find_candidate, github_entries, plan_tag, verify_release_tag, wait_for_runs
 
 
 class CandidateTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class CandidateTests(unittest.TestCase):
                             "conclusion": "failure" if failure and name == failure[0] else "success"})
         return results
 
-    def find(self, runs, *, attempts=None, artifacts=None, tagged_at=None, deep=()):
+    def find(self, runs, *, attempts=None, artifacts=None, deep=()):
         responses = {"workflow_runs": runs,
                      "artifacts": [{"name": "native-" + target.replace("/", "-"), "expired": False}
                                    for target in TARGETS] if artifacts is None else artifacts}
@@ -51,7 +51,7 @@ class CandidateTests(unittest.TestCase):
             return responses[field]
 
         with patch("ci_release.github_entries", side_effect=gh):
-            return find_candidate(self.repo, self.version, self.source, tagged_at)
+            return find_candidate(self.repo, self.version, self.source)
 
     def test_complete_first_attempt_for_exact_version_and_commit(self):
         # A later result on another source is not the candidate for this tag.
@@ -87,9 +87,57 @@ class CandidateTests(unittest.TestCase):
             with self.subTest(overrides=overrides), self.assertRaisesRegex(ValueError, "no complete first-attempt candidate"):
                 self.find([self.run_info(101, **overrides)])
 
-    def test_candidate_must_finish_before_the_tag_date(self):
-        with self.assertRaisesRegex(ValueError, "before signing the tag"):
-            self.find([self.run_info(101)], tagged_at=0)
+    def test_wait_reads_until_terminal_without_waiting_for_finished_runs(self):
+        with (patch("ci_release.subprocess.check_output", side_effect=["in_progress\n", "completed\n"]) as api,
+              patch("ci_release.time.sleep") as sleep):
+            wait_for_runs(self.repo, [self.main_run(200), self.main_run(201, status="queued")])
+            self.assertEqual(api.call_count, 2)
+            self.assertTrue(all(call.args[0][2].endswith("/201") for call in api.call_args_list))
+            sleep.assert_called_once_with(20)
+
+    def test_tag_plan_waits_then_reuses_a_candidate_or_main(self):
+        main = self.main_run(status="in_progress")
+        candidate = self.run_info(101, status="queued")
+        other = self.run_info(102, display_title="Release candidate v8.0.0", status="queued")
+        for candidate_id in (101, None):
+            with (patch("ci_release.main_runs", return_value=("actions", [main])),
+                  patch("ci_release.source_runs", return_value=("actions", [candidate, other])),
+                  patch("ci_release.wait_for_runs") as wait,
+                  patch("ci_release.check_tag_history"),
+                  patch("ci_release.find_candidate", return_value=candidate_id) as find,
+                  patch("ci_release.deep_history", return_value=[(1000, 201)]) as history,
+                  patch("ci_release.time.time", return_value=1010)):
+                self.assertEqual(plan_tag(self.repo, self.version, self.source),
+                                 (101, None) if candidate_id else (None, 201))
+                self.assertEqual([call.args for call in wait.call_args_list],
+                                 [(self.repo, [main]), (self.repo, [candidate])])
+                find.assert_called_once_with(self.repo, self.version, self.source, required=False)
+                self.assertEqual(history.call_count, 0 if candidate_id else 1)
+
+    def test_tag_plan_falls_back_without_evidence_but_propagates_failure(self):
+        with (patch("ci_release.main_runs", return_value=("actions", [])),
+              patch("ci_release.source_runs", return_value=("actions", [])),
+              patch("ci_release.check_tag_history"),
+              patch("ci_release.deep_history", return_value=[]),
+              patch("ci_release.find_candidate", return_value=None) as find):
+            self.assertEqual(plan_tag(self.repo, self.version, self.source), (None, None))
+            find.side_effect = ValueError("required test failed")
+            with self.assertRaisesRegex(ValueError, "required test failed"):
+                plan_tag(self.repo, self.version, self.source)
+
+    def test_remote_signed_tag_must_keep_its_planned_object(self):
+        tag = "b" * 40
+        with (patch("ci_release.check_tag"), patch("ci_release.git", side_effect=[tag, ""]) as git,
+              patch("ci_release.subprocess.check_output", return_value=tag+"\n")):
+            self.assertEqual(verify_release_tag(self.version, self.source, self.repo, tag), tag)
+            self.assertIn("verify-tag", git.call_args.args)
+        with (patch("ci_release.check_tag"), patch("ci_release.git", side_effect=[tag, ""]),
+              patch("ci_release.subprocess.check_output", return_value="c" * 40)):
+            with self.assertRaisesRegex(ValueError, "remote release tag changed"):
+                verify_release_tag(self.version, self.source, self.repo, tag)
+        with patch("ci_release.check_tag"), patch("ci_release.git", return_value=tag):
+            with self.assertRaisesRegex(ValueError, "changed since planning"):
+                verify_release_tag(self.version, self.source, self.repo, "c" * 40)
 
     def test_refuses_incomplete_or_retried_candidates(self):
         for run, jobs in (

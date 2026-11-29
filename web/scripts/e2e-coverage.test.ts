@@ -24,7 +24,7 @@ test('local coverage includes consumers, staged/new specs and core smoke', () =>
   assert.equal(selection.test('desktop statistics.spec.ts unrelated totals'), false)
 })
 test('shared or unknown source changes conservatively select the whole browser suite', () => {
-  for (const path of ['web/src/main.ts', 'web/src/ui/Select.vue', 'web/src/style.css', 'internal/server/routes.go', 'Makefile', 'web/playwright.config.ts', 'web/e2e/fixtures.ts', 'web/scripts/e2e-coverage.ts']) {
+  for (const path of ['web/src/main.ts', 'web/src/ui/Select.vue', 'web/src/style.css', 'internal/server/routes.go', 'Makefile', 'web/playwright.config.ts', 'web/e2e/fixtures.ts']) {
     assert.deepEqual(browserScope([path], files), { full: true, files: [...files].sort() }, path)
   }
   assert.equal(browserSelection(files, true), undefined)
@@ -51,6 +51,12 @@ test('documentation and unit-only changes keep smoke without inventing affected 
   const scope = browserScope(['AGENTS.md', 'docs/testing.md', 'internal/store/display_messages_test.go', 'sdk/test/conversation.test.ts'], files)
   assert.deepEqual(scope, { full: false, files: [] })
   assert.equal(browserSelection(scope.files), '@smoke')
+})
+test('release infrastructure retains smoke and does not hide application changes', () => {
+  const release = ['.github/release-signers', '.github/workflows/validate.yml', 'scripts/ci_release.py', 'web/scripts/e2e-coverage.ts']
+  assert.deepEqual(browserScope(release, files), { full: false, files: [] })
+  assert.equal(browserSelection(browserScope(release, files).files), '@smoke')
+  assert.equal(browserScope([...release, 'Makefile'], files).full, true)
 })
 test('regenerated frontend bundles follow source coverage and remain conservative without source', () => {
   const assets = ['internal/server/assets/index.html', 'internal/server/assets/assets/index-abcdef.js', 'internal/server/assets/assets/SettingsPage-ghijkl.css']
