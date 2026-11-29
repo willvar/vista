@@ -74,7 +74,7 @@ func (s *Session) Run(ctx context.Context, command workerproto.Command, emit fun
 	defer func() {
 		go func() {
 			scope.delegations.wg.Wait()
-			s.events.finishRun(command.RunID, failed)
+			s.events.finishRun(command.RunID, failed, true)
 			if scope.mcp != nil {
 				_ = scope.mcp.Close()
 			}
@@ -93,7 +93,7 @@ func (s *Session) Run(ctx context.Context, command workerproto.Command, emit fun
 	}
 	answer, runErr := runWithScope(ctx, command, emit, nil, nextInput, jobs, scope)
 	failed = runErr != nil
-	s.events.finishRun(command.RunID, failed)
+	s.events.finishRun(command.RunID, failed, false)
 	return answer, runErr
 }
 

@@ -261,21 +261,72 @@ func run(ctx context.Context, command workerproto.Command, emit func(workerproto
 				return 0, err
 			}
 			messages = append(messages, notice)
-			scope.events.acknowledge(event)
+			scope.events.acknowledge(command.RunID, event)
 			scope.delegations.collectedEvent(event)
 		}
 		return len(events), nil
 	}
+	waitForResults := func(reply *workerproto.CompletedReply, pending func() bool) (bool, error) {
+		for {
+			// Capture wake generations before inspecting current state. A result
+			// or input arriving during either read closes one of these channels.
+			changed := scope.events.wake()
+			scope.delegations.mu.Lock()
+			childrenChanged := scope.delegations.changed
+			scope.delegations.mu.Unlock()
+			var inputChanged <-chan struct{}
+			if durableEvents {
+				inputChanged = source.Changed()
+			}
+			if count, err := consumeInputs(reply); err != nil {
+				return false, err
+			} else if count > 0 {
+				return true, nil
+			}
+			if count, err := consumeEvents(reply); err != nil {
+				return false, err
+			} else if count > 0 {
+				return true, nil
+			}
+			if !pending() {
+				return false, nil
+			}
+			if reply != nil && depth == 0 {
+				if err := emit(workerproto.Result{RunID: command.RunID, Kind: "reply_checkpoint", Reply: reply}); err != nil {
+					return false, err
+				}
+				reply = nil
+			}
+			select {
+			case <-ctx.Done():
+				return false, ctx.Err()
+			case <-changed:
+			case <-childrenChanged:
+			case <-inputChanged:
+			case input, ok := <-inputs:
+				if ok {
+					wokenInput = &input
+				} else {
+					inputs = nil
+				}
+			}
+		}
+	}
+	var lastJobRead runningJobRead
 turnLoop:
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if _, err := consumeInputs(nil); err != nil {
+		if count, err := consumeInputs(nil); err != nil {
 			return "", err
+		} else if count > 0 {
+			lastJobRead = runningJobRead{}
 		}
-		if _, err := consumeEvents(nil); err != nil {
+		if count, err := consumeEvents(nil); err != nil {
 			return "", err
+		} else if count > 0 {
+			lastJobRead = runningJobRead{}
 		}
 		offeredTools := prepared.applyModel(messages, command.Model)
 		if err := emitContextUsage(ctx, command, messages, offeredTools, depth, emit); err != nil {
@@ -523,10 +574,21 @@ turnLoop:
 				if err := checkpointContinuation(); err != nil {
 					return "", err
 				}
+				read := readRunningJob(turn.Calls, toolMessages)
+				if read.id != "" && read == lastJobRead {
+					if _, err := waitForResults(nil, func() bool {
+						return scope.events.jobRequired(command.RunID, command.TaskID, read.id)
+					}); err != nil {
+						return "", err
+					}
+					read = runningJobRead{}
+				}
+				lastJobRead = read
 				continue
 			}
 		}
 		if len(turn.Calls) == 0 || finishChecklist {
+			lastJobRead = runningJobRead{}
 			hasText := strings.TrimSpace(turn.Text) != ""
 			if !hasText {
 				if continuation, ok := turn.HostedContinuation(); ok {
@@ -559,49 +621,12 @@ turnLoop:
 					messages = append(messages, retained)
 				}
 			}
-			for {
-				// Capture wake generations before inspecting current state. A result
-				// or input arriving during either read closes one of these channels.
-				changed := scope.events.wake()
-				scope.delegations.mu.Lock()
-				childrenChanged := scope.delegations.changed
-				scope.delegations.mu.Unlock()
-				var inputChanged <-chan struct{}
-				if durableEvents {
-					inputChanged = source.Changed()
-				}
-				if count, err := consumeInputs(reply); err != nil {
-					return "", err
-				} else if count > 0 {
-					continue turnLoop
-				}
-				if count, err := consumeEvents(reply); err != nil {
-					return "", err
-				} else if count > 0 {
-					continue turnLoop
-				}
-				if !scope.delegations.hasUncollectedRequired(command.TaskID) && !scope.events.pending(command.RunID, command.TaskID) {
-					break
-				}
-				if reply != nil && depth == 0 {
-					if err := emit(workerproto.Result{RunID: command.RunID, Kind: "reply_checkpoint", Reply: reply}); err != nil {
-						return "", err
-					}
-					reply = nil
-				}
-				select {
-				case <-ctx.Done():
-					return "", ctx.Err()
-				case <-changed:
-				case <-childrenChanged:
-				case <-inputChanged:
-				case input, ok := <-inputs:
-					if ok {
-						wokenInput = &input
-					} else {
-						inputs = nil
-					}
-				}
+			if woke, err := waitForResults(reply, func() bool {
+				return scope.delegations.hasUncollectedRequired(command.TaskID) || scope.events.pending(command.RunID, command.TaskID)
+			}); err != nil {
+				return "", err
+			} else if woke {
+				continue turnLoop
 			}
 			if err := ctx.Err(); err != nil {
 				return "", err

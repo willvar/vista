@@ -249,6 +249,7 @@ Tools still executing after a one-second scheduling yield receive exactly one pr
 The yield is not an execution timeout; foreground tools retain their existing cancellation and deadline semantics.
 Network completions restore their saved model-facing result locally before inference, preserving the user's initial-output setting independently of the bounded notification preview.
 Background process exits use the same completion path; output progress does not request inference. `job_warning` is a distinct nonterminal notice using the durable inbox and normal admission, not completion. Deadline revisions deduplicate notices; rescheduling or exit suppresses undelivered obsolete warnings. Hard termination remains independent of notification or inference availability. A continuation reuses its conversation’s existing background-activity slot, while other conversations and measured memory still count against normal admission.
+A finite `start_background` job can opt into `requiredForRun`. After the agent yields, the run waits for that job’s terminal event before checking checklist completion; new user input can still interrupt the wait. Consecutive standalone `read_tool_output` calls reaching the same required job’s log tail without a job state change also yield. Detached jobs and reads of older pages are unaffected.
 
 `internal/store/runtime_events.go` owns the durable completion inbox.
 Source identities deduplicate reports; the main agent commits delivery together with immutable model history, while child delivery has an idempotent acknowledgment.

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -123,4 +124,46 @@ func fitOutputPage(limit int, read func(int) (string, error)) (string, error) {
 		}
 		limit = max(4, limit/2)
 	}
+}
+
+// Two consecutive, standalone tail reads of the same running job are polling,
+// even if the process wrote more log bytes. Do not count pagination of retained
+// output, other work in the same batch, or a change in deadline metadata.
+type runningJobRead struct {
+	id, expiresAt, warnAt, warnedAt string
+	pattern                         string
+	search, literal, ignoreCase     bool
+	contextLines                    int
+}
+
+func readRunningJob(calls []provider.ToolCall, replies []provider.ChatMessage) runningJobRead {
+	if len(calls) != 1 || len(replies) != 1 || calls[0].Function.Name != "read_tool_output" {
+		return runningJobRead{}
+	}
+	var query struct {
+		Pattern             *string
+		Literal, IgnoreCase bool
+		ContextLines        int
+	}
+	if json.Unmarshal([]byte(calls[0].Function.Arguments), &query) != nil {
+		return runningJobRead{}
+	}
+	var page struct {
+		JobID                      string
+		NextOffset, AvailableBytes int64
+		Complete                   bool
+		Job                        struct {
+			Status, ExpiresAt, WarnAt, WarnedAt string
+		}
+	}
+	if json.Unmarshal([]byte(replies[0].Content), &page) != nil || page.Complete ||
+		page.Job.Status != "running" || page.NextOffset < page.AvailableBytes {
+		return runningJobRead{}
+	}
+	read := runningJobRead{id: page.JobID, expiresAt: page.Job.ExpiresAt, warnAt: page.Job.WarnAt, warnedAt: page.Job.WarnedAt}
+	if query.Pattern != nil {
+		read.search, read.pattern = true, *query.Pattern
+		read.literal, read.ignoreCase, read.contextLines = query.Literal, query.IgnoreCase, query.ContextLines
+	}
+	return read
 }

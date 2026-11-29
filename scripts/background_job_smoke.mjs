@@ -15,6 +15,7 @@ const state = mkdtempSync(join(stateParent, 'vista-background-'))
 const readRules = projectRulesFixture(state)
 const childPidFile = join(state, 'job-child.pid')
 const doubleCrash = process.env.VISTA_DOUBLE_CRASH === '1'
+const required = process.env.VISTA_REQUIRED_JOB === '1' && !doubleCrash
 let calls = 0, completionCalls = 0
 const provider = createServer(async (request, response) => {
   if (request.url === '/v1/models') {
@@ -30,7 +31,7 @@ const provider = createServer(async (request, response) => {
   calls++
   response.writeHead(200, { 'Content-Type': 'text/event-stream' })
   if (calls === 1) {
-    const args = JSON.stringify({ directory: state, command: `sleep 30 & echo $! > ${childPidFile}; wait` })
+    const args = JSON.stringify({ directory: state, command: `sleep 30 & echo $! > ${childPidFile}; wait`, ...(required ? { requiredForRun: true } : {}) })
     const chunk = JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_background', type: 'function', function: { name: 'start_background', arguments: args } }] }, finish_reason: 'tool_calls' }] })
     response.end(`data: ${chunk}\n\ndata: [DONE]\n\n`)
   } else if (calls === 2) {
@@ -64,11 +65,18 @@ try {
   let job
   for (let i = 0; i < 200; i++) {
     const jobs = await api(`/sessions/${session.id}/jobs`)
-    const events = await api(`/sessions/${session.id}/event-page?after=0`)
-    if (jobs[0]?.status === 'running' && events.some(event => event.kind === 'run_finished' && event.data.runId === run.runId && event.data.status === 'succeeded') && existsSync(childPidFile)) { job = jobs[0]; break }
+    const progress = required
+      ? (await api(`/sessions/${session.id}/messages`)).some(message => message.runId === run.runId && message.content === 'Job started; I will leave it running.')
+      : (await api(`/sessions/${session.id}/event-page?after=0`)).some(event => event.kind === 'run_finished' && event.data.runId === run.runId && event.data.status === 'succeeded')
+    if (jobs[0]?.status === 'running' && progress && existsSync(childPidFile)) { job = jobs[0]; break }
     await new Promise(resolve => setTimeout(resolve, 25))
   }
   if (!job) throw new Error('job did not remain running after the reply')
+  if (required) {
+    await new Promise(resolve => setTimeout(resolve, 200))
+    const events = await api(`/sessions/${session.id}/event-page?after=0`)
+    if (calls !== 2 || events.some(event => event.kind === 'run_finished' && event.data.runId === run.runId)) throw new Error('required job did not suspend the original run')
+  }
   if (job.expiresAt) throw new Error('background job acquired an implicit deadline')
   childPid = Number(readFileSync(childPidFile, 'utf8').trim())
   const status = await api('/status')
@@ -92,14 +100,19 @@ try {
   for (let i = 0; i < 200; i++) {
     const jobs = await api(`/sessions/${session.id}/jobs`)
     const current = await api('/status')
-    if (jobs[0]?.status === 'interrupted' && current.sessions.running === 0 && current.managedBackgroundProcesses === 0) { finalStatus = jobs[0]; break }
+    const completed = doubleCrash || (await api(`/sessions/${session.id}/messages`)).some(message => message.content === 'Background job stopped.')
+    if (jobs[0]?.status === 'interrupted' && completed && current.sessions.running === 0 && current.managedBackgroundProcesses === 0) { finalStatus = jobs[0]; break }
     await new Promise(resolve => setTimeout(resolve, 25))
   }
   if (!finalStatus) throw new Error('job was not marked interrupted')
   let alive = true
   try { alive = !readFileSync(`/proc/${childPid}/status`, 'utf8').includes('State:\tZ') } catch { alive = false }
   if (alive || calls !== (doubleCrash ? 2 : 3)) throw new Error(`orphan child=${alive}, model calls=${calls}`)
-  console.log(doubleCrash ? 'Double-crash startup cleanup passed' : 'Background job lifecycle passed')
+  if (required) {
+    const messages = await api(`/sessions/${session.id}/messages`)
+    if (messages.filter(message => message.runId === run.runId && message.content === 'Background job stopped.').length !== 1) throw new Error('required job did not resume the original run exactly once')
+  }
+  console.log(doubleCrash ? 'Double-crash startup cleanup passed' : required ? 'Required background job suspension passed' : 'Background job lifecycle passed')
 } catch (error) {
   try { console.error(readFileSync(join(state, 'vista', 'state', 'server.log'), 'utf8')) } catch {}
   throw error
