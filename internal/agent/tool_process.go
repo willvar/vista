@@ -64,13 +64,14 @@ func (r *toolRuntime) shell(ctx context.Context, call provider.ToolCall) (string
 	return marshalResult(result)
 }
 
-var startBackgroundSchema = map[string]any{"type": "function", "function": map[string]any{"name": "start_background", "description": "Start a Session-owned shell job in an explicit absolute directory. Use for GUI applications, servers, watchers, or other programs that must keep running after this reply or run cancellation. No timeout by default: the job runs until it exits, is stopped, or its Session Worker exits. Closing the conversation or stopping/restarting Vista terminates it. Writes bounded output to a local file. Returns jobId, status, and outputPath, plus expiresAt and optional warnAt when a timeout is set. Optional warnBeforeSeconds sends one advance notice; reading or receiving it never extends the hard deadline. Inspect progress and explicitly update_background_timeout or stop_background when needed. Never extend a user-imposed hard deadline without authorization. Return its job ID to the user.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"directory": map[string]any{"type": "string"}, "command": shellCommandParameter(), "timeoutSeconds": map[string]any{"type": "integer", "minimum": 1, "description": "Optional positive number of seconds before terminating the command and its managed descendants; omit for no deadline."}, "warnBeforeSeconds": map[string]any{"type": "integer", "minimum": 1, "description": "Optional advance warning in seconds; requires timeoutSeconds and must be smaller. Omit for no warning. There is no automatic grace period."}}, "required": []string{"directory", "command"}}}}
+var startBackgroundSchema = map[string]any{"type": "function", "function": map[string]any{"name": "start_background", "description": "Start a Session-owned shell job in an explicit absolute directory. Use for GUI applications, servers, watchers, or other programs that must keep running after this reply or run cancellation. For a finite task whose result is required this run, set requiredForRun=true, do any independent work, then yield with a progress reply. Vista waits for the job exit without polling; do not use this for servers or watchers. No timeout by default: the job runs until it exits, is stopped, or its Session Worker exits. Closing the conversation or stopping/restarting Vista terminates it. Writes bounded output to a local file. Returns jobId, status, and outputPath, plus expiresAt and optional warnAt when a timeout is set. Optional warnBeforeSeconds sends one advance notice; reading or receiving it never extends the hard deadline. Inspect progress and explicitly update_background_timeout or stop_background when needed. Never extend a user-imposed hard deadline without authorization. Return its job ID to the user.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"directory": map[string]any{"type": "string"}, "command": shellCommandParameter(), "requiredForRun": map[string]any{"type": "boolean", "description": "Wait for this job’s result before completing the run; defaults to false."}, "timeoutSeconds": map[string]any{"type": "integer", "minimum": 1, "description": "Optional positive number of seconds before terminating the command and its managed descendants; omit for no deadline."}, "warnBeforeSeconds": map[string]any{"type": "integer", "minimum": 1, "description": "Optional advance warning in seconds; requires timeoutSeconds and must be smaller. Omit for no warning. There is no automatic grace period."}}, "required": []string{"directory", "command"}}}}
 
 func (r *toolRuntime) startBackground(ctx context.Context, call provider.ToolCall) (string, error) {
 	if r.jobs == nil {
 		return "", errors.New("background jobs are unavailable")
 	}
 	var input struct {
+		RequiredForRun    bool   `json:"requiredForRun"`
 		Directory         string `json:"directory"`
 		Command           string `json:"command"`
 		TimeoutSeconds    *int64 `json:"timeoutSeconds"`
@@ -96,6 +97,10 @@ func (r *toolRuntime) startBackground(ctx context.Context, call provider.ToolCal
 		return "", err
 	}
 	output := map[string]any{"jobId": job.ID, "status": job.Status, "outputPath": job.OutputPath}
+	if input.RequiredForRun {
+		r.scope.events.requireJob(r.parent.RunID, r.parent.TaskID, job.ID)
+		output["requiredForRun"] = true
+	}
 	if job.ExpiresAt != "" {
 		output["expiresAt"] = job.ExpiresAt
 	}

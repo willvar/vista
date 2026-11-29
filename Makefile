@@ -137,6 +137,7 @@ integration: check-sqlite test-bin
 		$(TEST_ENV) VISTA_CRASH_MASTER=0 VISTA_DOUBLE_CRASH=0 node "scripts/$${script}_smoke.mjs"; \
 	done
 	$(TEST_ENV) VISTA_CRASH_MASTER=1 node scripts/worker_crash_smoke.mjs
+	$(TEST_ENV) VISTA_REQUIRED_JOB=1 node scripts/background_job_smoke.mjs
 	$(TEST_ENV) VISTA_DOUBLE_CRASH=1 node scripts/background_job_smoke.mjs
 
 mcp: test-bin test-mcp-fixture scripts/mcp_upstream/node_modules/.package-lock.json

@@ -33,11 +33,13 @@ type runtimeMailbox struct {
 	changed  chan struct{}
 	events   []workerproto.RuntimeEvent
 	tools    map[string]string
+	jobs     map[string]string // required job event ID -> recipient
+	jobEnds  map[string]bool   // consumed exits can precede a slow start tool reply
 	failures map[string]error
 }
 
 func newRuntimeMailbox() *runtimeMailbox {
-	return &runtimeMailbox{changed: make(chan struct{}), tools: make(map[string]string), failures: make(map[string]error)}
+	return &runtimeMailbox{changed: make(chan struct{}), tools: make(map[string]string), jobs: make(map[string]string), jobEnds: make(map[string]bool), failures: make(map[string]error)}
 }
 func (m *runtimeMailbox) signal()               { close(m.changed); m.changed = make(chan struct{}) }
 func (m *runtimeMailbox) wake() <-chan struct{} { m.mu.Lock(); defer m.mu.Unlock(); return m.changed }
@@ -52,17 +54,39 @@ func (m *runtimeMailbox) publish(ctx context.Context, event workerproto.RuntimeE
 func (m *runtimeMailbox) pending(runID, recipient string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for id, task := range m.tools {
-		if task == recipient && strings.HasPrefix(id, runID+":") {
-			return true
+	for _, pending := range []map[string]string{m.tools, m.jobs} {
+		for id, task := range pending {
+			if task == recipient && strings.HasPrefix(id, runID+":") {
+				return true
+			}
 		}
 	}
 	return false
 }
-func (m *runtimeMailbox) acknowledge(event workerproto.RuntimeEvent) {
+
+func (m *runtimeMailbox) requireJob(runID, recipient, jobID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := runID + ":job:" + jobID
+	if !m.jobEnds[id] {
+		m.jobs[id] = recipient
+	}
+}
+
+func (m *runtimeMailbox) jobRequired(runID, recipient, jobID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return recipient != "" && m.jobs[runID+":job:"+jobID] == recipient
+}
+
+func (m *runtimeMailbox) acknowledge(runID string, event workerproto.RuntimeEvent) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.tools, event.ID)
+	if event.Kind == "job" && event.RunID == runID {
+		m.jobEnds[event.ID] = true
+		delete(m.jobs, event.ID)
+	}
 	for i := 0; i < len(m.events); i++ {
 		if m.events[i].ID == event.ID {
 			m.events = append(m.events[:i], m.events[i+1:]...)
@@ -93,13 +117,26 @@ func (m *runtimeMailbox) err(runID string) error {
 	return m.failures[runID]
 }
 
-func (m *runtimeMailbox) finishRun(runID string, failed bool) {
+func (m *runtimeMailbox) finishRun(runID string, failed, childrenFinished bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.failures, runID)
 	for id := range m.tools {
 		if strings.HasPrefix(id, runID+":") {
 			delete(m.tools, id)
+		}
+	}
+	// A detached child may still be waiting for its own required job.
+	if failed || childrenFinished {
+		for id := range m.jobs {
+			if strings.HasPrefix(id, runID+":") {
+				delete(m.jobs, id)
+			}
+		}
+		for id := range m.jobEnds {
+			if strings.HasPrefix(id, runID+":") {
+				delete(m.jobEnds, id)
+			}
 		}
 	}
 	if failed {
