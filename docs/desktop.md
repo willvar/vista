@@ -16,6 +16,10 @@ The `vista` executable includes the local service, WebUI, CLI, and Wails desktop
 
 Linux desktop mode uses Wails Purego. Building does not need GTK/WebKitGTK headers; service and CLI modes do not require the graphical libraries. The Linux executable still needs the system C runtime. Linux uses the desktop environment's StatusNotifierItem host and shows the window if no tray is usable.
 
+## First launch on macOS
+
+Release notes identify downloads that are signed ad hoc and not notarized by Apple. macOS may block these apps on first launch. If you downloaded Vista from its official release page and verified the archive against `SHA256SUMS`, follow [Apple's instructions to allow this app](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security → Open Anyway**. Do not change the system-wide security policy. Managed Macs may not offer this option.
+
 ## Window and service lifetime
 
 Open `vista` without a command to open or restore the window and tray. `vista web` opens the default browser without a native window or tray. Both reuse the registered local service; new local launches bind to loopback by default, and reuse never changes an existing listener. `vista serve` runs in the foreground without opening a client, and `vista status` only reads the service state. See [the server entry points](../README.md#getting-started).

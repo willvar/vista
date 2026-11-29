@@ -1,10 +1,11 @@
 from pathlib import Path
 import plistlib
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from ci_native import unpack
+from ci_native import macos_credentials, unpack, verify_macos_bundle
 from package_release import ROOT, executable_location, package
 
 
@@ -56,6 +57,30 @@ class ProductArchives(unittest.TestCase):
                 program.with_name("unexpected-helper").write_bytes(b"unexpected")
                 with self.assertRaisesRegex(ValueError, "another executable"):
                     package(program, "v1.2.3", root / "dist", app)
+
+    def test_macos_optional_notary_uses_neither_credential_or_both(self):
+        pair = dict(VISTA_MACOS_SIGNING_IDENTITY="Developer ID Application: Example",
+                    VISTA_MACOS_NOTARY_PROFILE="release")
+        self.assertIsNone(macos_credentials("dev", pair))
+        self.assertIsNone(macos_credentials("v1.2.3", {}))
+        self.assertEqual(macos_credentials("v1.2.3", pair), tuple(pair.values()))
+        for key in pair:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "or neither"):
+                macos_credentials("v1.2.3", {key: pair[key]})
+
+    def test_unnotarized_macos_requires_valid_ad_hoc_signature_and_os_assessment(self):
+        bundle = Path("Vista.app")
+        for assessment, accepted in [("Notary Ticket Missing", True), ("unknown assessment failure", False)]:
+            with self.subTest(assessment=assessment), \
+                    patch("ci_native.subprocess.check_output", return_value="Signature=adhoc\n"), \
+                    patch("ci_native.subprocess.run", side_effect=[None, subprocess.CompletedProcess([], 1, assessment)]) as run:
+                if accepted:
+                    self.assertEqual(verify_macos_bundle(bundle, False, {}), "ad-hoc-unnotarized")
+                else:
+                    with self.assertRaisesRegex(ValueError, "missing distribution trust"):
+                        verify_macos_bundle(bundle, False, {})
+                self.assertEqual(run.call_args_list[0].args[0][:4], ["codesign", "--verify", "--strict", "--deep"])
+                self.assertTrue(run.call_args_list[0].kwargs["check"])
 
     def test_rejects_cgo_or_non_unified_executable(self):
         with TemporaryDirectory(dir=ROOT / ".vista") as temporary:

@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from ci_native import ROOT, build_version
-from ci_release import TARGETS, check_tag, collect
+from ci_release import TARGETS, UNNOTARIZED_NOTICE, check_tag, collect
 
 
 class ReleaseTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class ReleaseTests(unittest.TestCase):
                       "tests": {"required_passed": ["vista/desktop/" + required, "vista/internal/launch/TestNativeApplication",
                                                     "vista/internal/launch/TestNativeResetPort"]}}
             if system == "darwin":
-                report["distribution_verified"] = True
+                report["macos_distribution"] = "developer-id-notarized"
             name = f"vista_{self.version}_{system}_{arch}" + (".zip" if system == "windows" else ".tar.gz")
             data = ("tested archive: " + target).encode()
             (folder / "dist" / name).write_bytes(data)
@@ -39,8 +39,8 @@ class ReleaseTests(unittest.TestCase):
             path.write_text(json.dumps(report))
             self.reports.append(path)
 
-    def collect(self):
-        return collect(self.version, self.source, self.root / "artifacts", self.root / "release")
+    def collect(self, tag_notes=None):
+        return collect(self.version, self.source, self.root / "artifacts", self.root / "release", tag_notes=tag_notes)
 
     def test_only_stable_versions_or_dev_can_be_built(self):
         for version in ("dev", "v0.1.13", "v2.0.0"):
@@ -98,13 +98,32 @@ class ReleaseTests(unittest.TestCase):
                 self.collect()
         self.assertFalse((self.root / "release").exists())
 
-    def test_rejects_unsigned_mac_desktop_archive(self):
+    def test_rejects_missing_mac_distribution_evidence(self):
         path = self.reports[0]
         report = json.loads(path.read_text())
         self.assertTrue(report["target"].startswith("darwin/"))
-        report.pop("distribution_verified")
+        report.pop("macos_distribution")
         path.write_text(json.dumps(report))
-        with self.assertRaisesRegex(ValueError, "signing and notarization"):
+        with self.assertRaisesRegex(ValueError, "lacks verified distribution evidence"):
+            self.collect()
+
+    def test_unnotarized_release_must_be_disclosed_in_signed_tag_notes(self):
+        for path in self.reports[:2]:
+            report = json.loads(path.read_text())
+            self.assertTrue(report["target"].startswith("darwin/"))
+            report["macos_distribution"] = "ad-hoc-unnotarized"
+            path.write_text(json.dumps(report))
+        with self.assertRaisesRegex(ValueError, "release notes must disclose"):
+            self.collect(tag_notes="Release notes without distribution details")
+        self.assertFalse((self.root / "release").exists())
+        self.assertEqual(len(self.collect(tag_notes="Release notes.\n" + UNNOTARIZED_NOTICE).splitlines()), len(TARGETS))
+
+    def test_rejects_different_mac_distribution_policies(self):
+        path = self.reports[0]
+        report = json.loads(path.read_text())
+        report["macos_distribution"] = "ad-hoc-unnotarized"
+        path.write_text(json.dumps(report))
+        with self.assertRaisesRegex(ValueError, "same distribution policy"):
             self.collect()
 
     def test_rejects_duplicate_platform_results(self):

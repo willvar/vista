@@ -144,4 +144,4 @@ Windows 在 PowerShell 设置对应环境变量，路径使用 `.exe`。也可�
 
 运行 `sh scripts/ci_linux_desktop.sh --target linux/amd64 --version dev`，在隔离的 KDE Wayland 会话验收解包产物（目标架构须匹配本机）。Windows 验收使用 Explorer 托盘。macOS 在 GitHub 的 Aqua 会话运行 `python3 scripts/ci_native.py --target darwin/arm64`（或 Intel 目标）。同一个无 CGO 解包程序必须通过 CLI、服务/Worker、端口恢复和原生桌面检查。
 
-macOS 正式发布需要预先配置 Developer ID Application 和公证凭据，验收时从解包产物验证签名和票据。未签名的 WKWebView 冒烟不代表签名分发、菜单栏实操或登录自启验收。
+macOS runner 解包后验证应用签名，并经 Launch Services 打开窗口。没有发布凭据时使用临时签名（ad hoc），并用 `syspolicy_check` 确认产物缺少分发信任。带正式版本号的任务若已配置 Developer ID Application 和公证凭据，则验证公证票据。系统策略评估不是对带下载隔离标记的应用点击「仍要打开」；原生检查也不模拟这一操作、菜单栏实操或实际重新登录。
