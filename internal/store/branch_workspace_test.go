@@ -108,3 +108,73 @@ func TestBranchWorkspacePreferenceAndGroupActivity(t *testing.T) {
 	must(s.SetOpen(ctx, root, true))
 	group(root)
 }
+
+func TestBranchTitleBelongsToRoot(t *testing.T) {
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := Open(filepath.Join(t.TempDir(), "titles.db"))
+	must(err)
+	defer s.Close()
+	root, child := uuid.NewString(), uuid.NewString()
+	created, err := s.Create(ctx, root, "Root title")
+	must(err)
+	point, _, err := s.BeginRun(ctx, root, "run", "fork-point", "independent history")
+	must(err)
+	_, err = s.FinishRun(ctx, root, "run", "reply", "succeeded", "root reply")
+	must(err)
+	_, err = s.Fork(ctx, root, child, point.ID)
+	must(err)
+
+	// Preserve a title and event written to the child by an older version.
+	tx, err := s.begin(ctx, nil)
+	must(err)
+	defer tx.Rollback()
+	must(tx.Model(&sessionRow{}).Where("id=?", child).Updates(map[string]any{
+		"title": "Legacy branch title", "created_at": "2025-01-02T01:02:03Z",
+	}).Error)
+	legacy, err := appendEvent(ctx, tx, child, "session_renamed", map[string]string{"title": "Legacy branch title"})
+	must(err)
+	must(tx.Commit().Error)
+
+	read := func(id, title string) SyncCheckpoint {
+		t.Helper()
+		item, err := s.Get(ctx, id)
+		must(err)
+		if item.ID != id || item.Title != title {
+			t.Fatalf("session %s: title %q, want %q", id, item.Title, title)
+		}
+		cp, err := s.Checkpoint(ctx, id)
+		must(err)
+		snap, err := s.ConversationSnapshot(ctx, id)
+		must(err)
+		if cp.Session.Title != title || snap.Session.Title != title || cp.Session.ID != id || snap.Session.ID != id {
+			t.Fatalf("%s read different titles: checkpoint %q, snapshot %q", id, cp.Session.Title, snap.Session.Title)
+		}
+		return cp
+	}
+	before := read(child, "Root title")
+	if before.Session.TitleCreatedAt != created.CreatedAt || before.Session.CreatedAt == created.CreatedAt {
+		t.Fatalf("the default title must use the root's creation time without changing branch metadata: %+v", before.Session)
+	}
+	renamed, err := s.Rename(ctx, child, "Renamed from child")
+	must(err)
+	rootPoint := read(root, "Renamed from child")
+	cp := read(child, "Renamed from child")
+	if renamed.SessionID != root || renamed.Kind != "session_renamed" || renamed.Sequence != rootPoint.ThroughSequence ||
+		cp.Session.TitleThroughSequence != renamed.Sequence || cp.ThroughSequence != legacy.Sequence {
+		t.Fatalf("title revision must be rooted without changing the child cursor: %+v, %+v", renamed, cp)
+	}
+	var raw sessionRow
+	must(s.orm.WithContext(ctx).Take(&raw, "id=?", child).Error)
+	if raw.Title != "Legacy branch title" {
+		t.Fatalf("legacy title was rewritten: %q", raw.Title)
+	}
+	if page, err := s.SessionPage(ctx, Pagination{Page: 1, PageSize: 10}, SessionSearch{Text: "Renamed from child"}, true); err != nil || len(page.Items) != 1 || page.Items[0].ID != root || page.Items[0].Title != "Renamed from child" {
+		t.Fatalf("search/index did not find the renamed group: %+v, %v", page, err)
+	}
+}

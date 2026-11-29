@@ -292,12 +292,13 @@ func (s *Store) beginRunInTx(ctx context.Context, tx *gorm.DB, sessionID, runID,
 }
 
 // FirstMessageTitleCandidate is available as soon as the first user message
-// is stored. A manual title makes the session ineligible for automatic naming.
+// is stored. Only the root can be named automatically, and only before a manual rename.
 func (s *Store) FirstMessageTitleCandidate(ctx context.Context, sessionID, messageID string) (string, bool, error) {
 	var prompt string
 	err := s.orm.WithContext(ctx).Raw(`SELECT m.content FROM history_messages m JOIN sessions s ON s.id=m.session_id
  WHERE m.session_id=? AND m.id=? AND m.role='user' AND s.title='New session'
- AND NOT EXISTS(SELECT 1 FROM history_events e WHERE e.session_id=s.id AND e.kind='session_renamed')
+ AND NOT EXISTS(SELECT 1 FROM conversation_branches WHERE branch_id=s.id)
+ AND NOT EXISTS(SELECT 1 FROM events e WHERE e.session_id=s.id AND e.kind='session_renamed')
  AND m.sequence=(SELECT MIN(sequence) FROM history_messages WHERE session_id=s.id AND role='user')
  LIMIT 1`, sessionID, messageID).Row().Scan(&prompt)
 	if errors.Is(err, ErrNotFound) {
@@ -314,7 +315,11 @@ func (s *Store) SetGeneratedTitle(ctx context.Context, sessionID, messageID, tit
 		return nil, err
 	}
 	defer tx.Rollback()
-	result, err := execSQL(ctx, tx, `UPDATE sessions SET title=? WHERE id=? AND title='New session' AND NOT EXISTS(SELECT 1 FROM history_events WHERE session_id=? AND kind='session_renamed') AND EXISTS(SELECT 1 FROM history_messages WHERE session_id=? AND id=? AND role='user' AND sequence=(SELECT MIN(sequence) FROM history_messages WHERE session_id=? AND role='user'))`, title, sessionID, sessionID, sessionID, messageID, sessionID)
+	result, err := execSQL(ctx, tx, `UPDATE sessions SET title=? WHERE id=? AND title='New session'
+ AND NOT EXISTS(SELECT 1 FROM conversation_branches WHERE branch_id=sessions.id)
+ AND NOT EXISTS(SELECT 1 FROM events WHERE session_id=sessions.id AND kind='session_renamed')
+ AND EXISTS(SELECT 1 FROM history_messages m WHERE m.session_id=sessions.id AND m.id=? AND m.role='user'
+  AND m.sequence=(SELECT MIN(sequence) FROM history_messages WHERE session_id=sessions.id AND role='user'))`, title, sessionID, messageID)
 	if err != nil {
 		return nil, err
 	}

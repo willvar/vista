@@ -30,7 +30,9 @@ type SessionActionState struct {
 	OpenRevision int64
 }
 
-const agentSessionColumns = `s.id, s.title, s.is_open AS open, s.pinned, s.created_at,
+const agentSessionColumns = `s.id,
+ COALESCE((SELECT root.title FROM conversation_branches b JOIN sessions root ON root.id=b.root_id WHERE b.branch_id=s.id),s.title) AS title,
+ s.is_open AS open, s.pinned, s.created_at,
  EXISTS(SELECT 1 FROM history_messages WHERE session_id=s.id AND role='assistant' AND sequence>s.read_sequence) AS unread,
  COALESCE((SELECT created_at FROM history_events WHERE session_id=s.id ORDER BY sequence DESC LIMIT 1),s.created_at) AS updated_at,
  (EXISTS(SELECT 1 FROM runs WHERE session_id=s.id AND status='running') OR
