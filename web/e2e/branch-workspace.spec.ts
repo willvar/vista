@@ -18,6 +18,8 @@ test('a saved branch preference follows the Profile while group activity opens i
   await expect.poll(async () => (await vista.api(`/sessions/${root.id}/checkpoint`)).session.executing).toBe(false)
   const fork = () => post(`/sessions/${root.id}/messages/${sent.message.id}/revert`)
   const { session: preferred } = await fork()
+  await post(`/sessions/${preferred.id}/messages`, { content: 'Preferred alternative' })
+  await expect.poll(async () => (await vista.api(`/sessions/${preferred.id}/checkpoint`)).session.executing).toBe(false)
   const { session: attention } = await fork()
   const url = (id: string) => `${vista.origin}/sessions/${id}`
   const row = (tab: Page, id: string) => tab.locator(`.session-card[data-session-id="${id}"]`)

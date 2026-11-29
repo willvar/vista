@@ -1192,7 +1192,6 @@ body {
   border-left: 2px solid var(--border-strong);
   color: var(--text-secondary);
 }
-.conversation-revision-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; }
 .reply-footer {
   display: flex;
   flex-wrap: wrap;

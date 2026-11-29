@@ -3,7 +3,7 @@ import type { ConversationBranch } from '@vista/client'
 export type BranchTarget = { id: string; message?: { key: string; sequence: number } }
 export type BranchNavigation = { position: number; total: number; previous?: BranchTarget; next?: BranchTarget }
 
-export function branchNavigators(branches: readonly ConversationBranch[], activeId: string | undefined) {
+export function branchNavigators(branches: readonly ConversationBranch[]) {
   const replaces = new Map(branches.flatMap(branch => branch.firstMessageId && branch.forkMessageId
     ? [[branch.firstMessageId, branch.forkMessageId] as const] : []))
   const groups = new Map<string, BranchTarget[]>()
@@ -25,16 +25,16 @@ export function branchNavigators(branches: readonly ConversationBranch[], active
   }
 
   const messages = new Map<string, BranchNavigation>()
-  let draft: BranchNavigation | undefined
   // Closed versions are still part of the message history. Choosing one
   // explicitly can reopen it without starting the rest of the conversation.
-  for (const versions of groups.values()) {
+  for (const group of groups.values()) {
+    // Unsent branches have no message toolbar to switch back from.
+    const versions = group.filter(version => version.message)
     if (versions.length < 2) continue
     versions.forEach((version, index) => {
       const navigation = { position: index + 1, total: versions.length, previous: versions[index - 1], next: versions[index + 1] }
       if (version.message) messages.set(version.message.key, navigation)
-      else if (version.id === activeId) draft = navigation
     })
   }
-  return { messages, draft }
+  return messages
 }
