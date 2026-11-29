@@ -35,6 +35,14 @@ export function sessionSnapshotIsCurrent(selected: Session | null, started: Sess
   return (selected?.id || '') === (started?.sessionId || '')
 }
 
+// Title boundaries are on the root's log, not the current branch's cursor.
+// Keep other fields on the branch that supplied the incoming session.
+export function mergeSessionTitle(session: Session, current: Session | null | undefined): Session {
+  if (!current || (current.branchRootId || current.id) !== (session.branchRootId || session.id)
+    || current.titleThroughSequence === undefined || current.titleThroughSequence <= (session.titleThroughSequence ?? -1)) return session
+  return { ...session, title: current.title, titleThroughSequence: current.titleThroughSequence }
+}
+
 // A snapshot can arrive by HTTP or global SSE after newer conversation events.
 // Its saved boundary keeps those events authoritative in the selected view.
 export function mergeSessionSnapshot(
@@ -42,11 +50,15 @@ export function mergeSessionSnapshot(
 ): Session[] {
   if (!selected || selected.id !== started?.sessionId) return snapshot
   const live = lastEvent > started.eventSequence
-  if (!live && (selected.readSequence || 0) <= (snapshot.find(session => session.id === selected.id)?.readSequence || 0)) return snapshot
-  return snapshot.map(session => session.id === selected.id ? {
-    ...session, readSequence: Math.max(session.readSequence || 0, selected.readSequence || 0),
+  const saved = snapshot.find(session => session.id === selected.id)
+  if (!saved) return snapshot
+  const titled = mergeSessionTitle(saved, selected)
+  if (!live && titled === saved && (selected.readSequence || 0) <= (saved.readSequence || 0)) return snapshot
+  return snapshot.map(session => session === saved ? {
+    ...titled, readSequence: Math.max(session.readSequence || 0, selected.readSequence || 0),
     ...(live ? {
-      title: selected.title, pendingReply: selected.pendingReply, executing: selected.executing, inputQueuePaused: selected.inputQueuePaused,
+      ...(saved.titleThroughSequence === undefined && selected.titleThroughSequence === undefined ? { title: selected.title } : {}),
+      pendingReply: selected.pendingReply, executing: selected.executing, inputQueuePaused: selected.inputQueuePaused,
       latestReplySequence: Math.max(session.latestReplySequence || 0, selected.latestReplySequence || 0),
       latestRunStatus: selected.latestRunStatus, pendingInputCount: selected.pendingInputCount,
     } : {}),

@@ -48,6 +48,10 @@ test('branching defaults off and same-session edits can be recovered', { tag: '@
   expect(await vista.api(`${path}/branches`)).toHaveLength(1)
   await expect(page).toHaveURL(vista.origin + path)
 
+  await vista.api(path, { method: 'PATCH', body: JSON.stringify({ title: 'Title after editing history' }) })
+  const title = page.locator('.conversation-header h2')
+  await expect(title).toHaveText('Title after editing history')
+
   const restoreName = { name: 'Restore earlier version', exact: true }
   await expect(page.getByRole('button', restoreName)).toBeVisible()
   await expect(page.locator('.conversation-header-tools').getByRole('button', restoreName), 'history recovery stays out of the header').toHaveCount(0)
@@ -63,9 +67,11 @@ test('branching defaults off and same-session edits can be recovered', { tag: '@
   const point = await vista.api(`${path}/snapshot`)
   expect(point.messages.filter((message: { role: string }) => message.role === 'user').map((message: { content: string }) => message.content)).toEqual(['Original message'])
   await expect(original).toBeVisible()
+  await expect(title).toHaveText('Title after editing history')
   await expect(page).toHaveURL(vista.origin + path)
   await page.reload()
   await expect(original).toBeVisible()
+  await expect(title).toHaveText('Title after editing history')
   expect((await vista.api(`${path}/history-versions`)).items).toHaveLength(2)
   if (!isMobile) await original.hover()
   await original.getByRole('button', { name: 'Withdraw message', exact: true }).click()

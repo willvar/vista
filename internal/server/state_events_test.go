@@ -159,7 +159,7 @@ func TestStateMutationPublishesAfterSuccess(t *testing.T) {
 			committed = code < 400
 			w.WriteHeader(code)
 		}))
-		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPatch, "/api/sessions/example", nil))
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/sessions/example/read", nil))
 		notified := app.updates.snapshot().Revisions["sessions"] > 0
 		if notified != committed {
 			t.Fatalf("code=%d notified=%v committed=%v", code, notified, committed)
@@ -174,7 +174,7 @@ func TestSessionMutationsRefreshOnlyAffectedViews(t *testing.T) {
 	}{
 		{"create", http.MethodPost, "/api/sessions", 1, 1},
 		{"delete", http.MethodDelete, "/api/sessions/s", 1, 1},
-		{"rename", http.MethodPatch, "/api/sessions/s", 1, 0},
+		{"rename or pin handled at commit", http.MethodPatch, "/api/sessions/s", 0, 0},
 		{"read", http.MethodPost, "/api/sessions/s/read", 1, 0},
 		{"open", http.MethodPost, "/api/sessions/s/open", 1, 1},
 		{"close", http.MethodPost, "/api/sessions/s/close", 1, 1},

@@ -69,7 +69,7 @@ func TestAgentSessionActionConfirmation(t *testing.T) {
 	if got := confirm(id, idle, active); got.Code != 400 {
 		t.Fatalf("unpreviewed target: %d %s", got.Code, got.Body)
 	}
-	if err := a.store.Rename(a.ctx, changed, "edited after preview"); err != nil {
+	if _, err := a.store.Rename(a.ctx, changed, "edited after preview"); err != nil {
 		t.Fatal(err)
 	}
 	response := confirm(id, idle, changed)

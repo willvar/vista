@@ -82,7 +82,7 @@ func TestSessionManagementValidatesAndAppliesSorting(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := app.store.Rename(consumer.ctx, "alpha", "Sorting API updated"); err != nil {
+	if _, err := app.store.Rename(consumer.ctx, "alpha", "Sorting API updated"); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

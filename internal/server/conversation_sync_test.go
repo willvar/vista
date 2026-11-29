@@ -90,7 +90,7 @@ func TestSummaryReferencesPreserveLiveReplayAndCanonicalOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := &App{store: st, ctx: ctx}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { app.eventStream(w, r, id) }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { app.eventStream(w, r, id, "") }))
 	defer server.Close()
 	client := &http.Client{Timeout: 5 * time.Second}
 	open := func() *http.Response {
@@ -240,7 +240,7 @@ func TestSSECheckpointFollowsCommittedRecordsAndCompletion(t *testing.T) {
 		}
 	}
 	app := &App{store: st, ctx: ctx}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { app.eventStream(w, r, "s") }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { app.eventStream(w, r, "s", "") }))
 	defer server.Close()
 	client := &http.Client{Timeout: 5 * time.Second}
 	response, err := client.Get(server.URL)
@@ -326,5 +326,103 @@ func TestSnapshotAPIIncludesOnlyCurrentInputProjection(t *testing.T) {
 	}
 	if len(body.Inputs[0]) != 3 || body.Inputs[0]["id"] != input.ID || body.Inputs[0]["content"] != input.Content || body.Inputs[0]["status"] != "queued" {
 		t.Fatalf("unexpected queue payload: %+v", body.Inputs)
+	}
+}
+
+func TestRenameFromBranchPublishesRootTitleToItsGroup(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "titles.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, branch, sibling := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	_, err = st.Create(ctx, root, "Before")
+	must(err)
+	point, _, err := st.BeginRun(ctx, root, "run", "fork-point", "root input")
+	must(err)
+	_, err = st.FinishRun(ctx, root, "run", "reply", "succeeded", "root reply")
+	must(err)
+	for _, id := range []string{branch, sibling} {
+		_, err := st.Fork(ctx, root, id, point.ID)
+		must(err)
+	}
+	app := &App{store: st, ctx: ctx}
+	handler := app.stateMutations(http.HandlerFunc(app.session))
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	// Use a sibling's regular conversation stream without any workspace
+	// subscription. It should receive a fresh checkpoint, not a title record.
+	initial, err := st.Checkpoint(ctx, sibling)
+	must(err)
+	client := &http.Client{Timeout: 4 * time.Second}
+	response, err := client.Get(fmt.Sprintf("%s/api/sessions/%s/events?after=%d", server.URL, sibling, initial.ThroughSequence))
+	must(err)
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatal(response.Status)
+	}
+	scanner := bufio.NewScanner(response.Body)
+	readCheckpoint := func() store.SyncCheckpoint {
+		t.Helper()
+		kind := ""
+		for scanner.Scan() {
+			line := scanner.Text()
+			if strings.HasPrefix(line, "event: ") {
+				kind = strings.TrimPrefix(line, "event: ")
+			}
+			if !strings.HasPrefix(line, "data: ") {
+				continue
+			}
+			if kind == "record" {
+				t.Fatal("a group rename appended a record to the sibling's stream")
+			}
+			if kind == "sync" {
+				var cp store.SyncCheckpoint
+				must(json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &cp))
+				return cp
+			}
+		}
+		t.Fatalf("missing checkpoint: %v", scanner.Err())
+		return store.SyncCheckpoint{}
+	}
+	if cp := readCheckpoint(); cp.Session.Title != "Before" {
+		t.Fatalf("initial title: %q", cp.Session.Title)
+	}
+	unrelated, leave, ok := app.hub.subscribe("unrelated", "")
+	if !ok {
+		t.Fatal("could not subscribe unrelated stream")
+	}
+	defer leave()
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodPatch, "/api/sessions/"+branch, strings.NewReader(`{"title":"After"}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("rename: %d %s", w.Code, w.Body.String())
+	}
+	var updated store.Session
+	must(json.Unmarshal(w.Body.Bytes(), &updated))
+	if updated.ID != branch || updated.Title != "After" || updated.TitleThroughSequence <= initial.Session.TitleThroughSequence {
+		t.Fatalf("invalid branch rename acknowledgement: %+v", updated)
+	}
+	if cp := readCheckpoint(); cp.ThroughSequence != initial.ThroughSequence || cp.Session.ID != sibling ||
+		cp.Session.Title != "After" || cp.Session.TitleThroughSequence != updated.TitleThroughSequence {
+		t.Fatalf("invalid sibling checkpoint after rename: %+v", cp)
+	}
+	select {
+	case <-unrelated.title:
+		t.Fatal("a different conversation was notified of the rename")
+	default:
+	}
+	workspace, err := app.stateUpdate(ctx, "localhost", stateCheckpoint{})
+	must(err)
+	if workspace.Revisions["sessions"] != 1 || workspace.Revisions["status"] != 0 || workspace.Sessions == nil ||
+		len(workspace.Sessions.Items) != 1 || workspace.Sessions.Items[0].Title != "After" {
+		t.Fatalf("rename did not publish one committed group summary: %+v", workspace)
 	}
 }

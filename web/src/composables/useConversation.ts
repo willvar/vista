@@ -1,7 +1,7 @@
 import { profileStorageKey } from '../client/profileScope.ts'
 import { serviceDrafts, type DraftInput } from './serviceDrafts.ts'
 import { computed, onScopeDispose, reactive, ref, toRefs, watch, type Ref } from 'vue'
-import { VistaAPIError, restoreConversationSnapshot, createConversationSync, appendMessage, createConversationState, messageResults, runResults, pruneConversationWindow, reduceConversationEvent, replyTraceSegments, trailingTraceSegment, conversationItems, displayBodyVersion, displayOutputKey, hydrateMainOutput, mainOutputKey, mainOutputText, mergeMainOutputs, confirmInputEvent, projectInputQueue, jobActive } from '@vista/client'
+import { VistaAPIError, mergeSessionTitle, restoreConversationSnapshot, createConversationSync, appendMessage, createConversationState, messageResults, runResults, pruneConversationWindow, reduceConversationEvent, replyTraceSegments, trailingTraceSegment, conversationItems, displayBodyVersion, displayOutputKey, hydrateMainOutput, mainOutputKey, mainOutputText, mergeMainOutputs, confirmInputEvent, projectInputQueue, jobActive } from '@vista/client'
 import type { VistaClient, MessageDraft, HistoryChange, ImageRef, ConversationSyncStatus, ConversationSyncDiagnostics, Artifact, ConversationSnapshot, CompactionStatus, ContextUsage, Job, MainOutput, Message, ModelCatalog, OutputView, QuestionAnswer, QueuedInput, SendMessageResult, Session, SessionActionPreview, StreamEvent, ReplyTraceSegment, ConversationItem, MainOutputRecord } from '@vista/client'
 import { toolOperationLabelKey, compactTraceText, toolSummaryText } from '../state/runTrace.ts'
 import { useInteractionPreferences, type InteractionPreferences } from './useInteractionPreferences.ts'
@@ -327,7 +327,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       if (['session_title', 'session_renamed', 'message', 'run_finished'].includes(event.kind) || event.kind.startsWith('input_')) {
         const liveSession = selected.value
         if (liveSession) sessions.value = sessions.value.map(item => item.id === liveSession.id
-          ? { ...item, title: liveSession.title, executing: liveSession.executing, pendingReply: liveSession.pendingReply,
+          ? { ...item, title: liveSession.title, titleThroughSequence: liveSession.titleThroughSequence, executing: liveSession.executing, pendingReply: liveSession.pendingReply,
             latestReplySequence: liveSession.latestReplySequence, latestRunStatus: liveSession.latestRunStatus,
             pendingInputCount: liveSession.pendingInputCount, inputQueuePaused: liveSession.inputQueuePaused } : item)
       }
@@ -387,7 +387,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
         if (!current(scope) || !selected.value) return
         if (point.throughSequence >= state.lastEvent) hasHistoryVersions.value = !!point.hasHistoryVersions
         const previous = selected.value
-        const verified = { ...point.session, readSequence: Math.max(point.session.readSequence || 0, previous.readSequence || 0),
+        const verified = { ...mergeSessionTitle(point.session, previous), readSequence: Math.max(point.session.readSequence || 0, previous.readSequence || 0),
               manualModelKey: previous.manualModelKey, manualReasoningEffort: previous.manualReasoningEffort, processingTier: previous.processingTier }
         if (state.activeRunSequence > point.throughSequence) {
           verified.executing = previous.executing
@@ -442,7 +442,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     const updated = list.find(item => item.id === selected.value?.id)
     // The workspace list contains open summaries only. Its owner verifies
     // omission (closing versus deletion) before clearing the selected view.
-    if (updated) selected.value = updated
+    if (updated) selected.value = mergeSessionTitle(updated, selected.value)
   }, { flush: 'sync' })
   watch(() => selected.value?.open, (open, previous) => {
     if (open && previous === false && synchronization.value.phase === 'stopped') currentScope?.sync?.reconnect('conversation reopened', true)
@@ -569,6 +569,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     selectedProcessingTier.value = selectedModel.value === saved ? session.processingTier || '' : ''
   }
   async function selectSession(session: Session) {
+    session = mergeSessionTitle(session, selected.value)
     clearSession(false)
     if (persisted) restoringDraft = true
     const scope: Scope = { id: session.id, generation, controller: new AbortController(), initialSelectionVersion: selectionVersion }

@@ -361,7 +361,7 @@ func TestGenerateSessionTitleDoesNotOverwriteManualRename(t *testing.T) {
 	defer db.Close()
 	const sessionID = "00000000-0000-4000-8000-000000000093"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := db.Rename(ctx, sessionID, "Manual title"); err != nil {
+		if _, err := db.Rename(ctx, sessionID, "Manual title"); err != nil {
 			t.Error(err)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")

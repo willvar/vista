@@ -104,7 +104,7 @@ func TestDisabledTitlesKeepDefaultWithoutModelRequests(t *testing.T) {
 			t.Fatal(err)
 		}
 		if tc.manual {
-			if err := db.Rename(ctx, tc.id, tc.title); err != nil {
+			if _, err := db.Rename(ctx, tc.id, tc.title); err != nil {
 				t.Fatal(err)
 			}
 		}

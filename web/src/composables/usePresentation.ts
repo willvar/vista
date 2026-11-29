@@ -86,10 +86,10 @@ export function messageReasoningEffort(message: Message, modelByRun: Record<stri
 export function usePresentation(catalog: Ref<ModelCatalog>) {
   const { t, te, locale } = useI18n({ useScope: 'global' })
   const localTime = (utc: string) => formatDateTime(utc, locale.value)
-  function displaySessionTitle(session: Pick<Session, 'title' | 'createdAt'>) {
+  function displaySessionTitle(session: Pick<Session, 'title' | 'createdAt' | 'titleCreatedAt'>) {
     if (session.title !== 'New session') return session.title
     const name = t('untitledSession')
-    const date = new Date(session.createdAt)
+    const date = new Date(session.titleCreatedAt || session.createdAt)
     if (Number.isNaN(date.getTime())) return name
     const timestamp = String(date.getFullYear()).padStart(4, '0')
       + [date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes(), date.getSeconds()]
