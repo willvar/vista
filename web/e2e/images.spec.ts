@@ -30,7 +30,7 @@ async function expectNoPageOverflow(page: Page) {
   expect(geometry.pageHeight).toBeLessThanOrEqual(geometry.height + 2)
 }
 
-test('reply images use the shared viewer and save the original bytes', async ({ page, vista, hasTouch }) => {
+test('reply images stay inline and save the original bytes', async ({ page, vista, hasTouch }) => {
   const original = (await imageFiles(page, 1))[0]!.buffer
   const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
   const ref = await vista.api(`/sessions/${session.id}/resources?name=original.png`, {
@@ -48,32 +48,21 @@ test('reply images use the shared viewer and save the original bytes', async ({ 
   expect(response.status()).toBe(200)
   expect(await response.body()).toEqual(original)
   const conversationURL = page.url()
-  const activate = (locator: typeof image) => hasTouch ? locator.tap() : locator.click()
-  const dialog = page.getByRole('dialog', { name: 'Image preview' })
-  const zoomed = page.locator('body > .medium-zoom-image--opened')
-  await activate(image)
-  await expect(dialog).toBeVisible()
-  await expect(zoomed).toBeVisible()
-  await expect(dialog.getByRole('link', { name: 'Open original image' })).toHaveAttribute('href', vista.origin + url)
+  const save = page.getByRole('link', { name: 'Download original image' })
+  await expect(save).toHaveAttribute('href', url)
   if (!hasTouch) {
     const download = page.waitForEvent('download')
-    await dialog.getByRole('link', { name: 'Download original image' }).click()
+    await save.click()
     expect(await readFile((await (await download).path())!)).toEqual(original)
   }
-  await page.goBack()
-  await expect(dialog).toHaveCount(0)
+  await image.click()
+  await expect(page.getByRole('dialog', { name: 'Image preview' })).toHaveCount(0)
   await expect(page).toHaveURL(conversationURL)
-  await page.goForward()
-  await expect(zoomed).toBeVisible()
-  await page.reload()
-  await expect(zoomed).toHaveAttribute('src', new RegExp(ref.hash + '$'))
-  await dialog.getByRole('button', { name: 'Close' }).click()
-  await expect(dialog).toHaveCount(0)
   const other = await vista.api('/sessions', { method: 'POST', body: '{}' })
   expect((await page.request.get(`${vista.origin}/api/sessions/${other.id}/resources/${ref.hash}`)).status()).toBe(404)
 })
 
-test('multiple images send once with the shortcut and no text and render automatically with a zoom preview', async ({ page, vista, hasTouch }, testInfo) => {
+test('multiple images send once with the shortcut and no text and render inline without opening a preview', async ({ page, vista, hasTouch }, testInfo) => {
   const sendShortcut = hasTouch ? 'Control+Enter' : 'Enter'
   await page.reload()
   const files = await imageFiles(page, 4)
@@ -125,50 +114,15 @@ test('multiple images send once with the shortcut and no text and render automat
   const thumbnails = page.locator('article.user .message-images img')
   await expect(thumbnails).toHaveCount(4)
   await expect.poll(() => thumbnails.evaluateAll(items => items.every(item => (item as HTMLImageElement).complete && (item as HTMLImageElement).naturalWidth > 0))).toBe(true)
-  const thumbnailWidths = await thumbnails.evaluateAll(items => items.map(image => ({
-    image: image.getBoundingClientRect().width,
-    button: image.closest('button')!.getBoundingClientRect().width,
-  })))
-  for (const widths of thumbnailWidths) expect(Math.abs(widths.button - widths.image)).toBeLessThanOrEqual(2)
-  await expect(page.getByRole('button', { name: /^View image/ })).toHaveCount(0)
   const conversationURL = page.url()
   await thumbnails.first().click()
-  await expect(page.locator('.medium-zoom-overlay')).toBeVisible()
-  await expect(page.locator('body > .medium-zoom-image--opened')).toBeVisible()
-  const preview = page.getByRole('dialog', { name: 'Image preview' })
-  await expect(preview.getByRole('link', { name: 'Open original image' })).toBeVisible()
-  await expect(preview.getByRole('link', { name: 'Download original image' })).toBeVisible()
-  await expectNoPageOverflow(page)
-  await page.screenshot({ path: testInfo.outputPath('image-preview.png'), animations: 'disabled' })
-  await page.keyboard.press('Escape')
-  await expect(page.locator('.medium-zoom-overlay')).toHaveCount(0)
-  expect(cancellationRequests).toBe(0)
-  await thumbnails.nth(1).click()
-  await expect(page.locator('.medium-zoom-overlay')).toBeVisible()
-  await page.locator('.medium-zoom-overlay').click({ position: { x: 8, y: 8 } })
-  await expect(page.locator('.medium-zoom-overlay')).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: 'Image preview' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Download original image' })).toHaveCount(4)
   await expect(page).toHaveURL(conversationURL)
-
-  await thumbnails.nth(2).click()
-  const zoomed = page.locator('body > .medium-zoom-image--opened')
-  await expect(zoomed).toBeVisible()
-  const source = await thumbnails.nth(2).getAttribute('src')
-  await page.goBack()
-  await expect(zoomed).toHaveCount(0)
-  await expect(page).toHaveURL(conversationURL)
-  await expect(thumbnails.nth(2).locator('..')).toBeFocused()
-  await page.goForward()
-  await expect(zoomed).toHaveAttribute('src', source!)
   expect(cancellationRequests).toBe(0)
   release()
   await expect(page.locator('article.assistant')).toContainText('Mock reply: Hi')
-
-  // The selected message image can be restored before the virtualized row exists.
   await page.reload()
-  await expect(zoomed).toHaveAttribute('src', source!)
-  await page.getByRole('dialog', { name: 'Image preview', exact: true }).getByRole('button', { name: 'Close', exact: true }).click()
-  await expect(zoomed).toHaveCount(0)
-  await expect(page).toHaveURL(conversationURL)
   await expect(thumbnails).toHaveCount(4)
   await expect.poll(() => thumbnails.evaluateAll(items => items.every(item => (item as HTMLImageElement).complete && (item as HTMLImageElement).naturalWidth > 0))).toBe(true)
   expect(vista.modelRequests).toHaveLength(1)

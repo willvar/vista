@@ -9,6 +9,7 @@ import os
 import plistlib
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tarfile
 import zipfile
@@ -47,12 +48,7 @@ def archive_entries(binary, version, system, bundle=None):
         "LICENSE": (ROOT / "LICENSE").read_bytes(),
         "THIRD_PARTY_NOTICES": notices,
     }
-    if system == "linux":
-        entries["share/applications/io.github.willvar.VistaDesktop.desktop"] = (
-            ROOT / "desktop/vista.desktop").read_bytes()
-        entries["share/icons/hicolor/64x64/apps/io.github.willvar.VistaDesktop.png"] = (
-            ROOT / "desktop/vista.png").read_bytes()
-    elif system == "darwin" and bundle is not None:
+    if system == "darwin" and bundle is not None:
         if bundle.name != "Vista.app" or bundle.is_symlink() or not bundle.is_dir() or binary != bundle / "Contents/MacOS/vista":
             raise ValueError("signed desktop bundle does not contain the selected executable")
         if list(binary.parent.iterdir()) != [binary]:
@@ -64,10 +60,18 @@ def archive_entries(binary, version, system, bundle=None):
                 entries[path.relative_to(bundle.parent).as_posix()] = path.read_bytes()
     elif system == "darwin":
         short_version = version.removeprefix("v") if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version) else "0.0.0"
+        png = (ROOT / "desktop/vista.png").read_bytes()
+        # The source icon is 64x64; icp6 is the corresponding PNG ICNS slot.
+        if struct.unpack_from(">II", png, 16) != (64, 64):
+            raise ValueError("unexpected Vista icon dimensions")
+        entries["Vista.app/Contents/Resources/Vista.icns"] = (
+            struct.pack(">4sI4sI", b"icns", 16 + len(png), b"icp6", 8 + len(png)) + png
+        )
         entries["Vista.app/Contents/Info.plist"] = plistlib.dumps({
             "CFBundleIdentifier": "io.github.willvar.VistaDesktop",
             "CFBundleExecutable": "vista",
             "CFBundleName": "Vista",
+            "CFBundleIconFile": "Vista.icns",
             "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": short_version,
             "CFBundleVersion": short_version,

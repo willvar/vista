@@ -29,6 +29,7 @@ export function useConversationScroll(options: {
   const locked = computed(() => !!preparation.value && !preparation.value.locate)
   const overscan = 6
   let lastReady: Anchor | undefined
+  let nativeDragOrigin: Anchor | undefined
   let preparationId = 0
   let applying = false
   const touching = ref(false)
@@ -118,7 +119,15 @@ export function useConversationScroll(options: {
     following.value = reachedEnd || atEnd.value
     void nextTick(() => { measureVisible(); syncEnd(); maybeEarlier() })
   }
-  const scrollbar = useScrollbarDrag(element, takeControl, () => { queueMicrotask(settle) })
+  const scrollbar = useScrollbarDrag(element, () => {
+    takeControl()
+    nativeDragOrigin = lastReady
+  }, () => {
+    queueMicrotask(() => {
+      settle()
+      nativeDragOrigin = undefined
+    })
+  })
   const { dragging } = scrollbar
   watch([dragging, touching, motion], () => { paused.value = dragging.value || touching.value || motion.value }, { flush: 'sync' })
 
@@ -186,18 +195,19 @@ export function useConversationScroll(options: {
       measurements.has(item.key) && !options.missing.value.has(item.key) && !reads.has(item.key))
   }
   function prepareDestination(offset: number, key?: string) {
-    if (!lastReady || preparation.value || !presented.value) return
+    const from = nativeDragOrigin ?? lastReady
+    if (!from || preparation.value || !presented.value) return
     // Keep an explicit source identity. A rounded pixel offset at a row's
     // boundary can resolve to the preceding, still unmeasured row.
     const target = key ? { key, within: 0 } : anchorAt(offset)
     if (!target) return
-    preparation.value = { id: ++preparationId, from: lastReady, target, ...rangeAt(offset), follow: following.value, locate: !!key }
+    preparation.value = { id: ++preparationId, from, target, ...rangeAt(offset), follow: following.value, locate: !!key }
     clearTimeout(idleTimer)
     input = false; smoothCommand = false; motion.value = false; touching.value = false
     releaseTouchTarget()
     scrollbar.finish()
     virtualizer.value.cancelScroll()
-    virtualizer.value.scrollToOffset(offsetFor(lastReady))
+    virtualizer.value.scrollToOffset(offsetFor(from))
   }
   function destinationReady(pending: NonNullable<typeof preparation.value>) {
     return ready(Math.max(0, pending.start - (pending.locate ? overscan : 0)),

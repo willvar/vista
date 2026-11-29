@@ -128,7 +128,7 @@ func testMenu(t *testing.T, pid int, tray uintptr) map[string]menuItem {
 	}
 	user("PostMessageW", tray, 0x001f, 0, 0) // Cancel the test menu through its owner.
 	nativeWait(t, "tray menu dismissal", func() bool { return user("IsWindowVisible", menuWindow) == 0 })
-	for _, name := range []string{"Open Vista", "Status", "Restart", "Stop", "Quit desktop"} {
+	for _, name := range []string{"Open Vista", "Status", "Restart", "Stop Vista Service"} {
 		if labels[name].id == 0 {
 			t.Fatalf("missing %q in tray: %v", name, labels)
 		}
@@ -213,6 +213,16 @@ func TestNativeWindowsTray(t *testing.T) {
 	service := binary
 	if binary == "" {
 		t.Skip("set VISTA_TEST_DESKTOP to the standalone desktop executable")
+	}
+	path, err := windows.UTF16PtrFromString(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Ask the Windows Shell for the number of extractable icons in the actual
+	// shipped executable. A Wails window icon does not satisfy this contract.
+	icons, _, _ := testShell.NewProc("ExtractIconExW").Call(uintptr(unsafe.Pointer(path)), ^uintptr(0), 0, 0, 0)
+	if icons < 1 || icons == uintptr(0xffffffff) {
+		t.Fatal("published EXE has no Shell icon")
 	}
 	taskbar, _ := windows.UTF16PtrFromString("Shell_TrayWnd")
 	if user("FindWindowW", uintptr(unsafe.Pointer(taskbar)), 0) == 0 {
@@ -333,10 +343,10 @@ func TestNativeWindowsTray(t *testing.T) {
 	// Coming online does not imply the tray has finished its restart check.
 	nativeWait(t, "tray controls re-enabled after restart", func() bool {
 		menu = testMenu(t, pid, tray)
-		return menu["Stop"].enabled
+		return menu["Stop Vista Service"].enabled
 	})
-	user("PostMessageW", tray, 0x111, menu["Stop"].id, 0)
-	clickDialog(t, pid, "Stop Vista", "Yes")
+	user("PostMessageW", tray, 0x111, menu["Stop Vista Service"].id, 0)
+	clickDialog(t, pid, "Stop Vista Service", "Yes")
 	select {
 	case err := <-done:
 		if err != nil {

@@ -25,7 +25,6 @@
     "@vista/client": "file:../sdk",
     "dompurify": "^3.4.16",
     "markdown-it": "^15.0.2",
-    "medium-zoom": "1.1.0",
     "vue": "^3.5.0",
     "vue-i18n": "^10.0.8",
     "vue-router": "^5.3.1"

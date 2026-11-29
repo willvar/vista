@@ -57,6 +57,15 @@ func TestNativeDarwinDesktop(t *testing.T) {
 	if !strings.HasSuffix(binary, ".app/Contents/MacOS/vista") {
 		t.Fatal("expected the unpacked app bundle")
 	}
+	contents := filepath.Dir(filepath.Dir(binary))
+	icon, err := os.ReadFile(filepath.Join(contents, "Resources", "Vista.icns"))
+	if err != nil || !strings.HasPrefix(string(icon), "icns") {
+		t.Fatalf("missing bundled Finder icon: %v", err)
+	}
+	plist, err := os.ReadFile(filepath.Join(contents, "Info.plist"))
+	if err != nil || !strings.Contains(string(plist), "<key>CFBundleIconFile</key>") || !strings.Contains(string(plist), "<string>Vista.icns</string>") {
+		t.Fatalf("Info.plist does not reference the installed icon: %v", err)
+	}
 	for _, webFirst := range []bool{false, true} {
 		name := "desktop-first"
 		if webFirst {

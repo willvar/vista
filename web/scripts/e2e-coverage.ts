@@ -13,7 +13,7 @@ const responsiveFiles = [
   'sidebar-width', 'worker-status',
 ]
 const responsiveTitles: Record<string, string> = {
-  'agent-settings': 'full-screen instructions|Appearance and Personalization remain usable|Personalization saves delegation|automatic titles toggle',
+  'agent-settings': 'full-screen instructions|Appearance and Personalization remain usable|Personalization saves delegation|automatic titles toggle|desktop-only login startup',
   'compaction': 'short referenced summaries|an automatic summary appears|manual compaction preserves chat and draft|interrupted manual compaction',
   'execution-flow': 'execution messages appear|interleaved main and child|long chronological execution|new execution steps|expanded execution history|continuous history prepares|historical full text|earlier history uses one loading indicator|current action, timing|stopping a run|new runs clear|write_file diffs|truncated file and search|usage totals|multi-megabyte process logs|switching monitored processes|token usage uses',
   'iteration': 'configured defaults, pending controls|processing tier follows the selected model',
@@ -58,7 +58,7 @@ const consumers: [RegExp, string[]][] = [
   [/^internal\/(?:provider\/(?:reasoning_controls|session_reasoning|omp_catalog_update)\.go|modelcatalog\/custom_model_metadata\.go)$/, ['models', 'about', 'conversation']],
   [/^web\/src\/composables\/routeLayers\.ts$|^web\/e2e\/controls\/LayerNavigation\.vue$/, ['navigation', 'about', 'models', 'skills', 'network', 'search', 'mcp', 'personalization']],
   [/^web\/src\/composables\/useDrawerSwipe\.ts$/, ['sidebar', 'navigation']],
-  [/^web\/src\/(?:composables\/useMessageImageRoute|ui\/messageImageZoom)\.ts$/, ['navigation', 'conversation']],
+  [/^web\/src\/(?:ui\/imageDownload)\.ts$/, ['navigation', 'conversation']],
   [/^internal\/(?:schedule\/|(?:server|store)\/schedules\.go$)|^web\/src\/(?:ScheduleSettings\.vue|pages\/SchedulesPage\.vue)$/, ['schedules']],
   [/^web\/src\/state\/clientRuntime\.ts$/, ['about']],
   [/^web\/src\/(?:App|ProfileMenu)\.vue$/, ['sidebar']],
@@ -79,7 +79,7 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/ui\/Collapsible\.vue$/, ['conversation', 'models', 'skills', 'mcp']],
   [/^internal\/(?:network|codexauth|copilotauth|useragent)\/|^internal\/server\/(?:network_config|provider_network)|^web\/src\/(?:Network|ProxySelection|client\/network|composables\/useNetwork)/, ['network', 'models', 'search', 'mcp', 'conversation']],
   [/^web\/src\/(?:pages\/ConversationPage|Conversation|Message|Run|Trace|TimelineItem|Context|PendingInputs|QuestionForm|BackgroundProcesses|WorkerStatus)|^web\/src\/(?:client\/queries|state\/(?:conversationTimeline|runTrace|quotedReply|jobs|failureAnalysis)|composables\/use(?:Conversation|Presentation|FullOutput|RunHistory|ScrollbarDrag))|^internal\/(?:agent|worker|workerproto|provider|modeltrace|tool)\//, ['conversation']],
-  [/^web\/src\/(?:GenerationCard\.vue|composables\/useMessageImageRoute\.ts)$/, ['conversation']],
+  [/^web\/src\/(?:GenerationCard\.vue|ImageDownload\.vue)$/, ['conversation']],
   [/^web\/src\/schema\/(?:question|QuestionChoiceControl)|^internal\/question\//, ['conversation']],
   [/^web\/src\/composables\/useQuestionComposer/, ['conversation']],
   [/^web\/src\/state\/cacheUsage/, ['conversation']],

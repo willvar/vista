@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // Use fixed, owned login entries rather than the Wails manager's discovery
@@ -16,31 +14,32 @@ import (
 // not unload the currently running desktop (e.g. a macOS LaunchAgent).
 const desktopID = "io.github.willvar.VistaDesktop"
 
-func (d *desktop) addLoginItem(menu *application.Menu) {
-	label := d.labels().login
-	current, err := loginEnabled(d.loginExecutable)
-	entry := menu.AddCheckbox(label, current)
-	d.tray.labels[4] = entry
-	if err != nil {
-		entry.SetEnabled(false)
-		d.app.Logger.Warn("Could not read Vista's login setting", "error", err)
+const loginPath = "/__vista_desktop_login/"
+
+func loginAction(path string) (token string, enable, ok bool) {
+	token, action, found := strings.Cut(strings.TrimPrefix(path, loginPath), "/")
+	return token, action == "enable", found && token != "" && (action == "enable" || action == "disable")
+}
+
+func (d *desktop) refreshLoginFlags(err error) {
+	current, readErr := loginEnabled(d.loginExecutable)
+	d.flags["vistaLoginEnabled"] = current
+	d.flags["vistaLoginAvailable"] = readErr == nil
+	d.flags["vistaLoginFailed"] = err != nil || readErr != nil
+}
+
+func (d *desktop) updateLogin(enable bool) {
+	if d.loginExecutable == "" {
+		return
 	}
-	entry.OnClick(func(_ *application.Context) {
-		application.InvokeAsync(func() {
-			// Wails optimistically ticks the item on click. Re-read OS state both
-			// before making a change and before displaying the resulting state.
-			previous, err := loginEnabled(d.loginExecutable)
-			if err == nil {
-				err = setLogin(d.loginExecutable, !previous)
-			}
-			actual, readErr := loginEnabled(d.loginExecutable)
-			entry.SetChecked(actual).SetEnabled(readErr == nil)
-			menu.Update()
-			if err = errors.Join(err, readErr); err != nil {
-				d.app.Dialog.Error().SetTitle("Vista").SetMessage(fmt.Sprintf("Could not change the desktop login setting.\n%s", err)).Show()
-			}
-		})
-	})
+	err := setLogin(d.loginExecutable, enable)
+	d.refreshLoginFlags(err)
+	if err != nil {
+		d.app.Logger.Warn("Could not change launch at login", "error", err)
+	}
+	for _, view := range d.app.Window.GetAll() {
+		view.ExecJS(fmt.Sprintf(`if(window._wails?.flags){Object.assign(window._wails.flags,{vistaLoginEnabled:%t,vistaLoginAvailable:%t,vistaLoginFailed:%t});window.dispatchEvent(new Event("wails:runtime-config-ready"));}`, d.flags["vistaLoginEnabled"], d.flags["vistaLoginAvailable"], d.flags["vistaLoginFailed"]))
+	}
 }
 
 // File-based login items are private to the user. Never replace or remove an

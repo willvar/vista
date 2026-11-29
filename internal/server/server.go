@@ -258,6 +258,9 @@ func Run(portOverride int, startRestart func(port int) (wait func() error, err e
 		return err
 	}
 	defer os.Remove(filepath.Join(dir, "instance.json"))
+	if option.OnListening != nil {
+		option.OnListening()
+	}
 	log.Printf("Vista listening on http://%s", listener.Addr())
 	err = srv.Serve(listener)
 	if errors.Is(err, http.ErrServerClosed) {

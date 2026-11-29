@@ -1,6 +1,6 @@
 type WailsRuntime = {
   environment?: { OS?: unknown }
-  flags?: { vistaWailsVersion?: unknown; vistaWebViewVersion?: unknown; vistaRestartTrayOrigin?: unknown }
+  flags?: { vistaWailsVersion?: unknown; vistaWebViewVersion?: unknown; vistaRestartTrayOrigin?: unknown; vistaDesktopLocaleOrigin?: unknown; vistaLoginToken?: unknown; vistaLoginEnabled?: unknown; vistaLoginAvailable?: unknown; vistaLoginFailed?: unknown }
 }
 
 function withVersion(name: string, version: unknown) {
@@ -13,7 +13,10 @@ export function readClientRuntime() {
   const os = wails?.environment?.OS
   const engine = os === 'linux' ? 'WebKitGTK' : os === 'windows' ? 'WebView2' : os === 'darwin' ? 'WKWebView' : null
   if (!engine) return null
+  const local = wails?.flags?.vistaDesktopLocaleOrigin === window.location.origin
+  const token = wails?.flags?.vistaLoginToken
   return {
+    login: local && typeof token === 'string' && /^[A-Z2-7]{26}$/.test(token) ? { enabled: wails?.flags?.vistaLoginEnabled === true, available: wails?.flags?.vistaLoginAvailable === true, failed: wails?.flags?.vistaLoginFailed === true, token } : null,
     details: [withVersion('Wails', wails?.flags?.vistaWailsVersion), withVersion(engine, wails?.flags?.vistaWebViewVersion)],
     restartFromTray: wails?.flags?.vistaRestartTrayOrigin === window.location.origin,
   }

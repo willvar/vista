@@ -1,15 +1,14 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
-	"net/url"
 	"os"
-	"time"
+	"runtime"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -19,11 +18,12 @@ import (
 var vistaIcon []byte
 
 type trayState struct {
-	ready, created, quitting, controlling bool
-	companion                             string
-	menu                                  *application.Menu
-	controls                              [2]*application.MenuItem
-	labels                                [6]*application.MenuItem
+	ready, created, quitting, controlling, disconnected bool
+	companion                                           string
+	menu                                                *application.Menu
+	controls                                            [2]*application.MenuItem
+	labels                                              [4]*application.MenuItem
+	icon                                                *application.SystemTray
 }
 
 // Do not create a second icon when a separately installed (possibly older)
@@ -47,25 +47,38 @@ func (d *desktop) setupTray(executable string, status serviceStatus) {
 		item(t.stop, func() { d.confirmControl("stop") }).SetEnabled(d.dir != ""),
 	}
 	d.tray.labels[2], d.tray.labels[3] = d.tray.controls[0], d.tray.controls[1]
-	menu.AddSeparator()
-	if d.loginExecutable != "" {
-		d.addLoginItem(menu)
+	d.showTrayIcon()
+	ctx, cancel := context.WithCancel(context.Background())
+	d.app.OnShutdown(cancel)
+	base, dir := d.base, d.dir
+	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
+		go d.monitorService(ctx, dir, base, status)
+	})
+}
+
+func (d *desktop) showTrayIcon() {
+	if d.tray.icon != nil {
+		d.tray.icon.Show()
+		return
 	}
-	d.tray.labels[5] = item(t.quit, d.quitDesktop)
-	tray := d.app.SystemTray.New().SetIcon(vistaIcon).SetMenu(menu)
+	tray := d.app.SystemTray.New().SetIcon(vistaIcon).SetMenu(d.tray.menu)
+	d.tray.icon = tray
 	tray.SetTooltip("Vista")
 	tray.OnClick(func() { application.InvokeAsync(d.showHome) })
 	tray.OnDoubleClick(func() { application.InvokeAsync(d.showHome) })
-	if d.startInTray {
-		d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
-			time.AfterFunc(2*time.Second, func() {
-				application.InvokeAsync(func() {
-					if d.startInTray && !d.tray.ready {
-						d.showHome()
-					}
-				})
-			})
-		})
+}
+
+func (d *desktop) hideTrayIcon() {
+	if d.tray.icon == nil {
+		return
+	}
+	if runtime.GOOS == "linux" {
+		// Wails Show/Hide are no-ops for StatusNotifierItem. Destroy to
+		// unregister it while the service is absent; recreate on recovery.
+		d.tray.icon.Destroy()
+		d.tray.icon = nil
+	} else {
+		d.tray.icon.Hide()
 	}
 }
 
@@ -90,7 +103,7 @@ func (d *desktop) trayAvailability(ready bool) {
 	lost := d.tray.ready && !ready
 	d.tray.ready = ready
 	d.originChanged()
-	if lost && d.home != nil && !d.home.IsVisible() {
+	if lost && !d.tray.disconnected && d.home != nil && !d.home.IsVisible() {
 		d.showHome()
 	}
 }
@@ -107,7 +120,11 @@ func (d *desktop) hideOnClose(w *application.WebviewWindow, event *application.W
 
 func (d *desktop) showHome() {
 	d.startInTray = false
-	if d.home == nil || d.tray.quitting {
+	if d.tray.quitting || d.tray.disconnected {
+		return
+	}
+	if d.home == nil {
+		d.home = d.open(d.base.String())
 		return
 	}
 	d.home.Show()
@@ -143,20 +160,15 @@ func (d *desktop) originChanged() {
 }
 
 func (d *desktop) showStatus() {
-	base, title := d.base, "Vista "+d.labels().status
+	base, title, text := d.base, "Vista "+d.labels().status, d.dialogText()
 	go func() {
 		status, err := readStatus(base)
 		if err != nil {
-			d.app.Dialog.Warning().SetTitle(title).SetMessage("Could not read the connected service.\n" + err.Error()).Show()
+			d.app.Dialog.Warning().SetTitle(title).SetMessage(text.readFailed + "\n\n" + err.Error()).Show()
 			return
 		}
-		d.app.Dialog.Info().SetTitle(title).SetMessage(statusText(base, status)).Show()
+		d.app.Dialog.Info().SetTitle(title).SetMessage(text.status(base, status)).Show()
 	}()
-}
-
-func statusText(base *url.URL, s serviceStatus) string {
-	return fmt.Sprintf("Running: %s\nVista %s · %s\nPID: %d   Uptime: %ds\nOpen conversations: %d   Running: %d\nWorkers: %d   Background processes: %d\nMemory: %.1f MiB\nDefault model: %s",
-		base, s.Version, s.HostOS, s.PID, s.Uptime, s.Sessions.Open, s.Sessions.Running, s.Sessions.Workers, s.Jobs, float64(s.Memory.RSS)/(1<<20), s.DefaultModel)
 }
 
 func (d *desktop) confirmControl(action string) {
@@ -168,7 +180,11 @@ func (d *desktop) confirmControl(action string) {
 	if action == "stop" {
 		label, message = t.stop, t.stopQuestion
 	}
-	question := d.app.Dialog.Question().SetTitle(label + " Vista").SetMessage(message)
+	title := label
+	if action == "restart" {
+		title += " Vista"
+	}
+	question := d.app.Dialog.Question().SetTitle(title).SetMessage(message)
 	// Yes/No preserves the safe default in the native MessageBox fallback too.
 	question.AddButton(t.no).SetAsCancel().SetAsDefault()
 	question.AddButton(t.yes).OnClick(func() { application.InvokeAsync(func() { d.control(action) }) })
@@ -197,7 +213,7 @@ func (d *desktop) control(action string) {
 				return
 			}
 			if err != nil {
-				d.app.Dialog.Error().SetTitle("Vista").SetMessage(err.Error()).Show()
+				d.app.Dialog.Error().SetTitle("Vista").SetMessage(d.dialogText().actionFailed + "\n\n" + err.Error()).Show()
 			} else if action == "stop" {
 				d.quitDesktop()
 				// Restart keeps the same workspace and lets its normal SSE recovery run.

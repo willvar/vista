@@ -22,14 +22,16 @@ Release notes identify downloads that are signed ad hoc and not notarized by App
 
 ## Window and service lifetime
 
-Vista remembers the main window’s normal size and maximized state. Minimized or hidden windows reopen like normal windows, and the window manager places them. The tray menu and its confirmation prompts follow the language selected in the desktop window, not a separate browser tab.
+Vista remembers the main window’s normal size and maximized state. Minimized or hidden windows reopen like normal windows, and the window manager places them. The tray menu and its dialogs follow the language selected in the desktop window, not a separate browser tab.
 
-Open `vista` without a command to open or restore the window and tray. `vista web` opens the default browser without a native window or tray. Both reuse the registered local service; new local launches bind to loopback by default, and reuse never changes an existing listener. `vista serve` runs in the foreground without opening a client, and `vista status` only reads the service state. See [the server entry points](../README.md#getting-started).
+Open `vista` without a command to show the window, or `vista web` to open the browser. `vista serve` runs the service in the foreground without opening a window. In a graphical session with tray support, starting the local service also creates a tray icon; a headless service is unaffected. `vista status` only reads the service state.
 
-- Closing the window hides it when the tray is usable. **Quit desktop** removes the icon and leaves the service running. **Stop** stops the service and exits the desktop app.
-- **Status**, **Restart** and **Stop** refer to the registered service. The tray requires confirmation for Restart and Stop and does not manage an instance built from another executable.
-- **Launch at login** is off by default. When enabled, Vista starts in the tray if available, or shows the window otherwise. Disable it before moving or replacing the installed path and reenable it if needed.
+- The tray represents the running local service, not the window. Closing the window does not stop the service. Click the icon to reopen the window; the icon goes away when the service exits.
+- **Restart** and **Stop Vista Service** require confirmation. The tray does not control an instance built from another executable.
+- In the desktop app only, **Settings → General → Startup and running** contains **Launch Vista at login** (off by default). It starts the service without opening a window. Linux release archives do not install an application-menu entry; enabling login startup creates a user-owned autostart entry only.
 
 Clicked external HTTP(S) links open in the system browser. The native window keeps the local service in its own WebView. Browser and WebView preferences remain separate. The **Host OS** in About describes the service's system, while **Runtime environment** describes the current client.
+
+The Windows executable has an embedded icon and `Vista.app` has a bundle icon. The generated Windows resources come from `desktop/vista.png` (ImageMagick `icon:auto-resize=64,48,32,24,16`, `llvm-rc` with one `ICON` resource, and `llvm-cvtres` for X64 and ARM64). A bare Linux binary has no portable file icon.
 
 See [verification](./testing.md) for native archive tests and macOS signing checks.
