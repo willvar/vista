@@ -1,3 +1,4 @@
+import { settleLayout } from './layout-ready'
 import { test, expect } from './fixtures'
 import { openSettingsSection } from './settings-navigation'
 import { calendarDate, type UsageStatistics } from '../src/client/statistics'
@@ -262,8 +263,7 @@ test('token comparisons change reference with scale, reveal exact totals without
     if(info.project.name==='desktop')await total.hover()
     else await total.tap()
     await expect(total).toHaveAttribute('aria-expanded','true')
-    // A closing overlay can stay visible during its leave animation.
-    await page.waitForTimeout(350)
+    await settleLayout(page)
     await expect(details).toBeVisible()
     await expect(details.locator('.statistics-exact-tokens')).toHaveText(`${tokens.toLocaleString('zh-CN')} 词元`)
     await expect(details.locator('p')).toHaveText(['这是累计处理量的粗略类比，不代表生成的文字长度或费用。'])

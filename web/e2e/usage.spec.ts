@@ -1,3 +1,4 @@
+import { settleLayout } from './layout-ready'
 import { coreSnapshot, installConversationStream } from './conversation-fixture'
 import { scrollToConversationEntry } from './conversation-scroll'
 import { test, expect } from './fixtures'
@@ -63,7 +64,7 @@ test('cache usage distinguishes unavailable, measured zero and writes @responsiv
       await expect(cells.nth(4)).toHaveText('cacheReadKnown' in reported ? String(reported.cacheReadTokens) : '—')
       if (scenario.write !== undefined) await expect(cells.nth(5)).toHaveText('cacheWriteTokens' in reported ? String(reported.cacheWriteTokens) : '—')
     }
-    await page.waitForTimeout(350)
+    await settleLayout(page)
     const bounds = await details.evaluate(element => {
       const panel = element.getBoundingClientRect()
       return { left: panel.left, right: panel.right, top: panel.top, bottom: panel.bottom,
@@ -221,7 +222,7 @@ test('missing or partial timing remains visible without invented TPS or TTFT @re
   await expect(details.locator('tbody tr[data-turn="1"] td').last()).toHaveText('—')
   await expect(details.locator('tbody tr[data-turn="2"] td').last()).toHaveText('25.0')
   await expect(details.locator('.usage-summary')).toContainText('TPS —')
-  await page.waitForTimeout(350)
+  await settleLayout(page)
   const geometry = await details.evaluate(element => {
     const bounds = element.getBoundingClientRect()
     const table = element.querySelector('.usage-table-scroll')!

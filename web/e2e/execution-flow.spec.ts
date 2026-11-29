@@ -1,3 +1,4 @@
+import { settleLayout } from './layout-ready'
 import { installMockStateStream } from './state-stream-fixture'
 import { closeSettings, openAboutAdvanced, saveAboutAdvanced, openSettingsSection } from './settings-navigation'
 import { test as base, expect, type Locator, type Page } from '@playwright/test'
@@ -622,7 +623,7 @@ test('patch diffs and path/content searches expand inline @responsive', async ({
   await assertNoHorizontalOverflow(page)
   expect(fixture.unexpected).toEqual([])
 })
-test('consecutive lookups stay separate and an old failed step opens its original error @responsive', async ({ page, mockOrigin }) => {
+test('consecutive lookups stay separate and an old failed step opens its original error @responsive', async ({ page, mockOrigin, hasTouch }) => {
   const runId = 'standalone-lookups', createdAt = '2026-01-01T12:00:00Z'
   const source: StreamEvent[] = []
   const add = (kind: string, data: object) => source.push({ sequence: source.length + 1, kind, createdAt, data: { runId, taskId: 'main', ...data } })
@@ -647,6 +648,9 @@ test('consecutive lookups stay separate and an old failed step opens its origina
   for (const reload of [false, true]) {
     if (reload) await page.reload()
     const reads = reload ? 1 : 0
+    // Trace rows can mount before the opening history index settles the
+    // virtual viewport. Do not click a row while that layout is pending.
+    await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
     const rows = trace.locator('.trace-step-row')
     await expect(rows).toHaveCount(2)
     await expect(rows.first()).toHaveAttribute('data-step-key', 'tool/main/read')
@@ -656,7 +660,13 @@ test('consecutive lookups stay separate and an old failed step opens its origina
     await expect(stepNode(fetch)).toHaveClass(/ui-thought-chain-node-error/)
     expect(fixture.nodeReads).toHaveLength(reads)
     expect(fixture.outputReads).toHaveLength(reads)
-    await readFull(fetch)
+    const disclosure = stepNode(fetch).locator('button.ui-thought-chain-node-header')
+    await settleLayout(page)
+    await disclosure.scrollIntoViewIfNeeded()
+    await expect(disclosure).toBeInViewport()
+    if (hasTouch) await disclosure.tap()
+    else await disclosure.click()
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
     await expect(stepNode(fetch).locator('.trace-result-card')).toContainText(body)
     await expect(stepNode(fetch).locator('.tool-output-error').filter({ hasText: reason })).toBeVisible()
     await expect(stepNode(read).locator('button')).toHaveAttribute('aria-expanded', 'false')
@@ -2581,7 +2591,6 @@ test('token usage uses compact K and M values with exact hover counts in English
       await expect(cell).toHaveText(compact[index])
       await expect(cell).toHaveAttribute('title', exact[index])
     }
-    await page.waitForTimeout(350)
     await page.screenshot({ path: testInfo.outputPath(`compact-token-usage-${language}.png`), animations: 'disabled' })
   }
   expect(fixture.unexpected).toEqual([])

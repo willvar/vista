@@ -182,7 +182,8 @@ test.describe('message lifecycle request counts', () => {
 async function stateDeliveryFault(page: Page) {
   await page.addInitScript(() => {
     const original = window.fetch.bind(window)
-    const control = { drop: false, opened: 0 }
+    const control = { drop: false, opened: 0, withheld: '' }
+    const decoder = new TextDecoder()
     Object.assign(window, { stateStreamTest: control })
     window.fetch = async (input, init) => {
       const response = await original(input, init)
@@ -197,6 +198,7 @@ async function stateDeliveryFault(page: Page) {
               const result = await reader.read()
               if (result.done) { sink.close(); return }
               if (!control.drop) sink.enqueue(result.value)
+              else control.withheld += decoder.decode(result.value, { stream: true })
             }
           } catch (error) { try { sink.error(error) } catch {} }
           finally { reader.releaseLock() }
@@ -292,6 +294,10 @@ test.describe('new conversations', () => {
   })
 })
 
+function withheldState(page: Page) {
+  return page.evaluate(() => (window as unknown as { stateStreamTest: { withheld: string } }).stateStreamTest.withheld)
+}
+
 test('a heartbeat repairs a lost state payload without reconnecting or polling unchanged topics', async ({ page, vista }, info) => {
   test.skip(info.project.name !== 'desktop', 'Transport recovery is independent of viewport')
   test.setTimeout(30_000)
@@ -300,7 +306,7 @@ test('a heartbeat repairs a lost state payload without reconnecting or polling u
   await page.goto(vista.origin + '/')
   const row = page.locator(`.session-card[data-session-id="${other.id}"]`)
   await expect(row).toBeAttached()
-  await page.waitForTimeout(350)
+  await expect.poll(() => page.evaluate(() => (window as unknown as { stateStreamTest: { opened: number } }).stateStreamTest.opened)).toBe(1)
   const reads: string[] = []
   page.on('request', request => {
     const path = new URL(request.url()).pathname
@@ -308,7 +314,7 @@ test('a heartbeat repairs a lost state payload without reconnecting or polling u
   })
   await page.evaluate(() => { (window as unknown as { stateStreamTest: { drop: boolean } }).stateStreamTest.drop = true })
   await vista.api(`/sessions/${other.id}`, { method: 'PATCH', body: JSON.stringify({ title: 'Repaired by heartbeat' }) })
-  await page.waitForTimeout(350)
+  await expect.poll(() => withheldState(page)).toContain('Repaired by heartbeat')
   await expect(row).not.toContainText('Repaired by heartbeat')
   await page.evaluate(() => { (window as unknown as { stateStreamTest: { drop: boolean } }).stateStreamTest.drop = false })
   await expect(row).toContainText('Repaired by heartbeat', { timeout: 20_000 })
@@ -326,10 +332,10 @@ test('foreground recovery reconciles withheld global updates and preserves the c
   await page.locator('.sender-card textarea').fill('Preserve this draft through reconnection')
   const row = page.locator(`.session-card[data-session-id="${other.id}"]`)
   await expect(row).toBeAttached()
-  await page.waitForTimeout(300)
+  await expect.poll(() => page.evaluate(() => (window as unknown as { stateStreamTest: { opened: number } }).stateStreamTest.opened)).toBe(1)
   await page.evaluate(() => { (window as unknown as { stateStreamTest: { drop: boolean } }).stateStreamTest.drop = true })
   await vista.api(`/sessions/${other.id}`, { method: 'PATCH', body: JSON.stringify({ title: 'Recovered global change' }) })
-  await page.waitForTimeout(300)
+  await expect.poll(() => withheldState(page)).toContain('Recovered global change')
   await expect(row).not.toContainText('Recovered global change')
   await page.evaluate(() => {
     (window as unknown as { stateStreamTest: { drop: boolean } }).stateStreamTest.drop = false
