@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,16 +87,23 @@ func TestAWSCACredentialTLSAndProxy(t *testing.T) {
 		for _, route := range []string{"direct", "proxy"} {
 			t.Run(source+"-"+route, func(t *testing.T) {
 				configFile := isolateRuntimeCredentials(t)
-				var requests, proxyCalls, directCalls atomic.Int32
+				var requests, proxyCalls, directCalls, proxiedSTSRequests atomic.Int32
+				var tunnelPeers sync.Map
 				server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					number := requests.Add(1)
 					switch {
 					case r.URL.Path == "/sts":
+						if _, tunneled := tunnelPeers.Load(r.RemoteAddr); tunneled {
+							proxiedSTSRequests.Add(1)
+						}
 						if !strings.Contains(r.Header.Get("Authorization"), "fixture-env-id") {
 							t.Error("SDK signing/source credential precedence lost")
 						}
 						w.Header().Set("Content-Type", "text/xml")
 						if number == 1 {
+							// A retry must preserve its route even when the first
+							// connection is no longer available.
+							w.Header().Set("Connection", "close")
 							w.WriteHeader(500)
 							io.WriteString(w, `<ErrorResponse><Error><Code>InternalFailure</Code></Error></ErrorResponse>`)
 							return
@@ -153,6 +161,9 @@ func TestAWSCACredentialTLSAndProxy(t *testing.T) {
 					}
 					defer downstream.Close()
 					defer upstream.Close()
+					peer := upstream.LocalAddr().String()
+					tunnelPeers.Store(peer, struct{}{})
+					defer tunnelPeers.Delete(peer)
 					buffer.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
 					buffer.Flush()
 					go func() { io.Copy(upstream, buffer); upstream.Close() }()
@@ -252,7 +263,17 @@ func TestAWSCACredentialTLSAndProxy(t *testing.T) {
 					// with its own resolved HTTP settings and connection pool.
 					connections = 2
 				}
-				if route == "proxy" && (source == "sso" || source == "assume-role") {
+				if source == "assume-role" {
+					// Observe the route of the requests that arrived, not idle or
+					// replacement connections opened by net/http during retries.
+					if route == "proxy" {
+						if proxiedSTSRequests.Load() != before || directCalls.Load() != 0 {
+							t.Fatalf("STS retry escaped the selected proxy: proxied requests=%d total=%d direct dials=%d", proxiedSTSRequests.Load(), before, directCalls.Load())
+						}
+					} else if proxyCalls.Load() != 0 || directCalls.Load() == 0 || proxiedSTSRequests.Load() != 0 {
+						t.Fatalf("STS retry did not stay on the direct route: proxy tunnels=%d direct dials=%d", proxyCalls.Load(), directCalls.Load())
+					}
+				} else if route == "proxy" && source == "sso" {
 					if proxyCalls.Load() != connections || directCalls.Load() != 0 {
 						t.Fatalf("selected proxy not used: proxy=%d direct=%d", proxyCalls.Load(), directCalls.Load())
 					}
