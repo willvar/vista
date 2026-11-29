@@ -62,12 +62,15 @@ Pure state/protocol checks also run through Node and Go tests rather than depend
 
 ## GitHub builds and releases
 
-[`validate.yml`](../.github/workflows/validate.yml) accepts manual `workflow_dispatch` runs and pushes of `v*` tags.
-Run checks without publishing from Actions → Build and release, or `gh workflow run validate.yml -f browser=true`.
-For a focused manual browser check, pass `-f browser=true -f browser_project=desktop` (or either mobile project); this skips Go/native jobs and runs only that browser project. The default `browser_project=all` retains the complete workflow, and release-tag pushes always run every required job and viewport.
-Manual branch runs build `dev` archives; tag runs use the tag's `vMAJOR.MINOR.PATCH` version.
+[`validate.yml`](../.github/workflows/validate.yml) starts on PRs to `main`, pushes to `main`, manual dispatches, and `v*` tag pushes.
+`Fast CI` reports Go tests without race instrumentation, vet, frontend types/units/build, release safeguard and generated-file checks, and the fixed `@smoke` browser suite. The browser job and the code job run in parallel; the summary does not wait for deep validation.
+Main additionally runs Go race checks and the complete desktop and responsive mobile browser projects with a `dev` binary. PR or manual diagnostics do not count as reusable main evidence.
+For a focused manual browser diagnosis use `gh workflow run validate.yml -f browser=true -f browser_project=desktop`, or select either mobile project. A manual branch run without a release version and with `browser_project=all` retains Go and native validation.
 
-Go units/vet/race and frontend checks run on Ubuntu.
+A candidate for the intended release version is dispatched as described in [the repository rules](../AGENTS.md#build-and-verification). `Plan candidate validation` reports the reusable main run or why full checks are needed.
+The evidence belongs to the exact commit and workflow in the same repository and must be successful and complete on the first attempt before candidate dispatch. A failed required test on that source is not bypassed by a later success.
+If no qualifying main evidence is available, the candidate runs the full browser and Go/frontend checks. With reusable evidence, it still runs `@release-version` browser cases (currently the version-derived default User-Agent check) on the intended release version in the applicable viewports. Both paths build and validate the six release archives.
+
 The native matrix builds and packages committed source separately for x86-64 and ARM64 on Linux, Windows and macOS, covering all six system/architecture combinations.
 [`ci_native.py`](../scripts/ci_native.py) rejects a cross-compiled target, checks source/platform build metadata, verifies archive contents and checksums, and runs the unpacked executable through the existing application, platform and MCP-host tests.
 Its report lists the toolchain, source commit, executable/archive hashes and skipped tests; mandatory application and process checks must pass.
@@ -80,13 +83,11 @@ The native script checks process-breakaway permission before building, without c
 
 The Linux browser matrix installs the Chromium version matching the pinned Playwright package and runs each viewport project on a separate runner with two workers, using the coverage classification above.
 Browser OS dependencies use official Ubuntu archive/security sources through a temporary APT configuration for that installation; the runner's system source files and DNS configuration are not rewritten. Browser setup has a five-minute deadline and remains separate from test assertion results.
-Manual runs may disable it; pushed release tags always run it.
 Native reports, archives and browser summaries are retained for three days; browser traces/screenshots are uploaded on failure only.
 Runner results establish the checks actually run; simulated model endpoints do not establish live-provider compatibility.
 
-Pushing an annotated `vMAJOR.MINOR.PATCH` tag starts an automatic release.
-The tag message supplies the release notes; use a signed tag with the concise English release description.
-After all checks pass, [`ci_release.py`](../scripts/ci_release.py) verifies every native report's source, version, result and archive checksum, then combines the exact tested archives with one `SHA256SUMS` file.
+A signed annotated `vMAJOR.MINOR.PATCH` tag starts publication, not a new validation or build.
+The tag message supplies the release notes. [`ci_release.py`](../scripts/ci_release.py) rechecks the candidate evidence and verifies every native report's source, version, result and archive checksum, then combines the exact tested archives with one `SHA256SUMS` file.
 Only the publishing job has repository write permission; it creates a regular GitHub Release after uploading the archives, without rebuilding or replacing an existing published release.
 
 ## Target-platform application checks

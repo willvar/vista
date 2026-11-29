@@ -1,0 +1,46 @@
+name: Vista browser environment
+description: Install the pinned toolchains and locked Chromium on a Linux runner
+inputs:
+  go-version:
+    description: Pinned Go version
+    required: true
+  node-version:
+    description: Pinned Node version
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version: ${{ inputs.go-version }}
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+        cache-dependency-path: web/package-lock.json
+    - name: Install the locked browser runtime
+      shell: bash
+      working-directory: web
+      run: |
+        timeout 300 bash -e -o pipefail <<'INSTALL'
+        npm ci
+        # Use official Ubuntu sources for this dependency installation only;
+        # the runner's mirror selector can resolve to an unavailable mirror.
+        apt_dir="$RUNNER_TEMP/vista-browser-apt"
+        mkdir -p "$apt_dir"
+        cat > "$apt_dir/sources.list" <<'EOF'
+        deb https://archive.ubuntu.com/ubuntu noble main restricted universe multiverse
+        deb https://archive.ubuntu.com/ubuntu noble-updates main restricted universe multiverse
+        deb https://security.ubuntu.com/ubuntu noble-security main restricted universe multiverse
+        EOF
+        cat > "$apt_dir/apt.conf" <<EOF
+        Dir::Etc::sourcelist "$apt_dir/sources.list";
+        Dir::Etc::sourceparts "-";
+        Acquire::Retries "2";
+        Acquire::http::Timeout "30";
+        Acquire::https::Timeout "30";
+        EOF
+        sudo env APT_CONFIG="$apt_dir/apt.conf" "$(command -v node)" node_modules/playwright/cli.js install-deps chromium
+        npx playwright install chromium
+        node --input-type=module -e 'import { chromium } from "@playwright/test"; console.log("VISTA_CHROME=" + chromium.executablePath())' >> "$GITHUB_ENV"
+        INSTALL

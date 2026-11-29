@@ -62,12 +62,15 @@ Make 在 `.vista/test-state/bin` 构建隔离测试产物，使用独立配置�
 
 ## GitHub 构建与发布
 
-[`validate.yml`](../.github/workflows/validate.yml) 接受手动 `workflow_dispatch` 运行及 `v*` tag 推送。
-可在 Actions → Build and release 中只运行检查而不发布，或执行 `gh workflow run validate.yml -f browser=true`。
-手动单视口检查可传入 `-f browser=true -f browser_project=desktop`（或任一移动视口）；此时跳过 Go／原生任务，仅运行所选浏览器项目。默认 `browser_project=all` 保留完整流程，发布 tag 推送仍执行全部必要任务和视口。
-手动运行分支时构建 `dev` 压缩包；运行 tag 时使用其 `vMAJOR.MINOR.PATCH` 版本。
+[`validate.yml`](../.github/workflows/validate.yml) 在指向 `main` 的 PR、推送 `main`、手动触发及推送 `v*` tag 时运行。
+`Fast CI` 汇总非竞态 Go 测试、vet、前端类型／单测／构建、发布校验和生成文件检查，以及固定 `@smoke` 浏览器冒烟。浏览器和代码检查并行；汇总不等待深度验证。
+主干另外用 `dev` 程序跑 Go race、完整桌面和两个响应式移动视口。PR 和手动诊断的结果不作为可复用的主干证据。
+手动诊断可运行 `gh workflow run validate.yml -f browser=true -f browser_project=desktop`，也可选择任一移动视口。不指定发布版本且 `browser_project=all` 的手动分支运行保留 Go 和原生验证。
 
-Go 单测／vet／竞态及前端检查在 Ubuntu 上运行。
+按[仓库规则](../AGENTS.md#build-and-verification)使用计划发布版本触发候选。`Plan candidate validation` 会报告可复用的主干运行，或为何需要跑完整检查。
+证据必须属于同一仓库、同一工作流、同一提交，并在候选触发前首次完整通过。相同源码已有的必要测试失败，不会被后续通过的结果掩盖。
+没有合格证据时，候选运行完整浏览器和 Go／前端检查；可复用时，仍在适用视口用正式版本运行 `@release-version` 用例（当前为依赖版本号的默认 User-Agent 检查）。两条路径均构建并验证六个发布包。
+
 原生矩阵分别在 Linux、Windows 和 macOS 的 x86-64 与 ARM64 环境中构建并打包已提交源码，覆盖六种系统／架构组合。
 [`ci_native.py`](../scripts/ci_native.py) 拒绝交叉编译目标，校验源码／平台构建信息、压缩包内容及校验和，再用解压后的可执行文件运行现有应用、平台和 MCP host 测试。
 报告列出工具链、源码提交、二进制／压缩包哈希及跳过项，必要的应用及进程检查必须通过。
@@ -80,13 +83,11 @@ runner 缺少 Explorer 桌面入口时，该进程会启动 Explorer，并在任
 
 Linux 浏览器矩阵安装与锁定 Playwright 包匹配的 Chromium，三个视口项目分别使用独立 runner，各运行两个工作进程，并应用上述覆盖分类。
 浏览器系统依赖通过本次安装专用的临时 APT 配置使用 Ubuntu 官方 archive／security 软件源，不改写 runner 的系统源文件或 DNS 配置。环境准备限时五分钟，与测试断言结果分别处理。
-手动运行时可关闭浏览器测试；推送发布 tag 时始终执行。
 原生报告、压缩包和浏览器结果摘要保留三天，浏览器 trace／截图仅在失败时上传。
 runner 结果只证明实际运行的检查，模拟模型端点不证明真实服务商兼容性。
 
-推送带注释的 `vMAJOR.MINOR.PATCH` tag 会启动自动发布。
-tag 说明作为 Release 正文，使用签名 tag 并保持英文发布说明简洁。
-全部检查通过后，[`ci_release.py`](../scripts/ci_release.py) 核对各原生报告的源码、版本、结果和压缩包校验和，再汇总实际测试的压缩包及一份 `SHA256SUMS`。
+推送签名且带注释的 `vMAJOR.MINOR.PATCH` tag 会启动发布，不重新验证或构建。
+tag 说明作为 Release 正文。[`ci_release.py`](../scripts/ci_release.py) 重新核对候选验证证据，再核对各原生报告的源码、版本、结果和压缩包校验和，汇总实际测试的压缩包及一份 `SHA256SUMS`。
 只有发布任务拥有仓库写权限；压缩包上传完成后创建正式 GitHub Release，不重新构建，也不替换已发布版本。
 
 ## 目标平台应用检查

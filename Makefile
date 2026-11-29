@@ -25,7 +25,7 @@ IMAGE_PROTOCOLS := openai-chat mistral cohere bedrock vercel-gateway \
 	bedrock-mantle-responses sap-ai-core copilot
 
 .PHONY: build update-ua licenses check-licenses package test web benchmark $(BENCHMARK_GOALS) $(TEST_GOALS) all test-bin test-mcp-fixture \
-	test-frontend-unit test-frontend-types test-e2e-bin check-browser check-sqlite
+	go-fast go-race test-frontend-unit test-frontend-types test-e2e-bin check-browser check-sqlite
 # Memory measurements and builds share resources, including with multiple goals.
 .NOTPARALLEL:
 
@@ -89,9 +89,13 @@ test:
 	@:
 endif
 
-go:
+go: go-fast go-race
+
+go-fast:
 	GOWORK=off CGO_ENABLED=0 go test ./...
 	GOWORK=off CGO_ENABLED=0 go vet ./...
+
+go-race:
 	GOWORK=off CGO_ENABLED=1 go test -race ./...
 
 test-frontend-unit: web/node_modules/.package-lock.json

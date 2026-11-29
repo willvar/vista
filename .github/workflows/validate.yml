@@ -1,13 +1,16 @@
 name: Build and release
-run-name: ${{ github.event_name == 'push' && format('Publish {0}', github.ref_name) || inputs.release_version && format('Release candidate {0}', inputs.release_version) || format('Validate {0}', github.ref_name) }}
+run-name: ${{ github.ref_type == 'tag' && format('Publish {0}', github.ref_name) || inputs.release_version && format('Release candidate {0}', inputs.release_version) || format('Validate {0}', github.ref_name) }}
 
 on:
+  pull_request:
+    branches: [main]
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
       release_version:
-        description: Intended release version (vMAJOR.MINOR.PATCH); runs the full matrix without publishing
+        description: Intended release version (vMAJOR.MINOR.PATCH); validates a candidate without publishing
         type: string
         default: ''
       browser:
@@ -28,24 +31,53 @@ permissions:
   contents: read
 
 concurrency:
-  group: vista-build-${{ github.ref }}-${{ github.event_name }}-${{ inputs.release_version || format('{0}-{1}', inputs.browser, inputs.browser_project) }}
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && !inputs.release_version }}
+  group: vista-build-${{ github.event_name == 'push' && github.ref_type == 'branch' && github.sha || github.ref }}-${{ github.event_name }}-${{ inputs.release_version || format('{0}-{1}', inputs.browser, inputs.browser_project) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_version) }}
 
 env:
   GOWORK: "off"
   CGO_ENABLED: "0"
   CI_GO_VERSION: "1.27.4"
   CI_NODE_VERSION: "26.4.0"
-  VISTA_BUILD_VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.release_version || 'dev' }}
+  VISTA_BUILD_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_version || 'dev' }}
   VISTA_NO_BROWSER: "1"
   VISTA_WEBSEARCH_EXA_ENDPOINT: http://127.0.0.1:1/exa
   VISTA_WEBSEARCH_FIRECRAWL_ENDPOINT: http://127.0.0.1:1/firecrawl
   VISTA_WEBSEARCH_PARALLEL_ENDPOINT: http://127.0.0.1:1/parallel
 
 jobs:
+  plan:
+    name: Plan candidate validation
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_version != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      deep_run: ${{ steps.evidence.outputs.deep_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve exact-source deep validation
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          deep_run=$(python3 scripts/ci_release.py --find-deep "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA" --before "$created")
+          printf 'deep_run=%s\n' "$deep_run" >> "$GITHUB_OUTPUT"
+          if [[ -n "$deep_run" ]]; then
+            echo "Reusing full validation from [main run $deep_run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$deep_run). Running version-sensitive browser and six native checks." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No eligible main validation found. Running full candidate checks." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
   core:
     name: Go and frontend checks
-    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.release_version || inputs.browser_project == 'all') }}
+    needs: plan
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.ref_type == 'branch' && (github.event_name == 'push' || (inputs.release_version == '' && inputs.browser_project == 'all') || (inputs.release_version != '' && needs.plan.result == 'success' && needs.plan.outputs.deep_run == '')))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -63,16 +95,63 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Check release safeguards
         run: python3 -m unittest discover -s scripts -p 'ci_*_test.py'
-      - name: Check Go, race safety, frontend types and units
-        run: make test go frontend
+      - name: Check Go and frontend types and units
+        run: make go-fast frontend
       - name: Check bundled license notices
         run: node scripts/update_licenses.mjs --check
       - name: Check generated frontend files
         run: git diff --exit-code
+  smoke:
+    name: Browser smoke
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/browser-environment
+        with:
+          go-version: ${{ env.CI_GO_VERSION }}
+          node-version: ${{ env.CI_NODE_VERSION }}
+      - name: Run fixed browser smoke checks
+        run: make test e2e UPDATE_UA=0 E2E_ARGS="--grep @smoke --forbid-only --workers=2 --reporter=list --global-timeout=480000"
+
+  quick:
+    name: Fast CI
+    needs: [core, smoke]
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require fast code and browser checks
+        env:
+          CORE: ${{ needs.core.result }}
+          SMOKE: ${{ needs.smoke.result }}
+        run: |
+          printf 'Code checks: %s\nBrowser smoke: %s\n' "$CORE" "$SMOKE"
+          [[ "$CORE" == success && "$SMOKE" == success ]]
+
+  race:
+    name: Go race checks
+    needs: plan
+    if: ${{ !cancelled() && github.ref_type == 'branch' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && ((inputs.release_version == '' && inputs.browser_project == 'all') || (inputs.release_version != '' && needs.plan.result == 'success' && needs.plan.outputs.deep_run == '')))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ env.CI_GO_VERSION }}
+      - name: Check Go race safety
+        run: make go-race
 
   native:
     name: Native ${{ matrix.target }}
-    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.release_version || inputs.browser_project == 'all') }}
+    needs: plan
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && ((inputs.release_version == '' && inputs.browser_project == 'all') || needs.plan.result == 'success') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -153,13 +232,14 @@ jobs:
 
   browser:
     name: Linux browser ${{ matrix.project }}
-    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.release_version || inputs.browser) }}
+    needs: plan
+    if: ${{ !cancelled() && github.ref_type == 'branch' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && ((inputs.release_version == '' && inputs.browser) || needs.plan.result == 'success'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        project: ${{ fromJSON((inputs.release_version || inputs.browser_project == 'all') && '["desktop","mobile-portrait","mobile-landscape"]' || format('["{0}"]', inputs.browser_project || 'desktop')) }}
+        project: ${{ fromJSON((github.event_name == 'push' || inputs.release_version || inputs.browser_project == 'all') && '["desktop","mobile-portrait","mobile-landscape"]' || format('["{0}"]', inputs.browser_project || 'desktop')) }}
     env:
       BROWSER_PROJECT: ${{ matrix.project }}
       PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/web/.vista/test-state/browser-report.json
@@ -167,44 +247,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: ./.github/actions/browser-environment
         with:
           go-version: ${{ env.CI_GO_VERSION }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
           node-version: ${{ env.CI_NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: Install the locked browser runtime
-        timeout-minutes: 5
-        working-directory: web
-        run: |
-          npm ci
-          # Use official Ubuntu sources for this dependency installation only;
-          # the runner's mirror selector can resolve to an unavailable mirror.
-          apt_dir="$RUNNER_TEMP/vista-browser-apt"
-          mkdir -p "$apt_dir"
-          cat > "$apt_dir/sources.list" <<'EOF'
-          deb https://archive.ubuntu.com/ubuntu noble main restricted universe multiverse
-          deb https://archive.ubuntu.com/ubuntu noble-updates main restricted universe multiverse
-          deb https://security.ubuntu.com/ubuntu noble-security main restricted universe multiverse
-          EOF
-          cat > "$apt_dir/apt.conf" <<EOF
-          Dir::Etc::sourcelist "$apt_dir/sources.list";
-          Dir::Etc::sourceparts "-";
-          Acquire::Retries "2";
-          Acquire::http::Timeout "30";
-          Acquire::https::Timeout "30";
-          EOF
-          sudo env APT_CONFIG="$apt_dir/apt.conf" "$(command -v node)" node_modules/playwright/cli.js install-deps chromium
-          npx playwright install chromium
-          node --input-type=module -e 'import { chromium } from "@playwright/test"; console.log("VISTA_CHROME=" + chromium.executablePath())' >> "$GITHUB_ENV"
       - name: Run viewport browser checks
+        if: needs.plan.outputs.deep_run == ''
         shell: bash
         run: |
           # Only pass a validated literal to Make's build flags.
           [[ "$VISTA_BUILD_VERSION" =~ ^(dev|v[0-9]+\.[0-9]+\.[0-9]+)$ ]]
-          make test e2e VERSION="$VISTA_BUILD_VERSION" UPDATE_UA=0 E2E_ARGS="--project=$BROWSER_PROJECT --max-failures=0 --workers=2 --reporter=list,json --global-timeout=1800000"
+          make test e2e VERSION="$VISTA_BUILD_VERSION" UPDATE_UA=0 E2E_ARGS="--project=$BROWSER_PROJECT --forbid-only --max-failures=0 --workers=2 --reporter=list,json --global-timeout=1800000"
+      - name: Run release-version browser checks
+        if: needs.plan.outputs.deep_run != ''
+        run: |
+          [[ "$VISTA_BUILD_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          make test e2e VERSION="$VISTA_BUILD_VERSION" UPDATE_UA=0 E2E_ARGS="--project=$BROWSER_PROJECT --grep @release-version --forbid-only --workers=2 --reporter=list,json --global-timeout=480000"
       - name: Retain the browser result summary
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -229,8 +287,8 @@ jobs:
 
   candidate:
     name: Verify candidate archives
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_version != '' }}
-    needs: [core, native, browser]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.native.result == 'success' && needs.browser.result == 'success' && ((needs.plan.outputs.deep_run != '' && needs.core.result == 'skipped' && needs.race.result == 'skipped') || (needs.plan.outputs.deep_run == '' && needs.core.result == 'success' && needs.race.result == 'success')) }}
+    needs: [plan, core, race, native, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
