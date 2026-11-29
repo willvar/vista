@@ -126,7 +126,7 @@ func checkGTKWindowRecovery() error {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, `<!doctype html><script>fetch('/ready?bridge='+Boolean(window.webkit?.messageHandlers?.external)+'&dark='+matchMedia('(prefers-color-scheme:dark)').matches)</script>`)
+		fmt.Fprint(w, `<!doctype html><script>fetch('/ready?bridge='+Boolean(window.webkit?.messageHandlers?.external)+'&dark='+matchMedia('(prefers-color-scheme:dark)').matches).then(()=>location.assign('/__vista_desktop_locale/zh-CN'))</script>`)
 	}))
 	defer local.Close()
 	intruded := make(chan struct{}, 1)
@@ -173,6 +173,16 @@ func verifyGTKNavigation(d *desktop, loaded <-chan string, foreign string, intru
 		}
 	case <-time.After(5 * time.Second):
 		return errors.New("the protected Linux WebView did not load")
+	}
+	for end := time.Now().Add(3 * time.Second); ; time.Sleep(25 * time.Millisecond) {
+		var label string
+		application.InvokeSync(func() { label = d.labels().open })
+		if label == "打开 Vista" {
+			break
+		}
+		if time.Now().After(end) {
+			return errors.New("native WebView did not deliver its locale")
+		}
 	}
 	g, err := linuxGTK()
 	if err != nil {
@@ -238,5 +248,23 @@ func exerciseGTKWindow(d *desktop) error {
 	if !visible(true) {
 		return errors.New("losing the tray left the desktop window hidden")
 	}
-	return nil
+	var width, height int
+	application.InvokeSync(func() {
+		d.recordWindow(d.home)
+		width, height = d.presentation.Width, d.presentation.Height
+		d.home.Maximise()
+	})
+	for end := time.Now().Add(3 * time.Second); ; time.Sleep(25 * time.Millisecond) {
+		var state presentation
+		application.InvokeSync(func() { d.recordWindow(d.home); state = d.presentation })
+		if state.Maximised {
+			if width < 320 || state.Width != width || state.Height != height {
+				return errors.New("maximizing replaced the remembered normal size")
+			}
+			return nil
+		}
+		if time.Now().After(end) {
+			return errors.New("native maximization was not recorded")
+		}
+	}
 }

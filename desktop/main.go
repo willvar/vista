@@ -104,15 +104,17 @@ func registered(dir string, base *url.URL, pid int) bool {
 }
 
 type desktop struct {
-	app             *application.App
-	base            *url.URL // Read and updated on the native UI thread.
-	dir             string
-	err             error
-	home            *application.WebviewWindow
-	flags           map[string]any
-	tray            trayState
-	startInTray     bool
-	loginExecutable string
+	app                             *application.App
+	base                            *url.URL // Read and updated on the native UI thread.
+	dir                             string
+	err                             error
+	home                            *application.WebviewWindow
+	flags                           map[string]any
+	tray                            trayState
+	startInTray                     bool
+	loginExecutable                 string
+	presentation, savedPresentation presentation
+	presentationPath                string
 	desktopState
 }
 
@@ -155,6 +157,13 @@ func (d *desktop) navigate(raw string, popup, clicked bool) bool {
 	if err != nil || target.User != nil || target.Hostname() == "" || (target.Scheme != "http" && target.Scheme != "https") {
 		return false
 	}
+	if strings.HasPrefix(target.Path, localePath) {
+		if d.base != nil && target.Scheme == d.base.Scheme && target.Host == d.base.Host && !popup && target.RawQuery == "" && target.Fragment == "" {
+			// Only the local WebView can report a locale; this never executes a command.
+			application.InvokeAsync(func() { d.setTrayLanguage(target.Path) })
+		}
+		return false
+	}
 	if d.internal(target) {
 		if popup && clicked {
 			go application.InvokeAsync(func() { d.open(target.String()) })
@@ -193,6 +202,9 @@ func run(startInTray bool) error {
 		return err
 	}
 	d.loginExecutable = executable
+	d.presentationPath = filepath.Join(root, "vista-desktop", "presentation.json")
+	d.presentation = loadPresentation(d.presentationPath)
+	d.savedPresentation = d.presentation
 	options := application.Options{Name: "Vista", Flags: d.flags, SingleInstance: &application.SingleInstanceOptions{
 		UniqueID: desktopInstanceID(root, runtime.GOOS),
 		OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
@@ -210,6 +222,7 @@ func run(startInTray bool) error {
 		return err
 	}
 	d.base, d.dir = base, dir
+	d.flags["vistaDesktopLocaleOrigin"] = base.Scheme + "://" + base.Host
 	platformInfo := d.app.Env.Info().PlatformInfo
 	for _, key := range []string{"webkit2gtk-runtime", "WebView2"} {
 		if version, ok := platformInfo[key].(string); ok && version != "" {
@@ -230,5 +243,7 @@ func run(startInTray bool) error {
 		d.startInTray = false
 	}
 	d.home = d.open(base.String())
-	return errors.Join(d.app.Run(), d.err)
+	err = d.app.Run()
+	d.savePresentation()
+	return errors.Join(err, d.err)
 }

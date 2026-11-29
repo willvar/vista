@@ -22,6 +22,8 @@ Release notes identify downloads that are signed ad hoc and not notarized by App
 
 ## Window and service lifetime
 
+Vista remembers the main window’s normal size and maximized state. Minimized or hidden windows reopen like normal windows, and the window manager places them. The tray menu and its confirmation prompts follow the language selected in the desktop window, not a separate browser tab.
+
 Open `vista` without a command to open or restore the window and tray. `vista web` opens the default browser without a native window or tray. Both reuse the registered local service; new local launches bind to loopback by default, and reuse never changes an existing listener. `vista serve` runs in the foreground without opening a client, and `vista status` only reads the service state. See [the server entry points](../README.md#getting-started).
 
 - Closing the window hides it when the tray is usable. **Quit desktop** removes the icon and leaves the service running. **Stop** stops the service and exits the desktop app.
