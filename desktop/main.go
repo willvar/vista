@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -24,7 +25,16 @@ import (
 	"vista/internal/platform"
 )
 
-func main() { launch.Run(run, startupError) }
+func main() {
+	if os.Getenv(companionEnv) == "1" {
+		_ = os.Unsetenv(companionEnv)
+		if err := runDesktop(true, true); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		return
+	}
+	launch.Run(run, startupError, startServiceTray)
+}
 
 func connect(executable string) (*url.URL, string, serviceStatus, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -112,6 +122,7 @@ type desktop struct {
 	flags                           map[string]any
 	tray                            trayState
 	startInTray                     bool
+	savingImage                     bool
 	loginExecutable                 string
 	presentation, savedPresentation presentation
 	presentationPath                string
@@ -164,6 +175,21 @@ func (d *desktop) navigate(raw string, popup, clicked bool) bool {
 		}
 		return false
 	}
+	if strings.HasPrefix(target.Path, loginPath) {
+		if token, action, ok := loginAction(target.Path); ok && token == d.flags["vistaLoginToken"] && !popup && target.RawQuery == "" && target.Fragment == "" && d.base != nil && target.Scheme == d.base.Scheme && target.Host == d.base.Host {
+			application.InvokeAsync(func() { d.updateLogin(action) })
+		}
+		return false
+	}
+
+	if strings.HasPrefix(target.Path, imageDownloadPath) {
+		token, _ := d.flags["vistaDownloadToken"].(string)
+		if source, ok := desktopDownloadSource(d.base, target, token); ok && !popup {
+			application.InvokeAsync(func() { d.downloadImage(source) })
+		}
+		return false
+	}
+
 	if d.internal(target) {
 		if popup && clicked {
 			go application.InvokeAsync(func() { d.open(target.String()) })
@@ -188,7 +214,9 @@ func desktopInstanceID(root, target string) string {
 	return fmt.Sprintf("%s%x", prefix, sha256.Sum256([]byte(root)))
 }
 
-func run(startInTray bool) error {
+func run(startInTray bool) error { return runDesktop(startInTray, false) }
+
+func runDesktop(startInTray, companion bool) error {
 	d := &desktop{flags: map[string]any{}, startInTray: startInTray}
 	root, err := os.UserConfigDir()
 	if err != nil {
@@ -208,7 +236,7 @@ func run(startInTray bool) error {
 	options := application.Options{Name: "Vista", Flags: d.flags, SingleInstance: &application.SingleInstanceOptions{
 		UniqueID: desktopInstanceID(root, runtime.GOOS),
 		OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
-			if !slices.Contains(data.Args, "--tray") && !slices.Contains(data.Args, "-tray") {
+			if !slices.Contains(data.Args, "--tray") && !slices.Contains(data.Args, "-tray") && !slices.Contains(data.Args, "--service-companion") {
 				application.InvokeAsync(d.showHome)
 			}
 		},
@@ -217,12 +245,22 @@ func run(startInTray bool) error {
 		return err
 	}
 	d.app = application.New(options)
-	base, dir, status, err := connect(executable)
+	var base *url.URL
+	var dir string
+	var status serviceStatus
+	if companion {
+		base, dir, status, err = connectRegistered()
+	} else {
+		base, dir, status, err = connect(executable)
+	}
 	if err != nil {
 		return err
 	}
 	d.base, d.dir = base, dir
 	d.flags["vistaDesktopLocaleOrigin"] = base.Scheme + "://" + base.Host
+	d.flags["vistaLoginToken"] = rand.Text()
+	d.flags["vistaDownloadToken"] = rand.Text()
+	d.refreshLoginFlags(nil)
 	platformInfo := d.app.Env.Info().PlatformInfo
 	for _, key := range []string{"webkit2gtk-runtime", "WebView2"} {
 		if version, ok := platformInfo[key].(string); ok && version != "" {
@@ -239,10 +277,12 @@ func run(startInTray bool) error {
 		}
 	}
 	d.setup(executable, status)
-	if !d.tray.created {
-		d.startInTray = false
+	if companion && !d.tray.created {
+		return nil
 	}
-	d.home = d.open(base.String())
+	if !d.startInTray {
+		d.home = d.open(base.String())
+	}
 	err = d.app.Run()
 	d.savePresentation()
 	return errors.Join(err, d.err)

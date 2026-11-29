@@ -79,7 +79,7 @@ func linuxTrayItems(ctx context.Context, bus *dbus.Conn, pid uint32) []string {
 			continue
 		}
 		var owner uint32
-		if bus.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetConnectionUnixProcessID", 0, service).Store(&owner) == nil && owner == pid {
+		if bus.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetConnectionUnixProcessID", 0, service).Store(&owner) == nil && (pid == 0 || owner == pid) {
 			found = append(found, item)
 		}
 	}

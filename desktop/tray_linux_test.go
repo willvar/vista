@@ -126,30 +126,31 @@ printf '%s\n' "$1" > "$VISTA_TEST_BROWSER_URL"
 			t.Logf("desktop output: %s", data)
 		}
 	})
-	var args []string
-	if mode == "tray-at-launch" {
-		args = []string{"--tray"}
-	}
-	cmd := exec.Command(binary, args...)
-	cmd.Stdout, cmd.Stderr = log, log
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	var exitErr error
-	go func() { exitErr = cmd.Wait(); close(done) }()
-	t.Cleanup(func() {
-		select {
-		case <-done:
-		default:
-			_ = cmd.Process.Kill()
-			<-done
+	if mode != "web-first" {
+		var args []string
+		if mode == "tray-at-launch" {
+			args = []string{"--tray"}
 		}
-	})
+		cmd := exec.Command(binary, args...)
+		cmd.Stdout, cmd.Stderr = log, log
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(done) }()
+		t.Cleanup(func() {
+			select {
+			case <-done:
+			default:
+				_ = cmd.Process.Kill()
+				<-done
+			}
+		})
+	}
 	itemList := func() []string {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		return linuxTrayItems(ctx, bus, uint32(cmd.Process.Pid))
+		return linuxTrayItems(ctx, bus, 0) // The CI wrapper supplies a private tray bus.
 	}
 	waitDesktop(t, "the packaged desktop registers one item", func() bool { return len(itemList()) == 1 })
 	first := itemList()
@@ -193,10 +194,22 @@ printf '%s\n' "$1" > "$VISTA_TEST_BROWSER_URL"
 			t.Fatal(err)
 		}
 	}
-	for _, label := range []string{"Open Vista", "Status", "Restart", "Stop", "Launch at login", "Quit desktop"} {
+	for _, label := range []string{"Open Vista", "Status", "Restart", "Stop Vista Service"} {
 		if _, ok := readMenu()[label]; !ok {
 			t.Fatalf("missing tray action %s", label)
 		}
+	}
+	labels := readMenu()
+	for _, removed := range []string{"Launch at login", "Quit desktop"} {
+		if _, ok := labels[removed]; ok {
+			t.Fatalf("unexpected tray item %q", removed)
+		}
+	}
+	if mode != "desktop-first" {
+		if s, err := readStatus(base); err != nil || s.EventStreams != 0 {
+			t.Fatalf("opened a WebView before request: %+v: %v", s, err)
+		}
+		click("Open Vista")
 	}
 	waitDesktop(t, "WebUI establishes an event stream", func() bool { s, e := readStatus(base); return e == nil && s.EventStreams >= 1 })
 	initial, err := readStatus(base)
@@ -218,10 +231,6 @@ printf '%s\n' "$1" > "$VISTA_TEST_BROWSER_URL"
 			t.Fatalf("status did not report the shared service: %s: %v", out, err)
 		}
 	}
-	click("Launch at login")
-	waitDesktop(t, "login item enabled", func() bool { ok, _ := loginEnabled(binary); return ok })
-	click("Launch at login")
-	waitDesktop(t, "login item disabled", func() bool { ok, e := loginEnabled(binary); return e == nil && !ok })
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	out, err := exec.CommandContext(ctx, binary).CombinedOutput()
 	cancel()
@@ -250,19 +259,19 @@ printf '%s\n' "$1" > "$VISTA_TEST_BROWSER_URL"
 		restarted = s
 		return true
 	})
-	click("Quit desktop")
-	select {
-	case <-done:
-		if exitErr != nil {
-			t.Fatal(exitErr)
+	if mode == "tray-at-launch" {
+		process, err := os.FindProcess(restarted.PID)
+		if err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(8 * time.Second):
-		t.Fatal("desktop did not quit")
-	}
-	if s, e := readStatus(base); e != nil || s.InstanceID != restarted.InstanceID {
-		t.Fatalf("quit changed local service: %+v: %v", s, e)
-	}
-	if err := lifecycle(base, dir, restarted.BinaryHash, "stop"); err != nil {
+		if err := process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := lifecycle(base, dir, restarted.BinaryHash, "stop"); err != nil {
 		t.Fatal(err)
+	}
+	waitDesktop(t, "tray disappears when the service exits", func() bool { return len(itemList()) == 0 })
+	if _, err := readStatus(base); err == nil {
+		t.Fatal("service was restarted by the tray")
 	}
 }

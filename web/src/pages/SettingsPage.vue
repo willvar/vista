@@ -45,6 +45,14 @@ const clientRuntimeLabel = computed(() => clientRuntime.value
   ? [t('runtimeDesktopApp'), ...clientRuntime.value.details].join(' · ')
   : t('runtimeBrowser'))
 function updateClientRuntime() { clientRuntime.value = readClientRuntime() }
+function toggleDesktopLogin(event: Event) {
+  const login = clientRuntime.value?.login
+  if (!login?.available) return
+  const input = event.target as HTMLInputElement
+  const action = input.checked ? 'enable' : 'disable'
+  input.checked = login.enabled
+  window.location.assign(`/__vista_desktop_login/${login.token}/${action}`)
+}
 onMounted(() => {
   window.addEventListener('wails:runtime-config-ready', updateClientRuntime)
   updateClientRuntime()
@@ -292,7 +300,7 @@ watch([() => route.name, () => route.query.session], () => {
         </template>
         <div class="settings-body">
         <nav class="settings-nav" :aria-label="t('settings')">
-          <router-link v-for="section in sections" :key="section.name" :to="{ name: section.name, query: sessionQuery }" :replace="!mobile" :class="{ active: route.name === section.name }" :aria-current="route.name === section.name ? 'page' : undefined"><component :is="section.icon" aria-hidden="true" /><span>{{ t(section.label) }}</span><IconChevronRight class="settings-nav-chevron" aria-hidden="true" /></router-link>
+          <router-link v-for="section in sections" :key="section.name" :to="{ name: section.name, query: sessionQuery }" :replace="!mobile" :class="{ active: route.name === section.name }" :aria-current="route.name === section.name ? 'page' : undefined"><component :is="section.icon" aria-hidden="true" /><span>{{ t(section.name === 'settings-general' && clientRuntime?.login ? 'desktopGeneral' : section.label) }}</span><IconChevronRight class="settings-nav-chevron" aria-hidden="true" /></router-link>
         </nav>
         <NetworkSettings ref="sectionActions" v-if="route.name === 'settings-network'" @modal-open="networkModalOpen = $event" />
         <SearchSettings v-if="route.name === 'settings-search'" @modal-open="searchModalOpen = $event" />
@@ -308,6 +316,12 @@ watch([() => route.name, () => route.query.session], () => {
             <div class="language-setting"><label for="interface-language">{{ t('language') }}</label><v-select id="interface-language" v-model:value="languageChoice" :options="languageOptions" show-search option-filter-prop="searchText" :aria-label="t('language')" /></div>
             <div v-if="regionOptions.length > 1" class="region-setting"><label for="interface-region">{{ t('countryRegion') }}</label><v-select id="interface-region" v-model:value="languagePreference" :options="regionOptions" show-search option-filter-prop="searchText" :aria-label="t('countryRegion')" /></div>
           </div>
+          <section v-if="clientRuntime?.login" class="general-setting" aria-labelledby="desktop-startup">
+            <h3 id="desktop-startup">{{ t('desktopStartup') }}</h3>
+            <label><input type="checkbox" :checked="clientRuntime.login.enabled" :disabled="!clientRuntime.login.available" @change="toggleDesktopLogin" /> {{ t('desktopLaunchAtLogin') }}</label>
+            <p>{{ t('desktopLaunchAtLoginHint') }}</p>
+            <v-alert v-if="clientRuntime.login.failed" type="error" role="alert" :message="t('desktopLoginFailed')" />
+          </section>
           <div class="automatic-title-setting general-setting">
             <v-alert v-if="agentSettingsError" type="error" role="alert" :message="agentSettingsError" />
             <SchemaForm id="title-settings" v-model="titlesDocument" :schema="agentFieldSchemas.automaticTitles" :disabled="agentSettingsLoading || agentSettingsBusy"

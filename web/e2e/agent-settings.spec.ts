@@ -287,3 +287,33 @@ test('Appearance and Personalization remain usable in English and Chinese', asyn
   expect(fixture.forbidden).toEqual([])
   expect(fixture.unexpected).toEqual([])
 })
+
+
+test('desktop-only login startup uses the native setting without a server request @responsive', async ({ page, mockOrigin }) => {
+  await mockAgentSettings(page, mockOrigin)
+  const token = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.replace('I', '2').replace('O', '3')
+  let commands = 0
+  await page.route('**/__vista_desktop_locale/**', route => route.fulfill({ status: 204 }))
+  await page.route('**/__vista_desktop_login/**', async route => {
+    expect(new URL(route.request().url()).pathname).toBe(`/__vista_desktop_login/${token}/enable`)
+    commands++
+    await route.fulfill({ status: 204 })
+  })
+  await page.goto(`${mockOrigin}/settings/general`)
+  const launch = page.getByRole('checkbox', { name: 'Launch Vista at login' })
+  await expect(launch).toHaveCount(0)
+  await page.evaluate(({ origin, token }) => {
+    Object.assign(window, { _wails: { environment: { OS: 'linux' }, flags: { vistaDesktopLocaleOrigin: origin, vistaLoginToken: token, vistaLoginAvailable: true, vistaLoginEnabled: false } } })
+    window.dispatchEvent(new Event('wails:runtime-config-ready'))
+  }, { origin: mockOrigin, token })
+  await expect(launch).not.toBeChecked()
+  await launch.click()
+  await expect.poll(() => commands).toBe(1)
+  await expect(launch).not.toBeChecked()
+  await page.evaluate(() => {
+    const w = window as Window & { _wails?: { flags: { vistaLoginEnabled: boolean } } }
+    w._wails!.flags.vistaLoginEnabled = true
+    window.dispatchEvent(new Event('wails:runtime-config-ready'))
+  })
+  await expect(launch).toBeChecked()
+})

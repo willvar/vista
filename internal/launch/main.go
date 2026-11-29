@@ -24,6 +24,7 @@ import (
 )
 
 var desktopLaunch bool
+var desktopCompanion func()
 
 // Local instance control uses an explicit Direct policy, never the user's
 // configured proxy or an environment proxy.
@@ -33,7 +34,8 @@ var instanceHTTPClient = network.NewClient(http.Client{
 
 // Run owns every public entry point. Only the root action enters the desktop
 // toolkit; the service, Workers and MCP hosts re-execute this same program.
-func Run(openDesktop func(bool) error, startupError func(error)) {
+func Run(openDesktop func(bool) error, startupError func(error), companion func()) {
+	desktopCompanion = companion
 	desktopLaunch = prepareLauncher()
 	var openingDesktop bool
 	command := newRootCommand(func(tray bool) error {
@@ -107,7 +109,7 @@ func newRootCommand(openDesktop func(bool) error) *cobra.Command {
 	root.AddCommand(restartCommand)
 	root.AddCommand(&cobra.Command{Use: "status", Short: "Show service status without starting it", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return status() }})
 	serveCommand := &cobra.Command{Use: "serve", Short: "Run the service in the foreground", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
-		return server.Run(port, startProcessRestart, server.RunOptions{ReservePortRestart: reservePortRestart})
+		return server.Run(port, startProcessRestart, server.RunOptions{ReservePortRestart: reservePortRestart, OnListening: desktopCompanion})
 	}}
 	addPortFlag(serveCommand, &port)
 	root.AddCommand(serveCommand)

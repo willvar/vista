@@ -2403,7 +2403,7 @@ body {
 }
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after {
-    /* Preserve end events used by component and image-preview cleanup. */
+    /* Preserve end events used by component cleanup. */
     transition-duration: 1ms!important;
     transition-delay: 0s!important;
     animation-duration: 1ms!important;

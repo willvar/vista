@@ -30,6 +30,7 @@ func (e *PortReservationError) Unwrap() error { return e.Err }
 
 type RunOptions struct {
 	Listener           net.Listener
+	OnListening        func()
 	WaitForInstance    bool
 	ReservePortRestart func(int) (*ReservedPortRestart, error)
 }
@@ -141,7 +142,7 @@ func (h *appHandler) changePort(w http.ResponseWriter, r *http.Request, config R
 }
 
 // RunReserved is used by a prepared successor, not by ordinary startup.
-func RunReserved(port int, listener net.Listener, restart func(int) (func() error, error), reserve func(int) (*ReservedPortRestart, error)) error {
+func RunReserved(port int, listener net.Listener, restart func(int) (func() error, error), reserve func(int) (*ReservedPortRestart, error), onListening func()) error {
 	if listener == nil {
 		return errors.New("invalid reserved listener")
 	}
@@ -156,7 +157,7 @@ func RunReserved(port int, listener net.Listener, restart func(int) (func() erro
 	if listener.Addr().String() != config.Address() {
 		return errors.New("invalid reserved listener")
 	}
-	return Run(port, restart, RunOptions{Listener: listener, WaitForInstance: true, ReservePortRestart: reserve})
+	return Run(port, restart, RunOptions{Listener: listener, WaitForInstance: true, ReservePortRestart: reserve, OnListening: onListening})
 }
 
 func waitInstanceLock(ctx context.Context, try func() error) error {
