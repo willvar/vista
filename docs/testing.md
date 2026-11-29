@@ -48,7 +48,7 @@ Set `TEST_BASE=<commit>` to include changes already committed since an earlier v
 The selector in [`e2e-coverage.ts`](../web/scripts/e2e-coverage.ts) adds the browser consumers of known modules and always retains `@smoke` workflows.
 Shared components, global styles, fixtures, build/configuration changes and unclassified source select the complete browser suite.
 Regenerated frontend bundles follow the accompanying source selection; bundle-only changes select the complete suite.
-Documentation and unit-test-only edits retain smoke without adding unrelated browser scenarios.
+Documentation, unit tests and explicitly classified release infrastructure changes retain smoke without adding unrelated browser scenarios. Main CI still runs the complete browser matrix.
 Selection and result records, source identity, binary SHA-256 and elapsed browser time are written under `.vista/acceptance/local-checks/`.
 Custom file/grep filters use `make test e2e`; the local selector rejects filters that could silently remove mandatory smoke or consumers.
 
@@ -67,9 +67,8 @@ Pure state/protocol checks also run through Node and Go tests rather than depend
 Main additionally runs Go race checks and the complete desktop and responsive mobile browser projects with a `dev` binary. PR or manual diagnostics do not count as reusable main evidence.
 For a focused manual browser diagnosis use `gh workflow run validate.yml -f browser=true -f browser_project=desktop`, or select either mobile project. A manual branch run without a release version and with `browser_project=all` retains Go and native validation.
 
-A candidate for the intended release version is dispatched as described in [the repository rules](../AGENTS.md#build-and-verification). `Plan candidate validation` reports the reusable main run or why full checks are needed.
-The evidence belongs to the exact commit and workflow in the same repository and must be successful and complete on the first attempt before candidate dispatch. A failed required test on that source is not bypassed by a later success.
-If no qualifying main evidence is available, the candidate runs the full browser and Go/frontend checks. With reusable evidence, it still runs `@release-version` browser cases (currently the version-derived default User-Agent check) on the intended release version in the applicable viewports. Both paths build and validate the six release archives.
+A signed annotated `vMAJOR.MINOR.PATCH` tag requests publication; there is no need to wait before pushing it. An optional manual candidate validates without publishing. The tag plan waits up to the planning job's 45-minute deadline for existing exact-commit `main` runs and same-version candidates. It reuses complete first-attempt evidence, using a candidate only while all six archives remain available. A known required-test failure on the source blocks publication.
+Without reusable main evidence, version validation runs the full browser and Go/frontend checks. With reusable main evidence it runs the `@release-version` browser cases (currently the version-derived default User-Agent check). Either path validates all six native release archives on the intended version if no tested candidate can be reused.
 
 The native matrix builds and packages committed source separately for x86-64 and ARM64 on Linux, Windows and macOS, covering all six system/architecture combinations.
 [`ci_native.py`](../scripts/ci_native.py) rejects a cross-compiled target, checks source/platform build metadata, verifies archive contents and checksums, and runs the unpacked executable through the existing application, platform and MCP-host tests.
@@ -86,9 +85,7 @@ Browser OS dependencies use official Ubuntu archive/security sources through a t
 Native reports, archives and browser summaries are retained for three days; browser traces/screenshots are uploaded on failure only.
 Runner results establish the checks actually run; simulated model endpoints do not establish live-provider compatibility.
 
-A signed annotated `vMAJOR.MINOR.PATCH` tag starts publication, not a new validation or build.
-The tag message supplies the release notes. [`ci_release.py`](../scripts/ci_release.py) rechecks the candidate evidence and verifies every native report's source, version, result and archive checksum, then combines the exact tested archives with one `SHA256SUMS` file.
-Only the publishing job has repository write permission; it creates a regular GitHub Release after uploading the archives, without rebuilding or replacing an existing published release.
+Only the publishing job has repository write permission. It verifies the trusted tag signature and remote tag identity again, collects the exact tested archives with `SHA256SUMS`, and uses the tag message as release notes. It never moves a tag or replaces assets of an existing release or draft. If validation fails, the tag stays but no release is created.
 
 ## Target-platform application checks
 

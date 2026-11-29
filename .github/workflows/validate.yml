@@ -48,36 +48,44 @@ env:
 jobs:
   plan:
     name: Plan candidate validation
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_version != '' }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.release_version != '') || (github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 45
     permissions:
       actions: read
       contents: read
     outputs:
       deep_run: ${{ steps.evidence.outputs.deep_run }}
+      candidate_run: ${{ steps.evidence.outputs.candidate_run }}
+      tag_object: ${{ steps.evidence.outputs.tag_object }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Resolve exact-source deep validation
         id: evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
-          deep_run=$(python3 scripts/ci_release.py --find-deep "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA" --before "$created")
-          printf 'deep_run=%s\n' "$deep_run" >> "$GITHUB_OUTPUT"
-          if [[ -n "$deep_run" ]]; then
-            echo "Reusing full validation from [main run $deep_run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$deep_run). Running version-sensitive browser and six native checks." | tee -a "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag_object=$(python3 scripts/ci_release.py --verify-release-tag "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA")
+            after=$(jq -r .after "$GITHUB_EVENT_PATH")
+            [[ "$after" == "$tag_object" || "$after" == "$GITHUB_SHA" ]]
+            printf 'tag_object=%s\n' "$tag_object" >> "$GITHUB_OUTPUT"
+            plan=$(python3 scripts/ci_release.py --plan-tag "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA")
+            printf '%s\n' "$plan" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
           else
-            echo "No eligible main validation found. Running full candidate checks." | tee -a "$GITHUB_STEP_SUMMARY"
+            created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+            deep_run=$(python3 scripts/ci_release.py --find-deep "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA" --before "$created")
+            printf 'deep_run=%s\n' "$deep_run" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
           fi
 
   core:
     name: Go and frontend checks
     needs: plan
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.ref_type == 'branch' && (github.event_name == 'push' || (inputs.release_version == '' && inputs.browser_project == 'all') || (inputs.release_version != '' && needs.plan.result == 'success' && needs.plan.outputs.deep_run == '')))) }}
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') || (github.event_name == 'workflow_dispatch' && inputs.release_version == '' && inputs.browser_project == 'all') || (needs.plan.result == 'success' && needs.plan.outputs.candidate_run == '' && needs.plan.outputs.deep_run == '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -135,7 +143,7 @@ jobs:
   race:
     name: Go race checks
     needs: plan
-    if: ${{ !cancelled() && github.ref_type == 'branch' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && ((inputs.release_version == '' && inputs.browser_project == 'all') || (inputs.release_version != '' && needs.plan.result == 'success' && needs.plan.outputs.deep_run == '')))) }}
+    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref_type == 'branch') || (github.event_name == 'workflow_dispatch' && inputs.release_version == '' && inputs.browser_project == 'all') || (needs.plan.result == 'success' && needs.plan.outputs.candidate_run == '' && needs.plan.outputs.deep_run == '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -151,7 +159,7 @@ jobs:
   native:
     name: Native ${{ matrix.target }}
     needs: plan
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && ((inputs.release_version == '' && inputs.browser_project == 'all') || needs.plan.result == 'success') }}
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.release_version == '' && inputs.browser_project == 'all') || (needs.plan.result == 'success' && needs.plan.outputs.candidate_run == '')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -233,7 +241,7 @@ jobs:
   browser:
     name: Linux browser ${{ matrix.project }}
     needs: plan
-    if: ${{ !cancelled() && github.ref_type == 'branch' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && ((inputs.release_version == '' && inputs.browser) || needs.plan.result == 'success'))) }}
+    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref_type == 'branch') || (github.event_name == 'workflow_dispatch' && inputs.release_version == '' && inputs.browser) || (needs.plan.result == 'success' && needs.plan.outputs.candidate_run == '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
@@ -304,29 +312,43 @@ jobs:
 
   release:
     name: Publish tested archives
-    if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+    needs: [plan, candidate]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.plan.result == 'success' && ((needs.plan.outputs.candidate_run != '' && needs.candidate.result == 'skipped') || (needs.plan.outputs.candidate_run == '' && needs.candidate.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       actions: read
       contents: write
+    env:
+      CANDIDATE_RUN: ${{ needs.plan.outputs.candidate_run }}
+      TAG_OBJECT: ${{ needs.plan.outputs.tag_object }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Require a complete pre-tag release candidate
-        id: candidate
+      - name: Recheck exact-source release evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run_id=$(python3 scripts/ci_release.py --find-candidate "$GITHUB_REPOSITORY" --check-tag --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA")
-          printf 'run_id=%s\n' "$run_id" >> "$GITHUB_OUTPUT"
-          printf 'Promoting tested archives from candidate run %s\n' "$run_id"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+          set -euo pipefail
+          python3 scripts/ci_release.py --check-release-history "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA"
+          if [[ -n "$CANDIDATE_RUN" ]]; then
+            run=$(python3 scripts/ci_release.py --find-candidate "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA")
+            [[ "$run" == "$CANDIDATE_RUN" ]]
+          fi
+      - name: Download archives from this tag run
+        if: env.CANDIDATE_RUN == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-*
+          path: .vista/ci/artifacts
+      - name: Download archives from the validated candidate
+        if: env.CANDIDATE_RUN != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ steps.candidate.outputs.run_id }}
+          run-id: ${{ env.CANDIDATE_RUN }}
           pattern: native-*
           path: .vista/ci/artifacts
       - name: Verify tested archives and combine checksums
@@ -334,4 +356,13 @@ jobs:
       - name: Create release with the tag's notes
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$VISTA_BUILD_VERSION" .vista/ci/release/* --verify-tag --title "$VISTA_BUILD_VERSION" --notes-from-tag
+        run: |
+          set -euo pipefail
+          [[ "$TAG_OBJECT" =~ ^[0-9a-f]{40}$ ]]
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$VISTA_BUILD_VERSION" <<< "$existing"; then
+            echo 'A release or draft for this version already exists; refusing to replace assets.' >&2
+            exit 1
+          fi
+          python3 scripts/ci_release.py --verify-release-tag "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA" --tag-object "$TAG_OBJECT"
+          gh release create "$VISTA_BUILD_VERSION" .vista/ci/release/* --verify-tag --title "$VISTA_BUILD_VERSION" --notes-from-tag
