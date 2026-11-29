@@ -864,22 +864,31 @@ nativeScrollbarTest.describe('native conversation scrollbar', () => {
     const x = bounds.right - bounds.gutter / 2
     const y = (fraction: number) => bounds.top + bounds.gutter + thumb / 2 + (track - thumb) * fraction
     try {
-      await page.mouse.move(x, y(1))
-      await page.mouse.down()
-      try {
-        // A native thumb can move before pointerup but report the scroll in a later task.
-        // Delay the notification only: the mouse must still move the actual scrollbar.
-        await scroller.evaluate(element => {
-          const hold = (event: Event) => event.stopImmediatePropagation()
-          element.addEventListener('scroll', hold, true)
-          document.addEventListener('pointerup', () => setTimeout(() => {
-            element.removeEventListener('scroll', hold, true)
-            element.dispatchEvent(new Event('scroll'))
-          }, 0), { capture: true, once: true })
-        })
-        await page.mouse.move(x, y(.4))
-        await expect.poll(() => distanceToLatest(page)).toBeGreaterThan(bounds.viewport / 2)
-      } finally { await page.mouse.up() }
+      // The host's native scrollbar can place its buttons and thumb slightly
+      // differently. Re-grab only if the previous press did not move it at all.
+      const grabOffsets = [0, -bounds.gutter / 2, bounds.gutter / 2, -bounds.gutter, bounds.gutter]
+      let distance = 0
+      for (const offset of grabOffsets) {
+        await page.mouse.move(x, y(1) + offset)
+        await page.mouse.down()
+        try {
+          // Keep browser motion real, but delay its notification until release.
+          await scroller.evaluate(element => {
+            const hold = (event: Event) => event.stopImmediatePropagation()
+            element.addEventListener('scroll', hold, true)
+            document.addEventListener('pointerup', () => setTimeout(() => {
+              element.removeEventListener('scroll', hold, true)
+              if (element.scrollHeight - element.scrollTop - element.clientHeight > 3) element.dispatchEvent(new Event('scroll'))
+            }, 0), { capture: true, once: true })
+          })
+          await page.mouse.move(x, y(.4), { steps: 4 })
+          // Give the compositor a chance to deliver the real scroll offset.
+          await scroller.evaluate(element => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+          distance = await distanceToLatest(page)
+        } finally { await page.mouse.up() }
+        if (distance > 3) break
+      }
+      expect(distance, 'The real scrollbar thumb moved into cold history before release').toBeGreaterThan(bounds.viewport / 2)
       await expect.poll(() => fixture.outputReads.length).toBeGreaterThan(0)
       await expect.poll(async () => JSON.parse(await page.locator('body').getAttribute('data-scroll-loads') || '[]').length).toBeGreaterThan(0)
       await assertTopScrollLoading(page, origin)
