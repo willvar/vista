@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from ci_release import CANDIDATE_STEPS, TARGETS, find_candidate, github_entries
+from ci_release import CANDIDATE_STEPS, DEEP_STEPS, REUSE_STEPS, TARGETS, find_candidate, github_entries
 
 
 class CandidateTests(unittest.TestCase):
@@ -13,11 +13,15 @@ class CandidateTests(unittest.TestCase):
         return {"id": run_id, "event": "workflow_dispatch", "head_sha": self.source,
                 "head_repository": {"full_name": self.repo}, "display_title": f"Release candidate {self.version}",
                 "run_attempt": 1, "status": "completed", "conclusion": "success",
-                "updated_at": "2026-11-23T12:00:00Z", **override}
+                "created_at": "2026-11-23T11:00:00Z", "updated_at": "2026-11-23T12:00:00Z", **override}
 
-    def jobs(self, *, omit=None, failure=None, skip=None):
+    def main_run(self, run_id=201, **override):
+        return {**self.run_info(run_id), "event": "push", "head_branch": "main",
+                "display_title": "Validate main", "updated_at": "2026-11-23T10:00:00Z", **override}
+
+    def jobs(self, required_steps=CANDIDATE_STEPS, *, omit=None, failure=None, skip=None):
         results = []
-        for name, required in CANDIDATE_STEPS.items():
+        for name, required in required_steps.items():
             if name == omit:
                 continue
             steps = [{"name": step, "conclusion": "skipped" if skip == step else "success"} for step in required]
@@ -28,7 +32,7 @@ class CandidateTests(unittest.TestCase):
                             "conclusion": "failure" if failure and name == failure[0] else "success"})
         return results
 
-    def find(self, runs, *, attempts=None, artifacts=None, tagged_at=None):
+    def find(self, runs, *, attempts=None, artifacts=None, tagged_at=None, deep=()):
         responses = {"workflow_runs": runs,
                      "artifacts": [{"name": "native-" + target.replace("/", "-"), "expired": False}
                                    for target in TARGETS] if artifacts is None else artifacts}
@@ -37,9 +41,12 @@ class CandidateTests(unittest.TestCase):
             self.assertTrue(endpoint.startswith(f"repos/{self.repo}/actions/"))
             if field == "jobs":
                 _, run, _, attempt, _ = endpoint.rsplit("/", 4)
-                return (attempts or {}).get((int(run), int(attempt)), self.jobs())
+                return (attempts or {}).get((int(run), int(attempt)), self.jobs(DEEP_STEPS if int(run) >= 200 else CANDIDATE_STEPS))
             if field == "workflow_runs":
                 self.assertTrue(endpoint.endswith("/workflows/validate.yml/runs"))
+                if query["event"] == "push":
+                    self.assertEqual(query, {"event": "push", "head_sha": self.source, "branch": "main"})
+                    return deep
                 self.assertEqual(query, {"event": "workflow_dispatch", "head_sha": self.source})
             return responses[field]
 
@@ -114,6 +121,38 @@ class CandidateTests(unittest.TestCase):
     def test_expired_or_missing_archives_cannot_be_promoted(self):
         with self.assertRaisesRegex(ValueError, "retained native archives"):
             self.find([self.run_info(101)], artifacts=[{"name": "native-linux-amd64", "expired": True}])
+
+    def test_reuse_requires_exact_completed_main_evidence_and_version_checks(self):
+        run = self.run_info(101)
+        reuse = self.jobs(REUSE_STEPS)
+        main = self.main_run()
+        self.assertEqual(self.find([run], deep=[main], attempts={(101, 1): reuse}), 101)
+        for wrong in (None, self.main_run(head_sha="b" * 40), self.main_run(head_branch="other"),
+                      self.main_run(event="pull_request"), self.main_run(run_attempt=2),
+                      self.main_run(status="in_progress"), self.main_run(updated_at="2026-11-01T10:00:00Z"),
+                      self.main_run(updated_at="2026-11-23T11:00:01Z"),
+                      self.main_run(head_repository={"full_name": "other/demo"})):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "no complete first-attempt candidate"):
+                self.find([run], deep=[wrong] if wrong else [], attempts={(101, 1): reuse})
+        for attempts in (
+            {(101, 1): reuse, (201, 1): self.jobs(DEEP_STEPS, omit="Linux browser mobile-landscape")},
+            {(101, 1): self.jobs(REUSE_STEPS, skip="Run release-version browser checks")},
+            {(101, 1): [*reuse, *self.jobs({"Go race checks": {"Check Go race safety"}})]},
+        ):
+            with self.subTest(attempts=list(attempts)), self.assertRaisesRegex(ValueError, "no complete first-attempt candidate"):
+                self.find([run], deep=[main], attempts=attempts)
+
+    def test_main_assertion_failure_blocks_even_full_fallback_and_later_green(self):
+        failed = self.jobs(DEEP_STEPS, failure=("Linux browser desktop", "Run viewport browser checks"))
+        with self.assertRaisesRegex(ValueError, "validation run 201, attempt 1.*fix and validate"):
+            self.find([self.run_info(101)], deep=[self.main_run(202), self.main_run(run_attempt=2)],
+                      attempts={(201, 1): failed})
+
+    def test_main_infrastructure_does_not_poison_full_candidate(self):
+        main = self.main_run(conclusion="failure")
+        jobs = self.jobs(DEEP_STEPS, skip="Run viewport browser checks",
+                         failure=("Fast CI", "Require fast code and browser checks"))
+        self.assertEqual(self.find([self.run_info(101)], deep=[main], attempts={(201, 1): jobs}), 101)
 
     def test_lookup_requires_complete_paginated_evidence(self):
         with patch("ci_release.subprocess.check_output", return_value='[{"total_count":2,"jobs":[{}]}]'):

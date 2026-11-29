@@ -17,19 +17,31 @@ from package_release import archive_name
 UNNOTARIZED_NOTICE = "The macOS downloads are not notarized by Apple."
 
 
-CANDIDATE_STEPS = {
+CORE_STEPS = {
     "Go and frontend checks": {
-        "Check release safeguards", "Check Go, race safety, frontend types and units",
+        "Check release safeguards", "Check Go and frontend types and units",
         "Check bundled license notices", "Check generated frontend files",
     },
+    "Go race checks": {"Check Go race safety"},
+}
+BROWSER_JOBS = tuple(f"Linux browser {project}"
+                     for project in ("desktop", "mobile-portrait", "mobile-landscape"))
+DEEP_STEPS = {**CORE_STEPS, **{name: {"Run viewport browser checks"} for name in BROWSER_JOBS},
+              "Browser smoke": {"Run fixed browser smoke checks"},
+              "Fast CI": {"Require fast code and browser checks"}}
+CANDIDATE_ALWAYS = {
     **{f"Native {target}": {
         "Build, unpack and run the Windows desktop application" if target.startswith("windows/")
         else "Build, unpack and run the native application",
     } for target in TARGETS},
-    **{f"Linux browser {project}": {"Run viewport browser checks"}
-       for project in ("desktop", "mobile-portrait", "mobile-landscape")},
+    "Plan candidate validation": {"Resolve exact-source deep validation"},
     "Verify candidate archives": {"Verify all tested native archives"},
 }
+CANDIDATE_STEPS = {**CANDIDATE_ALWAYS, **CORE_STEPS,
+                   **{name: {"Run viewport browser checks"} for name in BROWSER_JOBS}}
+REUSE_STEPS = {**CANDIDATE_ALWAYS,
+               **{name: {"Run release-version browser checks"} for name in BROWSER_JOBS}}
+DEEP_MAX_AGE_SECONDS = 14 * 24 * 60 * 60
 
 
 def git(*args):
@@ -63,38 +75,81 @@ def github_entries(endpoint, field, **query):
     return entries
 
 
-def clean_candidate_jobs(jobs):
-    # GitHub includes the tag-only publication job even on a candidate dispatch.
-    publication_name = "Publish tested archives"
-    publication = [job for job in jobs if job["name"] == publication_name]
-    if len(publication) > 1 or any(
-        job["status"] != "completed" or job["conclusion"] != "skipped"
-        or any(step["conclusion"] != "skipped" for step in job["steps"])
-        for job in publication
-    ):
+def skipped_job(job):
+    return (job["status"] == "completed" and job["conclusion"] == "skipped"
+            and all(step["conclusion"] == "skipped" for step in job["steps"]))
+
+
+def passed_jobs(jobs, required, optional_skipped=(), *, exact=True):
+    by_name = {job["name"]: job for job in jobs}
+    if len(jobs) != len(by_name) or not required.keys() <= by_name.keys():
         return False
-    jobs = [job for job in jobs if job["name"] != publication_name]
-    if len(jobs) != len(CANDIDATE_STEPS) or {job["name"] for job in jobs} != CANDIDATE_STEPS.keys():
+    if exact and any(name not in optional_skipped or not skipped_job(by_name[name])
+                     for name in by_name.keys() - required.keys()):
         return False
-    return all(job["status"] == "completed" and job["conclusion"] == "success"
-               and CANDIDATE_STEPS[job["name"]] <= {step["name"] for step in job["steps"]
-                                                    if step["conclusion"] == "success"}
-               for job in jobs)
+    return all(by_name[name]["status"] == "completed" and by_name[name]["conclusion"] == "success"
+               and steps <= {step["name"] for step in by_name[name]["steps"] if step["conclusion"] == "success"}
+               for name, steps in required.items())
+
+
+def validation_attempts(actions, run, required):
+    for attempt in range(1, run["run_attempt"] + 1):
+        jobs = github_entries(f"{actions}/runs/{run['id']}/attempts/{attempt}/jobs", "jobs")
+        for job in jobs:
+            checked = required.get(job["name"], ())
+            for step in job["steps"]:
+                if step["name"] in checked and (step["conclusion"] in {"failure", "timed_out"}
+                        or step["conclusion"] == "cancelled" and job["conclusion"] == "timed_out"):
+                    raise ValueError(f"validation run {run['id']}, attempt {attempt}: {job['name']} / {step['name']} failed; fix and validate a new source commit")
+        yield jobs
+
+
+def source_runs(repo, source, event, **query):
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo, re.ASCII) or not re.fullmatch(r"[0-9a-f]{40}", source):
+        raise ValueError("validation lookup requires OWNER/REPO and a full commit SHA")
+    actions = f"repos/{repo}/actions"
+    runs = github_entries(f"{actions}/workflows/validate.yml/runs", "workflow_runs",
+                          event=event, head_sha=source, **query)
+    return actions, [run for run in runs if run["event"] == event and run["head_sha"] == source
+                     and (run.get("head_repository") or {}).get("full_name", "").lower() == repo.lower()]
+
+
+def timestamp(text):
+    return datetime.fromisoformat(text).timestamp()
+
+
+def deep_history(repo, source):
+    actions, runs = source_runs(repo, source, "push", branch="main")
+    completed = []
+    # An aggregate can fail because a runner never reached the actual test.
+    test_steps = {name: steps for name, steps in DEEP_STEPS.items() if name != "Fast CI"}
+    for run in runs:
+        if run.get("head_branch") != "main" or run["display_title"] != "Validate main":
+            continue
+        for jobs in validation_attempts(actions, run, test_steps):
+            if (run["status"] == "completed" and run["run_attempt"] == 1 and run["conclusion"] == "success"
+                    and passed_jobs(jobs, DEEP_STEPS, exact=False)):
+                completed.append((timestamp(run["updated_at"]), run["id"]))
+    return completed
+
+
+def eligible_deep(history, before):
+    return max((run_id for completed, run_id in history
+                if before - DEEP_MAX_AGE_SECONDS <= completed <= before), default=None)
 
 
 def find_candidate(repo, version, source, tagged_at=None):
     require_release_version(version)
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo, re.ASCII) or not re.fullmatch(r"[0-9a-f]{40}", source):
-        raise ValueError("candidate lookup requires OWNER/REPO and a full commit SHA")
-    actions = f"repos/{repo}/actions"
-    runs = github_entries(f"{actions}/workflows/validate.yml/runs", "workflow_runs",
-                          event="workflow_dispatch", head_sha=source)
+    actions, runs = source_runs(repo, source, "workflow_dispatch")
+    history = deep_history(repo, source)  # Also reject known main failures even on the fallback path.
+    ignored = {"Publish tested archives", "Browser smoke", "Fast CI"}
+    failure_steps = {**CANDIDATE_STEPS, **{name: CANDIDATE_STEPS[name] | REUSE_STEPS[name] for name in BROWSER_JOBS}}
+    # Evidence lookup itself is not a test assertion.
+    failure_steps.pop("Plan candidate validation")
     eligible = []
     for run in runs:
         title = re.fullmatch(r"Release candidate (v[0-9]+\.[0-9]+\.[0-9]+)", run["display_title"])
-        if (run["event"] != "workflow_dispatch" or run["head_sha"] != source
-                or (run.get("head_repository") or {}).get("full_name", "").lower() != repo.lower()
-                or not title):
+        if not title:
             continue
         try:
             build_version(title[1])
@@ -102,23 +157,18 @@ def find_candidate(repo, version, source, tagged_at=None):
             continue  # A mistyped version is not a test of this source.
         matching_version = title[1] == version
         run_id, attempts = run["id"], run["run_attempt"]
-        if run["status"] != "completed":
-            if matching_version:
-                raise ValueError(f"candidate run {run_id} is not complete")
-            continue
+        if matching_version and run["status"] != "completed":
+            raise ValueError(f"candidate run {run_id} is not complete")
         # Do not erase this source's test failures by retrying or renaming the version.
-        for attempt in range(1, attempts + 1):
-            jobs = github_entries(f"{actions}/runs/{run_id}/attempts/{attempt}/jobs", "jobs")
-            for job in jobs:
-                checked = CANDIDATE_STEPS.get(job["name"], ())
-                for step in job["steps"]:
-                    if step["name"] in checked and (step["conclusion"] in {"failure", "timed_out"}
-                            or step["conclusion"] == "cancelled" and job["conclusion"] == "timed_out"):
-                        raise ValueError(f"candidate run {run_id}, attempt {attempt}: {job['name']} / {step['name']} failed; fix and validate a new source commit")
-            if matching_version and attempts == 1 and run["conclusion"] == "success" and clean_candidate_jobs(jobs):
-                completed_at = datetime.fromisoformat(run["updated_at"]).timestamp()
-                if tagged_at is None or completed_at <= tagged_at:
-                    eligible.append(run_id)
+        for jobs in validation_attempts(actions, run, failure_steps):
+            if not (matching_version and attempts == 1 and run["status"] == "completed"
+                    and run["conclusion"] == "success"):
+                continue
+            full = passed_jobs(jobs, CANDIDATE_STEPS, ignored)
+            reused = (passed_jobs(jobs, REUSE_STEPS, ignored | CORE_STEPS.keys())
+                      and eligible_deep(history, timestamp(run["created_at"])))
+            if (full or reused) and (tagged_at is None or timestamp(run["updated_at"]) <= tagged_at):
+                eligible.append(run_id)
     native_names = sorted(f"native-{target.replace('/', '-')}" for target in TARGETS)
     for run_id in sorted(eligible, reverse=True):
         artifacts = github_entries(f"{actions}/runs/{run_id}/artifacts", "artifacts")
@@ -186,10 +236,22 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--candidate", action="store_true", help="Verify candidate archives without a tag")
     modes.add_argument("--find-candidate", metavar="OWNER/REPO", help="Print the promotable GitHub run ID")
+    modes.add_argument("--find-deep", metavar="OWNER/REPO", help="Print reusable main run ID, or nothing")
+    parser.add_argument("--before", help="GitHub creation timestamp for the candidate run")
     parser.add_argument("--check-tag", action="store_true", help="Check only the tag, or require the candidate to predate it")
     parser.add_argument("--artifacts", type=Path, default=ROOT / ".vista/ci/artifacts")
     parser.add_argument("--output", type=Path, default=ROOT / ".vista/ci/release")
     args = parser.parse_args()
+    if args.find_deep:
+        if not args.before or args.check_tag:
+            parser.error("--find-deep needs --before and does not accept --check-tag")
+        require_release_version(args.version)
+        run_id = eligible_deep(deep_history(args.find_deep, args.source), timestamp(args.before))
+        if run_id is not None:
+            print(run_id)
+        return
+    if args.before:
+        parser.error("--before requires --find-deep")
     if args.candidate and args.check_tag:
         parser.error("a candidate runs without a release tag")
     if args.check_tag or not (args.candidate or args.find_candidate):
