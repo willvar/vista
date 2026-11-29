@@ -107,7 +107,7 @@ func TestConversationGroupLifecycle(t *testing.T) {
 			t.Fatal("expected one committed workspace change")
 		}
 	}
-	notify, release, ok := a.hub.subscribe(grandchild)
+	notify, release, ok := a.hub.subscribe(grandchild, root)
 	if !ok {
 		t.Fatal("could not observe the branch")
 	}
@@ -115,7 +115,7 @@ func TestConversationGroupLifecycle(t *testing.T) {
 	assertNotified := func() {
 		t.Helper()
 		select {
-		case <-notify:
+		case <-notify.wake:
 		default:
 			t.Fatal("branch subscribers weren't notified")
 		}

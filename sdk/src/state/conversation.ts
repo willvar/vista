@@ -2,6 +2,7 @@ import type { Artifact, ConversationSnapshot, Job, Message, ModelDraft, ModelInf
 import { reduceMainOutputEvent, type MainOutputRecord } from './mainOutputs.js'
 import { isInputQueueEvent, projectInputQueue, reduceInputQueue } from './inputQueue.js'
 import { agentFailureReason, isTimelineEvent } from './events.js'
+import { mergeSessionTitle } from './workspace.js'
 
 export function jobActive(job: Job) { return job.status === 'starting' || job.status === 'running' }
 
@@ -199,7 +200,14 @@ export function reduceConversationEvent(state: ConversationState, event: StreamE
     const at = event.createdAt || data.createdAt
     if (at && (!next.runClock.lastActivityAt || Date.parse(at) > Date.parse(next.runClock.lastActivityAt))) next.runClock = { ...next.runClock, lastActivityAt: at }
   }
-  if ((event.kind === 'session_title' || event.kind === 'session_renamed') && next.selected && typeof data?.title === 'string') next.selected = { ...next.selected, title: data.title }
+  // Child logs may still contain legacy title events. They advance replay,
+  // but only the root log can change the group's current title.
+  if ((event.kind === 'session_title' || event.kind === 'session_renamed') && typeof data?.title === 'string'
+    && next.selected && !next.selected.branchRootId && event.sequence > (next.selected.titleThroughSequence ?? 0)) {
+    const title = { ...next.selected, title: data.title }
+    if (title.titleThroughSequence !== undefined) title.titleThroughSequence = event.sequence
+    next.selected = title
+  }
   if (event.kind === 'message') next = appendMessage(next, data as Message)
   if (event.kind === 'run_finished' && runId) {
     next.finishedRuns = { ...next.finishedRuns, [runId]: true }
@@ -274,7 +282,7 @@ export function restoreConversationSnapshot(old: ConversationState, snapshot: Co
   next.inputConfirmations = old.inputConfirmations.filter(event => event.sequence > snapshot.throughSequence)
   const queue = projectInputQueue(next)
   // The database snapshot wins over older lifecycle records in its event window.
-  next.selected = { ...session, inputQueuePaused: queue.paused, pendingInputCount: queue.items.length }
+  next.selected = { ...mergeSessionTitle(session, old.selected), inputQueuePaused: queue.paused, pendingInputCount: queue.items.length }
   if (!session.executing && next.activeRunID) {
     next.finishedRuns = { ...next.finishedRuns, [next.activeRunID]: true }
     next.runProgress = { runId: next.activeRunID, phase: 'finished' }

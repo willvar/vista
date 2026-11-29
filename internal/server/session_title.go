@@ -117,8 +117,13 @@ func (a *App) saveSessionTitle(ctx context.Context, sessionID, messageID, title 
 		return
 	}
 	if event != nil {
-		a.notifySession(sessionID, "sessions")
+		a.notifySessionTitle(event.SessionID)
 	}
+}
+
+func (a *App) notifySessionTitle(rootID string) {
+	a.hub.titleChanged(rootID)
+	a.updates.notify("sessions")
 }
 
 func logSessionTitleFailure(sessionID string, model modelcfg.Model, stage string, err error) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createConversationState, reduceConversationEvent } from '../dist/state/conversation.js'
-import { compareSessionOrder, mergeSessionSnapshot, sessionEntryId, sessionHasUnread, sessionListActivity, sessionNeedsAttention, sessionSnapshotIsCurrent } from '../dist/state/workspace.js'
+import { createConversationState, reduceConversationEvent, restoreConversationSnapshot } from '../dist/state/conversation.js'
+import { compareSessionOrder, mergeSessionSnapshot, mergeSessionTitle, sessionEntryId, sessionHasUnread, sessionListActivity, sessionNeedsAttention, sessionSnapshotIsCurrent } from '../dist/state/workspace.js'
 import type { Session } from '../dist/types.js'
 
 const session: Session = { id: 'a', title: 'New session', modelKey: '', open: true, running: true, executing: false, createdAt: '' }
@@ -112,4 +112,36 @@ test('list activity uses the group projection without changing branch read curso
   const merged = mergeSessionSnapshot([root], { ...root, branchGroup: undefined, readSequence: 40 }, { sessionId: 'a', eventSequence: 30 }, 40)[0]!
   assert.deepEqual(merged.branchGroup, root.branchGroup)
   assert.equal(merged.readSequence, 40)
+})
+
+test('title freshness is independent of the selected branch event cursor', () => {
+  const branch: Session = { ...session, id: 'branch', branchRootId: session.id, title: 'Before', titleThroughSequence: 7 }
+  const changed = { ...branch, title: 'After', titleThroughSequence: 8 }
+  const boundary = { sessionId: branch.id, eventSequence: 55 }
+  // No branch event advanced the cursor, but a late workspace read is stale.
+  assert.equal(mergeSessionSnapshot([branch], changed, boundary, 55)[0].title, 'After')
+  // New branch activity never outranks a newer root title.
+  assert.equal(mergeSessionSnapshot([changed], branch, boundary, 80)[0].title, 'After')
+  const root = { ...session, title: 'After', titleThroughSequence: 8, readSequence: 22 }
+  assert.deepEqual(mergeSessionTitle(branch, root), changed)
+  assert.equal(mergeSessionTitle(branch, { ...root, id: 'unrelated' }), branch)
+})
+
+test('legacy title replay cannot overwrite new group metadata after restoring or switching', () => {
+  const before: Session = { ...session, id: 'branch', branchRootId: session.id, title: 'Before', titleThroughSequence: 5 }
+  const latest = { ...before, title: 'Now', titleThroughSequence: 6 }
+  const historical = { sequence: 21, kind: 'session_renamed', data: { title: 'Legacy branch title' } }
+  const live = reduceConversationEvent(createConversationState(latest), historical)
+  assert.equal(live.selected?.title, 'Now')
+  assert.equal(live.lastEvent, 21)
+  const restored = restoreConversationSnapshot(live, { session: before, messages: [], events: [historical], queuedInputs: [], hasOlder: false, hasOlderEvents: false, throughSequence: 22 })
+  assert.equal(restored.selected?.title, 'Now')
+  assert.equal(restored.selected?.titleThroughSequence, 6)
+  assert.equal(restored.lastEvent, 22)
+  const root = createConversationState({ ...session, title: 'Already applied', titleThroughSequence: 30 })
+  const replayed = reduceConversationEvent(root, { ...historical, sequence: 29 })
+  assert.equal(replayed.selected?.title, 'Already applied')
+  const renamed = reduceConversationEvent(replayed, { ...historical, sequence: 31, data: { title: 'Latest rename' } })
+  assert.equal(renamed.selected?.title, 'Latest rename')
+  assert.equal(renamed.selected?.titleThroughSequence, 31)
 })

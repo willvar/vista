@@ -17,23 +17,23 @@ func TestEventHubBoundsSlowSubscribersAndReleasesSlots(t *testing.T) {
 	hub := &app.hub
 	unsubscribe := make([]func(), 0, maxSessionEventStreams)
 	for range maxSessionEventStreams {
-		_, leave, ok := hub.subscribe("one")
+		_, leave, ok := hub.subscribe("one", "")
 		if !ok {
 			t.Fatal("Session event stream rejected before its limit")
 		}
 		unsubscribe = append(unsubscribe, leave)
 	}
-	if _, _, ok := hub.subscribe("one"); ok {
+	if _, _, ok := hub.subscribe("one", ""); ok {
 		t.Fatal("Session event stream limit was not enforced")
 	}
 	w := httptest.NewRecorder()
-	app.eventStream(w, httptest.NewRequest(http.MethodGet, "/events", nil), "one")
+	app.eventStream(w, httptest.NewRequest(http.MethodGet, "/events", nil), "one", "")
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("excess event stream response: %d", w.Code)
 	}
 	unsubscribe[0]()
 	unsubscribe[0]() // A second cleanup must not free another subscriber's slot.
-	_, leave, ok := hub.subscribe("one")
+	_, leave, ok := hub.subscribe("one", "")
 	if !ok || hub.subscribers != maxSessionEventStreams {
 		t.Fatalf("Session slot was not reclaimed: subscribers=%d", hub.subscribers)
 	}
@@ -45,12 +45,12 @@ func TestEventHubBoundsSlowSubscribersAndReleasesSlots(t *testing.T) {
 		t.Fatalf("event subscriptions retained: count=%d, clients=%d", hub.subscribers, len(hub.clients))
 	}
 	for i := range maxEventStreams {
-		_, _, ok := hub.subscribe(strconv.Itoa(i))
+		_, _, ok := hub.subscribe(strconv.Itoa(i), "")
 		if !ok {
 			t.Fatalf("global event stream rejected early at %d", i)
 		}
 	}
-	if _, _, ok := hub.subscribe("overflow"); ok {
+	if _, _, ok := hub.subscribe("overflow", ""); ok {
 		t.Fatal("global event stream limit was not enforced")
 	}
 }
@@ -72,7 +72,7 @@ func TestEventStreamDisconnectReleasesSubscriber(t *testing.T) {
 	w := httptest.NewRecorder()
 	go func() {
 		defer close(finished)
-		app.eventStream(w, httptest.NewRequest(http.MethodGet, "/events", nil).WithContext(requestCtx), "one")
+		app.eventStream(w, httptest.NewRequest(http.MethodGet, "/events", nil).WithContext(requestCtx), "one", "")
 	}()
 	deadline := time.After(2 * time.Second)
 	for {

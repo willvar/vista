@@ -52,7 +52,7 @@ func TestSessionPagesReachArchivesBeyondLegacyLimitAndSearchBeforePaging(t *test
 	if err != nil || page.Page != 1 || page.Total != 0 || page.Items == nil || len(page.Items) != 0 {
 		t.Fatalf("empty page: %+v %v", page, err)
 	}
-	if err := s.Rename(ctx, "s", "New session"); err != nil {
+	if _, err := s.Rename(ctx, "s", "New session"); err != nil {
 		t.Fatal(err)
 	}
 	page, err = s.SessionPage(ctx, Pagination{}, SessionSearch{Text: "新会话", UntitledLabel: "新会话"})
