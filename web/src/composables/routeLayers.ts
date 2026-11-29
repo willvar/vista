@@ -1,7 +1,7 @@
 import { computed, onScopeDispose, ref } from 'vue'
 import {
   useRouter,
-  type LocationQuery, type RouteLocationNormalized, type RouteLocationNormalizedLoaded,
+  type HistoryState, type LocationQuery, type RouteLocationNormalized, type RouteLocationNormalizedLoaded,
   type RouteLocationRaw, type Router,
 } from 'vue-router'
 
@@ -14,8 +14,8 @@ export function layerTokens(route: Pick<RouteLocationNormalized, 'query'>): stri
 
 export function withoutLayers({ layer: _, ...query }: LocationQuery) { return query }
 
-export function withLayers(route: Pick<RouteLocationNormalized, 'path' | 'query' | 'hash'>, layers: string[]): RouteLocationRaw {
-  return { path: route.path, query: { ...withoutLayers(route.query), layer: layers.length ? layers : undefined }, hash: route.hash }
+export function withLayers(route: Pick<RouteLocationNormalized, 'path' | 'query' | 'hash'>, layers: string[], state?: HistoryState): RouteLocationRaw {
+  return { path: route.path, query: { ...withoutLayers(route.query), layer: layers.length ? layers : undefined }, hash: route.hash, state }
 }
 
 // router.back() doesn't return a promise. Keep one request pending for the
@@ -42,7 +42,7 @@ export function useRouteLayer(name: string, inScope: (route: RouteLocationNormal
     ? layerTokens(route).find(token => token.startsWith(prefix)) : undefined
   const current = computed(() => tokenIn(router.currentRoute.value)?.slice(prefix.length))
 
-  function open(id = '', replace = false) {
+  function open(id = '', replace = false, state?: HistoryState) {
     const route = router.currentRoute.value
     if (!inScope(route) || closing.has(router)) return
     const stack = layerTokens(route)
@@ -50,7 +50,7 @@ export function useRouteLayer(name: string, inScope: (route: RouteLocationNormal
     const existing = tokenIn(route)
     if (existing === token || existing && existing !== stack.at(-1)) return
     const replacing = !!existing || replace && stack.length > 0
-    const location = withLayers(route, [...(replacing ? stack.slice(0, -1) : stack), token])
+    const location = withLayers(route, [...(replacing ? stack.slice(0, -1) : stack), token], state)
     return replacing ? router.replace(location) : router.push(location)
   }
 

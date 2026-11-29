@@ -490,6 +490,7 @@ export default { ...base, ...{
   "jumpToLatest": "回到最新消息",
   "stateSyncSlow": "加載時間比平時更長，仍在等待 Vista 響應…",
   "conversationEmpty": "描述你希望 Vista 完成的任務。可以附上文件路徑、問題或預期結果。",
+  "imageOpenOriginal": "打開原圖",
   "imageLoadFailed": "圖片加載失敗",
   "outputRange": " · 字節 {start}–{end} / {total}",
   "configureModelToStart": "連接服務商，開始使用 Vista",

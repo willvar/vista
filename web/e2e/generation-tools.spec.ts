@@ -39,7 +39,7 @@ async function bind(vista: VistaFixture, kind: string, connection: string, model
 
 test.use({ replyWithPrompt: true, imageModel: true })
 
-test('chooses classified media and decision models by name from saved connections', async ({ page, vista }) => {
+test('chooses classified media and decision models by name from saved connections', async ({ page, vista, hasTouch }) => {
   const requests: { path: string; hasSavedAuth: boolean; body?: any }[] = []
   let ready = false
   const fixture = createServer(async (req, res) => {
@@ -109,6 +109,15 @@ test('chooses classified media and decision models by name from saved connection
     expect(original.status()).toBe(200)
     expect(await original.body()).toEqual(png)
     expect(requests.filter(r => r.path === '/gateway/images/generations')).toHaveLength(1)
+    const trigger = image.getByRole('button', { name: 'Enlarge image 1' })
+    await expect.poll(() => trigger.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+    if (hasTouch) await trigger.tap()
+    else await trigger.click()
+    const preview = page.getByRole('dialog', { name: 'Image preview' })
+    await expect(page.locator('body > .medium-zoom-image--opened')).toHaveAttribute('src', imageURL!)
+    await expect(preview.getByRole('link', { name: 'Download original image' })).toHaveAttribute('href', vista.origin + imageURL)
+    await preview.getByRole('button', { name: 'Close' }).click()
+    await expect(preview).toHaveCount(0)
     await sender.fill(`Fixture video ${hash}`)
     await sender.press('Control+Enter')
     const video = page.locator('[data-generation-kind="video"]')
