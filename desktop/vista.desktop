@@ -1,6 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Vista
+Comment=Together we go further
+Comment[zh_CN]=万里同翱翔
 Exec=vista
 Icon=io.github.willvar.VistaDesktop
 Terminal=false
