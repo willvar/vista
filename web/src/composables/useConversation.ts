@@ -107,7 +107,6 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   const quotedTexts = computed(() => quotedReply.value?.items || [])
   const editingMessage = ref<Message | null>(null)
   const editingHistory = ref<HistoryChange>()
-  const hasHistoryVersions = ref(false)
   const rollbackFailure = ref('')
   const analyzingFailure = ref('')
   const canAnalyzeFailure = computed(() => interactionPreferences.ready.value && !!selectedModelInfo.value?.provider)
@@ -336,7 +335,6 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   }
   function applySnapshot(scope: Scope, snapshot: ConversationSnapshot) {
     if (!current(scope) || snapshot.throughSequence < state.lastEvent) return
-    hasHistoryVersions.value = !!snapshot.hasHistoryVersions
     // Routing can start from a workspace list captured before the first send.
     // Restore the saved choice once, unless the user has since edited it.
     // Locally created first-send scopes keep their not-yet-persisted choice.
@@ -385,7 +383,6 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       applySessionAction: action => { if (current(scope)) sessionAction.value = action },
       applyCheckpoint: point => {
         if (!current(scope) || !selected.value) return
-        if (point.throughSequence >= state.lastEvent) hasHistoryVersions.value = !!point.hasHistoryVersions
         const previous = selected.value
         const verified = { ...mergeSessionTitle(point.session, previous), readSequence: Math.max(point.session.readSequence || 0, previous.readSequence || 0),
               manualModelKey: previous.manualModelKey, manualReasoningEffort: previous.manualReasoningEffort, processingTier: previous.processingTier }
@@ -508,7 +505,6 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   }
 
   function clearSession(loadDraft = true) {
-    hasHistoryVersions.value = false
     if (persisted) restoringDraft = true
     cancelEditMessage()
     rollbackFailure.value = ''
@@ -1265,7 +1261,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   }
 
   return {
-    editingMessage, editingHistory, hasHistoryVersions, beginEditMessage, cancelEditMessage, previewWithdrawal, withdrawMessage, rollbackFailure, sessionAction, decideSessionAction,
+    editingMessage, editingHistory, beginEditMessage, cancelEditMessage, previewWithdrawal, withdrawMessage, rollbackFailure, sessionAction, decideSessionAction,
     draftPhase: persisted?.phase, refreshDraft, retryDraft, flushDrafts: () => persisted?.flush(),
     ...refs, displayMessages, readOutputIndexes, readDisplayOutput, releaseDisplayOutput, olderActivity, hasOlderActivity, activityPaging, paging, selectedModel, selectedModelInfo,
     selectedReasoning, reasoningChoices, canAttachImage, attachedImages, attachedPreviewURLs,

@@ -5,12 +5,12 @@
 Editing opens a temporary composer without changing history.
 **Settings → Personalization → Branching** is off by default and follows the Profile across devices.
 With Branching off, resending an edit or confirming a withdrawal retains the conversation address and saves the displaced history as a restorable version, not an active branch.
-Use **Restore earlier version** above the composer to preview and restore a saved version. The conversation header has no branch or version controls. The displaced current version is saved too; previous tasks and queued decisions do not run again.
+The WebUI has no standalone history-restore action. Branch arrows appear only with sent messages.
 Let work in the current conversation finish or resolve its pending actions before replacing history. Other branches are unchanged.
 With Branching on, resending or withdrawing creates a new branch at the selected user message's send boundary.
 Both modes preserve earlier committed messages and replies, including earlier replies from the same run. Withdrawal returns the original text and attachments to the composer without sending them.
 
-Use the left and right arrows below the changed message to switch between its versions. If that message is outside the visible history, scroll back to it. Before the branch has a sent replacement, its arrows appear above the composer. Switching branches keeps each draft with its own branch and does not stop work or transfer queued input. One foreground run can be active across the branches of a conversation. Already executed tools, work on the host filesystem and remote side effects are not undone.
+Use the left and right arrows below the changed message to switch between its versions. If that message is outside the visible history, scroll back to it. Unsent replacements are excluded from the arrows until they are sent. Switching branches keeps each draft with its own branch and does not stop work or transfer queued input. One foreground run can be active across the branches of a conversation. Already executed tools, work on the host filesystem and remote side effects are not undone.
 
 The sidebar keeps one row per conversation. It shows activity across open branches; when present, click a status such as **Waiting for your answer** to open the branch that needs attention.
 Using the version arrows saves the preferred branch for this Profile on the Vista service. Entering from the sidebar or Manage sessions uses that preference on any device connected to the same Profile. It never redirects another tab that's already reading a branch. Opening a direct URL, reloading, or clicking an activity status does not change the preference.

@@ -28,6 +28,10 @@ Verify request counts, payload contents and size as well as visible updates, inc
 - When adding or changing a client-visible backend contract, check the SDK and its consumers: HTTP shapes and errors, SSE topics and events, revisions, cursors, pagination, and recovery. Update affected backend, SDK, WebUI, and tests in the same batch. Trace new shared state through initial snapshots, live updates, and reconnect recovery. Backend internals, UI-only changes, and unused compatible additions need no SDK change; use the existing generic client for view-specific endpoints.
 - Verify the changed contract with backend producer tests, SDK tests (included in `make test frontend`), and affected WebUI browser checks. When SDK exports, dependencies, or packaging change, also verify installation and use of the packed SDK in a separate project.
 
+## Conversation Branch Controls
+
+Branch switching in the WebUI uses only left/right arrows in the corresponding sent message's action area. Do not add standalone branch controls or history restoration buttons, including in the header or above the composer.
+
 ## SQLite Store
 
 - Use GORM for ordinary CRUD and parameterized SQL for complex queries and SQLite-specific operations, within the same GORM session or transaction. The underlying `sql.DB` owns connections and SQLite setup; business reads and writes stay on the GORM execution path.
