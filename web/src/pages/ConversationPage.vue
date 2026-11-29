@@ -110,7 +110,7 @@ watch([() => selected.value?.id, () => route.params.id], ([id, routed]) => {
 })
 const cards = computed(() => generationCards(processEvents.value))
 const runningJobs = computed(() => jobs.value.filter(jobActive).length)
-const showExecution = computed(() => agentWorking.value || compacting.value || !!compactionResult.value)
+const showExecution = computed(() => (agentWorking.value && !!agentStatus.value) || compacting.value || !!compactionResult.value)
 const executionClock = computed(() => manualCompacting.value || compactionRequestPending.value || compactionResult.value ? null : runClock.value)
 const withdrawTarget = ref<{ message: Message; preview: MessageDraft } | null>(null)
 watch(() => selected.value?.id, () => { withdrawTarget.value = null })

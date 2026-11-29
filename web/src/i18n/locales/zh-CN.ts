@@ -1027,7 +1027,7 @@ export default {
   "loadOlderActivity": "加载更早的活动",
   "sources": "来源",
   "executing": "执行中",
-  "backgroundRunning": "后台运行",
+  "backgroundRunning": "后台运行中",
   "backgroundProcessCount": "后台进程 {count}",
   "backgroundProcesses": "后台进程",
   "noBackgroundProcesses": "暂无后台进程",

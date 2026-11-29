@@ -266,6 +266,11 @@ func (c *workerResultConsumer) consume(result workerproto.Result) error {
 		return c.job(result)
 	case "artifact":
 		return c.artifact(result)
+	case "run_background_wait":
+		if result.RunID == "" || result.TaskID != "main" || result.Depth != 0 || result.ParentTaskID != "" || (result.Status != "waiting" && result.Status != "resumed") {
+			return errors.New("invalid background wait transition")
+		}
+		return c.append(result, map[string]string{"runId": result.RunID, "status": result.Status}, "")
 	case "agent_task":
 		if !validAgentTaskProgress(c.stateDir, result) {
 			return errors.New("invalid agent task progress")

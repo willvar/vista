@@ -953,7 +953,7 @@ export default { ...base, ...{
   "loadOlderActivity": "載入更早的活動",
   "sources": "來源",
   "executing": "執行中",
-  "backgroundRunning": "後臺執行",
+  "backgroundRunning": "後臺執行中",
   "backgroundProcessCount": "後臺程序 {count}",
   "backgroundProcesses": "後臺程序",
   "noBackgroundProcesses": "暫無後臺程序",

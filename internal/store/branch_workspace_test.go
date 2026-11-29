@@ -79,11 +79,16 @@ func TestBranchWorkspacePreferenceAndGroupActivity(t *testing.T) {
 	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].Open || page.Items[0].BranchGroup.ExecutingID != child {
 		t.Fatalf("open child of closed root was hidden by pagination: %+v, %v", page, err)
 	}
+	_, err = s.AppendRunEvent(ctx, child, "child-run", "run_background_wait", map[string]string{"runId": "child-run", "status": "waiting"})
+	must(err)
+	if g := group(child); !g.WaitingForBackground || g.ExecutingID != child || g.RunningID != child {
+		t.Fatalf("waiting must preserve the active branch target: %+v", g)
+	}
 	questions := []question.Question{{Question: "Which?", Options: []question.Option{{Label: "A"}}}}
 	pending := &PendingReply{CallID: "ask", Kind: "question", Content: question.Format(questions), Questions: questions}
 	_, err = s.FinishRunWithPending(ctx, child, "child-run", "child-reply", "succeeded", pending.Content, pending)
 	must(err)
-	if g := group(child); g.ExecutingID != "" || g.UnreadID != child || g.AwaitingID != child {
+	if g := group(child); g.ExecutingID != "" || g.WaitingForBackground || g.UnreadID != child || g.AwaitingID != child {
 		t.Fatalf("group didn't switch from executing to attention: %+v", g)
 	}
 	checkpoint, err = s.Checkpoint(ctx, child)

@@ -768,6 +768,7 @@ async function assertNoHorizontalOverflow(page: Page) {
 for (const theme of ['light', 'dark']) test(`execution messages appear without opening a panel (${theme})`, async ({ page, mockOrigin }, testInfo) => {
   await page.addInitScript(theme => localStorage.setItem('vista-appearance', theme), theme)
   const fixture = await mockExecution(page, mockOrigin, independentWindowEvents())
+  fixture.append('model_request', { taskId: 'main', turn: 5, provider: 'openai-chat', id: 'gpt-6-astra' })
   const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
   await expect(trace.locator('.trace-steps')).toHaveAttribute('data-step-count', '24')
   await expect(trace.locator('.ui-think, [data-part="trigger"]')).toHaveCount(0)
@@ -1004,6 +1005,7 @@ test('interleaved main and child activity stays ordered and does not disturb ear
   await expect(trace.locator('.trace-steps')).toHaveAttribute('data-step-count', '28')
   expect(await trace.locator('.trace-step-row').count()).toBeLessThanOrEqual(28)
   await expect(trace.locator('pre.trace-output')).toHaveCount(0)
+  fixture.append('model_request', { taskId: 'main', turn: 5, provider: 'openai-chat', id: 'gpt-6-astra' })
   await expect(page.locator('.conversation-execution time')).toHaveAttribute('datetime', fixture.events.at(-1)!.createdAt!)
   expect(Math.abs((await first.boundingBox())!.y - top)).toBeLessThanOrEqual(3)
   expect(fixture.historyPages.length).toBe(reads)
@@ -1814,6 +1816,7 @@ test('current action, timing and internal planning survive live work and reload'
     expect(Math.abs(geometry.inputTop - geometry.headerBottom!)).toBeLessThanOrEqual(1)
     expect(geometry.bottom).toBeLessThan(geometry.height)
   }
+  fixture.append('model_request', { taskId: 'main', turn: 5, provider: 'openai-chat', id: 'gpt-6-astra' })
   await assertDock()
   const original = page.locator('.conversation-recent-message')
   await original.getByRole('button', { name: 'View sent message', exact: true }).click()
@@ -2394,10 +2397,16 @@ test('background process monitor reads bounded live ranges and leaves trace as a
   const job: Job = { id: 'job-live', runId, callId: 'live-command', taskId: 'main', directory: '/synthetic', command: 'synthetic command', status: 'running', bytes: Buffer.byteLength(initial), exitCode: -1, complete: false, startedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3600000).toISOString() }
   const tool = { callId: job.callId, name: 'start_background', summary: 'Synthetic running command' }
   events.push({ sequence: 3, kind: 'tool', createdAt: '2026-01-01T12:00:03Z', data: { runId, turn: 1, taskId: 'main', status: 'started', tool, content: '' } })
-  events.push({ sequence: 4, kind: 'tool', createdAt: '2026-01-01T12:00:04Z', data: { runId, turn: 1, taskId: 'main', status: 'succeeded', tool, content: JSON.stringify({ jobId: job.id, status: 'running' }) } })
+  events.push({ sequence: 4, kind: 'tool', createdAt: '2026-01-01T12:00:04Z', data: { runId, turn: 1, taskId: 'main', status: 'succeeded', tool, content: JSON.stringify({ jobId: job.id, status: 'running', requiredForRun: true }) } })
   const outputPath = `/sessions/execution-session/jobs/${job.id}/output`
   const fixture = await mockExecution(page, mockOrigin, events, { jobs: [job], outputContents: { [outputPath]: initial } })
   const trace = page.locator(`.run-trace[data-run-id="${runId}"]`)
+  const execution = page.locator('.sender-card .conversation-execution')
+  await expect(page.getByRole('button', { name: 'Stop current execution', exact: true })).toBeVisible()
+  await expect(execution).toHaveCount(0)
+  fixture.append('model_request', { turn: 2, taskId: 'main', provider: 'openai-chat', id: 'gpt-6-astra' })
+  await expect(execution).toContainText('Waiting for model response')
+  fixture.append('model_result', { turn: 2, taskId: 'main', modelResult: { provider: 'openai-chat', id: 'gpt-6-astra', finishReason: 'stop' } })
   expect(fixture.outputReads).toEqual([])
   // The independent entry works without opening the execution trace.
   await page.getByRole('button', { name: 'Background processes 1', exact: true }).click()

@@ -67,6 +67,8 @@ Recent update uses the latest persisted conversation event, including messages, 
 Select enters bulk selection mode, where clicking a row selects it and the action bar shows operations applicable to the selected sessions.
 Changing the search, status filter, sort, page, or page size clears the selection; Done exits selection mode.
 
+When the agent is only waiting for a required background process, the session list shows **Background running**. Process progress stays in **Background processes** rather than appearing above the composer. The list switches back to **Executing** when the agent resumes.
+
 About Vista → Advanced settings → Memory and capacity offers Background processes per conversation, default 4, range 1–1024. Saves reach resident Workers; new Workers use the current limit. Lowering it preserves existing jobs and only restricts new starts. Excess starts fail without queuing. This is not a CPU or memory quota. Background jobs optionally specify a total runtime and an advance warning. Omitting both means no deadline; specifying only a timeout disables warnings. A warning never extends the hard deadline. Within authorization, the model can explicitly adjust it or stop the job, but cannot override a user-imposed hard deadline.
 
 On a phone, Back closes the session drawer before leaving the conversation. After selecting a destination from the drawer, Back returns to the original screen without reopening the drawer. Back from an enlarged message attachment closes the preview without leaving the conversation; browser Forward can reopen the same attachment.

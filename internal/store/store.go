@@ -22,16 +22,17 @@ import (
 )
 
 type Session struct {
-	ID        string        `json:"id"`
-	Title     string        `json:"title"`
-	ModelKey  string        `json:"modelKey"`
-	Pending   *PendingReply `json:"pendingReply,omitempty"`
-	Open      bool          `json:"open"`
-	Pinned    bool          `json:"pinned"`
-	Running   bool          `json:"running"`
-	Executing bool          `json:"executing"`
-	CreatedAt string        `json:"createdAt"`
-	UpdatedAt string        `json:"updatedAt,omitempty"`
+	ID                   string        `json:"id"`
+	Title                string        `json:"title"`
+	ModelKey             string        `json:"modelKey"`
+	Pending              *PendingReply `json:"pendingReply,omitempty"`
+	Open                 bool          `json:"open"`
+	Pinned               bool          `json:"pinned"`
+	Running              bool          `json:"running"`
+	Executing            bool          `json:"executing"`
+	WaitingForBackground bool          `json:"waitingForBackground,omitempty"` // List projection; does not end the run.
+	CreatedAt            string        `json:"createdAt"`
+	UpdatedAt            string        `json:"updatedAt,omitempty"`
 
 	ManualModelKey        string `json:"manualModelKey"`
 	ManualReasoningEffort string `json:"manualReasoningEffort"`
@@ -295,6 +296,12 @@ func (s *Store) RuntimeSessions(ctx context.Context) ([]Session, error) {
 	return readSessions(db, db.Table("sessions").Where("sessions.is_open=1"), -1, 0, SessionSearch{Sort: SessionCreatedNewest})
 }
 
+// Apply only to the currently active run (r). Ended or reverted runs cannot
+// leave a stale waiting badge. The lookup is bounded by the partial event index.
+const runBackgroundWait = `COALESCE((SELECT json_extract(e.data,'$.status') FROM events e
+ WHERE e.session_id=r.session_id AND json_extract(e.data,'$.runId')=r.id AND e.kind='run_background_wait'
+ ORDER BY e.sequence DESC LIMIT 1),'')='waiting'`
+
 func readSessions(db, query *gorm.DB, limit, offset int, search SessionSearch) ([]Session, error) {
 	var rows []struct {
 		View                titledSessionRow `gorm:"embedded"`
@@ -324,8 +331,13 @@ func readSessions(db, query *gorm.DB, limit, offset int, search SessionSearch) (
 	for _, row := range rows {
 		ids = append(ids, row.View.Session.ID)
 	}
-	var runningRuns, runningJobs, runningTasks []string
-	if err := db.Table("runs").Distinct("session_id").Where("session_id IN ? AND status = ?", ids, "running").Pluck("session_id", &runningRuns).Error; err != nil {
+	var runningRuns []struct {
+		SessionID            string
+		WaitingForBackground bool
+	}
+	var runningJobs, runningTasks []string
+	if err := db.Raw(`SELECT r.session_id, (`+runBackgroundWait+`) AS waiting_for_background
+ FROM runs r WHERE r.session_id IN ? AND r.status='running'`, ids).Scan(&runningRuns).Error; err != nil {
 		return nil, err
 	}
 	if err := db.Table("jobs").Distinct("session_id").Where("session_id IN ? AND status IN ?", ids, []string{"starting", "running"}).Pluck("session_id", &runningJobs).Error; err != nil {
@@ -334,10 +346,10 @@ func readSessions(db, query *gorm.DB, limit, offset int, search SessionSearch) (
 	if err := db.Table("agent_tasks").Distinct("session_id").Where("session_id IN ? AND status = ?", ids, "started").Pluck("session_id", &runningTasks).Error; err != nil {
 		return nil, err
 	}
-	executing := make(map[string]bool, len(runningRuns))
+	executing := make(map[string]bool, len(runningRuns)) // Value indicates waiting, presence indicates executing.
 	running := make(map[string]bool, len(runningRuns)+len(runningJobs))
-	for _, id := range runningRuns {
-		executing[id], running[id] = true, true
+	for _, run := range runningRuns {
+		executing[run.SessionID], running[run.SessionID] = run.WaitingForBackground, true
 	}
 	for _, id := range append(runningJobs, runningTasks...) {
 		running[id] = true
@@ -345,7 +357,8 @@ func readSessions(db, query *gorm.DB, limit, offset int, search SessionSearch) (
 	for _, row := range rows {
 		item := row.View.session()
 		item.UpdatedAt = row.UpdatedAt
-		item.Running, item.Executing = running[item.ID], executing[item.ID]
+		item.Running = running[item.ID]
+		item.WaitingForBackground, item.Executing = executing[item.ID]
 		item.LatestReplySequence, item.LatestRunStatus, item.PendingInputCount = row.LatestReplySequence, row.LatestRunStatus, row.PendingInputCount
 		result = append(result, item)
 	}
