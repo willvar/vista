@@ -1,5 +1,9 @@
 @import "./ui/tokens.css" ;
 @import "./ui/components.css";
+:root {
+  /* Suppress the browser's extra tap overlay, not the app's focus styles. */
+  -webkit-tap-highlight-color: transparent;
+}
 * {
   box-sizing: border-box;
 }
