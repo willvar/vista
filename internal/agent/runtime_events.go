@@ -51,17 +51,18 @@ func (m *runtimeMailbox) publish(ctx context.Context, event workerproto.RuntimeE
 	}
 	m.signal()
 }
-func (m *runtimeMailbox) pending(runID, recipient string) bool {
+func (m *runtimeMailbox) pendingKinds(runID, recipient string) (tools, jobs bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, pending := range []map[string]string{m.tools, m.jobs} {
+	has := func(pending map[string]string) bool {
 		for id, task := range pending {
 			if task == recipient && strings.HasPrefix(id, runID+":") {
 				return true
 			}
 		}
+		return false
 	}
-	return false
+	return has(m.tools), has(m.jobs)
 }
 
 func (m *runtimeMailbox) requireJob(runID, recipient, jobID string) {

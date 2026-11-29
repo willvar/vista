@@ -382,7 +382,7 @@ func (a *App) notifyWorkerState(kind string) {
 	switch kind {
 	case "run_finished", "context_status", "job", "agent_task":
 		a.updates.notify("sessions", "status")
-	case "input_delivered":
+	case "input_delivered", "run_background_wait":
 		a.updates.notify("sessions")
 	case "token_usage":
 		a.updates.notify("statistics")

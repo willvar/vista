@@ -6,6 +6,17 @@ import type { Session } from '../dist/types.js'
 
 const session: Session = { id: 'a', title: 'New session', modelKey: '', open: true, running: true, executing: false, createdAt: '' }
 
+test('a server-projected background wait preserves the executing target', () => {
+  const incoming = { ...session, executing: true, waitingForBackground: true }
+  const boundary = { sessionId: session.id, eventSequence: 1 }
+  const [waiting] = mergeSessionSnapshot([incoming], { ...session, executing: true }, boundary, 2)
+  assert.equal(sessionListActivity(waiting).executingId, session.id)
+  assert.equal(sessionListActivity(waiting).waitingForBackground, true)
+  const [resumed] = mergeSessionSnapshot([{ ...session, executing: true }], waiting, boundary, 3)
+  assert.equal(sessionListActivity(resumed).executingId, session.id)
+  assert.equal(sessionListActivity(resumed).waitingForBackground, undefined)
+})
+
 test('local insertions and recovery keep pins first and preserve the server creation-time and ID order', () => {
   const sessions = [
     { ...session, id: 'new', createdAt: '2026-11-04T12:00:00Z' },

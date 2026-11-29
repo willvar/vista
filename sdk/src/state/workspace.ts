@@ -23,6 +23,7 @@ export function sessionListActivity(session: Session): SessionBranchGroup {
     failedId: session.latestRunStatus === 'failed' ? session.id : undefined,
     executingId: session.executing ? session.id : undefined,
     runningId: session.running ? session.id : undefined,
+    waitingForBackground: session.waitingForBackground,
   }
 }
 

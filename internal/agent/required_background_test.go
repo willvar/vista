@@ -17,11 +17,14 @@ func TestRequiredBackgroundExitRegistrationOrder(t *testing.T) {
 		m.requireJob("run", "main", "id")
 		m.acknowledge("other", event) // a different run can consume a late detached exit
 		m.acknowledge("run", workerproto.RuntimeEvent{ID: "run:job_warning:id:1", Kind: "job_warning"})
-		if m.pending("run", "main") == exitFirst || m.pending("run", "main/child") || m.pending("other", "main") {
+		tools, jobs := m.pendingKinds("run", "main")
+		_, childJobs := m.pendingKinds("run", "main/child")
+		_, otherJobs := m.pendingKinds("other", "main")
+		if tools || jobs == exitFirst || childJobs || otherJobs {
 			t.Fatalf("wrong dependency after registration, exitFirst=%v", exitFirst)
 		}
 		m.acknowledge("run", event)
-		if m.pending("run", "main") {
+		if tools, jobs := m.pendingKinds("run", "main"); tools || jobs {
 			t.Fatal("terminal event did not release the dependency")
 		}
 	}

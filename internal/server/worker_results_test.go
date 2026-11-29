@@ -47,6 +47,32 @@ func consumeTestResult(t *testing.T, consumer *workerResultConsumer, result work
 	return consumer.consumeFrame(frame)
 }
 
+func TestWorkerBackgroundWaitUpdatesListWithoutEndingRun(t *testing.T) {
+	consumer, _ := newResultConsumerTest(t)
+	changed := 0
+	consumer.changed = func(kind string) {
+		if kind != "run_background_wait" {
+			t.Fatalf("wrong notification: %q", kind)
+		}
+		changed++
+		list, err := consumer.store.ListSnapshot(consumer.ctx, true)
+		if err != nil || len(list.Items) != 1 || !list.Items[0].Executing || !list.Items[0].Running || list.Items[0].WaitingForBackground != (changed == 1) {
+			t.Fatalf("wrong committed session projection after transition %d: %+v, %v", changed, list, err)
+		}
+	}
+	for _, status := range []string{"waiting", "resumed"} {
+		if err := consumeTestResult(t, consumer, workerproto.Result{Kind: "run_background_wait", RunID: "run", TaskID: "main", Status: status}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if changed != 2 {
+		t.Fatalf("notified %d transitions, want 2", changed)
+	}
+	if err := consumeTestResult(t, consumer, workerproto.Result{Kind: "run_background_wait", RunID: "run", TaskID: "main/child", Depth: 1, Status: "waiting"}); err == nil {
+		t.Fatal("child tried to set the main run's badge")
+	}
+}
+
 func TestWorkerCacheUsageSurvivesPersistenceWithoutInventingCounts(t *testing.T) {
 	consumer, sequence := newResultConsumerTest(t)
 	known, write := true, int64(20)

@@ -313,16 +313,18 @@ export const nativeFixture = {
       if (backgroundProcess && !titleRequest) {
         const currentPrompt = input.messages?.[lastUser]?.content
         const results = toolResults
-        if (!results.length && ['Start process', 'Start timed process', 'Start warning process', 'Fail command'].includes(String(currentPrompt))) {
+        const required = currentPrompt === 'Wait for process'
+        if (!results.length && (required || ['Start process', 'Start timed process', 'Start warning process', 'Fail command'].includes(String(currentPrompt)))) {
           const start = currentPrompt !== 'Fail command'
           const functionName = start ? 'start_background' : 'shell'
           const command = start ? "printf 'monitor ready\\n'; while :; do printf 'live tick\\n'; sleep 0.2; done" : "printf 'command evidence'; exit 7"
           const timeoutSeconds = ['Start timed process','Start warning process'].includes(String(currentPrompt)) ? 172800 : start ? undefined : 60
-          const tool_calls = [{ index: 0, id: 'process-tool', type: 'function', function: { name: functionName, arguments: JSON.stringify({ directory: outputDirectory, command, timeoutSeconds, ...(currentPrompt==='Start warning process'?{warnBeforeSeconds:172799}:{}) }) } }]
+          const tool_calls = [{ index: 0, id: 'process-tool', type: 'function', function: { name: functionName, arguments: JSON.stringify({ directory: outputDirectory, command, timeoutSeconds, ...(required ? { requiredForRun: true } : {}), ...(currentPrompt==='Start warning process'?{warnBeforeSeconds:172799}:{}) }) } }]
           response.end(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] })}\n\ndata: [DONE]\n\n`)
           return
         }
-        const content = currentPrompt === 'Fail command' ? (String(results.at(-1)?.content).includes('exit code 7') ? 'Handled exit 7 with command evidence.' : 'Missing failure evidence.') : 'Process started.'
+        const jobDone = required && runtimeEvents.some(event => event.kind === 'job' && event.recipient === 'main')
+        const content = jobDone ? 'Processed the background result.' : currentPrompt === 'Fail command' ? (String(results.at(-1)?.content).includes('exit code 7') ? 'Handled exit 7 with command evidence.' : 'Missing failure evidence.') : 'Process started.'
         response.end(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`)
         return
       }

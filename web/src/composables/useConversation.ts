@@ -212,7 +212,10 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     const progress = runProgress.value?.runId === activeRunID.value ? runProgress.value : null
     if (progress?.phase === 'retry' && progress.retry) return t('modelRetryWaiting', progress.retry)
     if (progress?.phase === 'tool') return [t(toolOperationLabelKey(progress.tool)), compactTraceText(toolSummaryText(progress.tool, progress.summary), 90)].filter(Boolean).join(' · ')
-    const key = { model: 'agentWaitingModel', reasoning: 'agentReasoning', response: 'agentResponding', processing: 'agentProcessing' }[progress?.phase as 'model' | 'reasoning' | 'response' | 'processing']
+    // Between observable steps the run may be parked on a background job.
+    // Keep the run active, but leave job progress to the process monitor.
+    if (progress?.phase === 'processing') return ''
+    const key = { model: 'agentWaitingModel', reasoning: 'agentReasoning', response: 'agentResponding' }[progress?.phase as 'model' | 'reasoning' | 'response']
     return t(key || 'agentStarting')
   })
   const hasTaskDetails = computed(() => !!(olderActivity.value.some(event => !hasVisibleRun(event.data?.runId)) || hasOlderActivity.value))

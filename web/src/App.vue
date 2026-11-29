@@ -137,8 +137,8 @@ function activateSession(item: Session) {
   else openBranch(id)
 }
 function isExecuting(item: Session) {
-  const id = sessionListActivity(item).executingId
-  return id && (!serverStatus.value || workerAvailable(id))
+  const { executingId: id, waitingForBackground } = sessionListActivity(item)
+  return id && !waitingForBackground && (!serverStatus.value || workerAvailable(id))
 }
 </script>
 

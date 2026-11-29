@@ -10,13 +10,14 @@ import (
 // Each badge names one open branch. It never exposes other branches' histories
 // or compares sequence numbers across branches.
 type SessionBranchGroup struct {
-	EntryID     string `json:"entryId"`
-	ExecutingID string `json:"executingId,omitempty"`
-	RunningID   string `json:"runningId,omitempty"`
-	AwaitingID  string `json:"awaitingId,omitempty"`
-	UnreadID    string `json:"unreadId,omitempty"`
-	PausedID    string `json:"pausedId,omitempty"`
-	FailedID    string `json:"failedId,omitempty"`
+	EntryID              string `json:"entryId"`
+	ExecutingID          string `json:"executingId,omitempty"`
+	WaitingForBackground bool   `json:"waitingForBackground,omitempty"`
+	RunningID            string `json:"runningId,omitempty"`
+	AwaitingID           string `json:"awaitingId,omitempty"`
+	UnreadID             string `json:"unreadId,omitempty"`
+	PausedID             string `json:"pausedId,omitempty"`
+	FailedID             string `json:"failedId,omitempty"`
 }
 
 // PreferBranch stores only an explicit selection in this Profile's store.
@@ -69,13 +70,14 @@ func readSessionGroups(db, query *gorm.DB, limit, offset int, search SessionSear
 		roots[items[i].ID] = &items[i]
 	}
 	var branches []struct {
-		RootID, ID, PreferredID                              string
-		Executing, Running, Awaiting, Unread, Paused, Failed bool
+		RootID, ID, PreferredID                                                    string
+		Executing, Running, WaitingForBackground, Awaiting, Unread, Paused, Failed bool
 	}
 	// Collect only open children of the returned page. `messages` and `runs`
 	// are the owned records; inherited replies must not create unread badges.
 	if err := db.Raw(`SELECT b.root_id,s.id,COALESCE(pref.branch_id,'') AS preferred_id,
  EXISTS(SELECT 1 FROM runs r WHERE r.session_id=s.id AND r.status='running') AS executing,
+ EXISTS(SELECT 1 FROM runs r WHERE r.session_id=s.id AND r.status='running' AND (`+runBackgroundWait+`)) AS waiting_for_background,
  (EXISTS(SELECT 1 FROM jobs j WHERE j.session_id=s.id AND j.status IN ('starting','running'))
  OR EXISTS(SELECT 1 FROM agent_tasks t WHERE t.session_id=s.id AND t.status='started')) AS running,
  s.pending_kind<>'' AS awaiting,
@@ -97,7 +99,7 @@ func readSessionGroups(db, query *gorm.DB, limit, offset int, search SessionSear
 			group := &SessionBranchGroup{EntryID: branch.ID}
 			if root.Open {
 				group.EntryID = root.ID
-				group.add(root.ID, root.Executing, root.Running, root.Pending != nil, root.LatestReplySequence > root.ReadSequence,
+				group.add(root.ID, root.Executing, root.Running, root.WaitingForBackground, root.Pending != nil, root.LatestReplySequence > root.ReadSequence,
 					root.InputQueuePaused && root.PendingInputCount > 0, root.LatestRunStatus == "failed")
 			}
 			root.BranchGroup = group
@@ -105,14 +107,15 @@ func readSessionGroups(db, query *gorm.DB, limit, offset int, search SessionSear
 		if branch.ID == branch.PreferredID {
 			root.BranchGroup.EntryID = branch.ID
 		}
-		root.BranchGroup.add(branch.ID, branch.Executing, branch.Running, branch.Awaiting, branch.Unread, branch.Paused, branch.Failed)
+		root.BranchGroup.add(branch.ID, branch.Executing, branch.Running, branch.WaitingForBackground, branch.Awaiting, branch.Unread, branch.Paused, branch.Failed)
 	}
 	return items, nil
 }
 
-func (group *SessionBranchGroup) add(id string, executing, running, awaiting, unread, paused, failed bool) {
+func (group *SessionBranchGroup) add(id string, executing, running, waitingForBackground, awaiting, unread, paused, failed bool) {
 	if executing {
 		group.ExecutingID = id
+		group.WaitingForBackground = waitingForBackground
 	}
 	if (executing || running) && group.RunningID == "" {
 		group.RunningID = id

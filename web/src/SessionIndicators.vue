@@ -17,7 +17,7 @@ const badges = computed(() => {
     { key: 'queuePaused', kind: 'waiting', show: !!state.pausedId, target: target(state.pausedId) },
     { key: 'workerUnavailable', kind: 'unavailable', show: session.open && workerAvailable === false, target: undefined },
     { key: 'executionFailed', kind: 'failed', show: !!state.failedId, target: target(state.failedId) },
-    { key: state.executingId ? 'executing' : 'backgroundRunning', kind: 'running', show: !!running, target: target(running) },
+    { key: state.executingId && !state.waitingForBackground ? 'executing' : 'backgroundRunning', kind: 'running', show: !!running, target: target(running) },
   ].filter(badge => badge.show)
 })
 function open(event: Event, target?: string) {

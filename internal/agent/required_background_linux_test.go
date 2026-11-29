@@ -175,6 +175,7 @@ func TestRequiredBackgroundScheduling(t *testing.T) {
 				err    error
 			}
 			done := make(chan outcome, 1)
+			var waitTransitions []string // Read only after the run exits.
 			go func() {
 				a, e := runWithScope(ctx, command, func(r workerproto.Result) error {
 					if r.Kind == "reply_checkpoint" {
@@ -182,6 +183,9 @@ func TestRequiredBackgroundScheduling(t *testing.T) {
 					}
 					if r.Kind == "tool" && r.Tool.CallID == "poll-3" && r.Status == "succeeded" {
 						pollRead <- struct{}{}
+					}
+					if r.Kind == "run_background_wait" {
+						waitTransitions = append(waitTransitions, r.Status)
 					}
 					return sink(r)
 				}, inputs, nil, manager, scope)
@@ -254,6 +258,16 @@ func TestRequiredBackgroundScheduling(t *testing.T) {
 				}
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
+			}
+			var wantTransitions string
+			if tc.required && !tc.early {
+				wantTransitions = "waiting,resumed"
+				if tc.interject {
+					wantTransitions += ",waiting,resumed"
+				}
+			}
+			if got := strings.Join(waitTransitions, ","); got != wantTransitions {
+				t.Fatalf("background wait transitions = %q, want %q", got, wantTransitions)
 			}
 			if !tc.required && terminal.Load() {
 				t.Fatal("ordinary background job was allowed to delay completion")

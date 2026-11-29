@@ -475,7 +475,7 @@ export default { ...base, ...{
   "modelTTFTUnavailableHelp": "這條回覆沒有可用的首詞元計時。歷史消息或無文字輸出的請求不按零計算。",
   "contextSummaryPreview": "查看執行摘要",
   "loadOlderActivity": "加載更早的活動",
-  "backgroundRunning": "後台運行",
+  "backgroundRunning": "後台運行中",
   "backgroundProcessCount": "後台進程 {count}",
   "backgroundProcesses": "後台進程",
   "noBackgroundProcesses": "暫無後台進程",

@@ -266,7 +266,19 @@ func run(ctx context.Context, command workerproto.Command, emit func(workerproto
 		}
 		return len(events), nil
 	}
-	waitForResults := func(reply *workerproto.CompletedReply, pending func() bool) (bool, error) {
+	waitForResults := func(reply *workerproto.CompletedReply, pending func() (hasPending, onlyBackground bool)) (bool, error) {
+		waitingForBackground := false
+		setWaiting := func(waiting bool) error {
+			if depth != 0 || waiting == waitingForBackground {
+				return nil
+			}
+			waitingForBackground = waiting
+			status := "resumed"
+			if waiting {
+				status = "waiting"
+			}
+			return emit(workerproto.Result{RunID: command.RunID, Kind: "run_background_wait", Status: status})
+		}
 		for {
 			// Capture wake generations before inspecting current state. A result
 			// or input arriving during either read closes one of these channels.
@@ -281,21 +293,25 @@ func run(ctx context.Context, command workerproto.Command, emit func(workerproto
 			if count, err := consumeInputs(reply); err != nil {
 				return false, err
 			} else if count > 0 {
-				return true, nil
+				return true, setWaiting(false)
 			}
 			if count, err := consumeEvents(reply); err != nil {
 				return false, err
 			} else if count > 0 {
-				return true, nil
+				return true, setWaiting(false)
 			}
-			if !pending() {
-				return false, nil
+			hasPending, onlyBackground := pending()
+			if !hasPending {
+				return false, setWaiting(false)
 			}
 			if reply != nil && depth == 0 {
 				if err := emit(workerproto.Result{RunID: command.RunID, Kind: "reply_checkpoint", Reply: reply}); err != nil {
 					return false, err
 				}
 				reply = nil
+			}
+			if err := setWaiting(onlyBackground); err != nil {
+				return false, err
 			}
 			select {
 			case <-ctx.Done():
@@ -576,8 +592,10 @@ turnLoop:
 				}
 				read := readRunningJob(turn.Calls, toolMessages)
 				if read.id != "" && read == lastJobRead {
-					if _, err := waitForResults(nil, func() bool {
-						return scope.events.jobRequired(command.RunID, command.TaskID, read.id)
+					if _, err := waitForResults(nil, func() (bool, bool) {
+						pending := scope.events.jobRequired(command.RunID, command.TaskID, read.id)
+						tools, _ := scope.events.pendingKinds(command.RunID, command.TaskID)
+						return pending, pending && !tools && !scope.delegations.hasUncollectedRequired(command.TaskID)
 					}); err != nil {
 						return "", err
 					}
@@ -621,8 +639,10 @@ turnLoop:
 					messages = append(messages, retained)
 				}
 			}
-			if woke, err := waitForResults(reply, func() bool {
-				return scope.delegations.hasUncollectedRequired(command.TaskID) || scope.events.pending(command.RunID, command.TaskID)
+			if woke, err := waitForResults(reply, func() (bool, bool) {
+				tools, jobs := scope.events.pendingKinds(command.RunID, command.TaskID)
+				children := scope.delegations.hasUncollectedRequired(command.TaskID)
+				return tools || jobs || children, jobs && !tools && !children
 			}); err != nil {
 				return "", err
 			} else if woke {

@@ -2,6 +2,35 @@ import { test, expect } from './fixtures'
 
 test.use({ backgroundProcess: true })
 
+test('the session badge shows background running only while the run waits for its process', async ({ page, vista }) => {
+  await page.reload()
+  const composer = page.locator('.sender-card textarea')
+  await composer.fill('Wait for process')
+  await composer.press('Control+Enter')
+  const row = page.getByRole('button', { name: /Open session/ }).first()
+  const badge = row.locator('.session-indicator.running')
+  await expect(badge).toHaveText('Background running')
+  await expect(row.locator('.session-execution-loading')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Stop current execution', exact: true })).toBeVisible()
+  await expect(page.locator('.sender-card .conversation-execution')).toHaveCount(0)
+  await page.reload()
+  await expect(badge).toHaveText('Background running')
+
+  const resumeModel = vista.pauseModelReplies()
+  try {
+    await page.getByRole('button', { name: 'Background processes 1', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Background processes', exact: true }).getByRole('button', { name: 'Stop process', exact: true }).click()
+    await page.keyboard.press('Escape')
+    await expect(badge).toHaveText('Executing')
+    await expect(row.locator('.session-execution-loading')).toBeVisible()
+    await expect(page.locator('.sender-card .conversation-execution')).toContainText('Waiting for model response')
+  } finally {
+    resumeModel()
+  }
+  await expect(page.locator('article.assistant').last()).toContainText('Processed the background result.')
+  await expect(badge).toHaveCount(0)
+})
+
 test('real process survives foreground completion, persists metadata and logs, and stops from the monitor', { tag: '@responsive' }, async ({ page, vista }, testInfo) => {
   await page.reload()
   await page.locator('.sender-card textarea').fill('Start process')

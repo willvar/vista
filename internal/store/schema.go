@@ -137,6 +137,7 @@ func (s *Store) initializeSchema() error {
 		`CREATE INDEX IF NOT EXISTS events_model_results_by_run ON events(session_id,json_extract(data,'$.runId'),sequence) WHERE kind='model_result'`,
 		`DROP INDEX IF EXISTS events_model_results`,
 		`CREATE INDEX IF NOT EXISTS events_reverts ON events(session_id,sequence) WHERE kind='conversation_reverted'`,
+		`CREATE INDEX IF NOT EXISTS events_background_wait_by_run ON events(session_id,json_extract(data,'$.runId'),sequence) WHERE kind='run_background_wait'`,
 		`CREATE INDEX IF NOT EXISTS events_run_starts ON events(session_id,json_extract(data,'$.runId')) WHERE kind='run_started'`,
 		`CREATE INDEX IF NOT EXISTS events_context_notices ON events(session_id,sequence) WHERE kind='context_notice'`,
 		`CREATE INDEX IF NOT EXISTS events_checklists ON events(session_id,json_extract(data,'$.runId'),sequence) WHERE kind='checklist'`,
