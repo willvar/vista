@@ -54,8 +54,8 @@ def build(output, test=False, version="dev"):
             modfile.with_suffix(".sum").write_bytes((DESKTOP / "go.sum").read_bytes())
             go("mod", "edit", f"-modfile={modfile}", f"-replace={WAILS}={module}", f"-replace=vista={DESKTOP.parent}")
             args += [f"-modfile={modfile}", "-tags", "production"]
-            # Keep normal terminal output; the launcher hides its own console
-            # when Explorer, rather than a terminal, starts the app.
+            # Keep normal terminal I/O. Only the desktop entry point detaches
+            # from its console, before opening WebView2.
         go(*args, "-ldflags=" + " ".join(link), ".")
         binary.replace(output)
 

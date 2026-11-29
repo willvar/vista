@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,17 +9,16 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func prepareLauncher() bool {
-	if !startedFromExplorer() {
-		return false
+func prepareLauncher() bool { return startedFromExplorer() }
+
+func detachDesktopConsole() error {
+	// Detach instead of hiding a console HWND, which may not represent a
+	// visible window under Windows Terminal. CLI commands never call this.
+	ok, _, err := windows.NewLazySystemDLL("kernel32.dll").NewProc("FreeConsole").Call()
+	if ok == 0 {
+		return fmt.Errorf("detach Vista desktop from the console: %w", err)
 	}
-	// Only hide this launcher's own console. A terminal invocation keeps its
-	// console and normal redirected input/output; the Server detaches itself.
-	window, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleWindow").Call()
-	if window != 0 {
-		_, _, _ = windows.NewLazySystemDLL("user32.dll").NewProc("ShowWindow").Call(window, windows.SW_HIDE)
-	}
-	return true
+	return nil
 }
 
 func startedFromExplorer() bool {
