@@ -115,19 +115,23 @@ func testMacDesktop(t *testing.T, binary string, webFirst bool) {
 		t.Fatal(err)
 	}
 	defer log.Close()
-	desktop := exec.Command(binary)
-	desktop.Stdout, desktop.Stderr = log, log
-	if err := desktop.Start(); err != nil {
-		t.Fatal(err)
-	}
 	defer func() {
-		_ = desktop.Process.Kill()
-		_ = desktop.Wait()
 		if t.Failed() {
 			body, _ := os.ReadFile(log.Name())
 			t.Logf("desktop output: %s", body)
 		}
 	}()
+	var openedProcesses func() ([]int, error)
+	if webFirst {
+		desktop := exec.Command(binary)
+		desktop.Stdout, desktop.Stderr = log, log
+		if err := desktop.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = desktop.Process.Kill(); _ = desktop.Wait() }()
+	} else {
+		openedProcesses = openMacTestBundle(t, binary, log.Name())
+	}
 	var initial serviceStatus
 	for deadline := time.Now().Add(25 * time.Second); time.Now().Before(deadline); time.Sleep(150 * time.Millisecond) {
 		if s, err := readStatus(base); err == nil && s.EventStreams > 0 {
@@ -137,6 +141,12 @@ func testMacDesktop(t *testing.T, binary string, webFirst bool) {
 	}
 	if initial.PID == 0 {
 		t.Fatal("the packaged app's WKWebView did not connect")
+	}
+	if openedProcesses != nil {
+		pids, err := openedProcesses()
+		if err != nil || len(pids) != 1 {
+			t.Fatalf("Launch Services did not start the selected test bundle: %v, %v", pids, err)
+		}
 	}
 	if webFirst && (initial.PID != first.PID || initial.InstanceID != first.InstanceID) {
 		t.Fatal("the desktop did not reuse the web-started service")
@@ -156,6 +166,67 @@ func testMacDesktop(t *testing.T, binary string, webFirst bool) {
 	if now, err := readStatus(base); err != nil || now.InstanceID != initial.InstanceID || now.EventStreams != 1 {
 		t.Fatalf("unexpected service after repeat launch: %+v: %v", now, err)
 	}
+}
+
+// Launch the unpacked bundle through Launch Services, as Finder does for a
+// double-click. Do not change Gatekeeper policy or claim to cover its UI.
+func openMacTestBundle(t *testing.T, binary, logPath string) func() ([]int, error) {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	processes := func() ([]int, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "/bin/ps", "-wwaxo", "pid=,command=").Output()
+		if err != nil {
+			return nil, err
+		}
+		var pids []int
+		for _, line := range strings.Split(string(out), "\n") {
+			line = strings.TrimSpace(line)
+			split := strings.IndexAny(line, " \t")
+			if split < 0 {
+				continue
+			}
+			pid, command := line[:split], strings.TrimSpace(line[split:])
+			if command != binary && command != resolved {
+				continue
+			}
+			if n, err := strconv.Atoi(pid); err == nil && n > 0 {
+				pids = append(pids, n)
+			}
+		}
+		return pids, nil
+	}
+	pids, err := processes()
+	if err != nil || len(pids) != 0 {
+		t.Fatalf("bundle launch requires an unused test executable: %v, %v", pids, err)
+	}
+	t.Cleanup(func() {
+		pids, err := processes()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		for _, pid := range pids {
+			if p, err := os.FindProcess(pid); err == nil {
+				_ = p.Kill()
+			}
+		}
+	})
+	args := []string{"-n", "--stdout", logPath, "--stderr", logPath}
+	for _, key := range []string{"HOME", "VISTA_HOST", "VISTA_PORT", "VISTA_NO_BROWSER"} {
+		args = append(args, "--env", key+"="+os.Getenv(key))
+	}
+	args = append(args, filepath.Dir(filepath.Dir(filepath.Dir(resolved))))
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "/usr/bin/open", args...).CombinedOutput(); err != nil {
+		t.Fatalf("Launch Services could not open the unpacked app: %v: %s", err, out)
+	}
+	return processes
 }
 
 const macNavigationProbe = "VISTA_TEST_WK_NAVIGATION_CHILD"

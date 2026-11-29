@@ -16,6 +16,10 @@
 
 Linux 桌面模式使用 Wails Purego。构建不需要 GTK/WebKitGTK 开发头文件，服务和 CLI 模式也不依赖图形库。Linux 可执行文件仍需要系统 C 运行库。托盘使用桌面环境的 StatusNotifierItem 面板；没有可用托盘时显示窗口。
 
+## macOS 上的首次启动
+
+如果下载包采用临时签名（ad hoc）且未经 Apple 公证，发布说明会明确标注。首次打开时，macOS 可能拦截应用。仅当你从 Vista 官方发布页下载，并核对压缩包与 `SHA256SUMS` 一致后，再按 [Apple 官方说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性 → 仍要打开」中单独允许此应用。不需要关闭整机的安全保护。受管理的 Mac 可能没有这一选项。
+
 ## 窗口与服务生命周期
 
 不带参数打开 `vista` 会打开或唤回窗口和托盘。`vista web` 打开默认浏览器，不开启原生窗口或托盘。二者复用已登记的本机服务；新启动的本机服务默认监听回环地址，复用不改变现有监听地址。`vista serve` 在前台运行，不打开界面；`vista status` 只查询状态。参见[入口说明](../README.zh-CN.md#开始使用)。

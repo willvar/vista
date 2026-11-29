@@ -37,15 +37,41 @@ def run(command, env):
     return subprocess.check_output(command, cwd=ROOT, env=env, text=True, stderr=subprocess.STDOUT)
 
 
-def verify_macos_bundle(bundle, env):
+def macos_credentials(version, env):
+    if version == "dev":
+        return None
+    identity = env.get("VISTA_MACOS_SIGNING_IDENTITY", "")
+    profile = env.get("VISTA_MACOS_NOTARY_PROFILE", "")
+    if not identity and not profile:
+        return None
+    if not identity.startswith("Developer ID Application:") or not profile:
+        raise ValueError("configure both a Developer ID Application identity and a notarization profile, or neither")
+    return identity, profile
+
+
+def verify_macos_bundle(bundle, notarized, env):
     subprocess.run(["codesign", "--verify", "--strict", "--deep", str(bundle)], env=env, check=True, timeout=30)
-    subprocess.run(["xcrun", "stapler", "validate", str(bundle)], env=env, check=True, timeout=45)
-    subprocess.run(["spctl", "--assess", "--type", "execute", str(bundle)], env=env, check=True, timeout=45)
+    if notarized:
+        subprocess.run(["xcrun", "stapler", "validate", str(bundle)], env=env, check=True, timeout=45)
+        subprocess.run(["spctl", "--assess", "--type", "execute", str(bundle)], env=env, check=True, timeout=45)
+        return "developer-id-notarized"
+
+    signature = subprocess.check_output(["codesign", "--display", "--verbose=2", str(bundle)],
+                                        env=env, text=True, stderr=subprocess.STDOUT, timeout=30)
+    if "Signature=adhoc" not in signature.splitlines():
+        raise ValueError("expected an ad hoc signature on the unpacked macOS app")
+    # This is a read-only OS assessment, not a user approval in Finder.
+    assessment = subprocess.run(["/usr/bin/syspolicy_check", "distribution", str(bundle)], env=env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
+    print(assessment.stdout, flush=True)
+    if not re.search(r"notary ticket missing|(?:notari[sz]ation|notary) ticket .*not (?:present|stapled|found)|"
+                     r"not (?:Apple[- ]?)?notari[sz]ed|no usable signature|not signed (?:with|by) (?:a )?Developer ID",
+                     assessment.stdout, re.I):
+        raise ValueError("macOS did not identify the ad hoc app as missing distribution trust")
+    return "ad-hoc-unnotarized"
 
 
-def sign_macos(binary, version, stage, identity, profile, env):
-    # Both credentials must be available in the release runner's keychain.
-    # No key material is supplied by the repository or logged by this script.
+def sign_macos(binary, version, stage, credentials, env):
     for name, content in archive_entries(binary, version, "darwin").items():
         if name.startswith("Vista.app/"):
             target = stage / name
@@ -53,6 +79,13 @@ def sign_macos(binary, version, stage, identity, profile, env):
             target.write_bytes(content)
             target.chmod(0o755 if executable_entry(name) else 0o644)
     bundle = stage / "Vista.app"
+    if credentials is None:
+        subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(bundle)],
+                       env=env, check=True, timeout=120)
+        return bundle
+
+    # If explicitly configured, the runner must already hold both credentials.
+    identity, profile = credentials
     subprocess.run(["codesign", "--sign", identity, "--options", "runtime", "--timestamp", str(bundle)],
                    env=env, check=True, timeout=120)
     submission = stage / "notary.zip"
@@ -163,24 +196,20 @@ def main():
               "runner_arch": os.environ.get("RUNNER_ARCH"), "status": "running"}
     staging = ExitStack()
     try:
-        signing = go["GOOS"] == "darwin" and args.version != "dev"
-        identity = os.environ.get("VISTA_MACOS_SIGNING_IDENTITY", "")
-        profile = os.environ.get("VISTA_MACOS_NOTARY_PROFILE", "")
-        if signing and (not identity.startswith("Developer ID Application:") or not profile):
-            raise ValueError("macOS releases need a configured Developer ID Application identity and notarization profile")
+        system = go["GOOS"]
+        credentials = macos_credentials(args.version, os.environ) if system == "darwin" else None
         if sys.platform == "win32":
             # Check the launch context before building. Both Actions and Task
             # Scheduler can put processes in Jobs that forbid real detachment.
             subprocess.run([sys.executable, "-c", "pass"], env=env, check=True,
                            creationflags=subprocess.CREATE_BREAKAWAY_FROM_JOB)
-        system = go["GOOS"]
 
         binary = output / Path(executable_location(system)).name
         run([sys.executable, "desktop/build.py", "--output", str(binary), "--version", args.version], env)
         bundle = None
-        if signing:
+        if system == "darwin":
             stage = Path(staging.enter_context(tempfile.TemporaryDirectory(prefix="sign-", dir=output)))
-            bundle = sign_macos(binary, args.version, stage, identity, profile, env)
+            bundle = sign_macos(binary, args.version, stage, credentials, env)
             binary = stage / executable_location(system)
         info = run(["go", "version", "-m", str(binary)], env)
         build = settings(info)
@@ -200,8 +229,7 @@ def main():
                       build_metadata=info, binary_sha256=sha256(binary), cgo_enabled=False)
         packed = unpack(archive, binary, output / "unpacked", system, args.version, bundle)
         if bundle is not None:
-            verify_macos_bundle(packed.parents[2], env)
-            report["distribution_verified"] = True
+            report["macos_distribution"] = verify_macos_bundle(packed.parents[2], credentials is not None, env)
 
         # The same unpacked image must pass both service and native window tests.
         report["tests"] = native_tests(packed, output, env)

@@ -14,6 +14,9 @@ from ci_native import ROOT, TARGETS, build_version, sha256
 from package_release import archive_name
 
 
+UNNOTARIZED_NOTICE = "The macOS downloads are not notarized by Apple."
+
+
 CANDIDATE_STEPS = {
     "Go and frontend checks": {
         "Check release safeguards", "Check Go, race safety, frontend types and units",
@@ -124,11 +127,11 @@ def find_candidate(repo, version, source, tagged_at=None):
     raise ValueError(f"no complete first-attempt candidate for {version} at {source} with retained native archives; run the full candidate check before signing the tag")
 
 
-def collect(version, source, artifacts, output):
+def collect(version, source, artifacts, output, tag_notes=None):
     reports = sorted(artifacts.glob("**/report.json"))
     if len(reports) != len(TARGETS):
         raise ValueError("one successful native report is required for every release target")
-    targets, archives = set(), []
+    targets, archives, macos = set(), [], set()
     for path in reports:
         report = json.loads(path.read_text(encoding="utf-8"))
         target = report.get("target")
@@ -148,8 +151,11 @@ def collect(version, source, artifacts, output):
             raise ValueError("release requires one tested non-CGO executable with native desktop coverage")
         if not {"vista/internal/launch/TestNativeApplication", "vista/internal/launch/TestNativeResetPort"} <= set(report["tests"]["required_passed"]):
             raise ValueError("release requires the tested service, Workers and restart paths")
-        if system == "darwin" and report.get("distribution_verified") is not True:
-            raise ValueError("macOS distribution requires verified signing and notarization")
+        if system == "darwin":
+            distribution = report.get("macos_distribution")
+            if distribution not in ("ad-hoc-unnotarized", "developer-id-notarized"):
+                raise ValueError("macOS archive lacks verified distribution evidence")
+            macos.add(distribution)
         name = archive_name(version, system, arch)
         if report.get("archive") != name:
             raise ValueError("archive name does not match its version and target")
@@ -158,6 +164,10 @@ def collect(version, source, artifacts, output):
         if checksum != report.get("archive_sha256") or archive.stat().st_size != report.get("archive_size"):
             raise ValueError("archive differs from the bytes tested on its native runner")
         archives.append((archive, checksum))
+    if len(macos) != 1:
+        raise ValueError("both macOS targets must use the same distribution policy")
+    if macos == {"ad-hoc-unnotarized"} and tag_notes is not None and UNNOTARIZED_NOTICE not in tag_notes:
+        raise ValueError("release notes must disclose that the macOS downloads are not notarized")
     # Validate every report before producing any public release assets.
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
@@ -189,7 +199,8 @@ def main():
         print(find_candidate(args.find_candidate, args.version, args.source, tagged_at))
     elif not args.check_tag:
         require_release_version(args.version)
-        print(collect(args.version, args.source, args.artifacts, args.output), end="")
+        notes = None if args.candidate else git("for-each-ref", "--format=%(contents)", f"refs/tags/{args.version}")
+        print(collect(args.version, args.source, args.artifacts, args.output, tag_notes=notes), end="")
 
 
 if __name__ == "__main__":
