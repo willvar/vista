@@ -288,9 +288,11 @@ func TestAgentReplaysSignedAnthropicThinkingForToolResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	requests := 0
+	waited := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
-		if requests == 2 {
+		ready := false
+		if requests > 1 {
 			var request struct {
 				Messages []struct {
 					Role    string          `json:"role"`
@@ -300,8 +302,53 @@ func TestAgentReplaysSignedAnthropicThinkingForToolResult(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				t.Error(err)
 			}
-			if len(request.Messages) != 3 || request.Messages[1].Role != "assistant" || !strings.Contains(string(request.Messages[1].Content), `"signature":"signed-tool-turn"`) || !strings.Contains(string(request.Messages[2].Content), "signed tool result") {
+			if len(request.Messages) < 3 || request.Messages[1].Role != "assistant" || !strings.Contains(string(request.Messages[1].Content), `"signature":"signed-tool-turn"`) {
 				t.Errorf("Anthropic signed tool history missing: %+v", request.Messages)
+			} else {
+				const executionID = "anthropic-thinking:tool:main/call-1"
+				type contentBlock struct {
+					Type    string `json:"type"`
+					ToolID  string `json:"tool_use_id"`
+					Content string `json:"content"`
+					Text    string `json:"text"`
+				}
+				var blocks []contentBlock
+				if err := json.Unmarshal(request.Messages[2].Content, &blocks); err != nil || len(blocks) == 0 || blocks[0].Type != "tool_result" || blocks[0].ToolID != "call-1" {
+					t.Errorf("Anthropic paired tool result missing: %s", request.Messages[2].Content)
+				} else if strings.Contains(blocks[0].Content, "signed tool result") {
+					ready = true
+				} else {
+					var pending struct {
+						Status      string `json:"status"`
+						ExecutionID string `json:"executionId"`
+					}
+					if err := json.Unmarshal([]byte(blocks[0].Content), &pending); err != nil || pending.Status != "running" || pending.ExecutionID != executionID {
+						t.Errorf("unexpected tool result: %s", blocks[0].Content)
+					}
+					// The runtime can yield on a loaded host. Accept the result only
+					// after the matching completion, not just the pending reply.
+					for _, message := range request.Messages[2:] {
+						var text string
+						if json.Unmarshal(message.Content, &text) == nil {
+							blocks = []contentBlock{{Text: text}}
+						} else if err := json.Unmarshal(message.Content, &blocks); err != nil {
+							continue
+						}
+						for _, block := range blocks {
+							prefix, body, ok := strings.Cut(block.Text, "\n")
+							var notice workerproto.RuntimeEvent
+							if ok && strings.HasPrefix(prefix, "Runtime completion event.") && json.Unmarshal([]byte(body), &notice) == nil && notice.ID == executionID && notice.Status == "succeeded" && strings.Contains(notice.Content, "signed tool result") {
+								ready = true
+							}
+						}
+					}
+				}
+			}
+			if !ready {
+				if requests != 2 {
+					t.Error("completed file result was not returned after the pending turn")
+				}
+				waited = true
 			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -317,7 +364,9 @@ func TestAgentReplaysSignedAnthropicThinkingForToolResult(t *testing.T) {
 			fmt.Fprint(w, `data: {"type":"content_block_stop","index":1}`+"\n\n")
 			fmt.Fprint(w, `data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}`+"\n\n")
 		} else {
-			fmt.Fprint(w, `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Read it."}}`+"\n\n")
+			if ready {
+				fmt.Fprint(w, `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Read it."}}`+"\n\n")
+			}
 			fmt.Fprint(w, `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}`+"\n\n")
 		}
 		fmt.Fprint(w, `data: {"type":"message_stop"}`+"\n\n")
@@ -334,7 +383,11 @@ func TestAgentReplaysSignedAnthropicThinkingForToolResult(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || requests != 2 || answer != "Read it." || text != answer || reasoning != "Find the file." {
+	wantRequests := 2
+	if waited {
+		wantRequests++
+	}
+	if err != nil || requests != wantRequests || answer != "Read it." || text != answer || reasoning != "Find the file." {
 		t.Fatalf("Anthropic Agent continuation: answer=%q text=%q reasoning=%q requests=%d err=%v", answer, text, reasoning, requests, err)
 	}
 }
