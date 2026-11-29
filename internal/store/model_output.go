@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"unicode/utf8"
 
+	"gorm.io/gorm"
+
 	"vista/internal/agentconfig"
 )
 
@@ -103,6 +105,10 @@ func (s *Store) readModelOutput(ctx context.Context, sessionID, runID string, tu
 		return ModelOutputPage{}, err
 	}
 	defer tx.Rollback()
+	return readModelOutputPage(ctx, tx, sessionID, runID, turn, offset, limit, full)
+}
+
+func readModelOutputPage(ctx context.Context, tx *gorm.DB, sessionID, runID string, turn int32, offset int64, limit int, full bool) (ModelOutputPage, error) {
 	var exists bool
 	if err := tx.WithContext(ctx).Raw("SELECT EXISTS(SELECT 1 FROM history_runs WHERE id=? AND session_id=?)", runID, sessionID).Row().Scan(&exists); err != nil {
 		return ModelOutputPage{}, err

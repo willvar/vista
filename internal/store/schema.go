@@ -194,6 +194,11 @@ func (s *Store) initializeSchema() error {
 			return fmt.Errorf("initialize session lifecycle revision: %w", err)
 		}
 	}
+	for _, q := range messageSearchSchema {
+		if err := s.orm.Exec(q).Error; err != nil {
+			return fmt.Errorf("initialize message search: %w", err)
+		}
+	}
 	return s.initStatistics()
 }
 

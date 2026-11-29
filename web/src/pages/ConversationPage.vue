@@ -68,7 +68,9 @@ watch(() => selected.value?.id, (id, _, cleanup) => {
       if (!controller.signal.aborted && n === request && Array.isArray(received)) branches.value = received
     } catch { /* The current conversation stays readable. */ }
   }
-  void load()
+  // An active workspace subscription immediately delivers its current checkpoint.
+  // Only start a separate read when there is no checkpoint to drive it yet.
+  if (!workspace.stateSync.snapshot()) void load()
   const stop = workspace.stateSync.subscribe(['sessions'], load)
   cleanup(() => { controller.abort(); stop() })
 }, { immediate: true })
@@ -152,9 +154,13 @@ const availableTraces = computed(() => {
     .filter(message => runs.has(message.runId) && runActivityAnchor(message) && (traceSegment(message).through ?? Infinity) >= history.start.value!)
     .map(message => ({ message, segment: traceSegment(message) }))
   if (trailingTrace.value) sources.push({ segment: trailingTrace.value })
-  return sources.map(source => ({ ...source, replyTurns: runReplyTurns(source.segment.runId), modelResults: resultsForTrace(source.segment) }))
+  return sources
 })
-const traceSources = computed(() => availableTraces.value.filter(source => requestedTraces.value.has(source.segment.key)))
+// Only mounted execution traces consume result and reply metadata. Computing
+// it for every candidate makes the first message viewport scan old results.
+const traceSources = computed(() => availableTraces.value
+  .filter(source => requestedTraces.value.has(source.segment.key))
+  .map(source => ({ ...source, replyTurns: runReplyTurns(source.segment.runId), modelResults: resultsForTrace(source.segment) })))
 watch(() => selected.value?.id, () => {
   openingIndexes.value = true; openingRead = undefined
   requestedTraces.value = new Set(); traceEntries.value = {}

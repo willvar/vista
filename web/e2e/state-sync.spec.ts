@@ -207,6 +207,61 @@ async function stateDeliveryFault(page: Page) {
   })
 }
 
+function gate() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+for (const action of ['Close', 'Delete'] as const) {
+  test(`acknowledged ${action.toLowerCase()} updates the sidebar with state delivery delayed`, { tag: '@responsive' }, async ({ page, vista, isMobile }) => {
+    await stateDeliveryFault(page)
+    const session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Delayed workspace state' }) })
+    await page.goto(vista.origin + '/')
+    if (isMobile) await page.getByRole('button', { name: 'Open sessions', exact: true }).tap()
+    const row = page.locator(`.session-card[data-session-id="${session.id}"]`)
+    await expect(row).toBeVisible()
+    await page.evaluate(() => { (window as unknown as { stateStreamTest: { drop: boolean } }).stateStreamTest.drop = true })
+
+    const committed = gate()
+    const acknowledge = gate()
+    const repair = gate()
+    const releaseRepair = gate()
+    const mutation = `/api/sessions/${session.id}/group${action === 'Close' ? '/close' : ''}`
+    await page.route(url => url.pathname === mutation, async route => {
+      const response = await route.fetch()
+      expect(response.status()).toBe(200)
+      committed.resolve()
+      await acknowledge.promise
+      await route.fulfill({ response })
+    })
+    await page.route(url => url.pathname === '/api/sessions' && url.searchParams.get('open') === 'true', async route => {
+      repair.resolve()
+      await releaseRepair.promise
+      await route.continue()
+    })
+    try {
+      await row.getByRole('button', { name: 'Session menu', exact: true }).click()
+      await page.getByRole('menuitem', { name: action, exact: true }).click()
+      await page.getByRole('dialog', { name: action + ' session?', exact: true }).locator('.ui-modal-footer').getByRole('button', { name: action, exact: true }).click()
+      await committed.promise
+      await expect(row).toBeVisible()
+      acknowledge.resolve()
+      // Neither the held HTTP repair nor the state stream can remove this row.
+      await expect(row).toHaveCount(0)
+      await repair.promise
+      const pageRepaired = page.waitForResponse(r => new URL(r.url()).pathname === '/api/sessions' && new URL(r.url()).searchParams.get('open') === 'true')
+      releaseRepair.resolve()
+      const response = await pageRepaired
+      expect((await response.json()).total).toBe(0)
+      await expect(row).toHaveCount(0)
+    } finally {
+      acknowledge.resolve()
+      releaseRepair.resolve()
+    }
+  })
+}
+
 test.describe('new conversations', () => {
   test.use({ replyWithPrompt: true })
 

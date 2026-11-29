@@ -52,6 +52,7 @@ type worker struct {
 	overBudget      bool
 }
 type App struct {
+	idleSnapshots          idleSnapshotCache
 	profiles               *profiles
 	namedProfile           bool
 	mcpHost                *mcphost.Process
@@ -371,6 +372,7 @@ func (a *App) start() error {
 		a.scheduledSessions.Store(id, struct{}{})
 	}
 	a.background.Go(a.cleanModelDiagnostics)
+	a.background.Go(a.backfillMessageSearch)
 	a.storageWake = make(chan struct{}, 1)
 	a.background.Go(a.syncResourceStorage)
 	a.migrationWake = make(chan struct{}, 1)

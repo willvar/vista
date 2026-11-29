@@ -71,6 +71,7 @@ func builtinTools() toolSet {
 		{readProjectInstructionSchema, (*toolRuntime).readProjectInstruction, toolAlways},
 		{listSessionsSchema, (*toolRuntime).listSessions, toolAlways},
 		{readSessionSchema, (*toolRuntime).readSession, toolAlways},
+		{searchMessagesSchema, (*toolRuntime).searchMessages, toolAlways},
 		{listResourcesSchema, (*toolRuntime).listResources, toolAlways},
 		{readResourceSchema, (*toolRuntime).readResource, toolAlways},
 		{closeSessionsSchema, (*toolRuntime).requestSessionAction, toolMain},

@@ -3,6 +3,7 @@ import { appendSessionPage, pageVersionAtLeast, readSessionWindow, sessionPagePa
   type SessionPage, type SessionPageQuery, type SessionWindow, type SessionWindowSnapshot, type VistaClient } from '@vista/client'
 
 const batchSize = 20
+const mutationSyncGrace = 250
 
 export function useSidebarSessions(client: VistaClient, query: Readonly<Ref<SessionPageQuery>>) {
   const snapshot = shallowRef<SessionWindow>()
@@ -18,6 +19,42 @@ export function useSidebarSessions(client: VistaClient, query: Readonly<Ref<Sess
   let requiredVersion: string | undefined
   let retryAppend = false
   let generation = 0
+  let removalTimer: ReturnType<typeof setTimeout> | undefined
+  const acknowledged = shallowRef<ReadonlyMap<string, object>>(new Map())
+  const hiddenCount = computed(() => snapshot.value?.items.filter(item => acknowledged.value.has(item.id)).length ?? 0)
+  const visibleItems = computed(() => snapshot.value?.items.filter(item => !acknowledged.value.has(item.id)) ?? [])
+
+  function clearAcknowledged(matches: ReadonlyMap<string, object>) {
+    const next = new Map(acknowledged.value)
+    for (const [id, marker] of matches) if (next.get(id) === marker) next.delete(id)
+    if (next.size !== acknowledged.value.size) acknowledged.value = next
+  }
+
+  function acknowledgeRemoval(ids: readonly string[]) {
+    const next = new Map(acknowledged.value)
+    const marker = {}
+    for (const row of snapshot.value?.items ?? []) if (ids.includes(row.id)) next.set(row.id, marker)
+    if (!next.size) return
+    acknowledged.value = next
+    clearTimeout(removalTimer)
+    // Keep the server's contiguous page intact. Reconcile once if a confirmed
+    // local mutation has not yet arrived on the shared state stream.
+    removalTimer = setTimeout(async () => {
+      const pendingRemoval = acknowledged.value
+      if (!pendingRemoval.size) return
+      cancel()
+      const reading = load()
+      const started = generation
+      await reading
+      if (started === generation && !failed.value) clearAcknowledged(pendingRemoval)
+    }, mutationSyncGrace)
+  }
+
+  watch(snapshot, (window) => {
+    if (!window) return
+    const visible = new Set(window.items.map(row => row.id))
+    clearAcknowledged(new Map([...acknowledged.value].filter(([id]) => !visible.has(id))))
+  }, { flush: 'sync' })
 
   function cancel() {
     generation++
@@ -88,6 +125,6 @@ export function useSidebarSessions(client: VistaClient, query: Readonly<Ref<Sess
     snapshot.value = undefined
     void load()
   }, { flush: 'sync' })
-  onScopeDispose(cancel)
-  return { snapshot, interest, loading, failed, hasMore, synchronize, loadMore: () => { if (hasMore.value) void load(true) }, retry: () => { void load(retryAppend) } }
+  onScopeDispose(() => { clearTimeout(removalTimer); cancel() })
+  return { snapshot, visibleItems, hiddenCount, acknowledgeRemoval, interest, loading, failed, hasMore, synchronize, loadMore: () => { if (hasMore.value) void load(true) }, retry: () => { void load(retryAppend) } }
 }
