@@ -3,7 +3,7 @@ from subprocess import CompletedProcess
 import unittest
 from unittest.mock import patch
 
-from ci_release import CANDIDATE_STEPS, DEEP_STEPS, REUSE_STEPS, TARGETS, find_candidate, github_entries, plan_tag, verify_release_tag, wait_for_runs, check_release_lineage, windows_native_changed
+from ci_release import CANDIDATE_STEPS, DEEP_STEPS, SHARDED_DEEP_STEPS, REUSE_STEPS, TARGETS, find_candidate, github_entries, plan_tag, verify_release_tag, wait_for_runs, check_release_lineage, windows_native_changed
 
 
 class CandidateTests(unittest.TestCase):
@@ -217,6 +217,22 @@ class CandidateTests(unittest.TestCase):
         ):
             with self.subTest(attempts=list(attempts)), self.assertRaisesRegex(ValueError, "no complete first-attempt candidate"):
                 self.find([run], deep=[main], attempts=attempts)
+
+    def test_sharded_main_evidence_requires_both_desktop_shards(self):
+        run = self.run_info(101)
+        main = self.main_run()
+        reuse = self.jobs(REUSE_STEPS)
+        self.assertEqual(self.find([run], deep=[main], attempts={
+            (101, 1): reuse, (201, 1): self.jobs(SHARDED_DEEP_STEPS),
+        }), 101)
+        for shard in (1, 2):
+            name = f"Linux browser desktop-{shard}"
+            missing = self.jobs(SHARDED_DEEP_STEPS, omit=name)
+            with self.assertRaisesRegex(ValueError, "no complete first-attempt candidate"):
+                self.find([run], deep=[main], attempts={(101, 1): reuse, (201, 1): missing})
+            failed = self.jobs(SHARDED_DEEP_STEPS, failure=(name, "Run viewport browser checks"))
+            with self.assertRaisesRegex(ValueError, name + " / Run viewport browser checks failed"):
+                self.find([run], deep=[self.main_run(run_attempt=2)], attempts={(201, 1): failed})
 
     def test_main_assertion_failure_blocks_even_full_fallback_and_later_green(self):
         failed = self.jobs(DEEP_STEPS, failure=("Linux browser desktop", "Run viewport browser checks"))

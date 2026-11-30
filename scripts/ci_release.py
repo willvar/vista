@@ -31,6 +31,9 @@ BROWSER_JOBS = tuple(f"Linux browser {project}"
 DEEP_STEPS = {**CORE_STEPS, **{name: {"Run viewport browser checks"} for name in BROWSER_JOBS},
               "Browser smoke": {"Run fixed browser smoke checks"},
               "Fast CI": {"Require fast code and browser checks"}}
+DESKTOP_SHARDS = {f"Linux browser desktop-{shard}": DEEP_STEPS["Linux browser desktop"] for shard in (1, 2)}
+SHARDED_DEEP_STEPS = {**{name: steps for name, steps in DEEP_STEPS.items() if name != "Linux browser desktop"},
+                      **DESKTOP_SHARDS}
 CANDIDATE_ALWAYS = {
     **{f"Native {target}": {
         "Build, unpack and run the Windows desktop application" if target.startswith("windows/")
@@ -190,11 +193,13 @@ def deep_history(repo, source):
     completed = []
     # An aggregate can fail because a runner never reached the actual test.
     test_steps = {name: steps for name, steps in DEEP_STEPS.items() if name != "Fast CI"}
+    test_steps.update(DESKTOP_SHARDS)
     test_steps.update({name: steps for name, steps in CANDIDATE_ALWAYS.items() if name.startswith("Native windows/")})
     for run in runs:
         for jobs in validation_attempts(actions, run, test_steps):
+            required = SHARDED_DEEP_STEPS if any(job["name"] in DESKTOP_SHARDS for job in jobs) else DEEP_STEPS
             if (run["status"] == "completed" and run["run_attempt"] == 1 and run["conclusion"] == "success"
-                    and passed_jobs(jobs, DEEP_STEPS, exact=False)):
+                    and passed_jobs(jobs, required, exact=False)):
                 completed.append((timestamp(run["updated_at"]), run["id"]))
     return completed
 
