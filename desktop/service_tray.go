@@ -31,7 +31,8 @@ func startServiceTray() {
 	}
 	cmd := exec.Command(exe, "--service-companion")
 	cmd.Env = append(os.Environ(), companionEnv+"=1")
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	// The companion can outlive the service during restart. Keep its standard
+	// streams detached so it cannot retain the service's log file handles.
 	platform.Detach(cmd)
 	if cmd.Start() == nil {
 		go func() { _ = cmd.Wait() }()
