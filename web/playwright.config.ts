@@ -31,9 +31,8 @@ export default defineConfig({
     headless: true,
     locale: 'en-US',
     actionTimeout: 8_000,
-    // Successful first attempts need no continuous DOM/network recording.
-    // The diagnostic retry keeps the complete trace, even if it passes.
-    trace: { mode: 'on-first-retry', screenshots: false },
+    // Keep the original failed interaction, not the potentially passing retry.
+    trace: { mode: 'retain-on-first-failure', screenshots: false },
     screenshot: 'only-on-failure',
     launchOptions: {
       executablePath: process.env.VISTA_CHROME,

@@ -124,7 +124,21 @@ jobs:
           go-version: ${{ env.CI_GO_VERSION }}
           node-version: ${{ env.CI_NODE_VERSION }}
       - name: Run fixed browser smoke checks
-        run: make test e2e UPDATE_UA=0 E2E_ARGS="--grep @smoke --forbid-only --workers=2 --reporter=list --global-timeout=480000"
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/web/.vista/test-state/browser-report.json
+        run: make test e2e UPDATE_UA=0 E2E_ARGS="--grep @smoke --forbid-only --workers=2 --reporter=list,json --global-timeout=480000"
+      - name: Collect failed-test diagnostic attachments
+        if: ${{ failure() }}
+        run: python3 scripts/ci_browser_artifacts.py
+      - name: Retain failure traces and screenshots
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-failures-smoke
+          path: .vista/ci/browser-failures/
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: warn
 
   quick:
     name: Fast CI

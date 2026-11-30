@@ -9,7 +9,7 @@ import test from 'node:test'
 const execute = promisify(execFile)
 const runtime = resolve(import.meta.dirname, '../.vista/test-state')
 
-test('a passing diagnostic retry retains its trace and cannot turn a failed gate green', { timeout: 30_000 }, async () => {
+test('a passing diagnostic retry cannot erase the first trace or turn a failed gate green', { timeout: 30_000 }, async () => {
   await mkdir(runtime, { recursive: true })
   const root = await mkdtemp(join(runtime, 'diagnostics-unit-'))
   const report = join(root, 'report.json')
@@ -43,9 +43,10 @@ test('a passing diagnostic retry retains its trace and cannot turn a failed gate
     const flaky = cases.find((item: any) => item.status === 'flaky')
     assert.deepEqual(stable.results.map((item: any) => item.status), ['passed'])
     assert.deepEqual(flaky.results.map((item: any) => item.status), ['failed', 'passed'])
-    assert.equal(flaky.results[0].attachments.some((item: any) => item.name === 'trace'), false)
-    const trace = flaky.results[1].attachments.find((item: any) => item.name === 'trace')
-    assert.ok(trace, 'A passing retry must retain its diagnostic trace')
+    assert.equal(stable.results[0].attachments.some((item: any) => item.name === 'trace'), false)
+    assert.equal(flaky.results[1].attachments.some((item: any) => item.name === 'trace'), false)
+    const trace = flaky.results[0].attachments.find((item: any) => item.name === 'trace')
+    assert.ok(trace, 'The first failure must retain its diagnostic trace')
     assert.ok((await stat(trace.path)).size > 0)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
