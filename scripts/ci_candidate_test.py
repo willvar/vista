@@ -1,13 +1,41 @@
+import json
+from subprocess import CompletedProcess
 import unittest
 from unittest.mock import patch
 
-from ci_release import CANDIDATE_STEPS, DEEP_STEPS, REUSE_STEPS, TARGETS, find_candidate, github_entries, plan_tag, verify_release_tag, wait_for_runs
+from ci_release import CANDIDATE_STEPS, DEEP_STEPS, REUSE_STEPS, TARGETS, find_candidate, github_entries, plan_tag, verify_release_tag, wait_for_runs, check_release_lineage, windows_native_changed
 
 
 class CandidateTests(unittest.TestCase):
     repo = "owner/demo"
     version = "v1.2.3"
     source = "a" * 40
+
+    def test_release_lineage_checks_published_numeric_baseline(self):
+        published = lambda tag, **kwargs: {"tag_name": tag, "draft": False, "prerelease": False,
+                                            "published_at": "2026-01-01T00:00:00Z", **kwargs}
+        pages = json.dumps([[published("v0.3.9"), published("v0.4.0", draft=True)],
+                            [published("v0.3.10"), published("v1.0.0", prerelease=True)]])
+        for code in (0, 1):
+            with (patch("ci_release.subprocess.check_output", side_effect=[pages, "object"]),
+                  patch("ci_release.git", side_effect=["object", "previous", "fix Windows logs"]) as git,
+                  patch("ci_release.subprocess.run", return_value=CompletedProcess([], code)) as run):
+                if code:
+                    with self.assertRaisesRegex(ValueError, "merge it before release"):
+                        check_release_lineage(self.repo, "v0.3.11", self.source)
+                else:
+                    check_release_lineage(self.repo, "v0.3.11", self.source)
+                self.assertEqual(git.call_args_list[0].args, ("rev-parse", "refs/tags/v0.3.10"))
+                self.assertEqual(run.call_args.args[0], ["git", "merge-base", "--is-ancestor", "previous", self.source])
+
+    def test_windows_native_scope_uses_path_changes_and_missing_base(self):
+        for available, changed, expected in ((True, "desktop/service_tray.go\0", True),
+                                             (True, "docs/testing.md\0web/src/App.vue\0", False),
+                                             (False, "", True)):
+            with (patch("ci_release.subprocess.run", return_value=CompletedProcess([], 0 if available else 1)),
+                  patch("ci_release.git", return_value=changed) as git):
+                self.assertEqual(windows_native_changed("b" * 40, self.source), expected)
+                self.assertEqual(git.call_count, int(available))
 
     def run_info(self, run_id, **override):
         return {"id": run_id, "event": "workflow_dispatch", "head_sha": self.source,

@@ -65,9 +65,11 @@ Make 在 `.vista/test-state/bin` 构建隔离测试产物，使用独立配置�
 [`validate.yml`](../.github/workflows/validate.yml) 在指向 `main` 的 PR、推送 `main`、手动触发及推送 `v*` tag 时运行。
 `Fast CI` 汇总非竞态 Go 测试、vet、前端类型／单测／构建、发布校验和生成文件检查，以及固定 `@smoke` 浏览器冒烟。浏览器和代码检查并行；汇总不等待深度验证。
 主干另外用 `dev` 程序跑 Go race、完整桌面和两个响应式移动视口。PR 和手动诊断的结果不作为可复用的主干证据。
+主干推送涉及桌面、启动器、平台或构建打包路径时，还用 `dev` 程序在 Windows amd64 和 arm64 上跑同样的原生检查，不延后 Fast CI，也不替代正式版本的六平台验证。
 手动诊断可运行 `gh workflow run validate.yml -f browser=true -f browser_project=desktop`，也可选择任一移动视口。不指定发布版本且 `browser_project=all` 的手动分支运行保留 Go 和原生验证。
 
 推送签名且带注释的 `vMAJOR.MINOR.PATCH` 标签即发出发布请求，无需先等待 CI。也可手动运行只验证、不发布的候选。标签流程在规划任务的 45 分钟期限内等待已有的同提交 `main` 验证和同版本候选，复用首次完整通过的结果；候选必须仍保有全部六个归档。相同源码已有必要测试失败则阻止发布。
+安排发布候选或标签构建前，工作流会验证其提交是否继承已发布的最高正式版本。未发布的标签不计入。
 没有可复用的 `main` 结果时，版本验证运行完整浏览器和 Go／前端检查；可复用时，仍用正式版本运行 `@release-version` 用例（当前为依赖版本号的默认 User-Agent 检查）。若不能复用已测试候选，则两条路径都用正式版本验证六个原生归档。
 
 原生矩阵分别在 Linux、Windows 和 macOS 的 x86-64 与 ARM64 环境中构建并打包已提交源码，覆盖六种系统／架构组合。
