@@ -24,23 +24,42 @@ runs:
       run: |
         timeout 300 bash -e -o pipefail <<'INSTALL'
         npm ci
-        # Use official Ubuntu sources for this dependency installation only;
-        # the runner's mirror selector can resolve to an unavailable mirror.
-        apt_dir="$RUNNER_TEMP/vista-browser-apt"
-        mkdir -p "$apt_dir"
-        cat > "$apt_dir/sources.list" <<'EOF'
+        node node_modules/playwright/cli.js install chromium --no-shell
+        chrome=$(node --input-type=module -e 'import { chromium } from "@playwright/test"; console.log(chromium.executablePath())')
+        test -x "$chrome"
+        libraries=$(LC_ALL=C ldd "$chrome")
+        if grep -q '=> not found' <<< "$libraries"; then
+          printf 'Installing missing Chromium dependencies:\n%s\n' "$(grep '=> not found' <<< "$libraries")"
+          # Use official Ubuntu sources for this dependency installation only;
+          # the runner's mirror selector can resolve to an unavailable mirror.
+          apt_dir="$RUNNER_TEMP/vista-browser-apt"
+          mkdir -p "$apt_dir"
+          cat > "$apt_dir/sources.list" <<'EOF'
         deb https://archive.ubuntu.com/ubuntu noble main restricted universe multiverse
         deb https://archive.ubuntu.com/ubuntu noble-updates main restricted universe multiverse
         deb https://security.ubuntu.com/ubuntu noble-security main restricted universe multiverse
         EOF
-        cat > "$apt_dir/apt.conf" <<EOF
+          cat > "$apt_dir/apt.conf" <<EOF
         Dir::Etc::sourcelist "$apt_dir/sources.list";
         Dir::Etc::sourceparts "-";
         Acquire::Retries "2";
         Acquire::http::Timeout "30";
         Acquire::https::Timeout "30";
         EOF
-        sudo env APT_CONFIG="$apt_dir/apt.conf" "$(command -v node)" node_modules/playwright/cli.js install-deps chromium
-        npx playwright install chromium
-        node --input-type=module -e 'import { chromium } from "@playwright/test"; console.log("VISTA_CHROME=" + chromium.executablePath())' >> "$GITHUB_ENV"
+          sudo env APT_CONFIG="$apt_dir/apt.conf" "$(command -v node)" node_modules/playwright/cli.js install-deps chromium
+        else
+          echo 'Chromium shared libraries are present; skipping APT.'
+        fi
+        # Probe the locked browser without any network or runner browser fallback.
+        VISTA_CHROME="$chrome" timeout 30 node --input-type=module <<'CHECK'
+        import { chromium } from '@playwright/test';
+        const browser = await chromium.launch({ executablePath: process.env.VISTA_CHROME,
+          args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking'] });
+        try {
+          const page = await browser.newPage();
+          await page.setContent('<title>Vista CI</title>');
+          if (await page.title() !== 'Vista CI') throw new Error('Chromium did not render the preflight page');
+        } finally { await browser.close(); }
+        CHECK
+        printf 'VISTA_CHROME=%s\n' "$chrome" >> "$GITHUB_ENV"
         INSTALL
