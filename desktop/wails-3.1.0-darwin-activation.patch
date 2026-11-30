@@ -1,0 +1,37 @@
+--- a/pkg/application/single_instance_darwin_shared.go
++++ b/pkg/application/single_instance_darwin_shared.go
+@@ -44,0 +45 @@
++	prepareSingleInstanceListener(uniqueID)
+--- a/pkg/application/single_instance_darwin.go
++++ b/pkg/application/single_instance_darwin.go
+@@ -65,0 +66,3 @@
++
++// The cgo backend keeps its existing listener lifecycle.
++func prepareSingleInstanceListener(string) {}
+--- a/pkg/application/application_darwin_purego.go
++++ b/pkg/application/application_darwin_purego.go
+@@ -230,2 +230 @@
+-	cls := registerAppDelegateClass()
+-	appDelegate = cls.send("new")
++	ensureAppDelegate()
+@@ -465,3 +463,0 @@
+-	if m.parent.options.SingleInstance != nil {
+-		startSingleInstanceListener(m.parent.options.SingleInstance.UniqueID)
+-	}
+@@ -500,0 +497,16 @@
++}
++
++func ensureAppDelegate() {
++	if appDelegate.isNil() {
++		appDelegate = registerAppDelegateClass().send("new")
++	}
++}
++
++// Once the lock is visible, a second launch may send its only notification.
++// Register before acquiring it; AppKit processes the request in its run loop.
++func prepareSingleInstanceListener(uniqueID string) {
++	loadFrameworks()
++	withAutoreleasePool(func() {
++		ensureAppDelegate()
++		startSingleInstanceListener(uniqueID)
++	})

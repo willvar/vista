@@ -240,7 +240,7 @@ def main():
             "windows": ["TestNativeWindowsTray", "TestWindowsLoginEntry"],
             "linux": ["TestNativeLinuxTray", "TestLinuxLoginSetting", "TestDesktopExecEscapesFieldCodes",
                       "TestNativeLinuxWindowRecovery", "TestNativeLinuxDesktopNoCGO"],
-            "darwin": ["TestNativeDarwinDesktop", "TestNativeMacNavigation", "TestMacLoginSetting"],
+            "darwin": ["TestNativeDarwinDesktop", "TestNativeMacEarlyActivation", "TestNativeMacNavigation", "TestMacLoginSetting"],
         }[system]
         required = ["TestDesktopInstanceID", "TestLoginFileOwnsOnlyItsEntry", *platform_tests]
         pattern = "^(" + "|".join(required) + ")$"
