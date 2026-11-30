@@ -5,7 +5,7 @@ import { createRouter, createWebHistory, RouterView, useRoute, type RouteRecordR
 import App from './App.vue'
 import AppProvider from './AppProvider.vue'
 import { profileHome, profileIdPattern, routeProfileId } from './client/profileScope'
-import { layerTokens, withLayers } from './composables/routeLayers'
+import MessageImagePreview from './MessageImagePreview.vue'
 import ConversationPage from './pages/ConversationPage.vue'
 import { i18n, initializeLanguage } from './i18n'
 import { installAssetRecovery, showBootFailure } from './asset-recovery'
@@ -50,12 +50,6 @@ const router = createRouter({ history: createWebHistory(), routes: [{
 // Optional parent parameters let named navigation inherit the current Profile.
 // Reject a partially matched or noncanonical prefix.
 router.beforeEach(to => !(to.params.profilePrefix || to.params.profileId) || routeProfileId(to.params) !== 'default' || '/')
-// Old image-preview bookmarks still open their conversation. Keep any other
-// layers and query parameters in the same history entry.
-router.beforeEach(to => {
-  const layers = layerTokens(to)
-  if (layers.some(token => token.startsWith('image-preview:'))) return withLayers(to, layers.filter(token => !token.startsWith('image-preview:')))
-})
 installAssetRecovery(router)
-const Root = { render: () => h(AppProvider, null, { default: () => h(RouterView) }) }
+const Root = { render: () => h(AppProvider, null, { default: () => [h(RouterView), h(MessageImagePreview)] }) }
 initializeLanguage().then(() => createApp(Root).use(router).use(i18n).mount('#app')).catch(showBootFailure)

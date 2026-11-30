@@ -7,8 +7,8 @@ test.use({ imageModel: true })
 async function imageFiles(page: Page, count: number) {
   const images = await page.evaluate(count => Array.from({ length: count }, (_, index) => {
     const canvas = document.createElement('canvas')
-    canvas.width = 480
-    canvas.height = 320
+    canvas.width = index % 2 ? 320 : 480
+    canvas.height = index % 2 ? 480 : 320
     const context = canvas.getContext('2d')!
     context.fillStyle = ['#567ace', '#31a98b', '#b978a8', '#cf9440'][index % 4]!
     context.fillRect(0, 0, canvas.width, canvas.height)
@@ -30,7 +30,20 @@ async function expectNoPageOverflow(page: Page) {
   expect(geometry.pageHeight).toBeLessThanOrEqual(geometry.height + 2)
 }
 
-test('reply images stay inline and save the original bytes', async ({ page, vista, hasTouch }) => {
+async function expectOriginalRatio(page: Page, width: number, height: number) {
+  const viewer = page.getByRole('dialog', { name: 'Image preview' })
+  await expect(viewer).toBeVisible()
+  await expect(viewer.locator('a[target="_blank"]')).toHaveCount(0)
+  const img = viewer.getByRole('img')
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(width)
+  const box = (await img.boundingBox())!
+  expect(Math.abs(box.width - box.height * width / height)).toBeLessThan(1)
+  expect(box.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+  expect(box.height).toBeLessThanOrEqual(page.viewportSize()!.height)
+  return viewer
+}
+
+test('reply images open the shared viewer and save the original bytes', async ({ page, vista, hasTouch }) => {
   const original = (await imageFiles(page, 1))[0]!.buffer
   const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
   const ref = await vista.api(`/sessions/${session.id}/resources?name=original.png`, {
@@ -48,21 +61,24 @@ test('reply images stay inline and save the original bytes', async ({ page, vist
   expect(response.status()).toBe(200)
   expect(await response.body()).toEqual(original)
   const conversationURL = page.url()
-  const save = page.getByRole('link', { name: 'Download original image' })
-  await expect(save).toHaveAttribute('href', url)
+  if (hasTouch) await image.tap()
+  else await image.click()
+  const viewer = await expectOriginalRatio(page, 480, 320)
+  const save = viewer.getByRole('link', { name: 'Download original image' })
+  await expect(save).toHaveAttribute('href', vista.origin + url)
   if (!hasTouch) {
     const download = page.waitForEvent('download')
     await save.click()
     expect(await readFile((await (await download).path())!)).toEqual(original)
   }
-  await image.click()
-  await expect(page.getByRole('dialog', { name: 'Image preview' })).toHaveCount(0)
+  await viewer.getByRole('button', { name: 'Close' }).click()
+  await expect(viewer).toBeHidden()
   await expect(page).toHaveURL(conversationURL)
   const other = await vista.api('/sessions', { method: 'POST', body: '{}' })
   expect((await page.request.get(`${vista.origin}/api/sessions/${other.id}/resources/${ref.hash}`)).status()).toBe(404)
 })
 
-test('multiple images send once with the shortcut and no text and render inline without opening a preview', async ({ page, vista, hasTouch }, testInfo) => {
+test('multiple images send once with the shortcut and no text and open previews at their original proportions', async ({ page, vista, hasTouch }, testInfo) => {
   const sendShortcut = hasTouch ? 'Control+Enter' : 'Enter'
   await page.reload()
   const files = await imageFiles(page, 4)
@@ -115,10 +131,24 @@ test('multiple images send once with the shortcut and no text and render inline 
   await expect(thumbnails).toHaveCount(4)
   await expect.poll(() => thumbnails.evaluateAll(items => items.every(item => (item as HTMLImageElement).complete && (item as HTMLImageElement).naturalWidth > 0))).toBe(true)
   const conversationURL = page.url()
-  await thumbnails.first().click()
-  await expect(page.getByRole('dialog', { name: 'Image preview' })).toHaveCount(0)
+  for (const [index, width, height] of [[0, 480, 320], [1, 320, 480]]) {
+    const thumb = thumbnails.nth(index)
+    if (hasTouch) await thumb.tap()
+    else await thumb.click()
+    const viewer = await expectOriginalRatio(page, width, height)
+    await expect(viewer.getByRole('link', { name: 'Download original image' })).toHaveCount(1)
+    if (index === 0) {
+      await page.goBack()
+      await expect(viewer).toBeHidden()
+      await page.goForward()
+      await expectOriginalRatio(page, width, height)
+    }
+    if (hasTouch) await viewer.getByRole('button', { name: 'Close' }).tap()
+    else await page.keyboard.press('Escape')
+    await expect(viewer).toBeHidden()
+    await expect(page).toHaveURL(conversationURL)
+  }
   await expect(page.getByRole('link', { name: 'Download original image' })).toHaveCount(4)
-  await expect(page).toHaveURL(conversationURL)
   expect(cancellationRequests).toBe(0)
   release()
   await expect(page.locator('article.assistant')).toContainText('Mock reply: Hi')
@@ -145,7 +175,7 @@ test('a stale image preview link falls back to its own conversation without open
   const conversation = `${vista.origin}/sessions/${session.id}`
   await page.goto(`${conversation}?layer=image-preview:missing-message/0`)
   await expect(page).toHaveURL(conversation)
-  await expect(page.locator('.medium-zoom-overlay')).toHaveCount(0)
+  await expect(page.locator('.message-image-viewer[open]')).toHaveCount(0)
   await expect(page.locator('.sender-card textarea')).toBeVisible()
 })
 

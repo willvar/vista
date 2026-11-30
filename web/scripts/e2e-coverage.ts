@@ -59,7 +59,7 @@ const consumers: [RegExp, string[]][] = [
   [/^internal\/(?:provider\/(?:reasoning_controls|session_reasoning|omp_catalog_update)\.go|modelcatalog\/custom_model_metadata\.go)$/, ['models', 'about', 'conversation']],
   [/^web\/src\/composables\/routeLayers\.ts$|^web\/e2e\/controls\/LayerNavigation\.vue$/, ['navigation', 'about', 'models', 'skills', 'network', 'search', 'mcp', 'personalization']],
   [/^web\/src\/composables\/useDrawerSwipe\.ts$/, ['sidebar', 'navigation']],
-  [/^web\/src\/(?:ui\/imageDownload)\.ts$/, ['navigation', 'conversation']],
+  [/^web\/src\/(?:MessageImagePreview\.vue|composables\/useMessageImageRoute\.ts|ui\/(?:imageDownload|markdown)\.ts)$/, ['navigation', 'conversation']],
   [/^internal\/(?:schedule\/|(?:server|store)\/schedules\.go$)|^web\/src\/(?:ScheduleSettings\.vue|pages\/SchedulesPage\.vue)$/, ['schedules']],
   [/^web\/src\/state\/clientRuntime\.ts$/, ['about']],
   [/^web\/src\/(?:App|ProfileMenu)\.vue$/, ['sidebar']],
