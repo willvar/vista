@@ -83,7 +83,7 @@ When the runner lacks an Explorer desktop entry, the process starts Explorer and
 The native script checks process-breakaway permission before building, without changing the application's launch flags.
 
 The Linux browser matrix installs the Chromium version matching the pinned Playwright package and runs each viewport project on a separate runner with two workers, using the coverage classification above.
-Browser OS dependencies use official Ubuntu archive/security sources through a temporary APT configuration for that installation; the runner's system source files and DNS configuration are not rewritten. Browser setup has a five-minute deadline and remains separate from test assertion results.
+The browser setup installs the locked Chromium and uses the runner’s existing shared libraries when possible. Only missing libraries trigger installation from the official Ubuntu archive/security sources through temporary APT configuration; system source files and DNS remain unchanged. The setup verifies that Chromium can render a page and is bounded to five minutes, separate from test assertions.
 Native reports, archives and browser summaries are retained for three days; browser traces/screenshots are uploaded on failure only.
 Runner results establish the checks actually run; simulated model endpoints do not establish live-provider compatibility.
 
