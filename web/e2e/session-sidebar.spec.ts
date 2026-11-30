@@ -17,8 +17,10 @@ function seed(vista: VistaFixture, titles: string[]) {
   return rows
 }
 
-test('infinite sidebar retains a second-page anchor after remote close and reconnect deletion', { tag: '@responsive' }, async ({ page, vista, isMobile }) => {
+test('infinite sidebar retains a second-page anchor after remote close and reconnect deletion', { tag: '@responsive' }, async ({ context, vista, isMobile }) => {
   const items = seed(vista, Array.from({ length: 46 }, (_, i) => `Session ${String(i + 1).padStart(2, '0')}`))
+  // The shared page fixture already opens Home, which races the first-read assertion.
+  const page = await context.newPage()
   const reads: URLSearchParams[] = []
   page.on('request', request => {
     const url = new URL(request.url())
