@@ -360,8 +360,8 @@ func TestNativeWindowsTray(t *testing.T) {
 	}
 	t.Run("unmatched running service", func(t *testing.T) {
 		// Windows accepts appended bytes without changing the PE entry point.
-		// A different binary hash models an already-running older companion
-		// without packaging legacy tray code in the new test or product.
+		// Give the simulated legacy service a different binary hash without
+		// packaging a legacy executable with the test.
 		old := filepath.Join(root, "other-vista.exe")
 		bytes, err := os.ReadFile(service)
 		if err != nil {
@@ -371,6 +371,9 @@ func TestNativeWindowsTray(t *testing.T) {
 			t.Fatal(err)
 		}
 		oldServer := exec.Command(old, "serve")
+		// serve now starts a tray in interactive sessions. This fixture is a
+		// legacy service without a desktop process to claim the instance lock.
+		oldServer.Env = append(os.Environ(), "SESSIONNAME=Services")
 		oldServer.Stdout, oldServer.Stderr = output, output
 		if err := oldServer.Start(); err != nil {
 			t.Fatal(err)
