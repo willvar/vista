@@ -41,7 +41,7 @@ Independent cases can run in parallel within one spec file.
 Local runs default to at most four workers, capped by available CPU parallelism; CI uses two, and `--workers` overrides either default.
 Each case retains its own browser context and mutable fixture state, including isolated configuration, database and port for native Vista instances.
 Shared browser fixture builds and the two source-module failure-injection exceptions are described in [frontend checks](../web/README.md#browser-fixtures).
-Failed cases run once more to capture a trace; even a passing retry fails the gate. The original failure keeps its screenshot/error context, while the trace describes the retry. Use `--trace=retain-on-failure` when original-attempt tracing is needed for intermittent failures.
+Failed cases run once more for diagnosis; even a passing retry fails the gate. Playwright records the first attempt and retains its trace only on failure. Both fixed smoke and viewport CI jobs collect first-failure diagnostics.
 
 `make test` compares staged, unstaged and untracked source against `HEAD` by default.
 Set `TEST_BASE=<commit>` to include changes already committed since an earlier validation.
