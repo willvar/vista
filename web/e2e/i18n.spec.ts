@@ -188,7 +188,7 @@ for (const { browser, locale, reply } of cases) {
       await expect(page.locator('.welcome-toolbar')).not.toContainText(text.newConversation)
       await expect(page.locator('.welcome-intro > p')).toHaveCount(0)
       await page.goto(vista.origin + '/settings/general')
-      await expect(page.locator('.ui-modal-title')).toHaveText(text.appearance)
+      await expect(page.locator('.ui-modal-title')).toHaveText(text.desktopGeneral)
       const picker = page.locator('.language-setting .ui-select')
       const region = page.locator('.region-setting .ui-select')
       await expect(page.locator('.region-setting')).toHaveCount(0)

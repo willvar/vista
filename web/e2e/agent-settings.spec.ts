@@ -83,7 +83,7 @@ async function noHorizontalOverflow(page: Page) {
   expect(result.form).toBeLessThanOrEqual(2)
 }
 
-test('automatic titles toggle persists at the bottom of Appearance with an independent update', async ({ page, mockOrigin }) => {
+test('automatic titles toggle persists at the bottom of General with an independent update', async ({ page, mockOrigin }) => {
   const fixture = await mockAgentSettings(page, mockOrigin)
   const setting = page.locator('.automatic-title-setting')
   const toggle = setting.getByRole('switch', { name: 'Generate conversation titles', exact: true })
@@ -118,7 +118,7 @@ test('automatic titles toggle persists at the bottom of Appearance with an indep
 test('Personalization saves delegation depth and instructions independently', async ({ page, mockOrigin }, testInfo) => {
   const fixture = await mockAgentSettings(page, mockOrigin)
   const settings = page.locator('.settings-page:visible')
-  await expect(settings.locator('.settings-nav a[aria-current="page"]')).toHaveText('Appearance')
+  await expect(settings.locator('.settings-nav a[aria-current="page"]')).toHaveText('General')
   await expect(settings.getByRole('spinbutton')).toHaveCount(0)
   await openSettingsSection(page, 'personalization')
   await expect(settings.getByRole('heading', { name: 'Delegation depth', exact: true })).toBeVisible()
@@ -247,7 +247,7 @@ test('full-screen instructions keep an unsaved draft, focus the editor and save 
   expect(fixture.unexpected).toEqual([])
 })
 
-test('Appearance and Personalization remain usable in English and Chinese', async ({ page, mockOrigin }, testInfo) => {
+test('General and Personalization remain usable in English and Chinese', async ({ page, mockOrigin }, testInfo) => {
   const fixture = await mockAgentSettings(page, mockOrigin)
   for (const language of ['en', 'zh-CN']) {
     await page.evaluate(value => localStorage.setItem('vista-language', value), language)
@@ -302,7 +302,7 @@ test('desktop-only login startup uses the native setting without a server reques
   await page.goto(`${mockOrigin}/settings/general`)
   const launch = page.getByRole('switch', { name: 'Launch Vista at login' })
   await expect(launch).toHaveCount(0)
-  await expect(page.getByRole('heading', { name: 'Appearance', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
   await page.evaluate(({ origin, token }) => {
     Object.assign(window, { _wails: { environment: { OS: 'linux' }, flags: { vistaDesktopLocaleOrigin: origin, vistaLoginToken: token, vistaLoginAvailable: true, vistaLoginEnabled: false } } })
     window.dispatchEvent(new Event('wails:runtime-config-ready'))
