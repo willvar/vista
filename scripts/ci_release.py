@@ -83,6 +83,49 @@ def verify_release_tag(version, source, repo, expected=None):
     return local
 
 
+def check_release_lineage(repo, version, source):
+    require_release_version(version)
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo, re.ASCII) or not re.fullmatch(r"[0-9a-f]{40}", source):
+        raise ValueError("release lineage requires OWNER/REPO and a full commit SHA")
+    pages = json.loads(subprocess.check_output([
+        "gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100",
+    ], text=True))
+    def numeric(tag):
+        return tuple(map(int, tag[1:].split(".")))
+
+    stable = [release["tag_name"] for page in pages for release in page
+              if not release["draft"] and not release["prerelease"] and release["published_at"]
+              and re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", release["tag_name"])]
+    if not stable:
+        return
+    previous = max(stable, key=numeric)
+    if numeric(version) <= numeric(previous):
+        raise ValueError(f"{version} must be newer than the published {previous}")
+    ref = f"refs/tags/{previous}"
+    remote = subprocess.check_output(["gh", "api", f"repos/{repo}/git/ref/tags/{previous}",
+                                     "--jq", ".object.sha"], text=True).strip()
+    if git("rev-parse", ref) != remote:
+        raise ValueError(f"local {previous} does not match the published tag")
+    predecessor = git("rev-parse", ref + "^{commit}")
+    if subprocess.run(["git", "merge-base", "--is-ancestor", predecessor, source], cwd=ROOT, check=False).returncode:
+        missing = git("log", "-8", "--oneline", f"{source}..{predecessor}")
+        raise ValueError(f"{source} does not contain published {previous}; merge it before release:\n{missing}")
+
+
+def windows_native_changed(before, source):
+    # A missing comparison base (e.g. initial push) must not skip validation.
+    if not re.fullmatch(r"[0-9a-f]{40}", before) or not re.fullmatch(r"[0-9a-f]{40}", source):
+        raise ValueError("native scope requires full commit SHAs")
+    if subprocess.run(["git", "cat-file", "-e", before + "^{commit}"], cwd=ROOT,
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
+        return True
+    paths = ("desktop/", "internal/launch/", "internal/platform/", "internal/instance/", "internal/appdirs/",
+             "scripts/ci_windows.ps1", "scripts/ci_native.py", "scripts/package_release.py",
+             ".github/workflows/validate.yml", "Makefile", "go.mod", "go.sum")
+    return any(path in paths or any(prefix.endswith("/") and path.startswith(prefix) for prefix in paths)
+               for path in git("diff", "--no-renames", "--name-only", "-z", before, source).split("\0"))
+
+
 def github_entries(endpoint, field, **query):
     parameters = urlencode({**query, "per_page": 100})
     pages = json.loads(subprocess.check_output([
@@ -147,6 +190,7 @@ def deep_history(repo, source):
     completed = []
     # An aggregate can fail because a runner never reached the actual test.
     test_steps = {name: steps for name, steps in DEEP_STEPS.items() if name != "Fast CI"}
+    test_steps.update({name: steps for name, steps in CANDIDATE_ALWAYS.items() if name.startswith("Native windows/")})
     for run in runs:
         for jobs in validation_attempts(actions, run, test_steps):
             if (run["status"] == "completed" and run["run_attempt"] == 1 and run["conclusion"] == "success"
@@ -304,6 +348,8 @@ def main():
     modes.add_argument("--plan-tag", metavar="OWNER/REPO", help="Wait for reusable release evidence and plan tag validation")
     modes.add_argument("--verify-release-tag", metavar="OWNER/REPO", help="Verify signature and remote identity; print the tag object")
     modes.add_argument("--check-release-history", metavar="OWNER/REPO", help="Reject known exact-source test failures before publishing")
+    modes.add_argument("--check-release-lineage", metavar="OWNER/REPO")
+    modes.add_argument("--windows-native-changes", metavar="BEFORE")
     parser.add_argument("--tag-object", help="Require the remote signed tag object captured by planning")
     parser.add_argument("--before", help="GitHub creation timestamp for the candidate run")
     parser.add_argument("--check-tag", action="store_true", help="Require an annotated tag pointing at the supplied source")
@@ -312,6 +358,12 @@ def main():
     args = parser.parse_args()
     if args.tag_object and not args.verify_release_tag:
         parser.error("--tag-object requires --verify-release-tag")
+    if args.check_release_lineage:
+        check_release_lineage(args.check_release_lineage, args.version, args.source)
+        return
+    if args.windows_native_changes:
+        print(str(windows_native_changed(args.windows_native_changes, args.source)).lower())
+        return
     if args.verify_release_tag:
         print(verify_release_tag(args.version, args.source, args.verify_release_tag, args.tag_object))
         return

@@ -69,6 +69,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          python3 scripts/ci_release.py --check-release-lineage "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             tag_object=$(python3 scripts/ci_release.py --verify-release-tag "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA")
             after=$(jq -r .after "$GITHUB_EVENT_PATH")
@@ -156,34 +157,41 @@ jobs:
       - name: Check Go race safety
         run: make go-race
 
+  windows-scope:
+    name: Check Windows native scope
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      windows_native: ${{ steps.scope.outputs.windows_native }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect Windows native changes
+        id: scope
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          result=$(python3 scripts/ci_release.py --windows-native-changes "$PUSH_BEFORE" --version dev --source "$GITHUB_SHA")
+          printf 'windows_native=%s\n' "$result" >> "$GITHUB_OUTPUT"
+
   native:
     name: Native ${{ matrix.target }}
-    needs: plan
-    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.release_version == '' && inputs.browser_project == 'all') || (needs.plan.result == 'success' && needs.plan.outputs.candidate_run == '')) }}
-    runs-on: ${{ matrix.runner }}
+    needs: [plan, windows-scope]
+    if: >-
+      ${{ !cancelled() && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.windows-scope.result == 'success' && needs.windows-scope.outputs.windows_native == 'true') ||
+        (github.event_name == 'workflow_dispatch' && inputs.release_version == '' && inputs.browser_project == 'all') ||
+        (needs.plan.result == 'success' && needs.plan.outputs.candidate_run == '' &&
+         (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'))) }}
+    runs-on: ${{ fromJSON('{"linux/amd64":"ubuntu-24.04","linux/arm64":"ubuntu-24.04-arm","windows/amd64":"windows-2025","windows/arm64":"windows-11-arm","darwin/amd64":"macos-15-intel","darwin/arm64":"macos-15"}')[matrix.target] }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-24.04
-            target: linux/amd64
-            artifact: linux-amd64
-          - runner: ubuntu-24.04-arm
-            target: linux/arm64
-            artifact: linux-arm64
-          - runner: windows-2025
-            target: windows/amd64
-            artifact: windows-amd64
-          - runner: windows-11-arm
-            target: windows/arm64
-            artifact: windows-arm64
-          - runner: macos-15-intel
-            target: darwin/amd64
-            artifact: darwin-amd64
-          - runner: macos-15
-            target: darwin/arm64
-            artifact: darwin-arm64
+        target: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["windows/amd64","windows/arm64"]' || '["linux/amd64","linux/arm64","windows/amd64","windows/arm64","darwin/amd64","darwin/arm64"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -222,7 +230,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-${{ matrix.artifact }}
+          name: native-${{ fromJSON('{"linux/amd64":"linux-amd64","linux/arm64":"linux-arm64","windows/amd64":"windows-amd64","windows/arm64":"windows-arm64","darwin/amd64":"darwin-amd64","darwin/arm64":"darwin-arm64"}')[matrix.target] }}
           path: |
             .vista/ci/native/*/report.json
             .vista/ci/native/*/native-tests.jsonl
@@ -295,7 +303,7 @@ jobs:
 
   candidate:
     name: Verify candidate archives
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.native.result == 'success' && needs.browser.result == 'success' && ((needs.plan.outputs.deep_run != '' && needs.core.result == 'skipped' && needs.race.result == 'skipped') || (needs.plan.outputs.deep_run == '' && needs.core.result == 'success' && needs.race.result == 'success')) }}
+    if: ${{ !cancelled() && (github.ref_type == 'tag' || inputs.release_version != '') && needs.plan.result == 'success' && needs.native.result == 'success' && needs.browser.result == 'success' && ((needs.plan.outputs.deep_run != '' && needs.core.result == 'skipped' && needs.race.result == 'skipped') || (needs.plan.outputs.deep_run == '' && needs.core.result == 'success' && needs.race.result == 'success')) }}
     needs: [plan, core, race, native, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -332,6 +340,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          python3 scripts/ci_release.py --check-release-lineage "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA"
           python3 scripts/ci_release.py --check-release-history "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA"
           if [[ -n "$CANDIDATE_RUN" ]]; then
             run=$(python3 scripts/ci_release.py --find-candidate "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA")

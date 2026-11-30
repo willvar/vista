@@ -75,8 +75,12 @@ class ReleaseTests(unittest.TestCase):
         expected = {f"{system}/{arch}" for system in ("linux", "windows", "darwin") for arch in ("amd64", "arm64")}
         self.assertEqual(set(TARGETS), expected)
         workflow = (ROOT / ".github/workflows/validate.yml").read_text()
-        targets = re.findall(r"^\s+target: (\S+)$", workflow, re.M)
-        self.assertCountEqual(targets, TARGETS)
+        matrix, = re.findall(r"^\s+target: .*fromJSON\(.*? '(\[.*?\])' \|\| '(\[.*?\])'\)", workflow, re.M)
+        self.assertCountEqual(json.loads(matrix[0]), (target for target in TARGETS if target.startswith("windows/")))
+        self.assertCountEqual(json.loads(matrix[1]), TARGETS)
+        for mapping in ("runs-on", "name: native-"):
+            match, = re.findall(rf"^\s+{mapping}.*?fromJSON\('([^']+)'\)\[matrix\.target\]", workflow, re.M)
+            self.assertCountEqual(json.loads(match), TARGETS)
 
     def test_rejects_incomplete_platform_results(self):
         for path in self.reports:

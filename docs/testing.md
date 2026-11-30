@@ -65,9 +65,11 @@ Pure state/protocol checks also run through Node and Go tests rather than depend
 [`validate.yml`](../.github/workflows/validate.yml) starts on PRs to `main`, pushes to `main`, manual dispatches, and `v*` tag pushes.
 `Fast CI` reports Go tests without race instrumentation, vet, frontend types/units/build, release safeguard and generated-file checks, and the fixed `@smoke` browser suite. The browser job and the code job run in parallel; the summary does not wait for deep validation.
 Main additionally runs Go race checks and the complete desktop and responsive mobile browser projects with a `dev` binary. PR or manual diagnostics do not count as reusable main evidence.
+Main pushes that change desktop, launcher, platform or build/packaging paths also run the same Windows native checks on amd64 and arm64 with a `dev` binary. These jobs do not delay Fast CI or replace the six versioned release checks.
 For a focused manual browser diagnosis use `gh workflow run validate.yml -f browser=true -f browser_project=desktop`, or select either mobile project. A manual branch run without a release version and with `browser_project=all` retains Go and native validation.
 
 A signed annotated `vMAJOR.MINOR.PATCH` tag requests publication; there is no need to wait before pushing it. An optional manual candidate validates without publishing. The tag plan waits up to the planning job's 45-minute deadline for existing exact-commit `main` runs and same-version candidates. It reuses complete first-attempt evidence, using a candidate only while all six archives remain available. A known required-test failure on the source blocks publication.
+Before scheduling a release candidate or tag build, the workflow checks that its commit descends from the highest published stable version. An unpublished tag does not count.
 Without reusable main evidence, version validation runs the full browser and Go/frontend checks. With reusable main evidence it runs the `@release-version` browser cases (currently the version-derived default User-Agent check). Either path validates all six native release archives on the intended version if no tested candidate can be reused.
 
 The native matrix builds and packages committed source separately for x86-64 and ARM64 on Linux, Windows and macOS, covering all six system/architecture combinations.
