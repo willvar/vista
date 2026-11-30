@@ -297,12 +297,16 @@ test('only real visible input creates activity reports, with no idle heartbeat o
   test.skip(info.project.name!=='desktop','Input collection is independent of viewport')
   const bodies:unknown[]=[]
   page.on('request',request=>{if(new URL(request.url()).pathname==='/api/activity')bodies.push(request.postDataJSON())})
+  await page.clock.install()
   await page.goto(vista.origin+'/')
   await expect(page.locator('.sender-card textarea')).toBeVisible()
   await page.evaluate(()=>{window.dispatchEvent(new Event('pointerdown'));window.dispatchEvent(new Event('pagehide'))})
-  await page.waitForTimeout(16_000)
+  // Advance past the collector's idle window without waiting in real time.
+  await page.clock.runFor(16_000)
   expect(bodies).toEqual([])
   expect((await vista.api('/statistics?days=7')).activeMinutes).toBe(0)
+  // The real Server validates reported minutes against its own clock.
+  await page.clock.setFixedTime(new Date())
   await page.locator('.sender-card textarea').fill('Private text must not be in activity telemetry')
   await page.locator('.sender-card textarea').press('ArrowLeft')
   await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')))
