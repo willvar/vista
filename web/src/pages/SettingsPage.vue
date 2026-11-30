@@ -5,7 +5,7 @@ import { computed, defineAsyncComponent, h, nextTick, reactive, onMounted, onUnm
 import { useRoute } from 'vue-router'
 import { layerTokens, returnToParent, useLeaveConfirmation, useRouteLayer, withLayers } from '../composables/routeLayers'
 import { useI18n } from 'vue-i18n'
-import { IconChevronRight, IconPalette, IconUser, IconPlugConnected, IconInfoCircle, IconSearch, IconLink, IconBook2, IconSun, IconMoon, IconDeviceDesktop, IconDatabase, IconAlertCircle, IconMaximize, IconMinimize, IconPlus, IconFileImport, IconRefresh, IconRobot, IconRobotFace, IconUsers, IconCompass, IconTool, IconMessage, IconFolderOpen, IconFolder, IconFileText, IconPencil, IconAdjustments, IconClock } from '@tabler/icons-vue'
+import { IconChevronRight, IconSparkle2, IconUser, IconPlugConnected, IconInfoCircle, IconSearch, IconLink, IconBook2, IconSun, IconMoon, IconDeviceDesktop, IconDatabase, IconAlertCircle, IconMaximize, IconMinimize, IconPlus, IconFileImport, IconRefresh, IconRobot, IconRobotFace, IconUsers, IconCompass, IconTool, IconMessage, IconFolderOpen, IconFolder, IconFileText, IconPencil, IconAdjustments, IconClock } from '@tabler/icons-vue'
 import { Empty as VEmpty, Alert as VAlert, Button as VButton, Input as VInput, Modal as VModal, Select as VSelect, Switch as VSwitch, Tooltip as VTooltip } from '../ui'
 import WorkspaceModal from '../WorkspaceModal.vue'
 import ConfirmPopover from '../ConfirmPopover.vue'
@@ -69,7 +69,7 @@ const workspace = useWorkspace()
 const { modelCatalog, defaultModelChoices, modelNameById, closeSettings, debugMode, serverStatus, stateConnection } = workspace
 const canRestartFromTray = computed(() => clientRuntime.value?.restartFromTray && stateConnection.value.phase === 'ready')
 const sections = [
-  { name: 'settings-general', label: 'appearance', icon: IconPalette },
+  { name: 'settings-general', label: 'desktopGeneral', icon: IconSparkle2 },
   { name: 'settings-personalization', label: 'personalizationSettings', icon: IconUser },
   { name: 'settings', label: 'modelConnections', icon: IconPlugConnected },
   { name: 'settings-search', label: 'searchSettings', icon: IconSearch },
@@ -105,13 +105,7 @@ watch([() => route.name, () => route.query.layer], ([name, raw]) => {
   const count = Array.isArray(raw) ? raw.length : 1
   if (valid.length !== count) void workspace.router.replace(withLayers(route, valid))
 }, { immediate: true })
-function sectionLabel(section: (typeof sections)[number]) {
-  return section.name === 'settings-general' && clientRuntime.value?.login ? 'desktopGeneral' : section.label
-}
-const settingsTitle = computed(() => {
-  const section = sections.find(section => section.name === route.name)
-  return t(section ? sectionLabel(section) : 'settings')
-})
+const settingsTitle = computed(() => t(sections.find(section => section.name === route.name)?.label || 'settings'))
 const mobileViewport = window.matchMedia('(max-width: 830px)')
 const mobile = ref(mobileViewport.matches)
 const modal = ref<InstanceType<typeof WorkspaceModal>>()
@@ -304,7 +298,7 @@ watch([() => route.name, () => route.query.session], () => {
         </template>
         <div class="settings-body">
         <nav class="settings-nav" :aria-label="t('settings')">
-          <router-link v-for="section in sections" :key="section.name" :to="{ name: section.name, query: sessionQuery }" :replace="!mobile" :class="{ active: route.name === section.name }" :aria-current="route.name === section.name ? 'page' : undefined"><component :is="section.icon" aria-hidden="true" /><span>{{ t(sectionLabel(section)) }}</span><IconChevronRight class="settings-nav-chevron" aria-hidden="true" /></router-link>
+          <router-link v-for="section in sections" :key="section.name" :to="{ name: section.name, query: sessionQuery }" :replace="!mobile" :class="{ active: route.name === section.name }" :aria-current="route.name === section.name ? 'page' : undefined"><component :is="section.icon" aria-hidden="true" /><span>{{ t(section.label) }}</span><IconChevronRight class="settings-nav-chevron" aria-hidden="true" /></router-link>
         </nav>
         <NetworkSettings ref="sectionActions" v-if="route.name === 'settings-network'" @modal-open="networkModalOpen = $event" />
         <SearchSettings v-if="route.name === 'settings-search'" @modal-open="searchModalOpen = $event" />

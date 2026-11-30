@@ -152,7 +152,11 @@ func (d *desktop) setTrayLanguage(path string) {
 				item.SetLabel(label)
 			}
 		}
-		d.tray.menu.Update()
+		if d.tray.icon != nil {
+			// Linux exports a separate D-Bus menu snapshot. Reattach the
+			// changed menu so the tray publishes the updated labels.
+			d.tray.icon.SetMenu(d.tray.menu)
+		}
 	}
 	d.savePresentation()
 }

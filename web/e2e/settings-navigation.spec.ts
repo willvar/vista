@@ -2,7 +2,7 @@ import { test, expect } from './fixtures'
 import { closeSettings } from './settings-navigation'
 
 const sections = [
-  ['general', 'Appearance'], ['personalization', 'Personalization'],
+  ['general', 'General'], ['personalization', 'Personalization'],
   ['models', 'Service connections'], ['search', 'Model web access'], ['mcp', 'MCP'],
   ['skills', 'Skill library'], ['schedules', 'Scheduled tasks'], ['network', 'Network configuration'], ['statistics', 'Usage'], ['storage', 'Storage'], ['about', 'About Vista'],
 ] as const
