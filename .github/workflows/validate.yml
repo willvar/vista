@@ -269,7 +269,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: ${{ fromJSON((github.event_name == 'push' || inputs.release_version || inputs.browser_project == 'all') && '["desktop","mobile-portrait","mobile-landscape"]' || format('["{0}"]', inputs.browser_project || 'desktop')) }}
+        project: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["desktop-1","desktop-2","mobile-portrait","mobile-landscape"]' || (github.event_name == 'push' || inputs.release_version || inputs.browser_project == 'all') && '["desktop","mobile-portrait","mobile-landscape"]' || format('["{0}"]', inputs.browser_project || 'desktop')) }}
     env:
       BROWSER_PROJECT: ${{ matrix.project }}
       PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/web/.vista/test-state/browser-report.json
@@ -287,7 +287,13 @@ jobs:
         run: |
           # Only pass a validated literal to Make's build flags.
           [[ "$VISTA_BUILD_VERSION" =~ ^(dev|v[0-9]+\.[0-9]+\.[0-9]+)$ ]]
-          make test e2e VERSION="$VISTA_BUILD_VERSION" UPDATE_UA=0 E2E_ARGS="--project=$BROWSER_PROJECT --forbid-only --max-failures=0 --workers=2 --reporter=list,json --global-timeout=1800000"
+          shard=''
+          case "$BROWSER_PROJECT" in
+            desktop-1|desktop-2) shard="--shard=${BROWSER_PROJECT#desktop-}/2"; BROWSER_PROJECT=desktop ;;
+            desktop|mobile-portrait|mobile-landscape) ;;
+            *) exit 1 ;;
+          esac
+          make test e2e VERSION="$VISTA_BUILD_VERSION" UPDATE_UA=0 E2E_ARGS="--project=$BROWSER_PROJECT $shard --forbid-only --max-failures=0 --workers=2 --reporter=list,json --global-timeout=1800000"
       - name: Run release-version browser checks
         if: needs.plan.outputs.deep_run != ''
         run: |
