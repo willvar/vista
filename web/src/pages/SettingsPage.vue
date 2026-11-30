@@ -45,12 +45,10 @@ const clientRuntimeLabel = computed(() => clientRuntime.value
   ? [t('runtimeDesktopApp'), ...clientRuntime.value.details].join(' · ')
   : t('runtimeBrowser'))
 function updateClientRuntime() { clientRuntime.value = readClientRuntime() }
-function toggleDesktopLogin(event: Event) {
+function toggleDesktopLogin(checked: boolean) {
   const login = clientRuntime.value?.login
-  if (!login?.available) return
-  const input = event.target as HTMLInputElement
-  const action = input.checked ? 'enable' : 'disable'
-  input.checked = login.enabled
+  if (!login?.available || checked === login.enabled) return
+  const action = checked ? 'enable' : 'disable'
   window.location.assign(`/__vista_desktop_login/${login.token}/${action}`)
 }
 onMounted(() => {
@@ -107,7 +105,13 @@ watch([() => route.name, () => route.query.layer], ([name, raw]) => {
   const count = Array.isArray(raw) ? raw.length : 1
   if (valid.length !== count) void workspace.router.replace(withLayers(route, valid))
 }, { immediate: true })
-const settingsTitle = computed(() => t(sections.find(section => section.name === route.name)?.label || 'settings'))
+function sectionLabel(section: (typeof sections)[number]) {
+  return section.name === 'settings-general' && clientRuntime.value?.login ? 'desktopGeneral' : section.label
+}
+const settingsTitle = computed(() => {
+  const section = sections.find(section => section.name === route.name)
+  return t(section ? sectionLabel(section) : 'settings')
+})
 const mobileViewport = window.matchMedia('(max-width: 830px)')
 const mobile = ref(mobileViewport.matches)
 const modal = ref<InstanceType<typeof WorkspaceModal>>()
@@ -300,7 +304,7 @@ watch([() => route.name, () => route.query.session], () => {
         </template>
         <div class="settings-body">
         <nav class="settings-nav" :aria-label="t('settings')">
-          <router-link v-for="section in sections" :key="section.name" :to="{ name: section.name, query: sessionQuery }" :replace="!mobile" :class="{ active: route.name === section.name }" :aria-current="route.name === section.name ? 'page' : undefined"><component :is="section.icon" aria-hidden="true" /><span>{{ t(section.name === 'settings-general' && clientRuntime?.login ? 'desktopGeneral' : section.label) }}</span><IconChevronRight class="settings-nav-chevron" aria-hidden="true" /></router-link>
+          <router-link v-for="section in sections" :key="section.name" :to="{ name: section.name, query: sessionQuery }" :replace="!mobile" :class="{ active: route.name === section.name }" :aria-current="route.name === section.name ? 'page' : undefined"><component :is="section.icon" aria-hidden="true" /><span>{{ t(sectionLabel(section)) }}</span><IconChevronRight class="settings-nav-chevron" aria-hidden="true" /></router-link>
         </nav>
         <NetworkSettings ref="sectionActions" v-if="route.name === 'settings-network'" @modal-open="networkModalOpen = $event" />
         <SearchSettings v-if="route.name === 'settings-search'" @modal-open="searchModalOpen = $event" />
@@ -318,8 +322,10 @@ watch([() => route.name, () => route.query.session], () => {
           </div>
           <section v-if="clientRuntime?.login" class="general-setting" aria-labelledby="desktop-startup">
             <h3 id="desktop-startup">{{ t('desktopStartup') }}</h3>
-            <label><input type="checkbox" :checked="clientRuntime.login.enabled" :disabled="!clientRuntime.login.available" @change="toggleDesktopLogin" /> {{ t('desktopLaunchAtLogin') }}</label>
-            <p>{{ t('desktopLaunchAtLoginHint') }}</p>
+            <div class="desktop-login-row">
+              <div><label for="desktop-login">{{ t('desktopLaunchAtLogin') }}</label><p id="desktop-login-hint">{{ t('desktopLaunchAtLoginHint') }}</p></div>
+              <v-switch id="desktop-login" :checked="clientRuntime.login.enabled" :disabled="!clientRuntime.login.available" :aria-label="t('desktopLaunchAtLogin')" aria-describedby="desktop-login-hint" @update:checked="toggleDesktopLogin" />
+            </div>
             <v-alert v-if="clientRuntime.login.failed" type="error" role="alert" :message="t('desktopLoginFailed')" />
           </section>
           <div class="automatic-title-setting general-setting">
@@ -582,4 +588,8 @@ watch([() => route.name, () => route.query.session], () => {
   :global(.connection-usage-modal .ui-modal-container) { padding-block: 10px; }
   :global(.connection-usage-modal .ui-modal-header) { margin-bottom: 8px; }
 }
+</style>
+
+<style scoped>
+.desktop-login-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
 </style>

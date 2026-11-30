@@ -1,0 +1,13 @@
+--- a/pkg/application/webview_window.go
++++ b/pkg/application/webview_window.go
+@@ -715,0 +716,10 @@
++// ExecHostJS runs host-generated notifications without a runtime-ready message.
++// The caller is responsible for targeting a loaded, trusted document.
++func (w *WebviewWindow) ExecHostJS(js string) {
++	InvokeSync(func() {
++		if w.impl != nil && !w.isDestroyed() {
++			w.impl.execJS(js)
++		}
++	})
++}
++

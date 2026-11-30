@@ -1,12 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // Use fixed, owned login entries rather than the Wails manager's discovery
@@ -38,7 +41,12 @@ func (d *desktop) updateLogin(enable bool) {
 		d.app.Logger.Warn("Could not change launch at login", "error", err)
 	}
 	for _, view := range d.app.Window.GetAll() {
-		view.ExecJS(fmt.Sprintf(`if(window._wails?.flags){Object.assign(window._wails.flags,{vistaLoginEnabled:%t,vistaLoginAvailable:%t,vistaLoginFailed:%t});window.dispatchEvent(new Event("wails:runtime-config-ready"));}`, d.flags["vistaLoginEnabled"], d.flags["vistaLoginAvailable"], d.flags["vistaLoginFailed"]))
+		window, ok := view.(*application.WebviewWindow)
+		if !ok {
+			continue
+		}
+		origin, _ := json.Marshal(d.base.Scheme + "://" + d.base.Host)
+		window.ExecHostJS(fmt.Sprintf(`if(window.location.origin===%s && window._wails?.flags){Object.assign(window._wails.flags,{vistaLoginEnabled:%t,vistaLoginAvailable:%t,vistaLoginFailed:%t});window.dispatchEvent(new Event("wails:runtime-config-ready"));}`, origin, d.flags["vistaLoginEnabled"], d.flags["vistaLoginAvailable"], d.flags["vistaLoginFailed"]))
 	}
 }
 

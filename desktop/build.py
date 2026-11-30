@@ -37,25 +37,26 @@ def build(output, test=False, version="dev"):
         elif platform == "darwin":
             args += ["-tags", "purego,production"]
         else:
-            source = json.loads(go("mod", "download", "-json", WAILS, capture=True))
-            wails_version = source["Version"]
-            if f"{WAILS} {wails_version} {source['Sum']}" not in (DESKTOP / "go.sum").read_text().splitlines():
-                raise ValueError("Wails module does not match the pinned checksum")
-            with ZipFile(source["Zip"]) as package:
-                package.extractall(staging)
-            module = staging / f"{WAILS}@{wails_version}"
-            diff = DESKTOP / f"wails-{wails_version.removeprefix('v')}-windows.patch"
-            # A pinned delta for the public navigation and tray hooks, never an
-            # edited shared dependency or a fork fetched from an unpinned ref.
-            subprocess.run(["git", "apply", "--unidiff-zero", str(diff)], cwd=module,
-                           env=dict(env, GIT_CEILING_DIRECTORIES=str(module.parent)), check=True)
-            modfile = staging / "desktop.mod"
-            modfile.write_bytes((DESKTOP / "go.mod").read_bytes())
-            modfile.with_suffix(".sum").write_bytes((DESKTOP / "go.sum").read_bytes())
-            go("mod", "edit", f"-modfile={modfile}", f"-replace={WAILS}={module}", f"-replace=vista={DESKTOP.parent}")
-            args += [f"-modfile={modfile}", "-tags", "production"]
-            # Keep normal terminal I/O. Only the desktop entry point detaches
-            # from its console, before opening WebView2.
+            args += ["-tags", "production"]
+        source = json.loads(go("mod", "download", "-json", WAILS, capture=True))
+        wails_version = source["Version"]
+        if f"{WAILS} {wails_version} {source['Sum']}" not in (DESKTOP / "go.sum").read_text().splitlines():
+            raise ValueError("Wails module does not match the pinned checksum")
+        with ZipFile(source["Zip"]) as package:
+            package.extractall(staging)
+        module = staging / f"{WAILS}@{wails_version}"
+        version_suffix = wails_version.removeprefix("v")
+        patches = [DESKTOP / f"wails-{version_suffix}-host-js.patch"]
+        if platform == "windows":
+            patches.append(DESKTOP / f"wails-{version_suffix}-windows.patch")
+        # Apply pinned deltas only to the private build copy.
+        subprocess.run(["git", "apply", "--unidiff-zero", *map(str, patches)], cwd=module,
+                       env=dict(env, GIT_CEILING_DIRECTORIES=str(module.parent)), check=True)
+        modfile = staging / "desktop.mod"
+        modfile.write_bytes((DESKTOP / "go.mod").read_bytes())
+        modfile.with_suffix(".sum").write_bytes((DESKTOP / "go.sum").read_bytes())
+        go("mod", "edit", f"-modfile={modfile}", f"-replace={WAILS}={module}", f"-replace=vista={DESKTOP.parent}")
+        args += [f"-modfile={modfile}"]
         go(*args, "-ldflags=" + " ".join(link), ".")
         binary.replace(output)
 

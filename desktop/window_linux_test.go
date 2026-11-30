@@ -47,6 +47,7 @@ func TestNativeLinuxWindowRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe)
@@ -109,14 +110,24 @@ func TestNativeLinuxDesktopNoCGO(t *testing.T) {
 // Use an actual GTK window but inject availability so that testing the loss
 // of a panel does not require stopping the user's desktop environment.
 func checkGTKWindowRecovery() error {
-	d := &desktop{flags: map[string]any{}}
-	options := application.Options{Name: "Vista window recovery test"}
+	flags := map[string]any{"vistaLoginToken": "native-test", "vistaLoginEnabled": false}
+	d := &desktop{flags: flags, loginExecutable: "/tmp/vista-test"}
+	options := application.Options{Name: "Vista window recovery test", Flags: flags}
 	if err := d.platformOptions(&options); err != nil {
 		return err
 	}
 	d.app = application.New(options)
 	loaded := make(chan string, 1)
+	loginFeedback := make(chan string, 1)
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/login-feedback" {
+			select {
+			case loginFeedback <- r.URL.RawQuery:
+			default:
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.URL.Path == "/ready" {
 			select {
 			case loaded <- r.URL.RawQuery:
@@ -126,7 +137,22 @@ func checkGTKWindowRecovery() error {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, `<!doctype html><script>fetch('/ready?bridge='+Boolean(window.webkit?.messageHandlers?.external)+'&dark='+matchMedia('(prefers-color-scheme:dark)').matches).then(()=>location.assign('/__vista_desktop_locale/zh-CN'))</script>`)
+		fmt.Fprint(w, `<!doctype html><script>
+let requested = false;
+function update() {
+  const flags = window._wails?.flags;
+  if (!flags || flags.vistaLoginToken !== 'native-test') return;
+  const bridge = Boolean(window.webkit?.messageHandlers?.external);
+  if (flags.vistaLoginEnabled === true) {
+    fetch('/login-feedback?enabled=true&bridge='+bridge).then(()=>location.assign('/__vista_desktop_locale/zh-CN'));
+  } else if (!requested) {
+    requested = true;
+    fetch('/ready?bridge='+bridge+'&dark='+matchMedia('(prefers-color-scheme:dark)').matches).then(()=>location.assign('/__vista_desktop_login/native-test/enable'));
+  }
+}
+window.addEventListener('wails:runtime-config-ready', update);
+update();
+</script>`)
 	}))
 	defer local.Close()
 	intruded := make(chan struct{}, 1)
@@ -143,7 +169,7 @@ func checkGTKWindowRecovery() error {
 	done := make(chan error, 1)
 	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
 		go func() {
-			err := verifyGTKNavigation(d, loaded, foreign.URL, intruded)
+			err := verifyGTKNavigation(d, loaded, loginFeedback, foreign.URL, intruded)
 			if err == nil {
 				err = exerciseGTKWindow(d)
 			}
@@ -162,7 +188,7 @@ func checkGTKWindowRecovery() error {
 	}
 }
 
-func verifyGTKNavigation(d *desktop, loaded <-chan string, foreign string, intruded <-chan struct{}) error {
+func verifyGTKNavigation(d *desktop, loaded, loginFeedback <-chan string, foreign string, intruded <-chan struct{}) error {
 	select {
 	case query := <-loaded:
 		values, _ := url.ParseQuery(query)
@@ -173,6 +199,18 @@ func verifyGTKNavigation(d *desktop, loaded <-chan string, foreign string, intru
 		}
 	case <-time.After(5 * time.Second):
 		return errors.New("the protected Linux WebView did not load")
+	}
+	select {
+	case query := <-loginFeedback:
+		if query != "enabled=true&bridge=false" {
+			return fmt.Errorf("unexpected login feedback: %s", query)
+		}
+		if enabled, err := loginEnabled(""); err != nil || !enabled {
+			return fmt.Errorf("login entry not saved: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		enabled, err := loginEnabled("")
+		return fmt.Errorf("the protected Linux WebView did not receive saved login state (entry present=%t, error=%v)", enabled, err)
 	}
 	for end := time.Now().Add(3 * time.Second); ; time.Sleep(25 * time.Millisecond) {
 		var label string
