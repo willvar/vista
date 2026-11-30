@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -239,8 +241,16 @@ func openMacTestBundle(t *testing.T, binary, logPath string) func() ([]int, erro
 }
 
 const macNavigationProbe = "VISTA_TEST_WK_NAVIGATION_CHILD"
+const macActivationProbe = "VISTA_TEST_MAC_ACTIVATION_ID"
 
 func TestMain(m *testing.M) {
+	if id := os.Getenv(macActivationProbe); id != "" {
+		if err := checkMacEarlyActivation(id); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if os.Getenv(macNavigationProbe) == "1" {
 		if err := checkMacNavigation(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -249,6 +259,87 @@ func TestMain(m *testing.M) {
 		return
 	}
 	os.Exit(m.Run())
+}
+
+// Hold the first process after New (with the lock held) but before Run.
+// The second process must be able to hand off its launch during that window.
+func TestNativeMacEarlyActivation(t *testing.T) {
+	if os.Getenv("VISTA_TEST_DESKTOP") == "" {
+		t.Skip("requires an Aqua session")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	first, second := exec.CommandContext(ctx, exe), exec.CommandContext(ctx, exe, "activate")
+	env := append(os.Environ(), macActivationProbe+"=vista-test-"+rand.Text())
+	first.Env, second.Env = env, env
+	first.Stderr = os.Stderr
+	in, err := first.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out, err := first.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if first.ProcessState == nil {
+			_ = first.Process.Kill()
+			_ = first.Wait()
+		}
+	})
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "locked\n" {
+		t.Fatalf("first instance did not reach startup gate: %q: %v", line, err)
+	}
+	if output, err := second.CombinedOutput(); err != nil {
+		t.Fatalf("second launch failed: %v: %s", err, output)
+	}
+	if _, err := in.Write([]byte("run\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Wait(); err != nil {
+		t.Fatalf("first instance did not receive the launch sent before Run: %v", err)
+	}
+}
+
+func checkMacEarlyActivation(id string) error {
+	received := make(chan struct{}, 1)
+	var app *application.App
+	app = application.New(application.Options{Name: "Vista launch handoff test", SingleInstance: &application.SingleInstanceOptions{
+		UniqueID: id,
+		OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
+			if len(data.Args) != 0 && data.Args[len(data.Args)-1] == "activate" {
+				select {
+				case received <- struct{}{}:
+				default:
+				}
+				application.InvokeAsync(func() { app.Quit() })
+			}
+		},
+	}})
+	if len(os.Args) > 1 {
+		return errors.New("second launch acquired the first instance's lock")
+	}
+	fmt.Println("locked")
+	if line, err := bufio.NewReader(os.Stdin).ReadString('\n'); err != nil || line != "run\n" {
+		return fmt.Errorf("startup gate: %q: %v", line, err)
+	}
+	if err := app.Run(); err != nil {
+		return err
+	}
+	select {
+	case <-received:
+		return nil
+	default:
+		return errors.New("application exited without receiving the second launch")
+	}
 }
 
 func TestNativeMacNavigation(t *testing.T) {

@@ -49,6 +49,8 @@ def build(output, test=False, version="dev"):
         patches = [DESKTOP / f"wails-{version_suffix}-host-js.patch"]
         if platform == "windows":
             patches.append(DESKTOP / f"wails-{version_suffix}-windows.patch")
+        elif platform == "darwin":
+            patches.append(DESKTOP / f"wails-{version_suffix}-darwin-activation.patch")
         # Apply pinned deltas only to the private build copy.
         subprocess.run(["git", "apply", "--unidiff-zero", *map(str, patches)], cwd=module,
                        env=dict(env, GIT_CEILING_DIRECTORIES=str(module.parent)), check=True)
