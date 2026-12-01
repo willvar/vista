@@ -27,7 +27,7 @@ export function useConversationScroll(options: {
   const location = shallowRef<{ controller: AbortController; followedEnd: boolean; keepEndWhileReading: boolean; key?: string; lost?: () => void }>()
   const readingFromEnd = computed(() => !!location.value?.keepEndWhileReading && !location.value.key)
   type Anchor = { key: string; within: number }
-  const preparation = shallowRef<{ id: number; from: Anchor; target: Anchor; start: number; end: number; follow: boolean; locate?: boolean; corrections?: number } | null>(null)
+  const preparation = shallowRef<{ id: number; from: Anchor; origin: { start: number; end: number }; target: Anchor; start: number; end: number; follow: boolean; locate?: boolean; corrections?: number } | null>(null)
   const loading = computed(() => !presented.value || !!location.value || !!preparation.value)
   const locked = computed(() => !!preparation.value && !preparation.value.locate)
   const overscan = 6
@@ -146,10 +146,14 @@ export function useConversationScroll(options: {
     followOnAppend: !paused.value && !extra && jumpPhase.value !== 'preparing' && following.value,
     scrollEndThreshold: 3,
     overscan,
-    // Prepare the requested destination off screen while the current readable
-    // viewport stays mounted. Both windows share this virtualizer's geometry.
+    // Native thumb motion can arrive after the restore command. Keep the
+    // origin mounted independently of the browser's transient range.
     rangeExtractor: (range: Parameters<typeof defaultRangeExtractor>[0]) => extra
-      ? [...new Set([...defaultRangeExtractor(range), ...defaultRangeExtractor({ ...range, startIndex: extra.start, endIndex: extra.end })])].sort((a, b) => a - b)
+      ? [...new Set([
+        ...defaultRangeExtractor(range),
+        ...defaultRangeExtractor({ ...range, startIndex: extra.origin.start, endIndex: extra.origin.end }),
+        ...defaultRangeExtractor({ ...range, startIndex: extra.start, endIndex: extra.end }),
+      ])].sort((a, b) => a - b)
       : defaultRangeExtractor(range),
     paddingStart: padding.value.start,
     paddingEnd: padding.value.end,
@@ -203,7 +207,7 @@ export function useConversationScroll(options: {
     // boundary can resolve to the preceding, still unmeasured row.
     const target = key ? { key, within: 0 } : anchorAt(offset)
     if (!target) return
-    preparation.value = { id: ++preparationId, from, target, ...rangeAt(offset), follow: following.value, locate: !!key }
+    preparation.value = { id: ++preparationId, from, origin: rangeAt(offsetFor(from)), target, ...rangeAt(offset), follow: following.value, locate: !!key }
     clearTimeout(idleTimer)
     input = false; smoothCommand = false; motion.value = false; touching.value = false
     releaseTouchTarget()
@@ -324,7 +328,15 @@ export function useConversationScroll(options: {
   // The Vue adapter updates options before the DOM commits. Finish TanStack's
   // layout lifecycle afterwards as well, so a bottom correction clamped by
   // the previous spacer height is retried against the new scroll range.
-  onUpdated(() => { virtualizer.value._willUpdate(); updatePosition() })
+  onUpdated(() => {
+    virtualizer.value._willUpdate()
+    const pending = preparation.value
+    if (pending && !pending.locate && !applying && element.value) {
+      const originOffset = offsetFor(pending.from)
+      if (Math.abs(element.value.scrollTop - originOffset) > 1) virtualizer.value.scrollToOffset(originOffset)
+    }
+    updatePosition()
+  })
 
   function measure(node: Element | null) { virtualizer.value.measureElement(node as HTMLElement | null) }
   function measureVisible() {

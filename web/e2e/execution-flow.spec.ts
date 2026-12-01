@@ -2794,7 +2794,7 @@ test('skill step headers show names while expanded details retain the source pat
 })
 
 
-test('tool failure status follows output at the same width before and after reload @responsive', async ({ page, mockOrigin }, testInfo) => {
+test('tool failure status follows output at the same width before and after reload @responsive', async ({ page, mockOrigin, hasTouch }, testInfo) => {
   const events = hydrationEvents().slice(0, 2)
   const runId = events[0].data.runId as string
   const output = '# example/module\nexample.go:4:2: "context" imported and not used\n'
@@ -2823,11 +2823,18 @@ test('tool failure status follows output at the same width before and after relo
     await page.reload()
     for (const reload of [false, true]) {
       if (reload) await page.reload()
+      await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
+      await settleLayout(page)
       const trace = page.locator(`.run-trace[data-run-id="${runId}"]`)
       for (const item of cases) {
         const title = nodeTitle(trace, runId, `tool/main/${item.id}`)
-        await readFull(title)
         const node = stepNode(title)
+        const header = node.locator('button.ui-thought-chain-node-header')
+        await header.scrollIntoViewIfNeeded()
+        await expect(header).toBeInViewport()
+        if (hasTouch) await header.tap()
+        else await header.click()
+        await expect(header).toHaveAttribute('aria-expanded', 'true')
         const status = node.locator('p.tool-output-error')
         await expect(status).toHaveCount(1)
         await expect(status).toHaveText(item.error)
