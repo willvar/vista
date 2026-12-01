@@ -1014,7 +1014,7 @@ test('interleaved main and child activity stays ordered and does not disturb ear
   await page.screenshot({ path: testInfo.outputPath('interleaved-execution.png'), animations: 'disabled' })
 })
 
-test('completed messages can be read and copied while execution details are pending @responsive', async ({ page, context, mockOrigin }) => {
+test('saved replies and default tool rows appear together on opening @responsive', async ({ page, context, mockOrigin }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const runId = 'display-first', createdAt = '2026-01-01T12:00:00Z'
   const user: Message = { id: 'display-first-user', runId, sequence: 1, role: 'user', content: 'What changed?', createdAt }
@@ -1028,14 +1028,15 @@ test('completed messages can be read and copied while execution details are pend
       { sequence: 3, kind: 'run_finished', data: { runId, status: 'succeeded', message: reply }, createdAt },
     ], { messages: [user, reply], holdDetails })
     const answer = page.locator('article.assistant:not(.main-output)')
-    await expect(answer.locator('.markdown')).toHaveText(reply.content)
     await expect.poll(() => fixture.overviewReads.length).toBe(1)
-    expect(fixture.historyPages).toEqual([''])
+    await expect(answer).toBeHidden()
+    expect(fixture.outputReads).toEqual([])
+    release()
+    await expect(answer.locator('.markdown')).toBeVisible()
+    await expect(page.locator('.trace-step-row')).toBeVisible()
+    await expect(answer.locator('.markdown')).toHaveText(reply.content)
     await answer.getByRole('button', { name: 'Copy reply', exact: true }).click()
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(reply.content)
-    release()
-    await expect(page.locator('.trace-step-row')).toHaveCount(1)
-    await expect(answer.locator('.markdown')).toHaveText(reply.content)
     await expect.poll(() => page.locator('.messages').evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(3)
   } finally { release() }
 })
@@ -1309,9 +1310,19 @@ test('jump to latest prepares pending output and reaches its actual bottom', { t
   fixture.messages.push(reply)
   fixture.append('message', reply)
   const jump = page.getByRole('button', { name: 'Jump to latest', exact: true })
+  const anchor = await scroller.evaluate(element => {
+    const top = element.getBoundingClientRect().top
+    const first = [...element.querySelectorAll<HTMLElement>('[data-timeline-key]')].find(row => row.getBoundingClientRect().bottom > top)!
+    return { key: first.dataset.timelineKey!, y: first.getBoundingClientRect().top - top }
+  })
   await expect(jump).toBeVisible()
   await jump.click()
   await expect.poll(() => fixture.outputReads.some(read => read.startsWith(path))).toBe(true)
+  await expect(scroller).toHaveAttribute('aria-busy', 'true')
+  await expect.poll(() => scroller.evaluate((element, anchor) => {
+    const original = [...element.querySelectorAll<HTMLElement>('[data-timeline-key]')].find(row => row.dataset.timelineKey === anchor.key)
+    return original ? Math.abs(original.getBoundingClientRect().top - element.getBoundingClientRect().top - anchor.y) : Infinity
+  }, anchor)).toBeLessThanOrEqual(3)
   release()
   const ending = page.getByText('Latest reply ending — 完整输出 ✅.', { exact: true })
   await expect(ending).toBeVisible()
@@ -1476,12 +1487,11 @@ for (const input of ['wheel', 'keyboard', 'touch'] as const) test(`manual scroll
   await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
   // Measure the history first, so the next jump remains a smooth journey
   // which the user can interrupt rather than a resize-triggered snap.
-  for (const fraction of [.7, .4, .1, 0]) {
-    await scrollConversationTo(page, fraction)
-    await page.waitForTimeout(50)
-  }
+  await scrollConversationTo(page, .85)
+  await expect(scroller).toHaveAttribute('aria-busy', 'false')
+  const beforeJump = await scrollPosition(page)
   await page.getByRole('button', { name: 'Jump to latest', exact: true }).click()
-  await expect.poll(() => scrollPosition(page)).toBeGreaterThan(10)
+  await expect.poll(() => scrollPosition(page)).toBeGreaterThan(beforeJump + 3)
   const box = (await scroller.boundingBox())!
   if (input === 'wheel') {
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
@@ -1503,20 +1513,21 @@ for (const input of ['wheel', 'keyboard', 'touch'] as const) test(`manual scroll
     await send('touchEnd')
     await touch!.detach()
   }
-  await expect.poll(() => distanceToLatest(page)).toBeGreaterThan(box.height)
+  await expect.poll(() => distanceToLatest(page)).toBeGreaterThan(3)
   await page.waitForTimeout(350)
   const anchor = await scroller.evaluate(element => {
     const top = element.getBoundingClientRect().top
     const row = [...element.querySelectorAll<HTMLElement>('.message-row')].find(row => row.getBoundingClientRect().bottom > top)!
-    return { key: row.dataset.displayKey!, top: row.getBoundingClientRect().top }
+    return { key: row.dataset.displayKey!, top: row.getBoundingClientRect().top - top }
   })
+  const space = page.locator('.message-space')
+  const retained = Number(await space.getAttribute('data-count'))
   const reply: Message = { id: 'after-interrupted-jump', sequence: 31, runId, role: 'assistant', content: 'A newer reply while reading history.', createdAt }
   fixture.messages.push(reply)
   fixture.append('message', reply)
-  await page.waitForTimeout(350)
-  await expect(page.locator('.message-space')).toHaveAttribute('data-count', '31')
-  await page.waitForTimeout(200)
-  const top = await scroller.locator(`[data-display-key="${anchor.key}"]`).evaluate(element => element.getBoundingClientRect().top)
+  await expect(space).toHaveAttribute('data-count', String(retained + 1))
+  await settleLayout(page)
+  const top = await scroller.locator(`[data-display-key="${anchor.key}"]`).evaluate(element => element.getBoundingClientRect().top - element.closest('.messages')!.getBoundingClientRect().top)
   expect(Math.abs(top - anchor.top)).toBeLessThanOrEqual(3)
   await expect(page.getByRole('button', { name: 'Jump to latest', exact: true })).toBeVisible()
   expect(fixture.unexpected).toEqual([])
@@ -1690,7 +1701,8 @@ test('historical full text is prepared before display and virtual recycling does
   const fixture = await (async () => {
     try {
       const result = await mockExecution(page, mockOrigin, events, { messages: [events[0].data, reply], imageContents, outputContents: { [path]: full }, outputGates: { [path]: gate }, historyDelayMs: 250, indexDelayMs: 350 })
-      await expect(page.locator('.message-row.assistant .message-output-loading')).toBeVisible()
+      await expect.poll(() => result.outputReads.some(read => read.startsWith(path))).toBe(true)
+      await expect(page.locator('.history-loading')).toBeVisible()
       await expect(page.locator('article.assistant')).not.toBeVisible()
       return result
     } finally {
@@ -2342,10 +2354,18 @@ test('large final reply loads one full snapshot automatically and Copy includes 
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { (window as Window & { copiedText?: string }).copiedText = text } } })
   })
   const outputPath = `/sessions/execution-session/runs/${runId}/model-output?turn=7`
-  const fixture = await mockExecution(page, mockOrigin, events, { messages: [events[0].data, assistant], outputContents: { [outputPath]: content }, outputDelayMs: 700 })
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
   const reply = page.locator('article.assistant')
-  await expect(page.locator('.message-row.assistant .message-output-loading')).toBeVisible()
-  await expect(reply).not.toBeVisible()
+  const fixture = await (async () => {
+    try {
+      const result = await mockExecution(page, mockOrigin, events, { messages: [events[0].data, assistant], outputContents: { [outputPath]: content }, outputGates: { [outputPath]: gate } })
+      await expect.poll(() => result.outputReads.some(read => read.startsWith(outputPath))).toBe(true)
+      await expect(page.locator('.history-loading')).toBeVisible()
+      await expect(reply).not.toBeVisible()
+      return result
+    } finally { release() }
+  })()
   await expect(reply.locator('.markdown').getByRole('heading', { level: 2 })).toHaveText(['Opening section', 'Middle section', 'Final section'])
   await expect(reply.locator('.markdown')).toContainText('Main reply ending — 完整输出 ✅.')
   await expect(reply.locator('.markdown')).not.toContainText('\uFFFD')

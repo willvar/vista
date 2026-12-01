@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GenerationCard from '../GenerationCard.vue'
 import { generationCards } from '../state/generationCards'
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Empty as VEmpty, Alert as VAlert, Button as VButton, Modal as VModal, Spin as VSpin } from '../ui'
 import { IconMenu2, IconArrowBarDown, IconPencil, IconSubtask } from '@tabler/icons-vue'
@@ -23,7 +23,7 @@ import RenderGuard from '../RenderGuard.vue'
 import MessageMarkdown from '../MessageMarkdown.vue'
 import RunToolOutput from '../RunToolOutput.vue'
 import BackgroundProcesses from '../BackgroundProcesses.vue'
-import { conversationTimeline, recentSentMessage, type TimelineLayout, type TraceTimelineEntry } from '../state/conversationTimeline'
+import { conversationTimeline, recentSentMessage, type TimelineLayout, type TimelineEntry, type TraceTimelineEntry } from '../state/conversationTimeline'
 import { createRunTraceView, type RunTraceViewState } from '../state/runTraceView'
 import { displayOutputKey, needsFullMessageText, jobActive } from '@vista/client'
 import type { Message, ReplyTraceSegment, ConversationItem, ConversationBranch, MessageDraft } from '@vista/client'
@@ -54,7 +54,7 @@ const { synchronization, snapshotReady, viewRevision, resynchronize, renderFailu
   contextUsage, canCompact, compactSession, compacting, compactionResult, compaction, manualCompacting, compactionRequestPending,
   modelByRun,
   hasOlder, hasNewer, lastEvent, loadOlder, readOutputIndexes, readDisplayOutput, releaseDisplayOutput, modelOutputLoading, modelOutputFailure,
-  fullMessageText, resultsForMessage, resultsForTrace, traceSegment, trailingTrace, runReplyTurns, runActivityAnchor, firstRunSequence } = workspace.conversation
+  fullMessageText, resultsForMessage, resultsForTrace, traceSegment, trailingTrace, runReplyTurns, runActivityAnchor, firstRunSequence, setFollowLatest } = workspace.conversation
 const branches = shallowRef<ConversationBranch[]>([])
 watch(() => selected.value?.id, (id, _, cleanup) => {
   if (!branches.value.some(branch => branch.id === id)) branches.value = []
@@ -136,6 +136,7 @@ const paused = ref(false)
 const requestedTraces = shallowRef(new Set<string>())
 const openingIndexes = ref(true)
 let openingRead: Promise<void> | undefined
+const settledTraces = shallowRef(new Set<string>())
 const traceEntries = shallowRef<Record<string, TraceTimelineEntry[]>>({})
 const history = useConversationHistory({
   items: messages, session: () => selected.value?.id, revision: viewRevision,
@@ -163,15 +164,29 @@ const traceSources = computed(() => availableTraces.value
   .map(source => ({ ...source, replyTurns: runReplyTurns(source.segment.runId), modelResults: resultsForTrace(source.segment) })))
 watch(() => selected.value?.id, () => {
   openingIndexes.value = true; openingRead = undefined
-  requestedTraces.value = new Set(); traceEntries.value = {}
+  requestedTraces.value = new Set(); settledTraces.value = new Set(); traceEntries.value = {}
 }, { flush: 'sync' })
 const timeline = computed(() => history.prepared.value ? conversationTimeline(history.items.value,
   Object.fromEntries(traceSources.value.map(({ segment }) => [segment.key, traceEntries.value[segment.key] || []])),
   history.hasEarlier.value ? history.items.value[0]?.displaySequence ?? Infinity : 0) : [])
 const empty = computed(() => !messages.value.length && !timeline.value.length)
+const tracesByRun = computed(() => {
+  const result = new Map<string, string[]>()
+  for (const { segment } of availableTraces.value) {
+    const group = result.get(segment.runId) || []
+    group.push(segment.key); result.set(segment.runId, group)
+  }
+  return result
+})
+function rowReady(row: TimelineEntry) {
+  if (row.trace) return settledTraces.value.has(row.trace)
+  return (tracesByRun.value.get(row.message?.runId || '') || []).every(key => settledTraces.value.has(key))
+}
+const openingReady = ref(false)
 const scrolling = useConversationScroll({ element: messageList, rows: timeline, session: () => selected.value?.id,
-  prepared: history.prepared, missing: history.missing, paused, earlier: history.earlier })
+  prepared: history.prepared, openingReady, rowReady, missing: history.missing, paused, earlier: history.earlier })
 const { showJumpToLatest } = scrolling
+onUnmounted(setFollowLatest(() => scrolling.following.value))
 function retainHistoryWindow() {
   history.retainWindow()
   openingIndexes.value = false
@@ -191,18 +206,23 @@ const visibleMessages = computed(() => scrolling.visible.value.flatMap(layout =>
   return row.message ? [{ key: row.key, index: layout.index, message: row.message, layout }] : []
 }))
 const demandedRows = computed(() => scrolling.demand.value.map(layout => timeline.value[layout.index]).filter(row => !!row))
-const detailedTraces = computed(() => new Set(demandedRows.value.flatMap(row => row.trace ? [row.trace] : [])))
-watch([() => demandedRows.value.map(row => row.key).join('\0'), viewRevision, scrolling.presented, scrolling.following, activeRunID, agentWorking, () => trailingTrace.value?.key], () => {
+watchEffect(() => {
+  openingReady.value = !openingIndexes.value && demandedRows.value.every(rowReady)
+    && (agentWorking.value || !trailingTrace.value || settledTraces.value.has(trailingTrace.value.key))
+}, { flush: 'post' })
+const detailedTraces = computed(() => new Set(demandedRows.value.flatMap(row => row.trace ? [row.trace]
+  : tracesByRun.value.get(row.message?.runId || '') || [])))
+watch([() => demandedRows.value.map(row => row.key).join('\0'), history.prepared, viewRevision, scrolling.presented, scrolling.following, activeRunID, agentWorking, () => trailingTrace.value?.key], () => {
   const rows = demandedRows.value
   const demandedMessages = rows.flatMap(row => row.message ? [row.message] : [])
   history.setVisible(demandedMessages.map(message => message.displayKey))
   const runs = new Set(demandedMessages.map(message => message.runId))
-  if (scrolling.presented.value && !hasNewer.value && scrolling.following.value) {
+  if (!hasNewer.value && scrolling.following.value) {
     if (agentWorking.value && activeRunID.value) runs.add(activeRunID.value)
     if (trailingTrace.value) runs.add(trailingTrace.value.runId)
   }
   for (const source of traceSources.value) if (detailedTraces.value.has(source.segment.key)) runs.add(source.segment.runId)
-  if (!scrolling.presented.value) return
+  if (!history.prepared.value) return
   const next = new Set(requestedTraces.value)
   for (const source of availableTraces.value) if (runs.has(source.segment.runId)) next.add(source.segment.key)
   if (next.size !== requestedTraces.value.size) requestedTraces.value = next
@@ -224,13 +244,17 @@ const traceLayouts = computed(() => {
   }
   return groups
 })
-function receiveTrace(key: string, entries: TraceTimelineEntry[]) {
+function receiveTrace(key: string, entries: TraceTimelineEntry[], ready: boolean) {
+  // Keep the previous published layout while a source is still preparing.
+  if (!ready) return
   traceEntries.value = { ...traceEntries.value, [key]: entries }
+  if (!settledTraces.value.has(key)) settledTraces.value = new Set([...settledTraces.value, key])
 }
 const traceViews = ref<Record<string, RunTraceViewState>>({})
 watch(() => [...workspace.conversation.messages.value.map(message => traceSegment(message)?.key), trailingTrace.value?.key], keys => {
   const retained = new Set(keys)
   for (const key of Object.keys(traceViews.value)) if (!retained.has(key)) delete traceViews.value[key]
+  if ([...settledTraces.value].some(key => !retained.has(key))) settledTraces.value = new Set([...settledTraces.value].filter(key => retained.has(key)))
   const entries = Object.entries(traceEntries.value).filter(([key]) => retained.has(key))
   if (entries.length !== Object.keys(traceEntries.value).length) traceEntries.value = Object.fromEntries(entries)
 })
@@ -384,7 +408,7 @@ onUnmounted(() => {
             :run-id="source.segment.runId"
             :view-state="traceView(source.segment.key)"
             :paused="paused" :layout="traceLayouts[source.segment.key] || {}" :placeholders="scrolling.placeholders.value"
-            @entries="entries => receiveTrace(source.segment.key, entries)" @measure="scrolling.measure"
+            @entries="(entries, ready) => receiveTrace(source.segment.key, entries, ready)" @measure="scrolling.measure"
             :events="processEvents"
             :active="source.segment.active"
             :after="source.segment.after"
@@ -423,9 +447,9 @@ onUnmounted(() => {
           </TimelineItem></div>
 
         </div>
-        <div v-if="scrolling.loading.value || history.prepending.value" class="history-loading" :class="{ 'history-loading-earlier': scrolling.presented.value }" role="status" :aria-label="t('uiLoading')"><v-spin /></div>
+        <div v-if="scrolling.loading.value || history.prepending.value && scrolling.atStart.value" class="history-loading" :class="{ 'history-loading-earlier': scrolling.presented.value }" role="status" :aria-label="t('uiLoading')"><v-spin /></div>
         <Transition name="jump-latest">
-          <v-button v-if="scrolling.presented.value && showJumpToLatest" class="jump-latest" variant="text" :aria-label="t('jumpToLatest')" @click="jumpToLatest"><IconArrowBarDown aria-hidden="true" /><span>{{ t('jumpToLatest') }}</span></v-button>
+          <v-button v-if="scrolling.presented.value && (showJumpToLatest || hasNewer)" class="jump-latest" variant="text" :aria-label="t('jumpToLatest')" @click="jumpToLatest"><IconArrowBarDown aria-hidden="true" /><span>{{ t('jumpToLatest') }}</span></v-button>
         </Transition>
 
         </div>

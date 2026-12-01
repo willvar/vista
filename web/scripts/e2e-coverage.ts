@@ -15,7 +15,7 @@ const responsiveFiles = [
 const responsiveTitles: Record<string, string> = {
   'agent-settings': 'full-screen instructions|General and Personalization remain usable|Personalization saves delegation|automatic titles toggle|desktop-only login startup',
   'compaction': 'short referenced summaries|an automatic summary appears|manual compaction preserves chat and draft|interrupted manual compaction',
-  'execution-flow': 'execution messages appear|interleaved main and child|long chronological execution|new execution steps|expanded execution history|continuous history prepares|historical full text|earlier history uses one loading indicator|current action, timing|stopping a run|new runs clear|write_file diffs|truncated file and search|usage totals|multi-megabyte process logs|switching monitored processes|token usage uses',
+  'execution-flow': 'saved replies and default tool rows|execution messages appear|interleaved main and child|long chronological execution|new execution steps|expanded execution history|continuous history prepares|historical full text|earlier history uses one loading indicator|current action, timing|stopping a run|new runs clear|write_file diffs|truncated file and search|usage totals|multi-megabyte process logs|switching monitored processes|token usage uses',
   'iteration': 'configured defaults, pending controls|processing tier follows the selected model',
   'mcp-settings': 'MCP dialogs and long tools stay readable',
   'model-catalog': 'OMP and models.dev updates live|catalog conflicts identify',
@@ -71,6 +71,7 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/ContextCompaction\.vue$/, ['contextHeader']],
   [/^internal\/(?:generation\/|provider\/output_catalog|modelcatalog\/(?:generation|inventory|custom_model_metadata)|resources\/generated\.go|server\/generation_settings\.go)|^scripts\/onnx-decision\/|^web\/src\/(?:Generation|state\/generationCards)/, ['models', 'conversation']],
   [/^web\/src\/(?:App\.vue$|SessionActionDialog\.vue$)|^internal\/(?:server|store)\/(?:session|conversation)_actions\.go$|^internal\/agent\/tool_(?:session|history)\.go$/, ['sessions', 'conversation']],
+  [/^web\/src\/(?:RunTrace\.vue|composables\/useConversation(?:Scroll)?\.ts)$/, ['conversation']],
   [/^sdk\/src\/(?:conversationSync\.ts|state\/workspace\.ts)$/, ['sessions', 'conversation']],
   [/^sdk\/src\/state\/(?:conversation|events|inputQueue|mainOutputs)\.ts$/, ['conversation']],
   [/^web\/src\/ui\/TabbedModal\.vue$/, ['about']],

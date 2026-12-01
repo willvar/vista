@@ -336,7 +336,12 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       if (live && (event.kind === 'run_finished' || event.kind === 'context_status' && event.data?.manual && event.data?.phase !== 'compacting')) void refreshContextUsage()
     } catch (failure) { scope?.sync?.diagnostic('event side effect failed', failure) }
   }
-  function applySnapshot(scope: Scope, snapshot: ConversationSnapshot) {
+  let followsLatest = () => false
+  function setFollowLatest(reader: () => boolean) {
+    followsLatest = reader
+    return () => { if (followsLatest === reader) followsLatest = () => false }
+  }
+  function applySnapshot(scope: Scope, snapshot: ConversationSnapshot, preferLatest = false) {
     if (!current(scope) || snapshot.throughSequence < state.lastEvent) return
     // Routing can start from a workspace list captured before the first send.
     // Restore the saved choice once, unless the user has since edited it.
@@ -349,7 +354,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     const updated = { ...snapshot.session, readSequence: Math.max(snapshot.session.readSequence || 0, selected.value?.readSequence || 0),
       manualModelKey: choice?.manualModelKey, manualReasoningEffort: choice?.manualReasoningEffort, processingTier: choice?.processingTier }
     const rollback = (snapshot.revertedSequence || 0) > old.lastEvent
-    const next = restoreConversationSnapshot(old, snapshot, updated)
+    const next = restoreConversationSnapshot(old, snapshot, updated, preferLatest && followsLatest())
     // In-flight indexes/bodies belong to the view they started from. Reload
     // indexes after replacement, including runs whose IDs have not changed.
     indexedRuns.clear(); modelOutputRequests.clear(); mainOutputRequests.clear()
@@ -382,7 +387,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       cursor: () => state.lastEvent, replySequence: () => acknowledgedReplySequence,
       inputQueue: () => ({ count: state.queuedInputs.length, paused: state.inputQueuePaused }),
       applyEvent: (event, live) => { if (current(scope)) handleEvent(event, live) },
-      applySnapshot: snapshot => applySnapshot(scope, snapshot),
+      applySnapshot: (snapshot, preferLatest) => applySnapshot(scope, snapshot, preferLatest),
       applySessionAction: action => { if (current(scope)) sessionAction.value = action },
       applyCheckpoint: point => {
         if (!current(scope) || !selected.value) return
@@ -404,7 +409,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     })
     const { signal } = scope.controller
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') sync.reconnect('foreground')
+      if (document.visibilityState === 'visible') void sync.foreground(() => followsLatest() && !state.hasNewer)
     }, { signal })
     if (typeof window !== 'undefined') window.addEventListener('online', () => sync.reconnect('online'), { signal })
     return sync.start()
@@ -1271,7 +1276,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     selectedProcessingTier, processingTiers, chooseProcessingTier,
      pendingInputs, inputQueuePaused, pendingBusy, mutateInput, resumeInputs, compaction, compacting, compactionResult, contextUsage, canCompact, compactSession, manualCompacting, compactionRequestPending, continueAfterCompaction, fillContinueDraft,
     draft, quotedTexts, quoteSelection, removeQuote, agentWorking, agentStatus, hasTaskDetails, recallLastUserMessage,
-    synchronization, syncDiagnostics, snapshotReady, viewRevision, resynchronize, renderFailure,
+    synchronization, syncDiagnostics, snapshotReady, viewRevision, resynchronize, renderFailure, setFollowLatest,
     selectSession, clearSession, refreshConversation, loadOlderActivity, showRecentActivity, loadOlder, loadNewer, loadLatest, markRead,
     send, submitMessage, analyzingFailure, canAnalyzeFailure, analyzeFailure, canRetryFailure, retryFailure, submitQuestion, cancelExecution, readModelOutput, modelOutputLoading, modelOutputFailure,
     fullMessageText, resultsForMessage, resultsForRun, resultsForTrace, traceSegment, trailingTrace, runStartedAt, runReplyTurns, runActivityAnchor, firstRunSequence, liveDrafts,

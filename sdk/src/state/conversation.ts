@@ -261,7 +261,7 @@ export function reduceConversationEvent(state: ConversationState, event: StreamE
 
 // Rebuild the cached conversation at the server boundary without discarding
 // a newer local send acknowledgement or the consumer's current history window.
-export function restoreConversationSnapshot(old: ConversationState, snapshot: ConversationSnapshot, session = snapshot.session): ConversationState {
+export function restoreConversationSnapshot(old: ConversationState, snapshot: ConversationSnapshot, session = snapshot.session, preferLatest = false): ConversationState {
   if (snapshot.throughSequence < old.lastEvent) return old
   let next = createConversationState(session)
   next.messages = snapshot.messages
@@ -292,7 +292,8 @@ export function restoreConversationSnapshot(old: ConversationState, snapshot: Co
     next.messages = old.messages
     next.hasOlder = old.hasOlder
     next.hasNewer = (next.messages.at(-1)?.sequence || 0) < next.latestMessageSequence
-  } else if (!rollback) {
+  } else if (!rollback && !(preferLatest && snapshot.hasOlder &&
+    (old.messages.at(-1)?.sequence || 0) < (snapshot.messages[0]?.sequence || 0))) {
     const window = new Map(old.messages.filter(message => message.sequence < (snapshot.messages[0]?.sequence || 0)).map(message => [message.id, message]))
     for (const message of next.messages) window.set(message.id, message)
     next.messages = [...window.values()].sort((a, b) => a.sequence - b.sequence)
