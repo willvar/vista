@@ -1501,7 +1501,13 @@ for (const input of ['wheel', 'keyboard', 'touch'] as const) test(`manual scroll
       try {
         for (let step = 1; step <= 5; step++) await send('touchMove', point.span * step / 5)
         await expect.poll(() => scrollPosition(page)).toBeLessThan(beforeInput - 3)
+        // Releasing the finger can start a native fling. Layout readiness
+        // alone cannot tell us when it is safe to record the reading anchor.
+        await scroller.evaluate(element => {
+          element.addEventListener('scrollend', () => element.setAttribute('data-test-touch-scroll-ended', 'true'), { once: true })
+        })
       } finally { await send('touchEnd'); await touch!.detach() }
+      await expect(scroller).toHaveAttribute('data-test-touch-scroll-ended', 'true')
     }
     await expect.poll(() => scrollPosition(page)).toBeLessThan(beforeInput - 3)
     await expect(scroller).toHaveAttribute('aria-busy', 'false')
