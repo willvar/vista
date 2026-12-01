@@ -30,8 +30,15 @@ if [ "${1:-}" = --session ]; then
     fi
     trayhost=$!
     # Plasma 5 can abort its initial layout while ActivityManager is starting.
-    busctl --address="$DBUS_SESSION_BUS_ADDRESS" --timeout=8s call org.freedesktop.DBus /org/freedesktop/DBus \
-        org.freedesktop.DBus StartServiceByName su org.kde.ActivityManager 0 >"$VISTA_DISPLAY_LOG/activity.log" 2>&1
+    # Retrying D-Bus activation here does not retry any application check.
+    for attempt in 1 2; do
+        if busctl --address="$DBUS_SESSION_BUS_ADDRESS" --timeout=20s call org.freedesktop.DBus /org/freedesktop/DBus \
+            org.freedesktop.DBus StartServiceByName su org.kde.ActivityManager 0 >>"$VISTA_DISPLAY_LOG/activity.log" 2>&1; then
+            break
+        fi
+        [ "$attempt" -lt 2 ] || exit 1
+        printf '%s\n' 'Retrying ActivityManager startup on the private bus.' >>"$VISTA_DISPLAY_LOG/activity.log"
+    done
     plasmashell --no-respawn >"$VISTA_DISPLAY_LOG/panel.log" 2>&1 & panel=$!
     attempt=0
     tray_added=0
