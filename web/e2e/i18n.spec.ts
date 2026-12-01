@@ -274,8 +274,12 @@ for (const { browser, locale, reply } of cases) {
             expect(gap).toBeGreaterThanOrEqual(0)
             expect(gap).toBeLessThanOrEqual(16)
           }
+        } else if (path === 'skills') {
+          await expect(page.getByRole('button', { name: text.refresh, exact: true })).toHaveCount(0)
         } else {
-          await expect(page.getByRole('button', { name: path === 'skills' ? text.refresh : text.resourceStorageRefresh, exact: true })).toHaveCount(0)
+          const storage = page.getByRole('dialog', { name: label, exact: true })
+          await expect(storage.locator('.workspace-modal-header')).toBeVisible()
+          await expect(storage.locator('.ui-modal-header-actions button:not(.ui-modal-close)')).toHaveCount(0)
         }
         expect(new URL(page.url()).pathname).toBe(`/settings/${path}`)
       }

@@ -9,13 +9,9 @@ const taiwan = {
   "customAuthHeader": "當前認證方式新增以下請求標頭：",
   "customAuthNone": "不自動新增認證請求標頭。",
   "customAuthOverrideHint": "如果服務要求不同的請求標頭，請在「進階設定」中配置；同名時覆蓋預設值。若只使用自定義認證頭，可選擇「無需認證」。",
-  "customHeadersHint": "自定義請求標頭用於模型發現和呼叫，同名時覆蓋預設請求標頭。",
   "headerName": "請求標頭名稱",
   "headerValue": "請求標頭值",
-  "addHeader": "新增請求標頭",
-  "removeHeader": "移除請求標頭",
   "reset": "重設",
-  "fileServiceUnavailable": "未設定檔案內容服務"
 } satisfies Partial<Record<keyof typeof zhCN, string>>
 
 // Macau starts with the Hong Kong profile; add region-specific wording when needed.
