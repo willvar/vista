@@ -275,18 +275,25 @@ func TestModelsDevReplacesReasoningPolicyByModel(t *testing.T) {
 			{"empty", nil, ""},
 			{"disabled", nil, ""},
 			{"omp-only", nil, ""},
+			{"native-free", nil, ""},
 		} {
-			model := modelcfg.Model{Provider: "openai-chat", ProviderID: "fixture", ID: tc.id}
-			if got := SessionReasoningOptions(model); !slices.Equal(got, tc.want) {
-				t.Errorf("%s controls=%v, want %v", tc.id, got, tc.want)
-			}
-			err := ApplyReasoningEffort(&model, "high")
-			if tc.wire == "" {
-				if err == nil {
-					t.Errorf("%s filled a missing models.dev control from OMP", tc.id)
+			for _, providerID := range []string{"fixture", "custom", ""} {
+				model := modelcfg.Model{Provider: "openai-chat", ProviderID: providerID, ID: tc.id}
+				want := tc.want
+				if providerID != "fixture" && len(want) > 0 {
+					want = append([]string{"default"}, want...)
 				}
-			} else if err != nil || model.ReasoningEffort != tc.wire {
-				t.Errorf("%s wire effort=%s, want %s, error=%v", tc.id, model.ReasoningEffort, tc.wire, err)
+				if got := SessionReasoningOptions(model); !slices.Equal(got, want) {
+					t.Errorf("%s/%s controls=%v, want %v", providerID, tc.id, got, want)
+				}
+				err := ApplyReasoningEffort(&model, "high")
+				if tc.wire == "" {
+					if err == nil {
+						t.Errorf("%s/%s filled a missing models.dev control", providerID, tc.id)
+					}
+				} else if err != nil || model.ReasoningEffort != tc.wire {
+					t.Errorf("%s/%s wire effort=%s, want %s, error=%v", providerID, tc.id, model.ReasoningEffort, tc.wire, err)
+				}
 			}
 		}
 	}

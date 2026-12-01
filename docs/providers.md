@@ -136,7 +136,7 @@ Only Vista's stable metadata subset is retained; OMP transport compatibility bas
 Unsupported versions or invalid references fail the update while retaining the installed catalog.
 Verify the generator with `python3 -m unittest discover -s scripts -p 'build_omp_model_catalog_test.py'`.
 
-[Reasoning selection](../internal/provider/reasoning_controls.go) gives priority to the connection's own declarations, including `reasoning_efforts` in its model list; otherwise it uses explicit models.dev controls for the matching provider and model. A matching model ID does not establish controls on another connection. With no explicit declaration, use the provider default, not OMP tiers. OMP import ignores map keys outside `efforts` and preserves the other validity checks.
+[Reasoning selection](../internal/provider/reasoning_controls.go) gives priority to the connection's own declarations, including `reasoning_efforts` in its model list; otherwise it uses explicit models.dev controls. Custom connections can look up those controls by exact model ID without changing the configured endpoint or protocol. If neither discovery nor the catalog supplies usable controls, use the provider default, not OMP tiers. OMP import ignores map keys outside `efforts` and preserves the other validity checks.
 
 Native choices are encoded as declared, including explicit `off`; Default sends no override. Budget presets are token counts bounded by the published range and adapter. Controls are offered only where the protocol can encode them; a literal `off` differs from a protocol toggle.
 

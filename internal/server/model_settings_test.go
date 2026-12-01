@@ -219,8 +219,8 @@ func TestNamedCustomResponsesDiscoveryAndReply(t *testing.T) {
 	if len(configured.Models) != 2 || configured.Models[1].ID != "gpt-5.6-luna" || configured.Models[0].Name != "Relay" || configured.Models[0].Provider != "openai-responses" || configured.Models[0].Authentication != "bearer" || !modelcatalog.Editable(configured.Models[0]) {
 		t.Fatalf("named Responses model: %+v", configured.Models)
 	}
-	if options := configured.Public()[0].ReasoningOptions; !containsString(options, "high") || !containsString(options, "max") {
-		t.Fatalf("Relay Luna reasoning options missing: %v", options)
+	if options := configured.Public()[0].ReasoningOptions; !slices.Equal(options, []string{"default", "low", "high", "max"}) {
+		t.Fatalf("Relay Luna did not preserve the advertised reasoning options: %v", options)
 	}
 	model, _, err := configured.Resolve("")
 	if err != nil {
@@ -231,8 +231,11 @@ func TestNamedCustomResponsesDiscoveryAndReply(t *testing.T) {
 		t.Fatalf("Responses reply: %+v %v", turn, err)
 	}
 	public := configured.Public()
-	if len(public) != 2 || public[0].Name != "Relay" || public[0].BaseURL != base || len(public[1].ReasoningOptions) != 0 {
+	if len(public) != 2 || public[0].Name != "Relay" || public[0].BaseURL != base {
 		t.Fatalf("public named model: %+v", public)
+	}
+	if options := public[1].ReasoningOptions; !slices.Equal(options, []string{"default", "none", "low", "medium", "high", "xhigh", "max"}) {
+		t.Fatalf("model without an upstream declaration did not use its exact catalog ID: %v", options)
 	}
 	settings := httptest.NewRecorder()
 	app.modelSettings(settings, httptest.NewRequest(http.MethodGet, "/api/model-config", nil))

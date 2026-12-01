@@ -66,25 +66,25 @@ type reasoningControls struct {
 }
 
 func controlsFor(model modelcfg.Model) reasoningControls {
-	// A third-party connection must not inherit controls from another host
-	// just because it uses a familiar model ID.
-	metadata, ok := ompModel(model.ProviderID, strings.TrimPrefix(model.ID, "models/"))
-	var controls reasoningControls
 	if live := model.DiscoveredReasoning; live != nil {
 		if !live.Supported {
-			return controls
+			return reasoningControls{}
 		}
 		if live.Options != nil {
-			metadata.Reasoning, metadata.ReasoningOptions, metadata.Thinking = true, live.Options, nil
-			ok = true
+			return decodeReasoningControls(live.Options)
 		}
 	}
+	// Custom connections can reuse explicit controls for the exact model ID.
+	// This lookup never supplies a route or an OMP effort mapping.
+	metadata, ok := ompModelForMetadata(model.ProviderID, strings.TrimPrefix(model.ID, "models/"))
 	if !ok || !metadata.Reasoning {
-		return controls
+		return reasoningControls{}
 	}
-	// OMP-only metadata can inform discovery, but not invent user-visible
-	// controls. Explicit catalog controls or the live model are authoritative.
-	return decodeReasoningControls(metadata.ReasoningOptions)
+	controls := decodeReasoningControls(metadata.ReasoningOptions)
+	if (model.ProviderID == "" || model.ProviderID == "custom") && len(controls.efforts) > 0 && !slices.Contains(controls.efforts, "default") {
+		controls.efforts = append([]string{"default"}, controls.efforts...)
+	}
+	return controls
 }
 
 func decodeReasoningControls(options []ReasoningOption) (controls reasoningControls) {
