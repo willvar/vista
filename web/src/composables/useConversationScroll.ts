@@ -27,7 +27,7 @@ export function useConversationScroll(options: {
   const location = shallowRef<{ controller: AbortController; followedEnd: boolean; keepEndWhileReading: boolean; key?: string; lost?: () => void }>()
   const readingFromEnd = computed(() => !!location.value?.keepEndWhileReading && !location.value.key)
   type Anchor = { key: string; within: number }
-  const preparation = shallowRef<{ id: number; from: Anchor; origin: { start: number; end: number }; target: Anchor; start: number; end: number; follow: boolean; locate?: boolean; corrections?: number } | null>(null)
+  const preparation = shallowRef<{ id: number; from: Anchor; originEnd: string; target: Anchor; start: number; end: number; follow: boolean; locate?: boolean; corrections?: number } | null>(null)
   const loading = computed(() => !presented.value || !!location.value || !!preparation.value)
   const locked = computed(() => !!preparation.value && !preparation.value.locate)
   const overscan = 6
@@ -137,6 +137,8 @@ export function useConversationScroll(options: {
   const virtualizer = useVirtualizer<HTMLElement, HTMLElement>(computed(() => {
     const entries = rows.value
     const extra = preparation.value
+    const originStart = extra ? indices.value.get(extra.from.key) : undefined
+    const originEnd = extra ? indices.value.get(extra.originEnd) : undefined
     return {
     count: entries.length,
     getScrollElement: () => element.value,
@@ -151,7 +153,7 @@ export function useConversationScroll(options: {
     rangeExtractor: (range: Parameters<typeof defaultRangeExtractor>[0]) => extra
       ? [...new Set([
         ...defaultRangeExtractor(range),
-        ...defaultRangeExtractor({ ...range, startIndex: extra.origin.start, endIndex: extra.origin.end }),
+        ...(originStart === undefined ? [] : defaultRangeExtractor({ ...range, startIndex: originStart, endIndex: Math.max(originStart, originEnd ?? originStart) })),
         ...defaultRangeExtractor({ ...range, startIndex: extra.start, endIndex: extra.end }),
       ])].sort((a, b) => a - b)
       : defaultRangeExtractor(range),
@@ -200,6 +202,16 @@ export function useConversationScroll(options: {
     return rows.value.slice(start, end + 1).every(item =>
       measurements.has(item.key) && !options.missing.value.has(item.key) && !reads.has(item.key) && (options.rowReady?.(item) ?? true))
   }
+  function restoreLockedOrigin(from: Anchor) {
+    const viewport = element.value
+    if (!viewport) return
+    const row = [...viewport.querySelectorAll<HTMLElement>('[data-timeline-key]')]
+      .find(item => item.dataset.timelineKey === from.key)
+    // Reconcile against the committed row transform, not a scroll command
+    // that will be replayed after the virtualizer's next measurement.
+    const offset = row ? viewport.scrollTop + row.getBoundingClientRect().top - viewport.getBoundingClientRect().top + from.within : offsetFor(from)
+    if (Math.abs(viewport.scrollTop - offset) > 1) viewport.scrollTop = offset
+  }
   function prepareDestination(offset: number, key?: string) {
     const from = nativeDragOrigin ?? lastReady
     if (!from || preparation.value || !presented.value) return
@@ -207,13 +219,16 @@ export function useConversationScroll(options: {
     // boundary can resolve to the preceding, still unmeasured row.
     const target = key ? { key, within: 0 } : anchorAt(offset)
     if (!target) return
-    preparation.value = { id: ++preparationId, from, origin: rangeAt(offsetFor(from)), target, ...rangeAt(offset), follow: following.value, locate: !!key }
+    // History can prepend older rows while the destination is loading.
+    const originEnd = rows.value[rangeAt(offsetFor(from)).end]?.key ?? from.key
+    preparation.value = { id: ++preparationId, from, originEnd, target, ...rangeAt(offset), follow: following.value, locate: !!key }
     clearTimeout(idleTimer)
     input = false; smoothCommand = false; motion.value = false; touching.value = false
     releaseTouchTarget()
     scrollbar.finish()
     virtualizer.value.cancelScroll()
-    virtualizer.value.scrollToOffset(offsetFor(from))
+    if (key) virtualizer.value.scrollToOffset(offsetFor(from))
+    else restoreLockedOrigin(from)
   }
   function destinationReady(pending: NonNullable<typeof preparation.value>) {
     return ready(Math.max(0, pending.start - (pending.locate ? overscan : 0)),
@@ -332,8 +347,7 @@ export function useConversationScroll(options: {
     virtualizer.value._willUpdate()
     const pending = preparation.value
     if (pending && !pending.locate && !applying && element.value) {
-      const originOffset = offsetFor(pending.from)
-      if (Math.abs(element.value.scrollTop - originOffset) > 1) virtualizer.value.scrollToOffset(originOffset)
+      restoreLockedOrigin(pending.from)
     }
     updatePosition()
   })
@@ -358,7 +372,10 @@ export function useConversationScroll(options: {
       inputOffset = offset
     }
     if (preparation.value) {
-      if (!applying) virtualizer.value.scrollToOffset(offsetFor(preparation.value.from))
+      if (!applying) {
+        if (preparation.value.locate) virtualizer.value.scrollToOffset(offsetFor(preparation.value.from))
+        else restoreLockedOrigin(preparation.value.from)
+      }
       return
     }
     const range = rangeAt(offset)

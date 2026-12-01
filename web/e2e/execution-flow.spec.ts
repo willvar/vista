@@ -843,7 +843,7 @@ const nativeScrollbarTest = test.extend({ launchOptions: {
   args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking'],
 } })
 nativeScrollbarTest.describe('native conversation scrollbar', () => {
-  nativeScrollbarTest('keeps readable content and locks an unprepared native-thumb destination behind a top loader', async ({ page, mockOrigin }, testInfo) => {
+  for (const delayed of [false, true]) nativeScrollbarTest(`keeps readable content and locks an unprepared native-thumb destination behind a top loader (${delayed ? 'delayed scroll event' : 'native scroll events'})`, async ({ page, mockOrigin }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Native desktop scrollbar interaction')
     const runId = 'thumb-cold-history', createdAt = '2026-01-01T12:00:00Z'
     const full = fullOutputText('Earlier reply')
@@ -887,7 +887,7 @@ nativeScrollbarTest.describe('native conversation scrollbar', () => {
         await page.mouse.down()
         try {
           // Keep browser motion real, but delay its notification until release.
-          await scroller.evaluate(element => {
+          if (delayed) await scroller.evaluate(element => {
             const hold = (event: Event) => event.stopImmediatePropagation()
             element.addEventListener('scroll', hold, true)
             document.addEventListener('pointerup', () => setTimeout(() => {
@@ -900,9 +900,11 @@ nativeScrollbarTest.describe('native conversation scrollbar', () => {
           await scroller.evaluate(element => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
           distance = await distanceToLatest(page)
         } finally { await page.mouse.up() }
-        if (distance > 3) break
+        if (distance > 3 || await scroller.evaluate(element => element.classList.contains('history-scroll-locked'))) break
       }
-      expect(distance, 'The real scrollbar thumb moved into cold history before release').toBeGreaterThan(bounds.viewport / 2)
+      // With native notifications the application can already have restored the origin.
+      const locked = await scroller.evaluate(element => element.classList.contains('history-scroll-locked'))
+      expect(distance > bounds.viewport / 2 || (!delayed && locked), 'The real thumb must move into cold history or be locked there').toBe(true)
       await expect.poll(() => fixture.outputReads.length).toBeGreaterThan(0)
       await expect.poll(async () => JSON.parse(await page.locator('body').getAttribute('data-scroll-loads') || '[]').length).toBeGreaterThan(0)
       await assertTopScrollLoading(page, origin)
