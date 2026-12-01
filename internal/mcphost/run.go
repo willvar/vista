@@ -135,10 +135,12 @@ func Run() error {
 			}
 		}
 	}()
-	emit(Event{Kind: "ready", Endpoint: "http://" + listener.Addr().String()})
 	if err := pool.Sync(boot.Revision, boot.Definitions); err != nil {
 		return err
 	}
+	// The parent can acquire a lease as soon as it sees ready. Publish it
+	// only after installing the initial snapshot, not while Sync owns the pool.
+	emit(Event{Kind: "ready", Endpoint: "http://" + listener.Addr().String()})
 	for {
 		select {
 		case <-ctx.Done():
