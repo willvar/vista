@@ -451,3 +451,15 @@ test('background output growth preserves job details and does not displace execu
   assert.equal(state.processEvents.length, 1)
   assert.equal(state.lastEvent, 1599)
 })
+
+test('a latest-window recovery does not join two disjoint message ranges', () => {
+  const old = appendMessage(createConversationState(session), message('old', 1, 'old'))
+  const view = { session, throughSequence: 502, messages: [message('latest', 501, 'latest')], events: [],
+    queuedInputs: [], hasOlder: true, hasOlderEvents: true }
+  const restored = restoreConversationSnapshot(old, view, session, true)
+  assert.deepEqual(restored.messages.map(item => item.id), ['latest'])
+  assert.equal(restored.hasOlder, true)
+  const browsing = restoreConversationSnapshot({ ...old, hasNewer: true }, view, session, false)
+  assert.deepEqual(browsing.messages.map(item => item.id), ['old'])
+  assert.equal(browsing.hasNewer, true)
+})

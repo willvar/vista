@@ -197,3 +197,29 @@ for (const queuedInputs of [undefined, null, [{ id: 'x', content: 'old', status:
     assert.match(f.status.error || '', /Invalid conversation snapshot/)
   })
 }
+
+test('a foreground check leaves an in-sync stream open', async t => {
+  const view = snapshot()
+  const f = fixture(t, path => path.endsWith('/checkpoint') ? Promise.resolve(view) : undefined)
+  await f.sync.start()
+  const stream = f.streams[0]!
+  await stream.onCheckpoint!(view)
+  await f.sync.foreground(() => true)
+  assert.deepEqual(f.requests, ['/sessions/s/snapshot', '/sessions/s/checkpoint'])
+  assert.equal(f.streams.length, 1)
+  assert.equal(stream.signal.aborted, false)
+  assert.equal(f.status.phase, 'ready')
+})
+
+test('a foreground follower restores a committed reply without paging through intermediate events', async t => {
+  let view = snapshot()
+  const f = fixture(t, path => /\/(snapshot|checkpoint)$/.test(path) ? Promise.resolve(view) : undefined)
+  await f.sync.start()
+  await f.streams[0]!.onCheckpoint!(view)
+  view = snapshot(5000)
+  await f.sync.foreground(() => true)
+  await f.streams[1]!.beforeConnect!()
+  assert.deepEqual(f.requests, ['/sessions/s/snapshot', '/sessions/s/checkpoint', '/sessions/s/snapshot'])
+  assert.deepEqual(f.rebuilt, [1, 5000])
+  assert.deepEqual(f.applied, [])
+})

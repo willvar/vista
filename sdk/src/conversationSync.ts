@@ -14,7 +14,7 @@ type Options = {
   cursor: () => number; replySequence: () => number
   inputQueue: () => { count: number; paused: boolean }
   applyEvent: (event: StreamEvent, live: boolean) => void
-  applySnapshot: (snapshot: ConversationSnapshot) => void
+  applySnapshot: (snapshot: ConversationSnapshot, preferLatest?: boolean) => void
   applySessionAction?: (action: SessionActionPreview | null) => void
   applyCheckpoint?: (checkpoint: SyncCheckpoint) => void
   status: (status: ConversationSyncStatus) => void
@@ -27,7 +27,8 @@ export function createConversationSync(options: Options) {
   const { client, sessionId, signal } = options
   const base = `/sessions/${encodeURIComponent(sessionId)}`
   let initialized = false, dirty = true, snapshotRequired = true
-  let stopped = false
+  let stopped = false, verifiedStream = false, preferLatest = false
+  let foregroundCheck: Promise<void> | undefined
   let stream: AbortController | undefined
   let repair: Promise<void> | undefined
   let revision = 0
@@ -69,7 +70,8 @@ export function createConversationSync(options: Options) {
     const snapshot = await read<ConversationSnapshot>(`${base}/snapshot`)
     validate(snapshot)
     if (!active()) return
-    options.applySnapshot(snapshot)
+    options.applySnapshot(snapshot, preferLatest)
+    preferLatest = false
     checkpoint = { throughSequence: snapshot.throughSequence, session: snapshot.session }
     initialized = true
     diagnostic('snapshot applied')
@@ -121,6 +123,7 @@ export function createConversationSync(options: Options) {
   }
   function launch() {
     if (!active()) return
+    verifiedStream = false
     stream?.abort()
     const controller = stream = new AbortController()
     const current = () => active() && stream === controller && !controller.signal.aborted
@@ -149,20 +152,22 @@ export function createConversationSync(options: Options) {
           if (point.throughSequence === options.cursor()) snapshotRequired = true
           throw new Error('Conversation is behind the server checkpoint')
         }
+        verifiedStream = point.session.open
         options.applyCheckpoint?.(point)
         options.status({ phase: point.session.open ? 'ready' : 'stopped' })
         if (!point.session.open) { stopped = true; controller.abort() }
       },
-      onDisconnect() { if (current()) { dirty = true; checkpoint = undefined; options.status({ phase: 'recovering' }); diagnostic('stream ended') } },
+      onDisconnect() { if (current()) { verifiedStream = false; dirty = true; checkpoint = undefined; options.status({ phase: 'recovering' }); diagnostic('stream ended') } },
       onError(error, permanent) {
         if (!current()) return
+        verifiedStream = false
         dirty = true
         stopped = !!permanent
         options.status({ phase: 'error', error: String(error).slice(0, 2000) })
         diagnostic(permanent ? 'stream stopped' : 'stream failed', error)
       },
     }).catch(error => {
-      if (current()) { dirty = true; options.status({ phase: 'error', error: String(error) }); diagnostic('stream failed', error) }
+      if (current()) { verifiedStream = false; dirty = true; options.status({ phase: 'error', error: String(error) }); diagnostic('stream failed', error) }
     })
   }
   async function start() {
@@ -179,13 +184,39 @@ export function createConversationSync(options: Options) {
     dirty = true
     revision++
     snapshotRequired ||= rebuildView
-    if (reason === 'foreground' || reason === 'online') checkpoint = undefined
+    if (reason === 'online') checkpoint = undefined
     diagnostic(reason)
     options.status({ phase: initialized ? 'recovering' : 'connecting' })
     launch()
   }
+  function foreground(followLatest: () => boolean = () => false) {
+    if (!active() || stopped || !initialized) return
+    if (foregroundCheck) return foregroundCheck
+    const owner = stream
+    const current = () => active() && !stopped && stream === owner
+    foregroundCheck = read<SyncCheckpoint>(`${base}/checkpoint`).then(point => {
+      if (!current()) return
+      if (point?.session?.id !== sessionId || !Number.isSafeInteger(point.throughSequence) || point.throughSequence < 0) {
+        throw new Error('Invalid conversation checkpoint')
+      }
+      const cursor = options.cursor()
+      const missedReply = (point.session.latestReplySequence || 0) > options.replySequence()
+      const mismatch = queueMismatch(point) || missedReply && point.throughSequence <= cursor
+      if (verifiedStream && point.session.open && point.throughSequence <= cursor && !mismatch) return
+      checkpoint = point
+      // A committed reply is directly renderable from the latest snapshot.
+      // Don't make a bottom follower replay its intermediate tool/token events.
+      preferLatest = missedReply && followLatest()
+      reconnect('foreground gap', preferLatest || mismatch || !point.session.open)
+    }).catch(error => {
+      if (current()) diagnostic('foreground check failed', error)
+      // The existing transport still owns idle detection/retry. A failed
+      // HTTP probe alone isn't a reason to destroy a usable connection.
+    }).finally(() => { foregroundCheck = undefined })
+    return foregroundCheck
+  }
   signal.addEventListener('abort', () => stream?.abort(), { once: true })
-  return { start, reconnect, diagnostic }
+  return { start, foreground, reconnect, diagnostic }
 }
 
 function terminal(error: unknown) {
