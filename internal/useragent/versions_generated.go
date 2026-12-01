@@ -9,10 +9,10 @@ const CodexVersion = "0.172.0"
 const OpenCodeVersion = "1.19.6"
 
 // OhMyPiVersion tracks @oh-my-pi/pi-coding-agent@latest.
-const OhMyPiVersion = "19.3.0"
+const OhMyPiVersion = "19.4.0"
 
 // ClaudeCodeVersion tracks @anthropic-ai/claude-code@latest.
-const ClaudeCodeVersion = "2.1.332"
+const ClaudeCodeVersion = "2.1.333"
 
 // GeminiCLIVersion tracks @google/gemini-cli@latest.
 const GeminiCLIVersion = "0.71.1"
