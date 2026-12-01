@@ -18,6 +18,8 @@ func retainModelMessage(command workerproto.Command, turn int32, part string, in
 		History: &workerproto.ModelHistory{Path: path, Index: index, Tokens: message.EstimateTokens()}})
 }
 
+const unknownToolOutcome = `{"error":"Execution was interrupted before this tool result was recorded. The outcome and any side effects are unknown; verify the state before retrying."}`
+
 // A killed Worker can leave a durable call without a result. Restore a valid
 // conversation with an explicit unknown outcome; loading never executes tools.
 func completeInterruptedToolHistory(messages []provider.ChatMessage, pendingQuestionID string) []provider.ChatMessage {
@@ -39,7 +41,7 @@ func completeInterruptedToolHistory(messages []provider.ChatMessage, pendingQues
 				if call.Function.Name == "question" && pendingQuestionID != "" && call.ID == pendingQuestionID && i == len(messages)-1 {
 					continue // An unanswered question is not an interrupted tool.
 				}
-				result = provider.ChatMessage{Role: "tool", ToolCallID: call.ID, Content: `{"error":"Execution was interrupted before this tool result was recorded. The outcome and any side effects are unknown; verify the state before retrying."}`}
+				result = provider.ChatMessage{Role: "tool", ToolCallID: call.ID, Content: unknownToolOutcome}
 				if call.Function.Name == "question" {
 					result.Content = `{"status":"unanswered","reason":"The question was interrupted or superseded by a new user message."}`
 				}

@@ -56,6 +56,24 @@ test.describe('cancellable recovery', () => {
   })
 })
 
+test.describe('interrupted model stream', () => {
+  test.use({ providerOutput: 'responses', modelFailure: { status: 200, attempts: 1, disconnect: true,
+    body: { type: 'response.reasoning_summary_text.delta', item_id: 'partial', delta: 'Checking before the interruption.' } } })
+
+  test('partial reasoning followed by a disconnect resumes without a new user message', async ({ page, vista }) => {
+    await page.locator('.sender-card textarea').fill('Finish the original task')
+    await page.locator('.sender-card textarea').press('Enter')
+    await expect(page.locator('article.assistant:not(.main-output) .markdown')).toContainText('Cited answer.')
+    await expect(page.locator('.run-failure-retry')).toHaveCount(0)
+    expect(vista.modelRequests).toHaveLength(2)
+    const path = new URL(page.url()).pathname
+    const messages: Message[] = await vista.api(`${path}/messages`)
+    expect(messages.filter(message => message.role === 'user')).toHaveLength(1)
+    await page.reload()
+    await expect(page.locator('article.assistant:not(.main-output) .markdown')).toContainText('Cited answer.')
+  })
+})
+
 test.describe('exhausted recovery', () => {
   test.use({ modelFailure: { status: 502, attempts: 4, body: { error: { message: 'Upstream is unavailable' } } } })
 

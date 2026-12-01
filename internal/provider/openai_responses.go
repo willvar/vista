@@ -748,7 +748,7 @@ func parseResponsesStreamWithReasoning(body io.Reader, onText, onReasoning func(
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return Turn{}, fmt.Errorf("OpenAI Responses stream read: %w", err)
+		return Turn{}, modelStreamReadError("OpenAI Responses", err, !completed && !sawData && len(calls) == 0 && len(hostedItems) == 0 && finishReason == "")
 	}
 	if !completed {
 		return Turn{}, errors.New("OpenAI Responses stream ended before completion")

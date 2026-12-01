@@ -642,7 +642,7 @@ func openAIChatTurnWithReasoning(ctx context.Context, model modelcfg.Model, mess
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return Turn{}, fmt.Errorf("model stream read: %w", err)
+		return Turn{}, modelStreamReadError("model", err, !done && !sawData && len(parts) == 0 && finishReason == "")
 	}
 	if !done && !((watsonx || sapAI) && finishReason != "") {
 		return Turn{}, errors.New("model stream ended before [DONE]")

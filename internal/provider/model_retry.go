@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"net"
@@ -100,6 +101,27 @@ func retryableModelTransportError(err error) bool {
 	return errors.As(err, &networkError) && (networkError.Timeout() || networkError.Temporary()) ||
 		errors.As(err, &errno) && retryableModelConnectionError(errno) ||
 		errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// A read failure is eligible for continuation only at an adapter boundary
+// that can rule out unfinished tools and terminal protocol events.
+type modelStreamDisconnect struct{ error }
+
+func (e *modelStreamDisconnect) Unwrap() error { return e.error }
+
+func modelStreamReadError(adapter string, err error, safe bool) error {
+	wrapped := fmt.Errorf("%s stream read: %w", adapter, err)
+	if safe && retryableModelTransportError(err) && !errors.Is(err, context.Canceled) {
+		return &modelStreamDisconnect{wrapped}
+	}
+	return wrapped
+}
+
+// IsModelStreamDisconnect never matches an exhausted request retry or a
+// protocol error. The agent separately requires observed output.
+func IsModelStreamDisconnect(err error) bool {
+	var disconnect *modelStreamDisconnect
+	return errors.As(err, &disconnect)
 }
 
 func retryModelTurn(ctx context.Context, model modelcfg.Model, messages []ChatMessage, schemas []map[string]any, adapter protocolAdapter, onText, onReasoning func(string) error) (Turn, error) {
