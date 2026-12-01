@@ -136,7 +136,7 @@ models.dev 的输入／输出模态和专用类别独立于对话协议准入。
 不支持的版本或无效引用会使本次更新失败，并保留已安装目录。
 生成器验证命令为 `python3 -m unittest discover -s scripts -p 'build_omp_model_catalog_test.py'`。
 
-[推理选择](../internal/provider/reasoning_controls.go)优先用连接实际发布的能力，包括模型列表中的 `reasoning_efforts`；其次使用与服务商、模型均匹配的明确 models.dev 控制。模型 ID 相同不代表不同连接支持相同档位。没有明确档位时保留服务商默认，不从 OMP 补齐。目录导入会忽略 OMP 中键不在 `efforts` 的映射，其他校验不变。
+[推理选择](../internal/provider/reasoning_controls.go)优先用连接实际发布的能力，包括模型列表中的 `reasoning_efforts`；其次使用 models.dev 明确列出的控制。自定义连接可以按精确模型 ID 查找档位，不改变已配置的端点或协议。发现结果和目录均没有可用控制时，保留服务商默认，不从 OMP 补齐。目录导入会忽略 OMP 中键不在 `efforts` 的映射，其他校验不变。
 
 原生档位按服务商声明原样编码，包括明确列出的 `off`；「默认」不附加覆盖。预算以 token 预设显示，受发布范围和适配器限制。仅当协议支持时才显示相应控制；原生 `off` 与协议开关是不同能力。
 

@@ -76,11 +76,18 @@ func TestCustomInventoryMetadataPrecedenceAndIsolation(t *testing.T) {
 	if info := byID["gemini-alias"].Info(); info.ModelName != "Friendly Gemini" || info.Context != 3000 || info.InputLimit != 1000 || info.OutputLimit != 2000 {
 		t.Fatalf("native token limits lost: %+v", info)
 	}
-	// A matching name is not evidence of a custom gateway's controls, even
-	// when it advertises reasoning support. Check after worker IPC too.
-	for _, raw := range []string{`{}`, `{"reasoning":true}`, `{"reasoning":false}`, `{"thinking":false}`, `{"supported_reasoning_levels":[]}`} {
+	// No declaration falls back to the exact catalog ID; an explicit refusal
+	// or empty list does not. Check that the distinction survives worker IPC.
+	catalogEfforts := []string{"default", "none", "low", "medium", "high", "xhigh", "max"}
+	for _, tc := range []struct {
+		raw  string
+		want []string
+	}{
+		{`{}`, catalogEfforts}, {`{"reasoning":true}`, catalogEfforts},
+		{`{"reasoning":false}`, nil}, {`{"thinking":false}`, nil}, {`{"supported_reasoning_levels":[]}`, nil}, {`{"reasoning_efforts":[]}`, nil},
+	} {
 		m := Configured{Key: "known", Provider: "openai-responses", ProviderID: "custom", ID: "gpt-6-luna"}
-		m.applyDiscoveredMetadata(discoveryObject(json.RawMessage(raw)))
+		m.applyDiscoveredMetadata(discoveryObject(json.RawMessage(tc.raw)))
 		model, _, err := (Catalog{Models: []Configured{m}}).Resolve("known")
 		if err != nil {
 			t.Fatal(err)
@@ -90,8 +97,8 @@ func TestCustomInventoryMetadataPrecedenceAndIsolation(t *testing.T) {
 		if err := json.Unmarshal(data, &transported); err != nil {
 			t.Fatal(err)
 		}
-		if got := provider.SessionReasoningOptions(transported); len(got) != 0 {
-			t.Fatalf("reasoning fallback for %s: %+v", raw, transported.DiscoveredReasoning)
+		if got := provider.SessionReasoningOptions(transported); !slices.Equal(got, tc.want) {
+			t.Fatalf("reasoning options for %s: got %v, want %v", tc.raw, got, tc.want)
 		}
 	}
 }

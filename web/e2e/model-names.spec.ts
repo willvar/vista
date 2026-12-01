@@ -102,3 +102,45 @@ test.describe('provider-declared reasoning effort', () => {
     await expect.poll(() => vista.modelRequests.at(-1)?.reasoning_effort).toBe('off')
   })
 })
+
+test.describe('catalog reasoning effort on a custom connection', () => {
+  test.use({ configuredProvider: false, providerOutput: 'responses' })
+
+  test('uses the exact model ID and sends the selected effort to the custom endpoint', { tag: '@responsive' }, async ({ page, vista }) => {
+    await vista.api('/provider-config', { method: 'POST', body: JSON.stringify({
+      name: 'Custom Responses', provider: 'openai-responses', providerId: 'custom',
+      credentialMode: 'bearer', baseUrl: vista.modelEndpoint, apiKey: 'test-key', ids: [vista.modelId],
+    }) })
+    await expect.poll(async () => {
+      const catalog = await vista.api('/models')
+      const model = catalog.models.find((row: { key: string }) => row.key === (catalog.conversationDefault || catalog.default))
+      return model && { provider: model.providerId, id: model.id, options: model.reasoningOptions }
+    }).toEqual({ provider: 'custom', id: vista.modelId, options: ['default', 'low', 'medium', 'high', 'xhigh', 'max'] })
+
+    await page.goto(vista.origin)
+    const sender = page.locator('.sender-card .ui-sender-input')
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    const options = page.getByRole('button', { name: 'Response options', exact: true })
+    const panel = page.getByRole('dialog', { name: 'Response options', exact: true })
+    await options.click()
+    await panel.getByRole('combobox', { name: 'Reasoning effort', exact: true }).click()
+    await page.getByRole('option', { name: 'Max', exact: true }).click()
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
+    await sender.fill('Use the catalog effort on this connection')
+    await send.click()
+    await expect.poll(() => vista.modelRequests.find(request => request.reasoning?.effort === 'max')?.model).toBe(vista.modelId)
+    await expect(page.getByText('Cited answer.', { exact: true })).toBeVisible()
+
+    await options.click()
+    await panel.getByRole('combobox', { name: 'Reasoning effort', exact: true }).click()
+    await page.getByRole('option', { name: 'Service default', exact: true }).click()
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
+    const before = vista.modelRequests.length
+    await sender.fill('Use the service default on the same connection')
+    await send.click()
+    await expect.poll(() => vista.modelRequests[before]?.model).toBe(vista.modelId)
+    expect(vista.modelRequests[before]?.reasoning?.effort).toBeUndefined()
+  })
+})

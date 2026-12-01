@@ -75,6 +75,7 @@ const consumers: [RegExp, string[]][] = [
   [/^sdk\/src\/state\/(?:conversation|events|inputQueue|mainOutputs)\.ts$/, ['conversation']],
   [/^web\/src\/ui\/TabbedModal\.vue$/, ['about']],
   [/^web\/src\/ui\/Tabs\.vue$/, ['controls', 'about', 'models', 'conversation']],
+  [/^internal\/provider\/(?:reasoning_controls|session_reasoning)\.go$/, ['models', 'conversation']],
   [/^web\/src\/ui\/Sender\.vue$/, ['conversation', 'models', 'sessions']],
   [/^web\/src\/(?:ui\/ProgressBar|BatchOperationModal)\.vue$/, ['operationProgress']],
   [/^web\/src\/ui\/Collapsible\.vue$/, ['conversation', 'models', 'skills', 'mcp']],
