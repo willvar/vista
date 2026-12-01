@@ -1,6 +1,7 @@
 package mcphost
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -72,6 +73,25 @@ func TestHostToolFixture(t *testing.T) {
 func TestHostDescendantFixture(t *testing.T) {
 	if os.Getenv("VISTA_HOST_TOOL_FIXTURE") == "1" {
 		time.Sleep(time.Hour)
+	}
+}
+
+func TestHostDoesNotAnnounceReadyWithInvalidInitialDefinitions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0])
+	cmd.Env = append(os.Environ(), "VISTA_MCP_HOST_PROCESS=1")
+	boot, err := json.Marshal(control{Token: strings.Repeat("a", 64), ConfigDir: t.TempDir(), StateDir: t.TempDir(), Definitions: make([]Definition, 17)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdin = bytes.NewReader(append(boot, '\n'))
+	output, err := cmd.CombinedOutput()
+	if err == nil || !bytes.Contains(output, []byte("too many MCP connection definitions")) {
+		t.Fatalf("invalid startup: %s %v", output, err)
+	}
+	if bytes.Contains(output, []byte(`"kind":"ready"`)) {
+		t.Fatalf("host announced ready before accepting its initial definitions: %s", output)
 	}
 }
 
