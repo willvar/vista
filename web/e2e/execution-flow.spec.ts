@@ -2606,7 +2606,7 @@ test('token usage uses compact K and M values with exact hover counts in English
 })
 
 
-test('debug mode defaults off and settings persist both diagnostic entrances across reloads @responsive', async ({ page, mockOrigin }, testInfo) => {
+test('debug mode defaults off and settings persist both diagnostic entrances across reloads @responsive', async ({ page, mockOrigin, hasTouch }, testInfo) => {
   test.setTimeout(60_000)
   const fixture = await mockExecution(page, mockOrigin, agentIdentityEvents())
   const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
@@ -2675,7 +2675,19 @@ test('debug mode defaults off and settings persist both diagnostic entrances acr
   await page.reload()
   await expect(trace).toBeVisible()
   await checkEntrances(true)
-  await debug.click()
+  const scroller = page.locator('.messages')
+  await expect(scroller).toHaveAttribute('aria-busy', 'false')
+  // Browser scrollIntoView alone does not release the live run's bottom follow.
+  // Navigate toward the run header before activating its diagnostic button.
+  const viewport = (await scroller.boundingBox())!
+  await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2)
+  await page.mouse.wheel(0, -(await scroller.evaluate(element => element.scrollHeight)))
+  await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeLessThanOrEqual(3)
+  await expect(scroller).toHaveAttribute('aria-busy', 'false')
+  await debug.scrollIntoViewIfNeeded()
+  await expect(debug).toBeInViewport()
+  if (hasTouch) await debug.tap()
+  else await debug.click()
   const diagnostics = page.getByRole('dialog', { name: 'Debug details', exact: true })
   await expect(diagnostics).toContainText('read-main')
   await page.keyboard.press('Escape')
