@@ -201,7 +201,7 @@ const recentSent = computed(() => {
   const first = scrolling.viewport.value[0]
   return recentSentMessage(messages.value, first ? timeline.value[first.index]?.sequence : undefined)
 })
-const visibleMessages = computed(() => scrolling.visible.value.flatMap(layout => {
+const visibleMessages = computed(() => scrolling.layouts.value.flatMap(layout => {
   const row = timeline.value[layout.index]!
   return row.message ? [{ key: row.key, index: layout.index, message: row.message, layout }] : []
 }))
@@ -238,17 +238,17 @@ watch([() => demandedRows.value.map(row => row.key).join('\0'), history.prepared
 }, { flush: 'post' })
 const traceLayouts = computed(() => {
   const groups: Record<string, Record<string, TimelineLayout>> = {}
-  for (const layout of scrolling.visible.value) {
+  for (const layout of scrolling.layouts.value) {
     const row = timeline.value[layout.index]!
     if (row.trace) (groups[row.trace] ||= {})[row.step!] = layout
   }
   return groups
 })
 function receiveTrace(key: string, entries: TraceTimelineEntry[], ready: boolean) {
-  // Keep the previous published layout while a source is still preparing.
-  if (!ready) return
+  // Keep ready rows in place; a newly requested trace can show an inline loader.
+  if (!ready && (traceEntries.value[key]?.length || !entries.length)) return
   traceEntries.value = { ...traceEntries.value, [key]: entries }
-  if (!settledTraces.value.has(key)) settledTraces.value = new Set([...settledTraces.value, key])
+  if (ready && !settledTraces.value.has(key)) settledTraces.value = new Set([...settledTraces.value, key])
 }
 const traceViews = ref<Record<string, RunTraceViewState>>({})
 watch(() => [...workspace.conversation.messages.value.map(message => traceSegment(message)?.key), trailingTrace.value?.key], keys => {
@@ -397,19 +397,19 @@ onUnmounted(() => {
         <div class="workspace-body">
         <div class="conversation-column" :class="{ 'has-execution': showExecution }">
         <div class="conversation-history">
-        <div ref="messageList" class="messages" :class="{ empty, 'history-preparing': !scrolling.presented.value, 'history-scroll-locked': scrolling.locked.value }"
+        <div ref="messageList" class="messages" :class="{ empty, 'history-preparing': !scrolling.presented.value }"
           :data-history-start="history.items.value[0]?.displaySequence" :data-history-loading="history.loading.value" :aria-busy="scrolling.loading.value || openingIndexes" :inert="!scrolling.presented.value" @scroll="scrolling.onScroll" @wheel="scrolling.onWheel"
-          @touchstart="scrolling.onTouchStart" @touchmove="scrolling.onTouchMove" @touchend.passive="scrolling.onTouchEnd" @touchcancel.passive="scrolling.onTouchEnd"
+          @touchstart="scrolling.onTouchStart" @touchend.passive="scrolling.onTouchEnd" @touchcancel.passive="scrolling.onTouchEnd"
           @pointerdown.capture="scrolling.onPointerDown" @keydown.capture="scrolling.onKeyDown">
           <v-empty v-if="empty" class="vista-empty-state conversation-empty" :description="t('conversationEmpty')" />
-          <div class="message-space virtualized" :style="{ height: `${scrolling.totalSize.value}px` }" :data-count="history.items.value.length" :data-row-count="timeline.length">
+          <div class="message-space" :data-count="history.items.value.length" :data-row-count="timeline.length">
           <RenderGuard v-for="source in traceSources" :key="`${source.segment.key}/${viewRevision}`" :reset-key="source.segment.key" @failure="renderFailure"><RunTrace
             :key="`${source.segment.key}/${viewRevision}`"
             :detailed="detailedTraces.has(source.segment.key)"
             :session-id="selected.id"
             :run-id="source.segment.runId"
             :view-state="traceView(source.segment.key)"
-            :paused="paused" :layout="traceLayouts[source.segment.key] || {}" :placeholders="scrolling.placeholders.value"
+            :paused="paused" :layout="traceLayouts[source.segment.key] || {}"
             @entries="(entries, ready) => receiveTrace(source.segment.key, entries, ready)" @measure="scrolling.measure"
             :events="processEvents"
             :active="source.segment.active"
@@ -438,7 +438,7 @@ onUnmounted(() => {
 
           </RunTrace><template #fallback="{ retry }"><div class="conversation-render-notice"><span>{{ t('executionDetailsUnavailable') }}</span><v-button @click="retry">{{ t('retry') }}</v-button></div></template></RenderGuard>
 
-          <TimelineItem v-for="row in visibleMessages" :key="row.key" :layout="row.layout" :paused="paused || history.missing.value.has(row.key)" :placeholder="scrolling.placeholders.value.has(row.key)" @measure="scrolling.measure" :data-display-key="row.message.displayKey" :data-timeline-sequence="row.message.displaySequence" :data-progress="row.message.progress || undefined"
+          <TimelineItem v-for="row in visibleMessages" :key="row.key" :layout="row.layout" :paused="paused || history.missing.value.has(row.key)" @measure="scrolling.measure" :data-display-key="row.message.displayKey" :data-timeline-sequence="row.message.displaySequence" :data-progress="row.message.progress || undefined"
             class="timeline-row message-row" :class="[row.message.role, { 'quote-source-target': quoteSourceKey === row.message.displayKey }]">
           <div v-if="history.missing.value.has(row.key)" class="message-output-loading" role="status">{{ t('outputLoading') }}</div>
           <article v-else :ref="observeReply" :data-session-id="selected.id" :data-context-summary="row.message.contextSummary || undefined" :data-reply-sequence="row.message.role === 'assistant' && !row.message.contextSummary && !row.message.progress ? row.message.sequence : undefined" :class="[row.message.role, { 'question-reply': row.message.questionCallId, 'main-output': row.message.progress, 'live-response': row.message.progress && !row.message.mainOutput?.complete && agentWorking }]"><Bubble :streaming="!!row.message.progress && !row.message.mainOutput?.complete && agentWorking" :content="row.message.content" :placement="row.message.role === 'user' ? 'end' : 'start'" :variant="row.message.role === 'user' ? 'filled' : 'borderless'" :styles="{ body: { maxWidth: '100%', width: row.message.role === 'assistant' ? '100%' : undefined } }"><template #header><div class="message-meta"><time :datetime="row.message.createdAt" :title="localTime(row.message.createdAt)">{{ localTime(row.message.createdAt) }}</time></div></template><template #content><div v-if="row.message.failure" class="markdown run-failure-message" :data-quote-role="row.message.role" role="alert">{{ row.message.content }}</div><MessageMarkdown v-else :content="row.message.content" :role="row.message.role" :preview-id="row.message.displayKey" @failure="renderFailure" /><FailureHelp v-if="row.message.failure" :failure="{ kind: 'execution', runId: row.message.runId, error: row.message.content, sequence: row.message.sequence, messageId: row.message.id, createdAt: row.message.createdAt, provider: row.message.provider, modelId: row.message.modelId, modelKey: row.message.modelKey }" /><MessageImages v-if="row.message.imageCount && selected" :session-id="selected.id" :message-id="row.message.id" :count="row.message.imageCount!" /><small v-if="modelOutputLoading[displayOutputKey(row.message)]" class="message-output-loading" role="status">{{ t('outputLoading') }}</small><div v-if="modelOutputFailure[displayOutputKey(row.message)]" class="message-output-error"><small role="alert" :title="modelOutputFailure[displayOutputKey(row.message)]">{{ t('outputLoadFailed') }}</small><v-button @click="history.retry(row.message)">{{ t('retry') }}</v-button></div></template><template v-if="!row.message.progress" #footer><div class="reply-footer">

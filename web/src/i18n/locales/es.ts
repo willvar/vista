@@ -839,6 +839,7 @@ export default {
   "traceOpReadInstructions": "Leer instrucciones del proyecto",
   "traceOpListSkills": "Explorar habilidades",
   "traceOpReadSkill": "Leer habilidad",
+  "traceOpSearchMessages": "Buscar mensajes de la conversación",
   "traceOpBrowseHistory": "Explorar historial de conversación",
   "traceOpReadHistory": "Leer mensaje anterior",
   "traceOpListResources": "Explorar recursos de la sesión",

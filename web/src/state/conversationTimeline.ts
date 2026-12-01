@@ -1,18 +1,17 @@
 import type { ConversationItem } from '@vista/client'
 
-export type TraceTimelineEntry = { key: string; sequence: number; lastSequence: number; estimate: number }
+export type TraceTimelineEntry = { key: string; sequence: number; lastSequence: number }
 export type TimelineEntry = {
   key: string
   sequence: number
-  estimate: number
   message?: ConversationItem
   trace?: string
   step?: string
 }
-export type TimelineLayout = { index: number; start: number; size: number; key: string | number | bigint }
+export type TimelineLayout = { index: number; start: number; size: number; key: string }
 export function traceTimelineKey(trace: string, step: string) { return `trace/${trace}/${step}` }
 
-// Use the measured virtual viewport, not overscan or bottom-follow intent.
+// Use the measured DOM viewport, not prefetch or bottom-follow intent.
 // A reference is useful only after the user's complete row has left above it.
 export function recentSentMessage(messages: readonly ConversationItem[], firstVisibleSequence?: number): ConversationItem | undefined {
   if (firstVisibleSequence === undefined) return
@@ -24,11 +23,10 @@ export function recentSentMessage(messages: readonly ConversationItem[], firstVi
 }
 
 export function conversationTimeline(messages: readonly ConversationItem[], traces: Readonly<Record<string, readonly TraceTimelineEntry[]>>, start: number): TimelineEntry[] {
-  const rows: TimelineEntry[] = messages.map(message => ({ key: message.displayKey, sequence: message.displaySequence,
-    estimate: Math.max(80, Math.min(1200, 80 + message.content.length / 50 * 24)), message }))
+  const rows: TimelineEntry[] = messages.map(message => ({ key: message.displayKey, sequence: message.displaySequence, message }))
   for (const [trace, entries] of Object.entries(traces)) for (const entry of entries) {
     if (entry.lastSequence < start) continue
-    rows.push({ key: traceTimelineKey(trace, entry.key), sequence: entry.sequence, estimate: entry.estimate, trace, step: entry.key })
+    rows.push({ key: traceTimelineKey(trace, entry.key), sequence: entry.sequence, trace, step: entry.key })
   }
   return rows.sort((a, b) => a.sequence - b.sequence || a.key.localeCompare(b.key))
 }

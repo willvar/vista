@@ -26,7 +26,6 @@ const props = defineProps<{
   layout: Record<string, TimelineLayout>
   paused: boolean
   detailed: boolean
-  placeholders: Set<string>
 }>()
 const emit = defineEmits<{ inspect: [event?: Event]; entries: [value: TraceTimelineEntry[], ready: boolean]; measure: [element: Element | null] }>()
 const { t } = useI18n()
@@ -46,8 +45,7 @@ async function stopTask(task: RunTraceTask) {
     if (sessionId === props.sessionId && runId === props.runId) stoppingTasks.value[task.id] = false
   }
 }
-// History loading outlives virtual DOM rows. A single outer virtualizer owns
-// all geometry; this source only publishes prepared execution entries.
+// Execution rows share the same native timeline as messages.
 const localView = reactive(createRunTraceView())
 const view = computed(() => props.viewState || localView)
 const expanded = ref(false)
@@ -142,14 +140,15 @@ function expandNodes(keys: string[]) {
 watch([hasDetails, () => props.detailed], ([details, visible]) => { if (details && visible) expanded.value = true }, { immediate: true })
 const orphanAgents = computed(() => agents.value.filter(entry => entry.task.id !== 'main' && !entry.task.nodes.length))
 const showStatus = computed(() => !!overviewFailure.value || debugMode.value || !!failure.value || emptyReply.value)
-const entries = computed<TraceTimelineEntry[]>(() => [
-  ...(showStatus.value ? [{ key: '!status', sequence: props.first, lastSequence: props.through ?? props.before, estimate: 64 }] : []),
-  ...items.value.map(node => ({ key: node.key, sequence: node.sequence, lastSequence: node.lastSequence,
-    estimate: node.kind === 'reasoning' || node.kind === 'text' ? Math.max(72, Math.min(1200, node.body.length / 50 * 26)) : 68 })),
-  ...orphanAgents.value.map(agent => ({ key: `agent/${agent.task.id}`, sequence: agent.task.sequence, lastSequence: agent.task.lastSequence, estimate: 120 })),
-])
 const timelineReady = computed(() => segmentActive.value || (!overviewLoading.value && (!!overview.value || !!overviewFailure.value)
   && (!props.detailed || !hasDetails.value || ready.value)))
+const showLoading = computed(() => props.detailed && !timelineReady.value)
+const statusEntry = computed(() => ({ key: '!status', sequence: props.first, lastSequence: props.through ?? props.before }))
+const entries = computed<TraceTimelineEntry[]>(() => showLoading.value ? [statusEntry.value] : [
+  ...(showStatus.value ? [statusEntry.value] : []),
+  ...items.value.map(node => ({ key: node.key, sequence: node.sequence, lastSequence: node.lastSequence })),
+  ...orphanAgents.value.map(agent => ({ key: `agent/${agent.task.id}`, sequence: agent.task.sequence, lastSequence: agent.task.lastSequence })),
+])
 watch([entries, timelineReady, () => props.paused], () => {
   if (!props.paused) emit('entries', entries.value, timelineReady.value)
 }, { immediate: true, flush: 'post' })
@@ -161,8 +160,9 @@ watch(() => [props.sessionId, props.runId, props.after], () => {
 </script>
 
 <template>
-  <section v-if="hasDetails || overviewFailure || debugMode" class="run-trace trace-messages" :data-run-id="runId" :data-run-status="runStatusCode" :data-after-sequence="after ?? 0" :data-through-sequence="through" @click.capture="emit('inspect', $event)">
-    <TimelineItem v-if="layout['!status']" :layout="layout['!status']" :paused="paused" :placeholder="placeholders.has(String(layout['!status'].key))" @measure="element => emit('measure', element)" class="trace-status-row">
+  <section v-if="showLoading || hasDetails || overviewFailure || debugMode" class="run-trace trace-messages" :data-run-id="runId" :data-run-status="runStatusCode" :data-after-sequence="after ?? 0" :data-through-sequence="through" @click.capture="emit('inspect', $event)">
+    <TimelineItem v-if="layout['!status']" :layout="layout['!status']" :paused="paused" @measure="element => emit('measure', element)" class="trace-status-row">
+      <p v-if="showLoading" class="trace-loading" role="status">{{ t('uiLoading') }}</p>
       <TraceDiagnostics v-if="debugMode" v-model:open="diagnosticsOpen" :session-id="sessionId" :run-id="runId" :agents="agents" :events="events" />
       <div v-if="overviewFailure || debugMode" class="trace-overview-error">
         <template v-if="overviewFailure"><small role="alert">{{ t('traceOverviewUnavailable') }}</small><Button @click="loadOverview">{{ t('retry') }}</Button></template>
@@ -172,7 +172,7 @@ watch(() => [props.sessionId, props.runId, props.after], () => {
       <Button v-if="failure" @click="retryPage">{{ t('retry') }}</Button>
       <p v-if="emptyReply" class="trace-empty-reply">{{ t('traceEmptyReply') }}</p>
     </TimelineItem>
-    <TraceSteps :items="items" :layout="layout" :paused="paused" :placeholders="placeholders" :expanded-keys="expandedNodes" :node-loading="nodeLoading" :node-failure="nodeFailure" :node-id="nodeId" @expand="expandNodes" @retry="node => loadNode(node.lastSequence)" @measure="element => emit('measure', element)">
+    <TraceSteps :items="items" :layout="layout" :paused="paused" :expanded-keys="expandedNodes" :node-loading="nodeLoading" :node-failure="nodeFailure" :node-id="nodeId" @expand="expandNodes" @retry="node => loadNode(node.lastSequence)" @measure="element => emit('measure', element)">
       <template #before-step="{ node, index }">
         <div v-if="node.taskId !== 'main' && (!index || items[index - 1].taskId !== node.taskId)" class="trace-agent-message-heading" :data-task-id="node.taskId" :data-task-status="agentFor(node).task.status" :data-parent-task-id="agentFor(node).parentId" :data-agent-number="agentFor(node).number" :data-agent-depth="agentFor(node).depth">
           <TraceAgentHeader :label="agentLabel(agentFor(node))" :status="taskStatus(agentFor(node).task)" :model-name="taskModelName(agentFor(node).task)" :delegated-by="delegatorLabel(agentFor(node))" :purpose="agentFor(node).task.title" />
@@ -188,7 +188,7 @@ watch(() => [props.sessionId, props.runId, props.after], () => {
         </template>
       </template>
     </TraceSteps>
-    <TimelineItem v-for="agent in orphanAgents.filter(entry => layout[`agent/${entry.task.id}`])" :key="agent.task.id" :layout="layout[`agent/${agent.task.id}`]" :paused="paused" :placeholder="placeholders.has(String(layout[`agent/${agent.task.id}`].key))" @measure="element => emit('measure', element)" class="trace-task trace-task-group" data-agent-role="subagent" :data-task-id="agent.task.id" :data-parent-task-id="agent.parentId" :data-task-status="agent.task.status" :data-agent-number="agent.number" :data-agent-depth="agent.depth">
+    <TimelineItem v-for="agent in orphanAgents.filter(entry => layout[`agent/${entry.task.id}`])" :key="agent.task.id" :layout="layout[`agent/${agent.task.id}`]" :paused="paused" @measure="element => emit('measure', element)" class="trace-task trace-task-group" data-agent-role="subagent" :data-task-id="agent.task.id" :data-parent-task-id="agent.parentId" :data-task-status="agent.task.status" :data-agent-number="agent.number" :data-agent-depth="agent.depth">
     <section class="trace-agent-message-heading">
       <TraceAgentHeader :label="agentLabel(agent)" :status="taskStatus(agent.task)" :model-name="taskModelName(agent.task)" :delegated-by="delegatorLabel(agent)" :purpose="agent.task.title" />
       <Button v-if="traceStatus(agent.task.status) === 'loading'" variant="link" :loading="stoppingTasks[agent.task.id]" @click="stopTask(agent.task)">{{ t('stopAgent') }}</Button>

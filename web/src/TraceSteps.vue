@@ -7,7 +7,7 @@ import TraceStep from './TraceStep.vue'
 import TimelineItem from './TimelineItem.vue'
 
 const props = defineProps<{
-  items: Node[]; expandedKeys: string[]; layout: Record<string, TimelineLayout>; paused: boolean; placeholders: Set<string>
+  items: Node[]; expandedKeys: string[]; layout: Record<string, TimelineLayout>; paused: boolean
   nodeLoading: Record<number, boolean>; nodeFailure: Record<number, string>; nodeId: (key: string) => string
 }>()
 const emit = defineEmits<{ expand: [keys: string[]]; retry: [node: RunTraceNode]; measure: [element: Element | null] }>()
@@ -20,7 +20,7 @@ function expandRow(item: Node, keys: string[]) {
 
 <template>
   <div class="trace-steps" :data-step-count="items.length">
-    <TimelineItem v-for="row in rows" :key="row.item.key" :layout="row.layout" :paused="paused" :placeholder="placeholders.has(String(row.layout.key))" @measure="element => emit('measure', element)"
+    <TimelineItem v-for="row in rows" :key="row.item.key" :layout="row.layout" :paused="paused" @measure="element => emit('measure', element)"
       class="timeline-row trace-step-row trace-task trace-task-group" :class="{ 'trace-step-last': row.index === items.length - 1 }"
       :data-step-key="row.item.key" :data-timeline-sequence="row.item.sequence"
       :data-task-id="row.item.taskId" :data-agent-role="row.item.taskId === 'main' ? 'main' : 'subagent'">

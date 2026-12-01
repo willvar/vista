@@ -786,6 +786,7 @@ export default { ...base, ...{
   "traceOpReadInstructions": "讀取專案說明",
   "traceOpListSkills": "檢視技能",
   "traceOpReadSkill": "讀取技能",
+  "traceOpSearchMessages": "搜尋會話訊息",
   "traceOpBrowseHistory": "檢視會話歷史",
   "traceOpReadHistory": "讀取此前訊息",
   "traceOpListResources": "檢視會話資源",

@@ -211,10 +211,14 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (compacting.value) return t('contextCompacting')
     const progress = runProgress.value?.runId === activeRunID.value ? runProgress.value : null
     if (progress?.phase === 'retry' && progress.retry) return t('modelRetryWaiting', progress.retry)
-    if (progress?.phase === 'tool') return [t(toolOperationLabelKey(progress.tool)), compactTraceText(toolSummaryText(progress.tool, progress.summary), 90)].filter(Boolean).join(' · ')
-    // Between observable steps the run may be parked on a background job.
-    // Keep the run active, but leave job progress to the process monitor.
-    if (progress?.phase === 'processing') return ''
+    if (progress?.phase === 'tool') {
+      const operation = toolOperationLabelKey(progress.tool)
+      const summary = compactTraceText(toolSummaryText(progress.tool, progress.summary), 90)
+      const separator = ['traceOpTool', 'traceOpSearchMessages'].includes(operation) ? ': ' : ' · '
+      return [t(operation), summary].filter(Boolean).join(separator)
+    }
+    if (progress?.phase === 'waiting-background') return ''
+    if (progress?.phase === 'processing') return t('executing')
     const key = { model: 'agentWaitingModel', reasoning: 'agentReasoning', response: 'agentResponding' }[progress?.phase as 'model' | 'reasoning' | 'response']
     return t(key || 'agentStarting')
   })
@@ -463,7 +467,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     }
   }, { flush: 'sync', immediate: true })
 
-  // Index loading is independent of the trace and of virtual row mounting.
+  // Retain indexes independently of the trace and the active viewport.
   watch(() => [...new Set([...messages.value.filter(message => !message.contextSummary).map(message => message.runId), ...(state.hasNewer ? [] : [activeRunID.value])])].filter(Boolean), runs => {
     const scope = currentScope
     if (!scope || !current(scope)) return

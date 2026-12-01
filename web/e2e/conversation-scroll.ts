@@ -12,8 +12,7 @@ export async function scrollConversationTo(page: Page, fraction: number) {
   }, fraction)
 }
 
-// Seek through the same native scroll range a reader uses. Do not expose a
-// test-only product API or require virtualized rows to remain in the DOM.
+// Seek through the same native scroll range a reader uses. Wait for earlier pages when the target has not been loaded.
 export async function scrollToConversationEntry(page: Page, selector: string, sequence: number, from: 'start' | 'end' = 'start') {
   const scroller = page.locator('.messages'), target = scroller.locator(selector)
   // Read one consistent DOM snapshot instead of crossing the browser boundary
@@ -27,8 +26,7 @@ export async function scrollToConversationEntry(page: Page, selector: string, se
       fraction: element.scrollTop / span,
       start: Number((element as HTMLElement).dataset.historyStart),
       count: Number(element.querySelector('.message-space')?.getAttribute('data-row-count')),
-      // The frozen reader and the prepared destination can both be mounted.
-      // Only rows intersecting the viewport can tell us where we landed.
+      // Loaded rows stay mounted. Only intersecting rows describe the viewport.
       sequences: [...element.querySelectorAll<HTMLElement>('[data-timeline-sequence]')].flatMap(row => {
         const rect = row.getBoundingClientRect()
         return rect.bottom > bounds.top && rect.top < bounds.bottom ? [Number(row.dataset.timelineSequence)] : []

@@ -839,6 +839,7 @@ export default {
   "traceOpReadInstructions": "Прочитать инструкции проекта",
   "traceOpListSkills": "Просмотреть навыки",
   "traceOpReadSkill": "Прочитать навык",
+  "traceOpSearchMessages": "Поиск по сообщениям беседы",
   "traceOpBrowseHistory": "Просмотреть историю разговора",
   "traceOpReadHistory": "Прочитать раннее сообщение",
   "traceOpListResources": "Просмотреть ресурсы сессии",

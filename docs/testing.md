@@ -53,7 +53,7 @@ Selection and result records, source identity, binary SHA-256 and elapsed browse
 Custom file/grep filters use `make test e2e`; the local selector rejects filters that could silently remove mandatory smoke or consumers.
 
 Desktop remains the complete browser baseline.
-Mobile projects use the explicit responsive coverage list, including multilingual layout, touch, dragging, scrolling, virtualized history and modal geometry; width-independent persistence and protocol recovery run once on desktop.
+Mobile projects use the explicit responsive coverage list, including multilingual layout, touch, dragging, scrolling, native conversation scrolling and history pagination and modal geometry; width-independent persistence and protocol recovery run once on desktop.
 Mixed suites for controls, page contracts, quoted replies and background processes mark their viewport-dependent cases with `@responsive` instead of repeating the whole file on phones.
 Value rules, keyboard behavior and request contents retain their desktop browser assertions; dedicated touch cases and layout checks still run in both mobile orientations.
 The same classification applies locally and in CI.

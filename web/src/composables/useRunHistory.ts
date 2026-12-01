@@ -128,8 +128,7 @@ export function useRunHistory(client: VistaClient, options: RunHistoryOptions, e
         if (current.signal.aborted || current !== controller) return
         if (resumed) catchupTarget = Math.max(catchupTarget, rangeLast(overview.value?.throughSequence || 0))
         const catchupThrough = catchupTarget
-        // A virtualized message may have been absent while its run kept
-        // executing. Fill only the gap since the last successful history read.
+        // When revisiting a run, fill only the gap since its last successful history read.
         if (throughSequence > 0 && catchupThrough > throughSequence) {
           do {
             const query = new URLSearchParams({ compact: '1', after: String(throughSequence) })

@@ -403,6 +403,7 @@ export default { ...base, ...{
   "traceOpFindInstructions": "查找項目説明",
   "traceOpReadInstructions": "讀取項目説明",
   "traceOpListSkills": "查看技能",
+  "traceOpSearchMessages": "搜索會話消息",
   "traceOpBrowseHistory": "查看會話歷史",
   "traceOpReadHistory": "讀取此前消息",
   "traceOpListResources": "查看會話資源",

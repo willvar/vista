@@ -77,7 +77,7 @@ const toolOperationLabels: Record<string, string> = {
   webfetch: 'traceOpFetch', websearch: 'traceOpWebSearch', start_background: 'traceOpBackground', stop_background: 'traceOpStopBackground', update_background_timeout: 'traceOpUpdateBackgroundTimeout',
   project_instructions: 'traceOpFindInstructions', read_project_instruction: 'traceOpReadInstructions',
   list_skills: 'traceOpListSkills', read_skill: 'traceOpReadSkill', history_index: 'traceOpBrowseHistory',
-  read_history: 'traceOpReadHistory', read_model_output: 'traceOpReadAnswer', read_tool_output: 'traceOpReadToolOutput',
+  read_history: 'traceOpReadHistory', search_messages: 'traceOpSearchMessages', read_model_output: 'traceOpReadAnswer', read_tool_output: 'traceOpReadToolOutput',
   list_sessions: 'manageSessions', read_session: 'traceOpBrowseHistory', close_sessions: 'closeSelected', delete_sessions: 'deleteSelected',
   list_resources: 'traceOpListResources', read_resource: 'traceOpReadResource',
   mcp_list_tools: 'traceOpListTools', mcp_call_tool: 'traceOpRemoteTool',

@@ -839,6 +839,7 @@ export default {
   "traceOpReadInstructions": "读取项目说明",
   "traceOpListSkills": "查看技能",
   "traceOpReadSkill": "读取技能",
+  "traceOpSearchMessages": "搜索会话消息",
   "traceOpBrowseHistory": "查看会话历史",
   "traceOpReadHistory": "读取此前消息",
   "traceOpListResources": "查看会话资源",
