@@ -58,7 +58,7 @@ async function send(page: Page, vista: VistaFixture, id: string, round: number, 
   )) : undefined
   try {
     await page.locator('.sender-card textarea').fill(`Recovery round ${round}`)
-    await page.locator('.sender-card textarea').press('Enter')
+    await page.locator('.sender-card .composer-send').click()
     await indexes
   } finally { release?.() }
   await expect.poll(async () => (await vista.api(`/sessions/${id}/messages`)).filter((message: any) => message.role === 'assistant').length).toBe(round)
@@ -189,4 +189,35 @@ test('real server checkpoints keep a silent model healthy across two heartbeat i
   } finally { release() }
   await expect(page.locator('.messages article.assistant .markdown')).toHaveText('Mock reply: Wait for the upstream model')
   expect(vista.modelRequests).toHaveLength(1)
+})
+
+test('returning to a tab preserves a healthy stream and recovers a missed saved reply without event pages', { tag: '@responsive' }, async ({ page, vista }) => {
+  const id = await start(page, vista)
+  const prefix = `/api/sessions/${id}/`
+  const requests: string[] = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (path.startsWith(prefix) && new URL(request.url()).searchParams.get('compact') !== '1') requests.push(path.slice(prefix.length))
+  })
+  const foreground = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  const check = page.waitForResponse(response => new URL(response.url()).pathname === `${prefix}checkpoint`)
+  await foreground()
+  await check
+  await expect(page.locator('.conversation-sync-notice')).toHaveCount(0)
+  expect(requests.filter(path => ['checkpoint', 'events', 'event-page', 'snapshot'].includes(path))).toEqual(['checkpoint'])
+
+  await page.evaluate(() => { (window as any).__conversationDelivery.drop = 'silent' })
+  await send(page, vista, id, 2, true)
+  await expect(page.locator('.messages article.assistant')).toHaveCount(1)
+  // Count recovery only; the normal execution view can independently read compact history.
+  requests.length = 0
+  const timing = await page.evaluate(() => performance.now())
+  await foreground()
+  await expect(page.locator('.messages article.assistant .markdown').last()).toHaveText('Mock reply: Recovery round 2')
+  const visible = await page.evaluate(() => performance.now())
+  await expect(page.locator('.conversation-sync-notice')).toHaveCount(0)
+  const verified = await page.evaluate(() => performance.now())
+  await test.info().attach('foreground timing (ms)', { contentType: 'application/json', body: JSON.stringify({ latestVisible: visible - timing, verified: verified - timing }) })
+  expect(requests.filter(path => ['checkpoint', 'snapshot', 'event-page', 'events'].includes(path))).toEqual(['checkpoint', 'snapshot', 'events'])
+  expect(vista.modelRequests).toHaveLength(2)
 })

@@ -12,6 +12,8 @@ export function useConversationScroll(options: {
   rows: Ref<TimelineEntry[]>
   session: WatchSource<string | undefined>
   prepared: Ref<boolean>
+  openingReady?: Ref<boolean>
+  rowReady?: (row: TimelineEntry) => boolean
   missing: Ref<Set<string>>
   paused: Ref<boolean>
   earlier: () => Promise<unknown>
@@ -19,6 +21,7 @@ export function useConversationScroll(options: {
   const { element, rows, paused } = options
   const following = ref(true)
   const atEnd = ref(true)
+  const atStart = ref(true)
   const presented = ref(false)
   const jumpPhase = ref<'preparing' | 'scrolling' | null>(null)
   const location = shallowRef<{ controller: AbortController; followedEnd: boolean; keepEndWhileReading: boolean; key?: string; lost?: () => void }>()
@@ -140,7 +143,7 @@ export function useConversationScroll(options: {
     getItemKey: (index: number) => entries[index]!.key,
     estimateSize: (index: number) => measurements.get(entries[index]!.key) ?? entries[index]!.estimate,
     anchorTo: 'end' as const,
-    followOnAppend: !paused.value && !extra && following.value,
+    followOnAppend: !paused.value && !extra && jumpPhase.value !== 'preparing' && following.value,
     scrollEndThreshold: 3,
     overscan,
     // Prepare the requested destination off screen while the current readable
@@ -168,10 +171,9 @@ export function useConversationScroll(options: {
     return range ? visible.value.filter(item => item.index >= range.startIndex && item.index <= range.endIndex) : []
   })
   const demand = computed(() => {
-    if (!presented.value) return []
     const pending = preparation.value
-    if (!pending) return viewport.value
-    const padding = pending.locate ? overscan : 0
+    if (!pending) return options.rowReady ? visible.value : presented.value ? viewport.value : []
+    const padding = pending.locate || options.rowReady ? overscan : 0
     return visible.value.filter(item => item.index >= pending.start - padding && item.index <= pending.end + padding)
   })
   function anchorAt(offset: number): Anchor | undefined {
@@ -192,7 +194,7 @@ export function useConversationScroll(options: {
   }
   function ready(start: number, end: number) {
     return rows.value.slice(start, end + 1).every(item =>
-      measurements.has(item.key) && !options.missing.value.has(item.key) && !reads.has(item.key))
+      measurements.has(item.key) && !options.missing.value.has(item.key) && !reads.has(item.key) && (options.rowReady?.(item) ?? true))
   }
   function prepareDestination(offset: number, key?: string) {
     const from = nativeDragOrigin ?? lastReady
@@ -264,8 +266,10 @@ export function useConversationScroll(options: {
         if (pending.locate && targetIndex === undefined) { loseLocation(); return }
         applying = true
         if (pending.locate) virtualizer.value.scrollToOffset(offsetFor(pending.target))
-        else if (pending.follow) virtualizer.value.scrollToEnd()
-        else virtualizer.value.scrollToOffset(offsetFor(pending.target))
+        else if (pending.follow) {
+          if (jumpPhase.value === 'preparing') jumpPhase.value = 'scrolling'
+          virtualizer.value.scrollToEnd()
+        } else virtualizer.value.scrollToOffset(offsetFor(pending.target))
         await nextTick(); await frame(); await frame()
         if (preparation.value !== pending) return
         const rangeNow = pending.locate ? rangeAt(offsetFor(pending.target)) : pending
@@ -290,11 +294,13 @@ export function useConversationScroll(options: {
   }
   watch([presented, paused, following, jumpPhase, preparation, location, indices, options.missing,
     readRevision, measurementRevision,
+    () => demand.value.map(item => { const row = rows.value[item.index]; return !row || (options.rowReady?.(row) ?? true) }).join(),
     () => viewport.value.map(item => `${item.key}/${item.start}/${item.size}`).join('|')], updatePreparation, { flush: 'post' })
   // Focus navigation and text selection can scroll without taking input
   // ownership. Button visibility follows the DOM position, not follow intent.
   function updatePosition() {
     const viewport = element.value
+    atStart.value = !viewport || viewport.scrollTop <= 3
     atEnd.value = !viewport || viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 3
     // Arrival is a DOM fact, not follow intent or an earlier cached offset.
     if (viewport && !loading.value && jumpPhase.value === 'scrolling' && atEnd.value) {
@@ -328,7 +334,7 @@ export function useConversationScroll(options: {
   function maybeEarlier() {
     const viewport = element.value
     if (!presented.value || locked.value || location.value || following.value || !viewport) return
-    if (viewport.scrollTop < Math.max(240, viewport.clientHeight * .75)) void options.earlier()
+    if (viewport.scrollTop < Math.max(240, viewport.clientHeight * 1.5)) void options.earlier()
   }
   function onScroll() {
     updatePosition()
@@ -449,16 +455,29 @@ export function useConversationScroll(options: {
     else virtualizer.value.cancelScroll()
   }
   function jump() {
-    follow(window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth')
+    const viewport = element.value
+    if (!viewport) return
+    const end = Math.max(0, virtualizer.value.getTotalSize() - viewport.clientHeight)
+    const target = rangeAt(end)
+    if (!ready(target.start, target.end) && lastReady) {
+      prepareDestination(end)
+      if (preparation.value) return
+    }
+    // Budget at most one second at three viewport heights per second. Native
+    // smooth scrolling is only a short transition, not a backlog playback.
+    const short = end - viewport.scrollTop <= viewport.clientHeight * 3
+    const uninterrupted = ready(rangeAt(viewport.scrollTop).start, target.end)
+    follow(short && uninterrupted && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto')
     jumpPhase.value = 'scrolling'
   }
   // Prepare the destination before moving. An early automatic scroll would
   // bypass the later smooth journey and make user interruption ineffective.
   function beginJump() { follow(null); jumpPhase.value = 'preparing' }
   const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  let presenting: number | undefined
   async function present() {
-    if (!options.prepared.value || presented.value) return
-    const current = generation
+    if (!options.prepared.value || presented.value || presenting === generation) return
+    const current = presenting = generation
     await nextTick()
     if (current !== generation) return
     // A source can be clicked before the initial history has been presented.
@@ -470,10 +489,12 @@ export function useConversationScroll(options: {
     await frame()
     if (current !== generation) return
     follow('auto', true)
+    presenting = undefined
+    if (options.openingReady && (!options.openingReady.value || viewport.value.some(item => options.missing.value.has(String(item.key))))) return
     presented.value = true
     lastReady = anchorAt(element.value?.scrollTop || 0)
   }
-  watch(options.prepared, () => { void present() }, { immediate: true, flush: 'post' })
+  watch([options.prepared, () => options.openingReady?.value, options.missing], () => { void present() }, { immediate: true, flush: 'post' })
   watch(options.session, () => {
     generation++
     cancelLocation()
@@ -523,6 +544,6 @@ export function useConversationScroll(options: {
     viewportObserver.observe(viewport)
   }, { flush: 'post' })
   onScopeDispose(() => { generation++; location.value?.controller.abort(); location.value = undefined; preparation.value = null; applying = false; clearTimeout(idleTimer); cancelAnimationFrame(revealFrame); releaseTouchTarget(); window.removeEventListener('blur', onBlur); viewportObserver?.disconnect() })
-  return { virtualizer, visible, viewport, demand, totalSize, placeholders, presented, loading, locked, following, showJumpToLatest, dragging,
+  return { virtualizer, visible, viewport, demand, totalSize, placeholders, presented, loading, locked, following, atStart, showJumpToLatest, dragging,
     measure, follow, beginJump, jump, inspect, beginLocation, revealLocation, restoreLocation, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onPointerDown, onKeyDown }
 }

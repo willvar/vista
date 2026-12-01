@@ -28,7 +28,7 @@ const props = defineProps<{
   detailed: boolean
   placeholders: Set<string>
 }>()
-const emit = defineEmits<{ inspect: [event?: Event]; entries: [value: TraceTimelineEntry[]]; measure: [element: Element | null] }>()
+const emit = defineEmits<{ inspect: [event?: Event]; entries: [value: TraceTimelineEntry[], ready: boolean]; measure: [element: Element | null] }>()
 const { t } = useI18n()
 const { client, statusLabel, historicalModelLabel, debugMode } = useWorkspace()
 const stoppingTasks = ref<Record<string, boolean>>({})
@@ -55,7 +55,7 @@ const expandedNodes = computed({ get: () => view.value.nodes, set: value => { vi
 const segmentComplete = computed(() => props.through !== undefined)
 const segmentActive = computed(() => props.active && !segmentComplete.value)
 const segmentResults = computed(() => (props.modelResults || []).filter(result => result.runId === props.runId && inRunTraceRange(result.sequence, props)))
-const { events, loading, failure, load, overviewFailure, loadOverview, loadNode, nodeLoading, nodeFailure, loadedSequences } = useRunHistory(client, props, expanded, () => view.value.history)
+const { events, overview, overviewLoading, ready, loading, failure, load, overviewFailure, loadOverview, loadNode, nodeLoading, nodeFailure, loadedSequences } = useRunHistory(client, props, expanded, () => view.value.history)
 const received = computed(() => buildRunTrace(events.value, { runId: props.runId, after: props.after, through: props.through, replyTurns: props.replyTurns, active: segmentActive.value, modelResults: segmentResults.value }))
 const trace = shallowRef(received.value)
 watch([received, () => props.paused], () => {
@@ -148,7 +148,11 @@ const entries = computed<TraceTimelineEntry[]>(() => [
     estimate: node.kind === 'reasoning' || node.kind === 'text' ? Math.max(72, Math.min(1200, node.body.length / 50 * 26)) : 68 })),
   ...orphanAgents.value.map(agent => ({ key: `agent/${agent.task.id}`, sequence: agent.task.sequence, lastSequence: agent.task.lastSequence, estimate: 120 })),
 ])
-watch([entries, () => props.paused], () => { if (!props.paused) emit('entries', entries.value) }, { immediate: true, flush: 'post' })
+const timelineReady = computed(() => segmentActive.value || (!overviewLoading.value && (!!overview.value || !!overviewFailure.value)
+  && (!props.detailed || !hasDetails.value || ready.value)))
+watch([entries, timelineReady, () => props.paused], () => {
+  if (!props.paused) emit('entries', entries.value, timelineReady.value)
+}, { immediate: true, flush: 'post' })
 function retryPage() { emit('inspect'); void load() }
 watch(() => [props.sessionId, props.runId, props.after], () => {
   expandedNodes.value = []
