@@ -22,7 +22,9 @@ test('a follow-up preserves the preceding streamed answer in conversation order'
       'First question', 'Mock reply: First question', 'Follow-up question', 'Mock reply: Follow-up question',
     ])
     const sessionId = new URL(page.url()).pathname.split('/').at(-1)!
-    const messages = await vista.api(`/sessions/${sessionId}/messages`)
+    const readMessages = () => vista.api(`/sessions/${sessionId}/messages`)
+    await expect.poll(async () => (await readMessages()).map((message: any) => message.role)).toEqual(['user', 'assistant', 'user', 'assistant'])
+    const messages = await readMessages()
     expect(new Set(messages.map((message: any) => message.runId)).size).toBe(1)
     expect(messages.map((message: any) => message.role)).toEqual(['user', 'assistant', 'user', 'assistant'])
     expect(messages.filter((message: any) => message.role === 'assistant').map((message: any) => message.modelResults.map((result: any) => result.turn))).toEqual([[1], [2, 3]])

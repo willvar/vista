@@ -151,7 +151,9 @@ Separate `sync` frames report committed state after initial catch-up, every 15 s
 Records through each checkpoint are sent first; the checkpoint never advances the browser's applied cursor.
 
 The selected conversation's `sdk/src/conversationSync.ts` owns initialization and serialized recovery.
-Stream failure, 45 seconds without received bytes, a coverage/checkpoint mismatch, foreground/connectivity restoration, or manual retry initiates on-demand reconciliation.
+Stream failure, 45 seconds without received bytes, a coverage/checkpoint mismatch, connectivity restoration, or manual retry initiates on-demand reconciliation.
+On foreground return, the client reads the checkpoint without restarting a verified stream that is already caught up.
+If a committed reply is missing while the user is following the end, recovery restores the recent snapshot before reopening the stream, rather than replaying the intermediate events.
 Recovery replays at most ten event pages, with an optional inclusive `through` boundary, and rebuilds the core snapshot if replay cannot restore it.
 Connection attempts and recovery reads have 10-second timeouts; reconnection backs off from one to 30 seconds, stopping on terminal client errors or closed conversations.
 Reopening the selected conversation restores its subscription without clearing the composer state.
