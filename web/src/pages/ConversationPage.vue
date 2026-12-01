@@ -298,7 +298,9 @@ async function jumpToLatest() {
   const sessionId = selected.value?.id
   if (hasNewer.value && !await workspace.conversation.loadLatest()) { scrolling.inspect(); return }
   if (selected.value?.id !== sessionId) return
-  await history.prepare()
+  // prepare() publishes the window synchronously, then reads its demanded
+  // bodies. Let the jump select that demand before waiting for any body.
+  void history.prepare()
   await nextTick()
   if (selected.value?.id === sessionId && scrolling.following.value) scrolling.jump()
 }

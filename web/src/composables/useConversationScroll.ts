@@ -28,7 +28,7 @@ export function useConversationScroll(options: {
   const readingFromEnd = computed(() => !!location.value?.keepEndWhileReading && !location.value.key)
   type Anchor = { key: string; within: number }
   const preparation = shallowRef<{ id: number; from: Anchor; originEnd: string; target: Anchor; start: number; end: number; follow: boolean; locate?: boolean; corrections?: number } | null>(null)
-  const loading = computed(() => !presented.value || !!location.value || !!preparation.value)
+  const loading = computed(() => !presented.value || !!location.value || !!preparation.value || jumpPhase.value === 'preparing')
   const locked = computed(() => !!preparation.value && !preparation.value.locate)
   const overscan = 6
   let lastReady: Anchor | undefined
@@ -115,6 +115,7 @@ export function useConversationScroll(options: {
     if (input && offset !== undefined && offset !== inputOffset) onScroll()
     clearTimeout(idleTimer)
     const reachedEnd = input && inputAtEnd
+    nativeDragOrigin = undefined
     input = false
     motion.value = false
     if (locked.value || location.value) return
@@ -123,13 +124,20 @@ export function useConversationScroll(options: {
     void nextTick(() => { measureVisible(); syncEnd(); maybeEarlier() })
   }
   const scrollbar = useScrollbarDrag(element, () => {
+    // The displayed row is authoritative at pointerdown, even when the
+    // virtualizer has not consumed the last compositor scroll notification.
+    const viewport = element.value
+    const bounds = viewport?.getBoundingClientRect()
+    const origin = bounds && [...viewport!.querySelectorAll<HTMLElement>('[data-timeline-key]:not(:has(.timeline-placeholder))')]
+      .map(row => ({ key: row.dataset.timelineKey!, box: row.getBoundingClientRect() }))
+      .filter(({ key, box }) => box.bottom > bounds.top && box.top < bounds.bottom && !options.missing.value.has(key))
+      .sort((a, b) => a.box.top - b.box.top)[0]
+    nativeDragOrigin = origin && bounds ? { key: origin.key, within: bounds.top - origin.box.top } : lastReady
     takeControl()
-    nativeDragOrigin = lastReady
   }, () => {
-    queueMicrotask(() => {
-      settle()
-      nativeDragOrigin = undefined
-    })
+    // Keep the gesture's origin through the native scroll tail; pointerup
+    // does not guarantee that all compositor scroll events have arrived.
+    if (input) scheduleIdle()
   })
   const { dragging } = scrollbar
   watch([dragging, touching, motion], () => { paused.value = dragging.value || touching.value || motion.value }, { flush: 'sync' })
@@ -226,6 +234,7 @@ export function useConversationScroll(options: {
     input = false; smoothCommand = false; motion.value = false; touching.value = false
     releaseTouchTarget()
     scrollbar.finish()
+    nativeDragOrigin = undefined
     virtualizer.value.cancelScroll()
     if (key) virtualizer.value.scrollToOffset(offsetFor(from))
     else restoreLockedOrigin(from)
@@ -303,6 +312,9 @@ export function useConversationScroll(options: {
       }) })
       return
     }
+    // An explicit jump is still fetching its destination. Resize or stale
+    // scroll notifications cannot start preparation for a different row.
+    if (jumpPhase.value === 'preparing') return
     const range = rangeAt(element.value?.scrollTop || 0)
     if (!ready(range.start, range.end)) {
       if (paused.value || !following.value || jumpPhase.value) prepareDestination(element.value?.scrollTop || 0)
@@ -379,7 +391,7 @@ export function useConversationScroll(options: {
       return
     }
     const range = rangeAt(offset)
-    if (presented.value && (paused.value || jumpPhase.value) && !ready(range.start, range.end)) prepareDestination(offset)
+    if (presented.value && jumpPhase.value !== 'preparing' && (paused.value || jumpPhase.value) && !ready(range.start, range.end)) prepareDestination(offset)
     if (input) scheduleIdle()
     maybeEarlier()
   }
@@ -477,7 +489,7 @@ export function useConversationScroll(options: {
     cancelAnimationFrame(revealFrame)
     jumpPhase.value = null
     clearTimeout(idleTimer)
-    input = false; motion.value = false
+    input = false; motion.value = false; nativeDragOrigin = undefined
     following.value = !location.value
     smoothCommand = behavior === 'smooth'
     if (behavior) virtualizer.value.scrollToEnd({ behavior })
@@ -530,7 +542,7 @@ export function useConversationScroll(options: {
     presented.value = false
     preparation.value = null
     applying = false
-    lastReady = undefined
+    lastReady = nativeDragOrigin = undefined
     jumpPhase.value = null
     cancelAnimationFrame(revealFrame)
     clearMeasurements()
