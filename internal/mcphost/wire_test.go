@@ -147,30 +147,34 @@ func TestHostedConnectionsKeepNetworkSnapshotAcrossReconnect(t *testing.T) {
 }
 
 func TestHostedHTTPToolsAndSearchReuseHandshakesAndTCP(t *testing.T) {
-	var connections atomic.Int32
 	var mu sync.Mutex
-	methods := map[string]int{}
+	type endpointTraffic struct {
+		methods map[string]int
+		peers   map[string]bool
+	}
+	traffic := map[string]*endpointTraffic{}
 	server := mcp.NewServer(&mcp.Implementation{Name: "wire-fixture", Version: "1"}, nil)
 	server.AddTool(&mcp.Tool{Name: "echo", InputSchema: json.RawMessage(`{"type":"object"}`)}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "fixture"}}}, nil
 	})
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var call struct{ Method string }
 		_ = json.Unmarshal(body, &call)
 		mu.Lock()
-		methods[call.Method]++
+		endpoint := traffic[r.URL.Path]
+		if endpoint == nil {
+			endpoint = &endpointTraffic{methods: map[string]int{}, peers: map[string]bool{}}
+			traffic[r.URL.Path] = endpoint
+		}
+		endpoint.methods[call.Method]++
+		// Count TCP connections that carry MCP requests, not accepted idle dials.
+		endpoint.peers[r.RemoteAddr] = true
 		mu.Unlock()
 		r.Body = io.NopCloser(strings.NewReader(string(body)))
 		handler.ServeHTTP(w, r)
 	}))
-	upstream.Config.ConnState = func(_ net.Conn, state http.ConnState) {
-		if state == http.StateNew {
-			connections.Add(1)
-		}
-	}
-	upstream.Start()
 	defer upstream.Close()
 	pool, ctx, host, stateDir := testPool(t)
 	defs := Definitions([]workerproto.MCPServer{{ID: "custom", Name: "Custom", Transport: "http", Endpoint: upstream.URL + "/custom"}}, []workerproto.SearchProvider{
@@ -197,16 +201,26 @@ func TestHostedHTTPToolsAndSearchReuseHandshakesAndTCP(t *testing.T) {
 		}
 		_ = lease.Close()
 	}
-	mu.Lock()
-	valid := methods["initialize"] == 4 && methods["notifications/initialized"] == 4 && methods["tools/call"] == 8
-	mu.Unlock()
-	if !valid {
-		t.Fatalf("unexpected wire requests: %v", methods)
-	}
-	if connections.Load() != 4 {
-		t.Fatalf("upstream TCP connections=%d; expected one per configured version", connections.Load())
-	}
 	pool.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	paths := []string{"/custom", "/exa", "/firecrawl", "/parallel"}
+	if len(traffic) != len(paths) {
+		t.Fatalf("observed %d endpoints, expected %d", len(traffic), len(paths))
+	}
+	used := map[string]bool{}
+	for _, path := range paths {
+		got := traffic[path]
+		if got == nil || len(got.methods) != 3 || got.methods["initialize"] != 1 || got.methods["notifications/initialized"] != 1 || got.methods["tools/call"] != 2 || len(got.peers) != 1 {
+			t.Fatalf("%s: want one handshake and two calls on one connection; got %+v", path, got)
+		}
+		for peer := range got.peers {
+			if used[peer] {
+				t.Fatalf("%s: connection already used by another endpoint", path)
+			}
+			used[peer] = true
+		}
+	}
 }
 
 func TestHostedHTTPExpiredSessionReconnectsWithoutReplayingCall(t *testing.T) {
