@@ -825,23 +825,17 @@ nativeScrollbarTest.describe('native conversation scrollbar', () => {
     const track = bounds.viewport - 2 * bounds.gutter
     const thumb = Math.max(bounds.gutter, track * bounds.viewport / bounds.height)
     const x = bounds.right - bounds.gutter / 2
-    const y = (fraction: number) => bounds.top + bounds.gutter + thumb / 2 + (track - thumb) * fraction
-    // Derive the real thumb destination from the cold DOM row, not a fixed
-    // fraction of the scrollbar (which can land on already-hydrated rows).
-    const coldRow = scroller.locator('[data-timeline-sequence="15"]')
-    await expect(coldRow).toHaveCount(1)
-    const destination = await coldRow.evaluate(row => {
-      const list = row.closest('.messages')!
-      const top = list.scrollTop + row.getBoundingClientRect().top - list.getBoundingClientRect().top
-      return Math.max(0, Math.min(1, (top - list.clientHeight / 3) / (list.scrollHeight - list.clientHeight)))
-    })
+    const grabY = bounds.bottom - bounds.gutter - thumb / 2
+    // The first loaded batch begins with cold rows. Use the native track
+    // limit rather than assuming a particular thumb ratio for a row number.
+    await expect(scroller.locator('.message-row').first()).toHaveAttribute('data-timeline-sequence', '13')
     try {
       // The host's native scrollbar can place its buttons and thumb slightly
       // differently. Re-grab only if the previous press did not move it at all.
       const grabOffsets = [0, -bounds.gutter / 2, bounds.gutter / 2, -bounds.gutter, bounds.gutter]
       let distance = 0
       for (const offset of grabOffsets) {
-        await page.mouse.move(x, y(1) + offset)
+        await page.mouse.move(x, grabY + offset)
         await page.mouse.down()
         try {
           // Keep browser motion real, but delay its notification until release.
@@ -853,7 +847,7 @@ nativeScrollbarTest.describe('native conversation scrollbar', () => {
               if (element.scrollHeight - element.scrollTop - element.clientHeight > 3) element.dispatchEvent(new Event('scroll'))
             }, 0), { capture: true, once: true })
           })
-          await page.mouse.move(x, y(destination), { steps: 4 })
+          await page.mouse.move(x, bounds.top + 2, { steps: 4 })
           // Give the compositor a chance to deliver the real scroll offset.
           await scroller.evaluate(element => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
           distance = await distanceToLatest(page)
@@ -863,7 +857,15 @@ nativeScrollbarTest.describe('native conversation scrollbar', () => {
       expect(distance, 'The real thumb reaches older history').toBeGreaterThan(bounds.viewport / 2)
       await expect.poll(() => fixture.outputReads.length).toBeGreaterThan(0)
       await expect(scroller, 'A pending body read must not hide the native scrollbar').toHaveCSS('overflow-y', 'auto')
-      await expect(coldRow.locator('.message-output-loading')).toBeInViewport()
+      // Native thumb movement can land on a neighboring cold row depending
+      // on scrollbar geometry. Verify the loader at the actual destination.
+      await expect.poll(() => scroller.evaluate(element => {
+        const view = element.getBoundingClientRect()
+        return Array.from(element.querySelectorAll('.message-output-loading')).some(loader => {
+          const row = loader.getBoundingClientRect()
+          return row.height > 0 && row.bottom > view.top && row.top < view.bottom
+        })
+      }), { message: 'An unloaded body has an inline loader in the native viewport' }).toBe(true)
       await expect(page.locator('.history-loading')).toHaveCount(0)
       await scroller.hover()
       const offset = await scrollPosition(page)
@@ -1456,39 +1458,61 @@ for (const input of ['wheel', 'keyboard', 'touch'] as const) test(`manual scroll
     id: `interrupt-${index}`, sequence: index + 1, runId, role: index ? 'assistant' : 'user',
     content: `Retained message ${index + 1}.\n\n` + 'Retained reading position.\n\n'.repeat(6), createdAt,
   }))
-  const fixture = await mockExecution(page, mockOrigin, messages.map(message => ({ sequence: message.sequence, kind: 'message', createdAt, data: message })), { messages })
+  const full = fullOutputText('Pending jump reply')
+  const path = `/sessions/execution-session/runs/${runId}/model-output?turn=31`
+  const fixture = await mockExecution(page, mockOrigin, messages.map(message => ({ sequence: message.sequence, kind: 'message', createdAt, data: message })),
+    { messages, outputContents: { [path]: full } })
   const scroller = page.locator('.messages')
   await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
-  // Measure the history first, so the next jump remains a smooth journey
-  // which the user can interrupt rather than a resize-triggered snap.
-  await scrollConversationTo(page, .85)
-  await expect(scroller).toHaveAttribute('aria-busy', 'false')
-  const beforeJump = await scrollPosition(page)
-  await page.getByRole('button', { name: 'Jump to latest', exact: true }).click()
-  await expect.poll(() => scrollPosition(page)).toBeGreaterThan(beforeJump + 3)
-  const box = (await scroller.boundingBox())!
-  if (input === 'wheel') {
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await page.mouse.wheel(0, -200)
-  } else if (input === 'keyboard') {
-    await scroller.evaluate(element => { (element as HTMLElement).tabIndex = 0; (element as HTMLElement).focus({ preventScroll: true }) })
-    await page.keyboard.press('Home')
-  } else {
-    const x = box.x + box.width / 2, y = box.y + box.height * .25
-    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', offset = 0) => touch!.send('Input.dispatchTouchEvent', {
-      type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + offset, id: 1, radiusX: 1, radiusY: 1 }],
+  await scrollConversationTo(page, .65)
+  await expect.poll(() => distanceToLatest(page)).toBeGreaterThan(200)
+  const pending: Message = { id: 'pending-interrupted-jump', sequence: 31, runId, role: 'assistant', content: 'Pending latest reply preview.',
+    createdAt, outputTurn: 31, outputBytes: Buffer.byteLength(full) }
+  const release = fixture.holdOutput(path)
+  try {
+    fixture.messages.push(pending)
+    fixture.append('message', pending)
+    await expect(scroller.locator('.message-row[data-timeline-sequence="31"]')).toHaveCount(1)
+    await page.getByRole('button', { name: 'Jump to latest', exact: true }).click()
+    // The short landscape viewport can finish a native snap on click. Keep
+    // the destination unresolved so the gesture always interrupts a real jump.
+    await expect(scroller).toHaveAttribute('aria-busy', 'true')
+    await expect.poll(() => fixture.outputReads.some(read => read.startsWith(path))).toBe(true)
+    await scroller.scrollIntoViewIfNeeded()
+    const point = await scroller.evaluate(element => {
+      const bounds = element.getBoundingClientRect(), parent = element.parentElement!.getBoundingClientRect()
+      const top = Math.max(0, bounds.top, parent.top), bottom = Math.min(innerHeight, bounds.bottom, parent.bottom)
+      const x = bounds.left + bounds.width * .25, y = top + (bottom - top) * .2
+      return { x, y, span: Math.min(160, (bottom - y) * .8), hits: element.contains(document.elementFromPoint(x, y)) }
     })
-    await send('touchStart')
-    for (let step = 1; step <= 5; step++) {
-      await send('touchMove', Math.min(180, box.height * .5) * step / 5)
-      await page.waitForTimeout(20)
+    expect(point.hits, 'The gesture starts within the visible conversation scroller').toBe(true)
+    const beforeInput = await scrollPosition(page)
+    if (input === 'wheel') {
+      await page.mouse.move(point.x, point.y)
+      await page.mouse.wheel(0, -200)
+    } else if (input === 'keyboard') {
+      await scroller.evaluate(element => { (element as HTMLElement).tabIndex = 0; (element as HTMLElement).focus({ preventScroll: true }) })
+      await page.keyboard.press('PageUp')
+    } else {
+      const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', offset = 0) => touch!.send('Input.dispatchTouchEvent', {
+        type, touchPoints: type === 'touchEnd' ? [] : [{ x: point.x, y: point.y + offset, id: 1, radiusX: 1, radiusY: 1 }],
+      })
+      await send('touchStart')
+      try {
+        for (let step = 1; step <= 5; step++) await send('touchMove', point.span * step / 5)
+        await expect.poll(() => scrollPosition(page)).toBeLessThan(beforeInput - 3)
+      } finally { await send('touchEnd'); await touch!.detach() }
     }
-    await page.waitForTimeout(150)
-    await send('touchEnd')
-    await touch!.detach()
-  }
+    await expect.poll(() => scrollPosition(page)).toBeLessThan(beforeInput - 3)
+    await expect(scroller).toHaveAttribute('aria-busy', 'false')
+    const response = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/model-output')
+      && new URL(response.url()).searchParams.get('turn') === '31' && response.ok())
+    release()
+    await response
+    await expect(scroller).toHaveAttribute('data-history-loading', 'false')
+  } finally { release() }
   await expect.poll(() => distanceToLatest(page)).toBeGreaterThan(3)
-  await page.waitForTimeout(350)
+  await settleLayout(page)
   const anchor = await scroller.evaluate(element => {
     const top = element.getBoundingClientRect().top
     const row = [...element.querySelectorAll<HTMLElement>('.message-row')].find(row => row.getBoundingClientRect().bottom > top)!
@@ -1496,7 +1520,7 @@ for (const input of ['wheel', 'keyboard', 'touch'] as const) test(`manual scroll
   })
   const space = page.locator('.message-space')
   const retained = Number(await space.getAttribute('data-count'))
-  const reply: Message = { id: 'after-interrupted-jump', sequence: 31, runId, role: 'assistant', content: 'A newer reply while reading history.', createdAt }
+  const reply: Message = { id: 'after-interrupted-jump', sequence: 32, runId, role: 'assistant', content: 'A newer reply while reading history.', createdAt }
   fixture.messages.push(reply)
   fixture.append('message', reply)
   await expect(space).toHaveAttribute('data-count', String(retained + 1))
@@ -2093,7 +2117,11 @@ test('execution tool results render once, keep useful summaries, and move metada
   await expect(trace).toHaveAttribute('data-run-status', 'active')
 
   const failedTitle = nodeTitle(trace, runId, 'tool/main/shell-error')
+  await failedTitle.scrollIntoViewIfNeeded()
+  await settleLayout(page)
+  await expect(failedTitle).toBeInViewport()
   await readFull(failedTitle)
+  await expect(stepNode(failedTitle).locator('button.ui-thought-chain-node-header')).toHaveAttribute('aria-expanded', 'true')
   const failedNode = failedTitle.locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," ui-thought-chain-node ")][1]')
   await expect(failedNode.locator('p.tool-output-error')).toHaveCount(1)
   await expect(failedNode.locator('p.tool-output-error')).toHaveText(source.error)
@@ -2125,9 +2153,9 @@ test('execution tool results render once, keep useful summaries, and move metada
     expect(output.scrollHeight).toBeLessThanOrEqual(output.height + 2)
     expect(output.overflowY).not.toBe('scroll')
   }
-  // Return to the earlier row after inspecting the results.
-  await scrollConversationTo(page, 0)
-  await scrollToConversationEntry(page, `.run-trace[data-run-id="${runId}"] .trace-debug-trigger`, source.events.find(event => event.kind === 'model_request')!.sequence)
+  // The action is already mounted. Use native element scrolling rather than
+  // converting its position through an estimated fraction of the scroll range.
+  await diagnosticsButton.scrollIntoViewIfNeeded()
   await expect(diagnosticsButton).toBeInViewport()
   await diagnosticsButton.click()
   const debug = page.getByRole('dialog', { name: 'Debug details' })
@@ -2418,7 +2446,10 @@ test('background process monitor reads bounded live ranges and leaves trace as a
   const trace = page.locator(`.run-trace[data-run-id="${runId}"]`)
   const execution = page.locator('.sender-card .conversation-execution')
   await expect(page.getByRole('button', { name: 'Stop current execution', exact: true })).toBeVisible()
+  await expect(execution).toContainText('Executing')
+  fixture.append('run_background_wait', { status: 'waiting' })
   await expect(execution).toHaveCount(0)
+  fixture.append('run_background_wait', { status: 'resumed' })
   fixture.append('model_request', { turn: 2, taskId: 'main', provider: 'openai-chat', id: 'gpt-6-astra' })
   await expect(execution).toContainText('Waiting for model response')
   fixture.append('model_result', { turn: 2, taskId: 'main', modelResult: { provider: 'openai-chat', id: 'gpt-6-astra', finishReason: 'stop' } })

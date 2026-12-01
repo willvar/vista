@@ -227,7 +227,9 @@ watch([() => demandedRows.value.map(row => row.key).join('\0'), history.prepared
   for (const source of availableTraces.value) if (runs.has(source.segment.runId)) next.add(source.segment.key)
   if (next.size !== requestedTraces.value.size) requestedTraces.value = next
   const read = readOutputIndexes([...runs])
-  if (openingIndexes.value && !openingRead) {
+  // A mounted history can briefly have no measured rows. An empty demand
+  // must not settle the opening window before its real index read begins.
+  if (openingIndexes.value && !openingRead && (rows.length || !timeline.value.length)) {
     const first = read.then(() => {
       if (openingRead !== first) return
       if (openingIndexes.value) history.settleOpening()
