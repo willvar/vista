@@ -402,7 +402,10 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
         const queue = inputQueue.value
         verified.inputQueuePaused = queue.paused; verified.pendingInputCount = queue.items.length
         selected.value = verified
-        sessions.value = sessions.value.map(item => item.id === scope.id ? verified : item)
+        // A conversation checkpoint does not include list-only activity.
+        sessions.value = sessions.value.map(item => item.id === scope.id
+          ? { ...verified, waitingForBackground: item.waitingForBackground, branchGroup: item.branchGroup }
+          : item)
       },
       status: status => { if (current(scope)) synchronization.value = status },
       diagnostics: value => { if (current(scope)) syncDiagnostics.value = value },

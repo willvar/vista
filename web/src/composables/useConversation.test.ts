@@ -204,6 +204,34 @@ function fixture(t: TestContext, response?: (path: string, options?: RequestInit
   return { conversation, sessions, modelCatalog, error, busy, saved, streams, preferences, client, refreshes: () => refreshes }
 }
 
+for (const grouped of [false, true]) {
+  test(`a conversation checkpoint preserves ${grouped ? 'branch' : 'single-session'} sidebar waiting state`, async t => {
+    const { conversation, sessions, streams } = fixture(t)
+    const sidebarRow = { ...session('a'), executing: true, waitingForBackground: true,
+      branchGroup: grouped ? { entryId: 'a', executingId: 'a', runningId: 'a', unreadId: 'b', waitingForBackground: true } : undefined }
+    sessions.value[0] = sidebarRow
+    await conversation.selectSession(sidebarRow)
+    const applyDetail = () => streams.get('a')!.onCheckpoint!({
+      throughSequence: conversation.lastEvent.value,
+      session: { ...session('a'), executing: true, readSequence: 1 },
+    })
+    applyDetail()
+    assert.equal(conversation.synchronization.value.phase, 'ready')
+    assert.equal(conversation.selected.value?.readSequence, 1)
+    assert.equal(sessions.value[0]!.waitingForBackground, true)
+    assert.deepEqual(sessions.value[0]!.branchGroup, sidebarRow.branchGroup)
+
+    // A new list update, not navigation, ends the wait shown by the sidebar.
+    const resumed = { ...sidebarRow, waitingForBackground: undefined,
+      branchGroup: sidebarRow.branchGroup ? { ...sidebarRow.branchGroup, waitingForBackground: undefined } : undefined }
+    sessions.value[0] = resumed
+    await nextTick()
+    applyDetail()
+    assert.equal(sessions.value[0]!.waitingForBackground, undefined)
+    assert.deepEqual(sessions.value[0]!.branchGroup, resumed.branchGroup)
+  })
+}
+
 test('omission from the open-only workspace list preserves the selected conversation and draft', async t => {
   const f = fixture(t)
   await f.conversation.selectSession(session('a'))
