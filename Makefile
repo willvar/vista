@@ -2,14 +2,14 @@
 
 VERSION ?= dev
 UPDATE_UA ?= $(if $(filter dev,$(VERSION)),0,1)
-TARGET_OS := $(shell GOWORK=off go env GOOS)
-BIN_SUFFIX := $(if $(filter windows,$(TARGET_OS)),.exe)
+TARGET_OS = $(shell GOWORK=off go env GOOS)
+BIN_SUFFIX = $(if $(filter windows,$(TARGET_OS)),.exe)
 
 TEST_GOALS := go frontend e2e integration mcp memory capacity
 BENCHMARK_GOALS := tb gaia
 TEST_STATE := $(CURDIR)/.vista/test-state
-TEST_BIN := $(TEST_STATE)/bin/vista$(BIN_SUFFIX)
-TEST_E2E_BIN := $(TEST_STATE)/bin/vista-e2e$(BIN_SUFFIX)
+TEST_BIN = $(TEST_STATE)/bin/vista$(BIN_SUFFIX)
+TEST_E2E_BIN = $(TEST_STATE)/bin/vista-e2e$(BIN_SUFFIX)
 TEST_MCP_FIXTURE := $(TEST_STATE)/bin/mcp-fixture
 TEST_ENV = VISTA_BIN="$(TEST_BIN)" VISTA_MCP_FIXTURE="$(TEST_MCP_FIXTURE)" VISTA_TEST_TMPDIR="$(TEST_STATE)"
 VISTA_CHROME ?= $(shell command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser)
@@ -82,8 +82,8 @@ gaia:
 	"$(HARBOR_PYTHON)" benchmarks/gaia/run.py $(BENCHMARK_ARGS)
 
 ifeq ($(filter-out test,$(MAKECMDGOALS)),)
-test: go frontend test-e2e-bin
-	TEST_BASE="$(TEST_BASE)" VISTA_BIN="$(TEST_E2E_BIN)" VISTA_CHROME="$(VISTA_CHROME)" node web/scripts/test-local.ts $(E2E_ARGS)
+test:
+	TEST_BASE="$(TEST_BASE)" VISTA_CHROME="$(VISTA_CHROME)" node web/scripts/test-local.ts $(E2E_ARGS)
 else
 test:
 	@:

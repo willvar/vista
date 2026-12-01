@@ -3,7 +3,7 @@ from subprocess import CompletedProcess
 import unittest
 from unittest.mock import patch
 
-from ci_release import CANDIDATE_STEPS, DEEP_STEPS, SHARDED_DEEP_STEPS, REUSE_STEPS, TARGETS, find_candidate, github_entries, plan_tag, verify_release_tag, wait_for_runs, check_release_lineage, windows_native_changed
+from ci_release import CANDIDATE_STEPS, DEEP_STEPS, SHARDED_DEEP_STEPS, REUSE_STEPS, TARGETS, find_candidate, github_entries, plan_tag, verify_release_tag, wait_for_runs, check_release_lineage
 
 
 class CandidateTests(unittest.TestCase):
@@ -27,15 +27,6 @@ class CandidateTests(unittest.TestCase):
                     check_release_lineage(self.repo, "v0.3.11", self.source)
                 self.assertEqual(git.call_args_list[0].args, ("rev-parse", "refs/tags/v0.3.10"))
                 self.assertEqual(run.call_args.args[0], ["git", "merge-base", "--is-ancestor", "previous", self.source])
-
-    def test_windows_native_scope_uses_path_changes_and_missing_base(self):
-        for available, changed, expected in ((True, "desktop/service_tray.go\0", True),
-                                             (True, "docs/testing.md\0web/src/App.vue\0", False),
-                                             (False, "", True)):
-            with (patch("ci_release.subprocess.run", return_value=CompletedProcess([], 0 if available else 1)),
-                  patch("ci_release.git", return_value=changed) as git):
-                self.assertEqual(windows_native_changed("b" * 40, self.source), expected)
-                self.assertEqual(git.call_count, int(available))
 
     def run_info(self, run_id, **override):
         return {"id": run_id, "event": "workflow_dispatch", "head_sha": self.source,
@@ -72,9 +63,9 @@ class CandidateTests(unittest.TestCase):
                 return (attempts or {}).get((int(run), int(attempt)), self.jobs(DEEP_STEPS if int(run) >= 200 else CANDIDATE_STEPS))
             if field == "workflow_runs":
                 self.assertTrue(endpoint.endswith("/workflows/validate.yml/runs"))
-                if query["event"] == "push":
-                    self.assertEqual(query, {"event": "push", "head_sha": self.source, "branch": "main"})
-                    return deep
+                if query["event"] in {"push", "schedule"}:
+                    self.assertEqual(query, {"event": query["event"], "head_sha": self.source, "branch": "main"})
+                    return [run for run in deep if run["event"] == query["event"]]
                 self.assertEqual(query, {"event": "workflow_dispatch", "head_sha": self.source})
             return responses[field]
 
@@ -96,7 +87,7 @@ class CandidateTests(unittest.TestCase):
 
     def test_candidate_allows_only_a_skipped_main_native_scope_job(self):
         run = self.run_info(101)
-        scope = self.publication_job(name="Check Windows native scope")
+        scope = self.publication_job(name="Determine validation scope")
         for required, main in ((CANDIDATE_STEPS, []), (REUSE_STEPS, [self.main_run()])):
             jobs = self.jobs(required)
             self.assertEqual(self.find([run], deep=main, attempts={(101, 1): [*jobs, scope]}), 101)
@@ -227,6 +218,20 @@ class CandidateTests(unittest.TestCase):
         ):
             with self.subTest(attempts=list(attempts)), self.assertRaisesRegex(ValueError, "no complete first-attempt candidate"):
                 self.find([run], deep=[main], attempts=attempts)
+
+    def test_only_complete_scheduled_or_push_evidence_can_be_reused(self):
+        run = self.run_info(101)
+        main = self.main_run(event="schedule")
+        reuse = self.jobs(REUSE_STEPS)
+        self.assertEqual(self.find([run], deep=[main], attempts={(101, 1): reuse}), 101)
+        affected = dict(DEEP_STEPS)
+        affected["Linux browser desktop"] = {"Run affected viewport browser checks"}
+        for jobs in (self.jobs(affected), []):
+            with self.assertRaisesRegex(ValueError, "no complete first-attempt candidate"):
+                self.find([run], deep=[main], attempts={(101, 1): reuse, (201, 1): jobs})
+        failed = self.jobs(affected, failure=("Linux browser desktop", "Run affected viewport browser checks"))
+        with self.assertRaisesRegex(ValueError, "Run affected viewport browser checks failed"):
+            self.find([run], deep=[self.main_run(conclusion="failure")], attempts={(201, 1): failed})
 
     def test_sharded_main_evidence_requires_both_desktop_shards(self):
         run = self.run_info(101)

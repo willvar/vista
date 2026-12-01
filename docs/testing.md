@@ -48,7 +48,7 @@ Set `TEST_BASE=<commit>` to include changes already committed since an earlier v
 The selector in [`e2e-coverage.ts`](../web/scripts/e2e-coverage.ts) adds the browser consumers of known modules and always retains `@smoke` workflows.
 Shared components, global styles, fixtures, build/configuration changes and unclassified source select the complete browser suite.
 Regenerated frontend bundles follow the accompanying source selection; bundle-only changes select the complete suite.
-Documentation, unit tests and explicitly classified release infrastructure changes retain smoke without adding unrelated browser scenarios. Main CI still runs the complete browser matrix.
+Confirmed documentation-only changes run no product checks. Unit-test-only changes retain smoke without unrelated browser scenarios. CI and build changes select conservative coverage.
 Selection and result records, source identity, binary SHA-256 and elapsed browser time are written under `.vista/acceptance/local-checks/`.
 Custom file/grep filters use `make test e2e`; the local selector rejects filters that could silently remove mandatory smoke or consumers.
 
@@ -62,12 +62,11 @@ Pure state/protocol checks also run through Node and Go tests rather than depend
 
 ## GitHub builds and releases
 
-[`validate.yml`](../.github/workflows/validate.yml) starts on PRs to `main`, pushes to `main`, manual dispatches, and `v*` tag pushes.
-`Fast CI` reports Go tests without race instrumentation, vet, frontend types/units/build, release safeguard and generated-file checks, and the fixed `@smoke` browser suite. The browser job and the code job run in parallel; the summary does not wait for deep validation.
-Main additionally runs Go race checks and the complete desktop and responsive mobile browser projects with a `dev` binary. PR or manual diagnostics do not count as reusable main evidence.
-Main pushes that change desktop, launcher, platform or build/packaging paths also run the same Windows native checks on amd64 and arm64 with a `dev` binary. These jobs do not delay Fast CI or replace the six versioned release checks.
-Main runs desktop browser tests in two Playwright shards on separate runners, with two workers each. Both shards are required to reuse main validation for publication. Manual and tag validation keep the existing viewport jobs.
-For a focused manual browser diagnosis use `gh workflow run validate.yml -f browser=true -f browser_project=desktop`, or select either mobile project. A manual branch run without a release version and with `browser_project=all` retains Go and native validation.
+[`validate.yml`](../.github/workflows/validate.yml) runs on PRs to `main`, pushes to `main`, the nightly schedule, manual dispatches, and `v*` tag pushes.
+The branch scope job reads the complete Git diff. PRs compare against their base; `main` compares against a previous successful ancestor so a failed or canceled push does not advance the baseline. Missing evidence selects full scope. Confirmed documentation-only changes stop there without running any build or test.
+`Fast CI` reports Go/frontend checks and independent fixed `@smoke` checks on product changes. Affected browser checks run separately. Shared, build, CI and unclassified changes run the broader browser and race checks; desktop and launcher changes also run relevant native checks.
+Nightly runs full browser and race coverage on `main`. Full branch or nightly evidence can be reused only for the exact source and only when every required job and step passed on the first attempt. Desktop full validation keeps two shards with two workers each.
+For a manual browser diagnosis use `gh workflow run validate.yml -f browser=true -f browser_project=desktop`, or select either mobile project. A manual branch run without a release version and with `browser_project=all` retains Go and native validation.
 
 A signed annotated `vMAJOR.MINOR.PATCH` tag requests publication; there is no need to wait before pushing it. An optional manual candidate validates without publishing. The tag plan waits up to the planning job's 45-minute deadline for existing exact-commit `main` runs and same-version candidates. It reuses complete first-attempt evidence, using a candidate only while all six archives remain available. A known required-test failure on the source blocks publication.
 Before scheduling a release candidate or tag build, the workflow checks that its commit descends from the highest published stable version. An unpublished tag does not count.
