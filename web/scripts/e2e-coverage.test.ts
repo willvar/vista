@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { browserScope, browserSelection, localBrowserArgumentsValid, responsiveGrep } from './e2e-coverage.ts'
+import { browserScope, browserSelection, localBrowserArgumentsValid, responsiveGrep, validationScope, nativeTargets } from './e2e-coverage.ts'
 
 const files = ['compaction.spec.ts', 'conversation-sync.spec.ts', 'execution-flow.spec.ts', 'session-flow.spec.ts', 'session-manager.spec.ts', 'statistics.spec.ts', 'usage.spec.ts']
 test('local coverage includes consumers, staged/new specs and core smoke', () => {
@@ -96,4 +96,23 @@ test('local runner accepts execution options but cannot filter out required cove
   for (const argument of ['--grep=@smoke', '-g', '--project=desktop', '--shard=1/2', '--last-failed', '--only-changed', '--config=other.ts', 'compaction.spec.ts']) {
     assert.equal(localBrowserArgumentsValid([argument]), false, argument)
   }
+})
+
+
+test('only known reading material bypasses product checks', () => {
+  assert.equal(validationScope(['README.md', 'docs/diagrams/overview.png'], files).docsOnly, true)
+  assert.equal(validationScope(['docs/testing.md', 'internal/agent/run.go'], files).docsOnly, false)
+  assert.equal(validationScope(['internal/tools/systemskills/vista-guide/SKILL.md'], files).docsOnly, false)
+  assert.equal(validationScope(['AGENTS.md'], files).deep, true)
+  assert.equal(validationScope(['docs/data.go'], files).docsOnly, false)
+})
+
+test('high-risk, native and unknown differences keep conservative coverage', () => {
+  assert.equal(validationScope(['web/package-lock.json'], files).deep, true)
+  assert.equal(validationScope(['.github/workflows/validate.yml'], files).deep, true)
+  assert.deepEqual(validationScope(['desktop/service_tray.go'], files).native, nativeTargets)
+  assert.equal(validationScope(undefined, files).docsOnly, false)
+  assert.equal(validationScope(undefined, files).deep, true)
+  assert.equal(validationScope(['internal/agent/run.go'], files).deep, false)
+  assert.ok(validationScope(['internal/agent/run.go'], files).browser.files.includes('execution-flow.spec.ts'))
 })

@@ -7,6 +7,8 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  schedule:
+    - cron: "23 19 * * *"
   workflow_dispatch:
     inputs:
       release_version:
@@ -83,10 +85,55 @@ jobs:
             printf 'deep_run=%s\n' "$deep_run" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
           fi
 
+  scope:
+    name: Determine validation scope
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+      deep: ${{ steps.scope.outputs.deep }}
+      affected: ${{ steps.scope.outputs.affected }}
+      selection: ${{ steps.scope.outputs.selection }}
+      native: ${{ steps.scope.outputs.native }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.CI_NODE_VERSION }}
+          package-manager-cache: false
+      - name: Select checks from complete Git differences
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base="$PR_BASE"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            # Prefer an earlier successful push. A failed/active push cannot advance the baseline.
+            base=''
+            if runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow validate.yml --branch main --event push --status success --limit 50 --json headSha,attempt); then
+              while IFS= read -r sha; do
+                if [[ "$sha" =~ ^[0-9a-f]{40}$ && "$sha" != "$GITHUB_SHA" ]] && git merge-base --is-ancestor "$sha" "$PUSH_BEFORE"; then
+                  base="$sha"; break
+                fi
+              done < <(jq -r '.[] | select(.attempt == 1) | .headSha' <<< "$runs")
+            fi
+          fi
+          node web/scripts/test-scope.ts "$base" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
   core:
     name: Go and frontend checks
-    needs: plan
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') || (github.event_name == 'workflow_dispatch' && inputs.release_version == '' && inputs.browser_project == 'all') || (needs.plan.result == 'success' && needs.plan.outputs.candidate_run == '' && needs.plan.outputs.deep_run == '')) }}
+    needs: [plan, scope]
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || (needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'false') || (github.event_name == 'workflow_dispatch' && inputs.release_version == '' && inputs.browser_project == 'all') || (needs.plan.result == 'success' && needs.plan.outputs.candidate_run == '' && needs.plan.outputs.deep_run == '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -112,7 +159,8 @@ jobs:
         run: git diff --exit-code
   smoke:
     name: Browser smoke
-    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+    needs: scope
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || (needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'false')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -142,8 +190,8 @@ jobs:
 
   quick:
     name: Fast CI
-    needs: [core, smoke]
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')) }}
+    needs: [scope, core, smoke]
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || (needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'false')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -157,8 +205,8 @@ jobs:
 
   race:
     name: Go race checks
-    needs: plan
-    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref_type == 'branch') || (github.event_name == 'workflow_dispatch' && inputs.release_version == '' && inputs.browser_project == 'all') || (needs.plan.result == 'success' && needs.plan.outputs.candidate_run == '' && needs.plan.outputs.deep_run == '')) }}
+    needs: [plan, scope]
+    if: ${{ !cancelled() && ((github.event_name == 'schedule' || (needs.scope.result == 'success' && needs.scope.outputs.deep == 'true')) || (github.event_name == 'workflow_dispatch' && inputs.release_version == '' && inputs.browser_project == 'all') || (needs.plan.result == 'success' && needs.plan.outputs.candidate_run == '' && needs.plan.outputs.deep_run == '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -171,32 +219,12 @@ jobs:
       - name: Check Go race safety
         run: make go-race
 
-  windows-scope:
-    name: Check Windows native scope
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      windows_native: ${{ steps.scope.outputs.windows_native }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Detect Windows native changes
-        id: scope
-        env:
-          PUSH_BEFORE: ${{ github.event.before }}
-        run: |
-          result=$(python3 scripts/ci_release.py --windows-native-changes "$PUSH_BEFORE" --version dev --source "$GITHUB_SHA")
-          printf 'windows_native=%s\n' "$result" >> "$GITHUB_OUTPUT"
-
   native:
     name: Native ${{ matrix.target }}
-    needs: [plan, windows-scope]
+    needs: [plan, scope]
     if: >-
       ${{ !cancelled() && (
-        (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.windows-scope.result == 'success' && needs.windows-scope.outputs.windows_native == 'true') ||
+        (needs.scope.result == 'success' && needs.scope.outputs.native != '[]') ||
         (github.event_name == 'workflow_dispatch' && inputs.release_version == '' && inputs.browser_project == 'all') ||
         (needs.plan.result == 'success' && needs.plan.outputs.candidate_run == '' &&
          (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'))) }}
@@ -205,7 +233,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["windows/amd64","windows/arm64"]' || '["linux/amd64","linux/arm64","windows/amd64","windows/arm64","darwin/amd64","darwin/arm64"]') }}
+        target: ${{ fromJSON(needs.scope.outputs.native || '["linux/amd64","linux/arm64","windows/amd64","windows/arm64","darwin/amd64","darwin/arm64"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -262,14 +290,14 @@ jobs:
 
   browser:
     name: Linux browser ${{ matrix.project }}
-    needs: plan
-    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref_type == 'branch') || (github.event_name == 'workflow_dispatch' && inputs.release_version == '' && inputs.browser) || (needs.plan.result == 'success' && needs.plan.outputs.candidate_run == '')) }}
+    needs: [plan, scope]
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || (needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'false' && (needs.scope.outputs.deep == 'true' || needs.scope.outputs.affected == 'true')) || (github.event_name == 'workflow_dispatch' && inputs.release_version == '' && inputs.browser) || (needs.plan.result == 'success' && needs.plan.outputs.candidate_run == '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        project: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["desktop-1","desktop-2","mobile-portrait","mobile-landscape"]' || (github.event_name == 'push' || inputs.release_version || inputs.browser_project == 'all') && '["desktop","mobile-portrait","mobile-landscape"]' || format('["{0}"]', inputs.browser_project || 'desktop')) }}
+        project: ${{ fromJSON((github.event_name == 'schedule' || needs.scope.outputs.deep == 'true') && '["desktop-1","desktop-2","mobile-portrait","mobile-landscape"]' || (needs.scope.result == 'success' || github.event_name == 'push' || inputs.release_version || inputs.browser_project == 'all') && '["desktop","mobile-portrait","mobile-landscape"]' || format('["{0}"]', inputs.browser_project || 'desktop')) }}
     env:
       BROWSER_PROJECT: ${{ matrix.project }}
       PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/web/.vista/test-state/browser-report.json
@@ -282,7 +310,7 @@ jobs:
           go-version: ${{ env.CI_GO_VERSION }}
           node-version: ${{ env.CI_NODE_VERSION }}
       - name: Run viewport browser checks
-        if: needs.plan.outputs.deep_run == ''
+        if: needs.plan.outputs.deep_run == '' && (needs.scope.result != 'success' || needs.scope.outputs.deep == 'true')
         shell: bash
         run: |
           # Only pass a validated literal to Make's build flags.
@@ -294,6 +322,13 @@ jobs:
             *) exit 1 ;;
           esac
           make test e2e VERSION="$VISTA_BUILD_VERSION" UPDATE_UA=0 E2E_ARGS="--project=$BROWSER_PROJECT $shard --forbid-only --max-failures=0 --workers=2 --reporter=list,json --global-timeout=1800000"
+      - name: Run affected viewport browser checks
+        if: needs.scope.result == 'success' && needs.scope.outputs.deep == 'false'
+        env:
+          VISTA_E2E_SELECTION: ${{ needs.scope.outputs.selection }}
+        run: |
+          test -n "$VISTA_E2E_SELECTION"
+          make test e2e UPDATE_UA=0 E2E_ARGS="--project=$BROWSER_PROJECT --grep-invert @smoke --pass-with-no-tests --forbid-only --max-failures=0 --workers=2 --reporter=list,json --global-timeout=1800000"
       - name: Run release-version browser checks
         if: needs.plan.outputs.deep_run != ''
         run: |

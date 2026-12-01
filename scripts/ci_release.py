@@ -115,20 +115,6 @@ def check_release_lineage(repo, version, source):
         raise ValueError(f"{source} does not contain published {previous}; merge it before release:\n{missing}")
 
 
-def windows_native_changed(before, source):
-    # A missing comparison base (e.g. initial push) must not skip validation.
-    if not re.fullmatch(r"[0-9a-f]{40}", before) or not re.fullmatch(r"[0-9a-f]{40}", source):
-        raise ValueError("native scope requires full commit SHAs")
-    if subprocess.run(["git", "cat-file", "-e", before + "^{commit}"], cwd=ROOT,
-                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
-        return True
-    paths = ("desktop/", "internal/launch/", "internal/platform/", "internal/instance/", "internal/appdirs/",
-             "scripts/ci_windows.ps1", "scripts/ci_native.py", "scripts/package_release.py",
-             ".github/workflows/validate.yml", "Makefile", "go.mod", "go.sum")
-    return any(path in paths or any(prefix.endswith("/") and path.startswith(prefix) for prefix in paths)
-               for path in git("diff", "--no-renames", "--name-only", "-z", before, source).split("\0"))
-
-
 def github_entries(endpoint, field, **query):
     parameters = urlencode({**query, "per_page": 100})
     pages = json.loads(subprocess.check_output([
@@ -184,8 +170,10 @@ def timestamp(text):
 
 
 def main_runs(repo, source):
-    actions, runs = source_runs(repo, source, "push", branch="main")
-    return actions, [run for run in runs if run.get("head_branch") == "main" and run["display_title"] == "Validate main"]
+    actions, pushes = source_runs(repo, source, "push", branch="main")
+    _, scheduled = source_runs(repo, source, "schedule", branch="main")
+    return actions, [run for run in (*pushes, *scheduled)
+                     if run.get("head_branch") == "main" and run["display_title"] == "Validate main"]
 
 
 def deep_history(repo, source):
@@ -194,7 +182,9 @@ def deep_history(repo, source):
     # An aggregate can fail because a runner never reached the actual test.
     test_steps = {name: steps for name, steps in DEEP_STEPS.items() if name != "Fast CI"}
     test_steps.update(DESKTOP_SHARDS)
-    test_steps.update({name: steps for name, steps in CANDIDATE_ALWAYS.items() if name.startswith("Native windows/")})
+    for name in BROWSER_JOBS:
+        test_steps[name] = test_steps[name] | {"Run affected viewport browser checks"}
+    test_steps.update({name: steps for name, steps in CANDIDATE_ALWAYS.items() if name.startswith("Native ")})
     for run in runs:
         for jobs in validation_attempts(actions, run, test_steps):
             required = SHARDED_DEEP_STEPS if any(job["name"] in DESKTOP_SHARDS for job in jobs) else DEEP_STEPS
@@ -255,7 +245,7 @@ def find_candidate(repo, version, source, *, required=True):
     require_release_version(version)
     actions, runs = source_runs(repo, source, "workflow_dispatch")
     history = deep_history(repo, source)  # Also reject known main failures even on the fallback path.
-    ignored = {"Publish tested archives", "Browser smoke", "Fast CI", "Check Windows native scope"}
+    ignored = {"Publish tested archives", "Browser smoke", "Fast CI", "Check Windows native scope", "Determine validation scope"}
     failure_steps = candidate_failure_steps()
     eligible = []
     for run in runs:
@@ -354,7 +344,6 @@ def main():
     modes.add_argument("--verify-release-tag", metavar="OWNER/REPO", help="Verify signature and remote identity; print the tag object")
     modes.add_argument("--check-release-history", metavar="OWNER/REPO", help="Reject known exact-source test failures before publishing")
     modes.add_argument("--check-release-lineage", metavar="OWNER/REPO")
-    modes.add_argument("--windows-native-changes", metavar="BEFORE")
     parser.add_argument("--tag-object", help="Require the remote signed tag object captured by planning")
     parser.add_argument("--before", help="GitHub creation timestamp for the candidate run")
     parser.add_argument("--check-tag", action="store_true", help="Require an annotated tag pointing at the supplied source")
@@ -365,9 +354,6 @@ def main():
         parser.error("--tag-object requires --verify-release-tag")
     if args.check_release_lineage:
         check_release_lineage(args.check_release_lineage, args.version, args.source)
-        return
-    if args.windows_native_changes:
-        print(str(windows_native_changed(args.windows_native_changes, args.source)).lower())
         return
     if args.verify_release_tag:
         print(verify_release_tag(args.version, args.source, args.verify_release_tag, args.tag_object))

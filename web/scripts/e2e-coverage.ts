@@ -102,6 +102,20 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/(?:Statistics|Usage)|^internal\/(?:activity|usage)/, ['statistics']],
 ]
 
+export function documentationPath(path: string) {
+  return /^README(?:\.zh-CN)?\.md$|^docs\/.+\.(?:md|png)$/.test(path)
+}
+
+export const nativeTargets = ['linux/amd64', 'linux/arm64', 'windows/amd64', 'windows/arm64', 'darwin/amd64', 'darwin/arm64']
+
+export function validationScope(paths: readonly string[] | undefined, available: readonly string[]) {
+  const docsOnly = paths !== undefined && paths.every(documentationPath)
+  const highRisk = paths === undefined || paths.some(path => /^(?:\.github\/|scripts\/(?:ci_|package_release)|Makefile$|AGENTS\.md$|desktop\/build\.py$|web\/(?:playwright\.config\.ts|scripts\/(?:test-scope|test-local|e2e-coverage)))|(?:^|\/)(?:go\.(?:mod|sum)|package(?:-lock)?\.json)$/.test(path))
+  const browser = highRisk ? { full: true, files: [] } : browserScope(paths!, available)
+  const native = highRisk || paths?.some(path => /^(?:desktop\/|internal\/(?:launch|platform|instance|appdirs)\/)/.test(path)) ? nativeTargets : []
+  return { docsOnly, deep: highRisk || browser.full, browser, native }
+}
+
 // These files orchestrate verification and publication, but are not inputs to
 // the running application. Keep smoke; CI separately checks these contracts.
 const releaseInfrastructure = new Set([
@@ -114,7 +128,7 @@ export function browserScope(paths: readonly string[], available: readonly strin
   const frontendSourceChanged = paths.some(path => /^(?:web|sdk)\/src\//.test(path) && !/\.(?:test|spec)\.ts$/.test(path))
   for (const path of paths) {
     if (releaseInfrastructure.has(path)) continue
-    if (/^(?:docs\/|\.vista\/)|(?:\.md|LICENSE|NOTICE)$/.test(path) || /^licenses\//.test(path)) continue
+    if (documentationPath(path) || path === 'AGENTS.md' || /^(?:LICENSE|licenses\/)/.test(path)) continue
     if (frontendSourceChanged && /^internal\/server\/assets\//.test(path)) continue
     if (/^web\/e2e\/[^/]+\.spec\.ts$/.test(path)) { selected.add(path.slice('web/e2e/'.length)); continue }
     if (/\.(?:test|spec)\.ts$|_test\.(?:go|py)$/.test(path)) continue
