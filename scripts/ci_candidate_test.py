@@ -94,6 +94,16 @@ class CandidateTests(unittest.TestCase):
         jobs = [*self.jobs(), self.publication_job()]
         self.assertEqual(self.find([self.run_info(101)], attempts={(101, 1): jobs}), 101)
 
+    def test_candidate_allows_only_a_skipped_main_native_scope_job(self):
+        run = self.run_info(101)
+        scope = self.publication_job(name="Check Windows native scope")
+        for required, main in ((CANDIDATE_STEPS, []), (REUSE_STEPS, [self.main_run()])):
+            jobs = self.jobs(required)
+            self.assertEqual(self.find([run], deep=main, attempts={(101, 1): [*jobs, scope]}), 101)
+            for unexpected in ({**scope, "conclusion": "success"}, {**scope, "name": "Unexpected scope"}):
+                with self.assertRaisesRegex(ValueError, "no complete first-attempt candidate"):
+                    self.find([run], deep=main, attempts={(101, 1): [*jobs, unexpected]})
+
     def test_rejects_unexpected_publication_records(self):
         skipped = self.publication_job()
         for extra in (
