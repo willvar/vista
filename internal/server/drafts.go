@@ -52,7 +52,7 @@ func (a *App) drafts(w http.ResponseWriter, r *http.Request) {
 		a.serveResource(w, r, ref)
 		return
 	}
-	if rest == "images" && r.Method == http.MethodPost {
+	if (rest == "images" || rest == "attachments") && r.Method == http.MethodPost {
 		name := r.URL.Query().Get("name")
 		rev, err := strconv.ParseInt(r.URL.Query().Get("revision"), 10, 64)
 		if err != nil || rev < 0 || len(name) > 1024 || strings.ContainsAny(name, "\r\n\x00") {
@@ -63,7 +63,11 @@ func (a *App) drafts(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 503)
 			return
 		}
-		value, err := a.store.UploadDraftImage(r.Context(), key, rev, name, r.Header.Get("Content-Type"), http.MaxBytesReader(w, r.Body, resources.MaxImageBytes))
+		limit := int64(resources.MaxImageBytes)
+		if rest == "attachments" {
+			limit = resources.MaxAttachmentBytes
+		}
+		value, err := a.store.UploadDraftImage(r.Context(), key, rev, name, r.Header.Get("Content-Type"), http.MaxBytesReader(w, r.Body, limit), rest == "attachments")
 		if err != nil {
 			draftError(w, err)
 			return
@@ -82,11 +86,14 @@ func (a *App) drafts(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		value, err = a.store.Draft(r.Context(), key)
 	case http.MethodPut:
-		if decodeSettingsRequest(http.MaxBytesReader(w, r.Body, 256<<10), &value) != nil || value.Revision < 0 || len(value.Text) > 128<<10 || len(value.Quote) > 64<<10 || len(value.Images) > 32 || !validDraftQuote(value.Quote) {
+		if decodeSettingsRequest(http.MaxBytesReader(w, r.Body, 256<<10), &value) != nil || value.Revision < 0 || len(value.Text) > 128<<10 || len(value.Quote) > 64<<10 || len(value.Images) > 32 || !resources.ValidAttachmentPaths(value.Paths) || !validDraftQuote(value.Quote) {
 			http.Error(w, "invalid draft", 400)
 			return
 		}
 		for _, ref := range value.Images {
+			if ref.ReferenceOnly && resources.ValidAttachmentRef(ref) {
+				continue
+			}
 			if !resources.ValidHash(ref.Hash) || !resources.ValidImageType(ref.MediaType) || ref.Bytes < 1 || ref.Bytes > resources.MaxImageBytes || len(ref.Name) > 1024 || strings.ContainsAny(ref.Name, "\r\n\x00") {
 				http.Error(w, "invalid draft attachment", 400)
 				return

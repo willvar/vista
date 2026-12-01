@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"vista/internal/instance"
 	"vista/internal/provider"
+	"vista/internal/resources"
 	"vista/internal/tools"
 )
 
@@ -19,15 +21,15 @@ const defaultReadFileLines = 200
 
 var readFileSchema = map[string]any{"type": "function", "function": map[string]any{
 	"name":        "read_file",
-	"description": "Read numbered UTF-8 lines at an absolute path. Use 1-based line numbers from search, not byte offsets. Defaults to line 1 and 200 lines. Returns the actual line range and nextLine; set startLine to nextLine to continue. Large pages stop between complete lines; a single oversized line is saved for read_tool_output. SHA-256 covers the entire original file for optimistic writes; line-number prefixes are not file contents. Example: {\"path\":\"/project/file.ts\",\"startLine\":280,\"lineCount\":80}.",
+	"description": "Read numbered UTF-8 lines at an absolute path or by an exact resource hash owned by the current Session. Provide exactly one of path or hash. Use 1-based line numbers from search, not byte offsets. Defaults to line 1 and 200 lines. Returns the actual line range and nextLine; set startLine to nextLine to continue. Large pages stop between complete lines; a single oversized line is saved for read_tool_output. SHA-256 covers the entire original file for optimistic writes; line-number prefixes are not file contents. Example: {\"path\":\"/project/file.ts\",\"startLine\":280,\"lineCount\":80}.",
 	"parameters": map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"path":      map[string]any{"type": "string"},
+			"hash":      map[string]any{"type": "string"},
 			"startLine": map[string]any{"type": "integer", "minimum": 1, "description": "First line to read (1-based, default 1)."},
 			"lineCount": map[string]any{"type": "integer", "minimum": 1, "description": "Maximum number of lines to read (default 200)."},
 		},
-		"required": []string{"path"},
 	},
 }}
 
@@ -47,6 +49,7 @@ type fileReadPage struct {
 func (r *toolRuntime) readFile(ctx context.Context, call provider.ToolCall) (string, error) {
 	var input struct {
 		Path      string `json:"path"`
+		Hash      string `json:"hash"`
 		StartLine *int   `json:"startLine"`
 		LineCount *int   `json:"lineCount"`
 	}
@@ -78,7 +81,35 @@ func (r *toolRuntime) readFile(ctx context.Context, call provider.ToolCall) (str
 	defer selected.Close()
 	defer os.Remove(selected.Name())
 	// Leave room for JSON escaping and metadata without splitting source lines.
-	file, err := tools.ReadLines(ctx, input.Path, start, min(count, maxToolResultLines-2), maxToolResult-2048, selected)
+	if (input.Path == "") == (input.Hash == "") || input.Hash != "" && !resources.ValidHash(input.Hash) {
+		return "", errors.New("provide exactly one absolute path or exact resource hash")
+	}
+	var file tools.LinePage
+	if input.Hash != "" {
+		db, openErr := r.resourceStore()
+		if openErr != nil {
+			return "", openErr
+		}
+		defer db.Close()
+		ref, refErr := db.SessionResource(ctx, r.parent.SessionID, input.Hash)
+		if refErr != nil {
+			return "", fmt.Errorf("resource is not available in this Session: %w", refErr)
+		}
+		library := resources.Library{StateDir: stateDir}
+		unlock, lockErr := library.Lock(ctx)
+		if lockErr != nil {
+			return "", lockErr
+		}
+		defer unlock()
+		original, origErr := library.Open(ctx, ref)
+		if origErr != nil {
+			return "", origErr
+		}
+		defer original.Close()
+		file, err = tools.ReadLinesFrom(ctx, original, "resource:"+ref.Hash, start, min(count, maxToolResultLines-2), maxToolResult-2048, selected)
+	} else {
+		file, err = tools.ReadLines(ctx, input.Path, start, min(count, maxToolResultLines-2), maxToolResult-2048, selected)
+	}
 	if err != nil {
 		return "", err
 	}

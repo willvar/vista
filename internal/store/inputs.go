@@ -141,7 +141,7 @@ func (s *Store) DeliverInput(ctx context.Context, sessionID, runID, inputID, mes
 	if _, err := execSQL(ctx, tx, "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) VALUES(?,?,?,?,?,?,?)", message.ID, message.SessionID, message.RunID, message.Sequence, message.Role, message.Content, message.CreatedAt); err != nil {
 		return nil, err
 	}
-	if _, err := execSQL(ctx, tx, "INSERT INTO message_resources(message_id,position,hash,name) SELECT ?,position,hash,name FROM queued_input_resources WHERE input_id=?", message.ID, input.ID); err != nil {
+	if _, err := execSQL(ctx, tx, "INSERT INTO message_resources(message_id,position,hash,name,reference_only) SELECT ?,position,hash,name,reference_only FROM queued_input_resources WHERE input_id=?", message.ID, input.ID); err != nil {
 		return nil, err
 	}
 	if err := tx.WithContext(ctx).Raw("SELECT COUNT(*),COALESCE(SUM(r.bytes),0) FROM message_resources JOIN resources r USING(hash) WHERE message_id=?", message.ID).Row().Scan(&message.ImageCount, &message.ImageBytes); err != nil {
@@ -264,7 +264,7 @@ func (s *Store) BeginQueuedRun(ctx context.Context, sessionID, inputID, runID, m
 	if _, err := execSQL(ctx, tx, "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) VALUES(?,?,?,?,?,?,?)", message.ID, message.SessionID, message.RunID, message.Sequence, message.Role, message.Content, message.CreatedAt); err != nil {
 		return nil, err
 	}
-	if _, err := execSQL(ctx, tx, "INSERT INTO message_resources(message_id,position,hash,name) SELECT ?,position,hash,name FROM queued_input_resources WHERE input_id=?", message.ID, input.ID); err != nil {
+	if _, err := execSQL(ctx, tx, "INSERT INTO message_resources(message_id,position,hash,name,reference_only) SELECT ?,position,hash,name,reference_only FROM queued_input_resources WHERE input_id=?", message.ID, input.ID); err != nil {
 		return nil, err
 	}
 	if err := tx.WithContext(ctx).Raw("SELECT COUNT(*),COALESCE(SUM(r.bytes),0) FROM message_resources JOIN resources r USING(hash) WHERE message_id=?", message.ID).Row().Scan(&message.ImageCount, &message.ImageBytes); err != nil {
@@ -409,11 +409,11 @@ func (s *Store) NextInterjection(ctx context.Context, sessionID, runID string) (
 }
 
 func (s *Store) QueuedInputImages(ctx context.Context, sessionID, inputID string) ([]Image, error) {
-	rows, err := s.orm.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name FROM queued_input_resources i JOIN resources r ON r.hash=i.hash JOIN queued_inputs q ON q.id=i.input_id WHERE q.session_id=? AND q.id=? ORDER BY i.position`, sessionID, inputID).Rows()
+	rows, err := s.orm.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only FROM queued_input_resources i JOIN resources r ON r.hash=i.hash JOIN queued_inputs q ON q.id=i.input_id WHERE q.session_id=? AND q.id=? ORDER BY i.position`, sessionID, inputID).Rows()
 	if err != nil {
 		return nil, err
 	}
-	refs, err := readResourceRows(rows)
+	refs, err := readResourceRows(rows, true)
 	if err != nil {
 		return nil, err
 	}
@@ -477,13 +477,13 @@ func (s *Store) RemoveInput(ctx context.Context, sessionID, inputID string, with
 	}
 	images := []Image{}
 	if withdraw {
-		rows, err := tx.WithContext(ctx).Raw("SELECT r.hash,r.media_type,r.bytes,i.name FROM queued_input_resources i JOIN resources r ON r.hash=i.hash WHERE input_id=? ORDER BY position", input.ID).Rows()
+		rows, err := tx.WithContext(ctx).Raw("SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only FROM queued_input_resources i JOIN resources r ON r.hash=i.hash WHERE input_id=? ORDER BY position", input.ID).Rows()
 		if err != nil {
 			return QueuedInput{}, nil, Event{}, err
 		}
 		for rows.Next() {
 			var image Image
-			if err := rows.Scan(&image.Hash, &image.MediaType, &image.Bytes, &image.Name); err != nil {
+			if err := rows.Scan(&image.Hash, &image.MediaType, &image.Bytes, &image.Name, &image.ReferenceOnly); err != nil {
 				rows.Close()
 				return QueuedInput{}, nil, Event{}, err
 			}

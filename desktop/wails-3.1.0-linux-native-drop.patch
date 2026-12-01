@@ -1,0 +1,6 @@
+--- a/pkg/application/linux_purego_gtk3_generated.go
++++ b/pkg/application/linux_purego_gtk3_generated.go
+@@ -1518 +1518,2 @@
+-	targetWindow.InitiateFrontendDropProcessing(filenames, int(x), int(y))
++	// Notify the host directly; Vista does not enable the WebView-to-host bridge.
++	targetWindow.handleDragAndDropMessage(filenames, nil)

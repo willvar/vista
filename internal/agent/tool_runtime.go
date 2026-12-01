@@ -19,18 +19,18 @@ import (
 // switch or interjection is therefore visible to every subsequent tool call.
 // Delegation invokes a runner supplied by the orchestration layer.
 type toolRuntime struct {
-	generated       *resources.Ref
-	mediaStopped    string
-	resourceResults []resources.Ref
-	definitions     toolSet
-	mcp             *mcpManager
-	scope           *runScope
-	depth           int
-	parent          workerproto.Command
-	emit            func(workerproto.Result) error
-	jobs            *tools.BackgroundManager
-	runChild        func(context.Context, workerproto.Command, func(workerproto.Result) error) (string, error)
-	instructions    *projectInstructionState
+	generated     *resources.Ref
+	mediaStopped  string
+	resourceInput *provider.Image
+	definitions   toolSet
+	mcp           *mcpManager
+	scope         *runScope
+	depth         int
+	parent        workerproto.Command
+	emit          func(workerproto.Result) error
+	jobs          *tools.BackgroundManager
+	runChild      func(context.Context, workerproto.Command, func(workerproto.Result) error) (string, error)
+	instructions  *projectInstructionState
 }
 
 type toolGroup uint8
@@ -74,6 +74,8 @@ func builtinTools() toolSet {
 		{searchMessagesSchema, (*toolRuntime).searchMessages, toolAlways},
 		{listResourcesSchema, (*toolRuntime).listResources, toolAlways},
 		{readResourceSchema, (*toolRuntime).readResource, toolAlways},
+		{publishResourceSchema, (*toolRuntime).publishResource, toolAlways},
+		{stageResourceSchema, (*toolRuntime).stageResource, toolAlways},
 		{closeSessionsSchema, (*toolRuntime).requestSessionAction, toolMain},
 		{deleteSessionsSchema, (*toolRuntime).requestSessionAction, toolMain},
 		{updateChecklistSchema, (*toolRuntime).updateChecklist, toolMain},

@@ -18,10 +18,11 @@ import (
 )
 
 type Ref struct {
-	Hash      string `json:"hash"`
-	MediaType string `json:"mediaType"`
-	Bytes     int64  `json:"bytes"`
-	Name      string `json:"name,omitempty"`
+	Hash          string `json:"hash"`
+	MediaType     string `json:"mediaType"`
+	Bytes         int64  `json:"bytes"`
+	Name          string `json:"name,omitempty"`
+	ReferenceOnly bool   `json:"referenceOnly,omitempty"`
 }
 
 type Library struct{ StateDir string }

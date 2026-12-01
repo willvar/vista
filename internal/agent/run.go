@@ -404,7 +404,7 @@ turnLoop:
 		}
 		hasVisual := false
 		for _, message := range messages {
-			if message.VisualInput() && len(message.Resources) > 0 {
+			if message.VisualInput() || len(message.Images)+len(message.InlineMedia) > 0 {
 				hasVisual = true
 				break
 			}

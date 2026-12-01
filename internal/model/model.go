@@ -76,6 +76,7 @@ type Model struct {
 	AWSAccessID               string            `json:"awsAccessId,omitempty"`
 	AWSSecret                 string            `json:"awsSecret,omitempty"`
 	AWSSession                string            `json:"awsSession,omitempty"`
+	DeclaredInputModalities   []string          `json:"declaredInputModalities,omitempty"`
 	ImageInput                *bool             `json:"imageInput,omitempty"`
 	Tools                     *bool             `json:"tools,omitempty"`
 	Context                   int               `json:"context,omitempty"`

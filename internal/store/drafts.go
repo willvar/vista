@@ -23,6 +23,7 @@ type Draft struct {
 	Text     string          `json:"text"`
 	Quote    json.RawMessage `json:"quote,omitempty"`
 	Images   []resources.Ref `json:"images"`
+	Paths    []string        `json:"paths,omitempty"`
 }
 
 // DraftVersion identifies the precise draft accepted with a send. A newer
@@ -50,8 +51,8 @@ func loadDraft(ctx context.Context, tx *gorm.DB, key string) (Draft, error) {
 			return d, ErrNotFound
 		}
 	}
-	var quote []byte
-	err := tx.WithContext(ctx).Raw(`SELECT revision,text,quote FROM drafts WHERE key=?`, key).Row().Scan(&d.Revision, &d.Text, &quote)
+	var quote, paths []byte
+	err := tx.WithContext(ctx).Raw(`SELECT revision,text,quote,paths FROM drafts WHERE key=?`, key).Row().Scan(&d.Revision, &d.Text, &quote, &paths)
 	d.Quote = quote
 	if errors.Is(err, ErrNotFound) {
 		return d, nil
@@ -59,11 +60,14 @@ func loadDraft(ctx context.Context, tx *gorm.DB, key string) (Draft, error) {
 	if err != nil {
 		return d, err
 	}
-	rows, err := tx.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name FROM draft_resources i JOIN resources r ON r.hash=i.hash WHERE i.draft_key=? ORDER BY i.position`, key).Rows()
+	if err := json.Unmarshal(paths, &d.Paths); err != nil {
+		return d, err
+	}
+	rows, err := tx.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only FROM draft_resources i JOIN resources r ON r.hash=i.hash WHERE i.draft_key=? ORDER BY i.position`, key).Rows()
 	if err != nil {
 		return d, err
 	}
-	d.Images, err = readResourceRows(rows)
+	d.Images, err = readResourceRows(rows, true)
 	return d, err
 }
 
@@ -101,15 +105,19 @@ func writeDraft(ctx context.Context, tx *gorm.DB, key string, d *Draft) error {
 	if d.Images == nil {
 		d.Images = []resources.Ref{}
 	}
-	if _, err := execSQL(ctx, tx, `INSERT INTO drafts(key,session_id,revision,text,quote) VALUES(?,?,?,?,?)
- ON CONFLICT(key) DO UPDATE SET revision=excluded.revision,text=excluded.text,quote=excluded.quote`, key, draftSession(key), d.Revision, d.Text, []byte(d.Quote)); err != nil {
+	paths, err := json.Marshal(d.Paths)
+	if err != nil {
+		return err
+	}
+	if _, err := execSQL(ctx, tx, `INSERT INTO drafts(key,session_id,revision,text,quote,paths) VALUES(?,?,?,?,?,?)
+ ON CONFLICT(key) DO UPDATE SET revision=excluded.revision,text=excluded.text,quote=excluded.quote,paths=excluded.paths`, key, draftSession(key), d.Revision, d.Text, []byte(d.Quote), string(paths)); err != nil {
 		return err
 	}
 	if _, err := execSQL(ctx, tx, `DELETE FROM draft_resources WHERE draft_key=?`, key); err != nil {
 		return err
 	}
 	for i, ref := range d.Images {
-		if _, err := execSQL(ctx, tx, `INSERT INTO draft_resources(draft_key,position,hash,name) VALUES(?,?,?,?)`, key, i, ref.Hash, ref.Name); err != nil {
+		if _, err := execSQL(ctx, tx, `INSERT INTO draft_resources(draft_key,position,hash,name,reference_only) VALUES(?,?,?,?,?)`, key, i, ref.Hash, ref.Name, ref.ReferenceOnly); err != nil {
 			return err
 		}
 	}
@@ -127,7 +135,7 @@ func draftImageOwned(ctx context.Context, tx *gorm.DB, sessionID, key string, re
 
 func (s *Store) DraftImage(ctx context.Context, key, hash string) (resources.Ref, error) {
 	var ref resources.Ref
-	err := s.orm.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name FROM draft_resources i JOIN resources r ON r.hash=i.hash WHERE i.draft_key=? AND i.hash=? LIMIT 1`, key, hash).Row().Scan(&ref.Hash, &ref.MediaType, &ref.Bytes, &ref.Name)
+	err := s.orm.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only FROM draft_resources i JOIN resources r ON r.hash=i.hash WHERE i.draft_key=? AND i.hash=? LIMIT 1`, key, hash).Row().Scan(&ref.Hash, &ref.MediaType, &ref.Bytes, &ref.Name, &ref.ReferenceOnly)
 	return ref, err
 }
 
@@ -135,14 +143,18 @@ func (s *Store) CanSendDraftImage(ctx context.Context, sessionID, key string, re
 	return draftImageOwned(ctx, s.orm, sessionID, key, ref)
 }
 
-func (s *Store) UploadDraftImage(ctx context.Context, key string, revision int64, name, mediaType string, input io.Reader) (Draft, error) {
+func (s *Store) UploadDraftImage(ctx context.Context, key string, revision int64, name, mediaType string, input io.Reader, generic ...bool) (Draft, error) {
 	var d Draft
 	r := bufio.NewReader(input)
 	prefix, err := r.Peek(512)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return d, err
 	}
-	if len(prefix) == 0 || !resources.ValidImageType(mediaType) || http.DetectContentType(prefix) != mediaType {
+	attachment := len(generic) > 0 && generic[0]
+	if attachment {
+		mediaType = resources.DetectMediaType(prefix)
+	}
+	if !attachment && (len(prefix) == 0 || !resources.ValidImageType(mediaType) || http.DetectContentType(prefix) != mediaType) {
 		return d, ErrDraftImage
 	}
 	release, err := s.library.Lock(ctx)
@@ -162,11 +174,15 @@ func (s *Store) UploadDraftImage(ctx context.Context, key string, revision int64
 	if len(d.Images) >= 32 {
 		return d, ErrDraftImage
 	}
-	hash, bytes, err := s.library.Put(ctx, io.LimitReader(r, resources.MaxImageBytes+1))
+	limit := int64(resources.MaxImageBytes)
+	if attachment {
+		limit = resources.MaxAttachmentBytes
+	}
+	hash, bytes, err := s.library.Put(ctx, io.LimitReader(r, limit+1))
 	if err != nil {
 		return d, err
 	}
-	if bytes > resources.MaxImageBytes {
+	if bytes > limit {
 		return d, ErrDraftImage
 	}
 	err = s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -180,7 +196,7 @@ func (s *Store) UploadDraftImage(ctx context.Context, key string, revision int64
 		if _, err := execSQL(ctx, tx, `INSERT INTO resources(hash,media_type,bytes,created_at) VALUES(?,?,?,?) ON CONFLICT(hash) DO NOTHING`, hash, mediaType, bytes, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 			return err
 		}
-		d.Images = append(d.Images, resources.Ref{Hash: hash, Name: name, MediaType: mediaType, Bytes: bytes})
+		d.Images = append(d.Images, resources.Ref{Hash: hash, Name: name, MediaType: mediaType, Bytes: bytes, ReferenceOnly: attachment})
 		return writeDraft(ctx, tx, key, &d)
 	})
 	return d, err
@@ -197,7 +213,7 @@ func consumeDraft(ctx context.Context, tx *gorm.DB, version *DraftVersion) error
 	if version == nil {
 		return nil
 	}
-	res, err := execSQL(ctx, tx, `UPDATE drafts SET text='',quote=NULL,revision=revision+1 WHERE key=? AND revision=?`, version.Key, version.Revision)
+	res, err := execSQL(ctx, tx, `UPDATE drafts SET text='',quote=NULL,paths='[]',revision=revision+1 WHERE key=? AND revision=?`, version.Key, version.Revision)
 	if err != nil {
 		return err
 	}

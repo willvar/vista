@@ -348,7 +348,7 @@ test.describe('Profile attachment drafts', () => {
   test.use({ imageModel: true })
   test('A Profile switch does not discard an attachment that failed to upload', async ({ page, vista }) => {
     const research = await vista.api('/profiles', { method: 'POST', body: JSON.stringify({ name: 'Research' }) })
-    const route = /\/api\/drafts\/home\/images\?/
+    const route = /\/api\/drafts\/home\/attachments\?/
     const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPQDmj8DwADogH8oe96jAAAAABJRU5ErkJggg==', 'base64')
     await page.route(route, request => request.fulfill({ status: 503, body: 'Attachment upload unavailable' }))
     await page.goto(vista.origin + '/')

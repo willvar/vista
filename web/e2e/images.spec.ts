@@ -43,6 +43,97 @@ async function expectOriginalRatio(page: Page, width: number, height: number) {
   return viewer
 }
 
+test('file drops reach the active composer from outside the input', async ({ page, vista }) => {
+  const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
+  await page.goto(`${vista.origin}/sessions/${session.id}`)
+  const sender = page.locator('.sender-card')
+  await expect(sender.locator('input[type=file]')).toBeEnabled()
+  const [image] = await imageFiles(page, 1)
+  const data = await page.evaluateHandle(({ name, base64 }) => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], name, { type: 'image/png' }))
+    return transfer
+  }, { name: image!.name, base64: image!.buffer.toString('base64') })
+  const sidebar = page.locator('#sessions-panel')
+  const messages = page.locator('.messages')
+  await sidebar.dispatchEvent('dragenter', { dataTransfer: data })
+  await expect(sender.locator('.sender-drop-hint')).toContainText('Drop files to attach')
+  await messages.dispatchEvent('dragenter', { dataTransfer: data })
+  await sidebar.dispatchEvent('dragleave', { dataTransfer: data })
+  await expect(sender.locator('.sender-drop-hint')).toBeVisible()
+  await messages.dispatchEvent('dragleave', { dataTransfer: data })
+  await expect(sender.locator('.sender-drop-hint')).toHaveCount(0)
+  await sidebar.dispatchEvent('drop', { dataTransfer: data })
+  await expect(sender.locator('.sender-attachment')).toContainText(image!.name)
+  await expect(sender.locator('.sender-attachment')).toHaveCount(1)
+  await expect(page.locator('article.user')).toHaveCount(0)
+  const documentFile = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File(['document'], 'note.txt', { type: 'text/plain' }))
+    return transfer
+  })
+  await messages.dispatchEvent('drop', { dataTransfer: documentFile })
+  await expect(sender.locator('.sender-attachment')).toHaveCount(2)
+  await expect(sender.locator('.sender-attachment').last()).toContainText('note.txt')
+  await page.goto(`${vista.origin}/settings/general?session=${session.id}`)
+  const dialog = page.getByRole('dialog').first()
+  await expect(dialog).toBeVisible()
+  // A new document needs its own DataTransfer handle.
+  const backgroundDrop = await dialog.evaluate(el => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File(['file'], 'hidden.png', { type: 'image/png' }))
+    return el.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }))
+  })
+  expect(backgroundDrop).toBe(true)
+  await expect(sender.locator('.sender-drop-hint')).toHaveCount(0)
+})
+
+test('native desktop drops add path references without uploading files', async ({ page, vista }) => {
+  await page.goto(vista.origin)
+  const input = page.locator('.sender-card textarea')
+  await expect(input).toBeEditable()
+  await input.fill('Read these:')
+  const files = ['/home/example/a report.txt', '/home/example/photo.png']
+  await page.evaluate(paths => window.dispatchEvent(new CustomEvent('vista:paths-dropped', { detail: paths })), files)
+  await expect(input).toHaveValue('Read these:')
+  await expect(page.locator('.sender-attachment')).toHaveCount(2)
+  await expect(page.locator('article.user')).toHaveCount(0)
+  await expect.poll(() => vista.api('/drafts/home')).toMatchObject({ text: 'Read these:', paths: files, images: [] })
+  await page.reload()
+  await expect(page.locator('.sender-attachment')).toHaveCount(2)
+})
+
+test.describe('text-only attachment delivery', () => {
+  test.use({ imageModel: false })
+  test('sends old image drafts as references too', async ({ page, vista }) => {
+    const [png] = await imageFiles(page, 1)
+    const draft = await vista.api('/drafts/home')
+    const saved = await vista.api(`/drafts/home/images?name=older.png&revision=${draft.revision}`, {
+      method: 'POST', headers: { 'Content-Type': 'image/png' }, body: png!.buffer,
+    })
+    expect(saved.images[0].referenceOnly).toBeUndefined()
+    await page.reload()
+    await expect(page.locator('.sender-attachment')).toHaveCount(1)
+    await page.locator('.sender-card').getByRole('button', { name: 'Send', exact: true }).click()
+    await expect.poll(() => vista.modelRequests[0]?.messages?.find(message => message.role === 'user')?.content).toEqual(expect.stringContaining('older.png'))
+  })
+
+  test('uploads PDF and PNG as references without inline media', async ({ page, vista }) => {
+    const [png] = await imageFiles(page, 1)
+    const sender = page.locator('.sender-card')
+    await sender.locator('input[type=file]').setInputFiles([
+      { name: 'notes.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n') }, png!,
+    ])
+    await expect(sender.locator('.sender-attachment')).toHaveCount(2)
+    await sender.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect.poll(() => vista.modelRequests.length).toBeGreaterThan(0)
+    const input = vista.modelRequests[0]!.messages!.find(message => message.role === 'user')!
+    expect(input.content).toEqual(expect.stringContaining('notes.pdf'))
+    expect(input.content).toEqual(expect.stringContaining(png!.name))
+    expect(JSON.stringify(input)).not.toContain('data:image/')
+  })
+})
+
 test('reply images open the shared viewer and save the original bytes', async ({ page, vista, hasTouch }) => {
   const original = (await imageFiles(page, 1))[0]!.buffer
   const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
@@ -119,13 +210,12 @@ test('multiple images send once with the shortcut and no text and open previews 
 
   await expect(sender.locator('.sender-attachment')).toHaveCount(0)
   expect(messagePosts).toHaveLength(1)
-  expect(messagePosts[0]).toMatchObject({ content: '', images: files.map(() => ({ mediaType: 'image/png' })) })
+  expect(messagePosts[0]).toMatchObject({ content: '', images: files.map(() => ({ mediaType: 'image/png', referenceOnly: true })) })
   await expect.poll(() => vista.modelRequests.length).toBe(1)
   const userInput = vista.modelRequests[0]!.messages!.find(message => message.role === 'user')!
-  expect(Array.isArray(userInput.content)).toBe(true)
-  const images = (userInput.content as { type: string; image_url?: { url: string } }[]).filter(part => part.type === 'image_url')
-  expect(images).toHaveLength(4)
-  expect(images.map(image => image.image_url!.url)).toEqual(files.map(file => `data:image/png;base64,${file.buffer.toString('base64')}`))
+  expect(typeof userInput.content).toBe('string')
+  for (const file of files) expect(userInput.content).toContain(file.name)
+  expect(JSON.stringify(vista.modelRequests[0])).not.toContain('data:image/')
 
   const thumbnails = page.locator('article.user .message-images img')
   await expect(thumbnails).toHaveCount(4)
@@ -273,9 +363,8 @@ for (const branching of [true, false]) {
     await expect.poll(() => vista.modelRequests.length).toBe(3)
     await idle(withdrawnID)
     await expect(page.locator('article.assistant')).toContainText('Mock reply: Hi')
-    const visualInput = vista.modelRequests.at(-1)!.messages!.flatMap(message => Array.isArray(message.content) ? message.content : [])
-      .filter(part => part.type === 'image_url')
-    expect(visualInput).toHaveLength(1)
-    expect(visualInput[0].image_url.url).toBe(`data:image/png;base64,${files[1]!.buffer.toString('base64')}`)
+    const request = JSON.stringify(vista.modelRequests.at(-1))
+    expect(request).toContain(files[1]!.name)
+    expect(request).not.toContain('data:image/')
   })
 }

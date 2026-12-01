@@ -5,7 +5,7 @@ import { test as base, expect, type Locator, type Page } from '@playwright/test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { Artifact, Job, Message, ModelResultView, RunOverview, Session, StreamEvent } from '@vista/client'
+import type { Artifact, ImageRef, Job, Message, ModelResultView, RunOverview, Session, StreamEvent } from '@vista/client'
 import { coreSnapshot } from './conversation-fixture'
 import { scrollConversationTo, scrollToConversationEntry } from './conversation-scroll'
 import { buildRunTrace } from '../src/state/runTrace'
@@ -267,7 +267,7 @@ function fullOutputText(label: string) {
   return text
 }
 
-type MockOptions = { imageContents?: Record<string, Buffer>; messages?: Message[]; jobs?: Job[]; outputContents?: Record<string, string>; outputFailures?: Record<string, number>; outputDelayMs?: number; outputGates?: Record<string, Promise<void>>; historyDelayMs?: number; indexDelayMs?: number; holdDetails?: Promise<void> }
+type MockOptions = { imageContents?: Record<string, Buffer>; attachmentRefs?: Record<string, ImageRef[]>; messages?: Message[]; jobs?: Job[]; outputContents?: Record<string, string>; outputFailures?: Record<string, number>; outputDelayMs?: number; outputGates?: Record<string, Promise<void>>; historyDelayMs?: number; indexDelayMs?: number; holdDetails?: Promise<void> }
 async function mockExecution(page: Page, origin: string, source = replayEvents(), options: MockOptions = {}) {
   const events = source
   replaySources.set(page, events)
@@ -361,6 +361,7 @@ async function mockExecution(page: Page, origin: string, source = replayEvents()
       unexpected.push(`${request.method()} ${path}`)
       return route.fulfill({ status: 500, body: 'Replay fixture forbids mutations and model requests' })
     }
+    if (options.attachmentRefs?.[path]) return reply(options.attachmentRefs[path])
     if (options.imageContents?.[path]) { imageReads.push(path); return route.fulfill({ contentType: 'image/png', body: options.imageContents[path] }) }
     if (path === `/sessions/${session.id}/checkpoint`) return reply(checkpoint())
     if (path === `/sessions/${session.id}/branches`) return reply([{ id: session.id, rootId: session.id, createdAt: session.createdAt, open: session.open }])
@@ -1695,6 +1696,9 @@ test('historical full text is prepared before display and virtual recycling does
   events[0]!.data.imageCount = 1
   const imagePath = '/sessions/execution-session/messages/hydration-user/images/0'
   const imageContents = { [imagePath]: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lN8AAAAASUVORK5CYII=', 'base64') }
+  const attachmentRefs = {
+    '/sessions/execution-session/messages/hydration-user/attachments': [{ hash: 'a'.repeat(64), mediaType: 'image/png', name: 'fixture.png', bytes: imageContents[imagePath].length }],
+  }
   const runId = events[0].data.runId as string
   const full = fullOutputText('Prepared historical reply')
   const reply: Message = { id: 'prepared-reply', sequence: events.at(-1)!.sequence + 1, runId, role: 'assistant', content: 'Short preview.', outputTurn: 3, outputBytes: Buffer.byteLength(full), createdAt: '2026-01-01T12:04:00Z' }
@@ -1705,7 +1709,7 @@ test('historical full text is prepared before display and virtual recycling does
   // Hold the full body from before navigation until the loading state is observed.
   const fixture = await (async () => {
     try {
-      const result = await mockExecution(page, mockOrigin, events, { messages: [events[0].data, reply], imageContents, outputContents: { [path]: full }, outputGates: { [path]: gate }, historyDelayMs: 250, indexDelayMs: 350 })
+      const result = await mockExecution(page, mockOrigin, events, { messages: [events[0].data, reply], imageContents, attachmentRefs, outputContents: { [path]: full }, outputGates: { [path]: gate }, historyDelayMs: 250, indexDelayMs: 350 })
       await expect.poll(() => result.outputReads.some(read => read.startsWith(path))).toBe(true)
       await expect(page.locator('.history-loading')).toBeVisible()
       await expect(page.locator('article.assistant')).not.toBeVisible()

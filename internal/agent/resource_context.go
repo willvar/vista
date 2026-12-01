@@ -25,12 +25,24 @@ func materializeResources(ctx context.Context, command workerproto.Command, mess
 	accepts := provider.SupportsImageInput(command.Model.Provider) && (command.Model.ImageInput == nil || *command.Model.ImageInput)
 	for i, m := range result {
 		if len(m.Resources) == 0 {
+			// An interjection can switch the model after the tool read. Never
+			// silently send the original using an incompatible adapter.
+			if len(m.Images)+len(m.InlineMedia) > 0 {
+				for _, media := range append(append([]provider.Image(nil), m.Images...), m.InlineMedia...) {
+					if err := provider.ResourceInputError(command.Model, provider.ResourceModality(media.MediaType)); err != nil {
+						m.Images, m.InlineMedia = nil, nil
+						m.Content += "\n[Original unavailable on this request: " + err.Error() + "]"
+						break
+					}
+				}
+				result[i] = m
+			}
 			continue
 		}
 		m.Images = nil
 		m.Content += m.ResourceText()
 		for _, ref := range m.Resources {
-			if !m.VisualInput() || !accepts {
+			if ref.ReferenceOnly || !m.VisualInput() || !accepts {
 				continue
 			}
 			if !strings.HasPrefix(ref.MediaType, "image/") {
