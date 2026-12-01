@@ -23,6 +23,7 @@ import (
 
 const maxToolResult = tools.MaxToolResultBytes
 const maxToolResultLines = tools.MaxToolResultLines
+const maxStreamContinuations = 3
 
 func Run(ctx context.Context, command workerproto.Command, emit func(workerproto.Result) error) (string, error) {
 	return RunWithInputs(ctx, command, emit, nil)
@@ -174,6 +175,8 @@ func run(ctx context.Context, command workerproto.Command, emit func(workerproto
 	}
 	compactor := newExecutionCompactor(messages)
 	overflowRecoveries := 0
+	streamContinuations := 0
+	resumeStream := false
 	var wokenInput *workerproto.Command
 	consumeInputs := func(reply *workerproto.CompletedReply) (int, error) {
 		count := 0
@@ -338,6 +341,7 @@ turnLoop:
 			return "", err
 		} else if count > 0 {
 			lastJobRead = runningJobRead{}
+			resumeStream = false // New user input takes priority over recovery.
 		}
 		if count, err := consumeEvents(nil); err != nil {
 			return "", err
@@ -414,6 +418,12 @@ turnLoop:
 		if requestErr != nil {
 			return "", requestErr
 		}
+		if resumeStream {
+			// This is a new model turn, not a replay of the truncated response.
+			requestMessages = append(requestMessages, provider.ChatMessage{Role: "system", Content: "The previous model response was interrupted. Continue the user's current task from the completed history. Do not repeat tools with recorded results or assume the interrupted response completed."})
+			resumeStream = false
+		}
+		streamed := false
 		requestCtx := withModelDiagnostics(ctx, modeltrace.Scope{Enabled: command.Debug, SessionID: command.SessionID, RunID: command.RunID, TaskID: command.TaskID, Turn: turnID, Purpose: "conversation"}, emit)
 		requestCtx = provider.WithModelRetryObserver(requestCtx, func(retry provider.ModelRetry) error {
 			if retry.Status == "requesting" {
@@ -427,15 +437,29 @@ turnLoop:
 		})
 		turn, err := provider.ModelTurnStreamWithReasoning(requestCtx, command.Model, requestMessages, offeredTools,
 			func(fragment string) error {
+				streamed = streamed || fragment != ""
 				return appendStream("model_delta", fragment)
 			},
 			func(fragment string) error {
+				streamed = streamed || fragment != ""
 				return appendStream("model_reasoning_delta", fragment)
 			})
 		if flushErr := flushStream(); flushErr != nil {
 			return "", flushErr
 		}
 		if err != nil {
+			if depth == 0 && ctx.Err() == nil && streamed && provider.IsModelStreamDisconnect(err) && streamContinuations < maxStreamContinuations {
+				pendingTools, pendingJobs := scope.events.pendingKinds(command.RunID, command.TaskID)
+				unknown := pendingTools || pendingJobs || scope.delegations.hasUncollectedRequired(command.TaskID)
+				for _, message := range messages {
+					unknown = unknown || (message.Role == "tool" && message.Content == unknownToolOutcome)
+				}
+				if !unknown {
+					streamContinuations++
+					resumeStream = true
+					continue turnLoop
+				}
+			}
 			if provider.IsContextOverflow(err) {
 				if overflowRecoveries >= 2 {
 					return "", fmt.Errorf("context overflow persisted after two compaction attempts: %w", err)

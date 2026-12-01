@@ -300,6 +300,7 @@ Waiting and requests respect cancellation.
 The layer repeats the prepared messages, tools and model selection; it does not rerun local tools or choose another model.
 Stream/protocol errors and attempts that already emitted text/reasoning or returned tool calls, hosted calls or usage are not automatically replayed.
 Context-overflow compaction remains a separate mechanism.
+In the root conversation, a recognized Chat or Responses transport disconnect after text or reasoning begins can schedule a fresh turn in the same execution, up to three times. The request uses completed history and a continuation instruction, not the interrupted response. Unresolved tool effects, active tool work, cancellation and terminal protocol errors prevent this recovery. Pending user input takes priority; exhausting ordinary request retries does not trigger this recovery.
 
 Each HTTP attempt has its own diagnostic record and usage observation; failed attempts without reported usage do not add consumption.
 Conversation retries persist bounded `model_retry` events before notifying the durable conversation stream; each additional attempt records a `model_request` with the same logical turn ID.

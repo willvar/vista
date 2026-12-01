@@ -30,7 +30,7 @@ type ModelRequest = { model?: string; reasoning_effort?: string; reasoning?: { e
   tool_call_id?: string
 }[] }
 type ProviderOutput = 'perplexity' | 'openrouter' | 'responses' | 'refuseless'
-type ModelFailure = { status: number; body: object; stream?: boolean; attempts?: number; skipAttempts?: number; retryAfterMs?: number }
+type ModelFailure = { status: number; body: object; stream?: boolean; disconnect?: boolean; attempts?: number; skipAttempts?: number; retryAfterMs?: number }
 
 function messageText(content: unknown): string {
   if (typeof content === 'string') return content
@@ -161,7 +161,10 @@ export const nativeFixture = {
       if (progressCalls <= 6) await new Promise<void>(done => setTimeout(done, 40))
       if (!titleRequest && modelFailure && modelRequests.length > (modelFailure.skipAttempts ?? 0)
         && modelRequests.length <= (modelFailure.skipAttempts ?? 0) + (modelFailure.attempts ?? Infinity)) {
-        if (modelFailure.stream) {
+        if (modelFailure.disconnect) {
+          const partial = `data: ${JSON.stringify(modelFailure.body)}\n\n`
+          response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Content-Length': Buffer.byteLength(partial) + 1024 }).end(partial)
+        } else if (modelFailure.stream) {
           const event = providerOutput === 'responses' ? { type: 'response.failed', response: modelFailure.body } : modelFailure.body
           response.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(`data: ${JSON.stringify(event)}\n\n`)
         } else {
