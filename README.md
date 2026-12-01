@@ -2,6 +2,8 @@
 
 [简体中文](./README.zh-CN.md)
 
+<img src="./web/src/brand/mark-light.svg" alt="Vista" width="80" height="80">
+
 ![Vista desktop interface comparing Samsung Galaxy S26 Ultra, OnePlus 15, and iPhone Pro Max for gaming in the US](./docs/assets/vista-hero.png)
 
 Vista is a general-purpose agent for Linux, Windows, and macOS. Describe a goal in its browser interface and let the agent use files, shell commands, web queries, MCP tools, and skills to complete the work. Each open conversation has its own Worker process; conversations and their history are stored where Vista runs.
@@ -70,6 +72,7 @@ Vista can compact long conversations automatically after a model reports a conte
 ## Documentation
 
 - [Product scope and audience](./docs/product.md)
+- [Brand assets](./docs/brand.md)
 - [Architecture and runtime contracts](./docs/architecture.md)
 - [Provider routing and model metadata](./docs/providers.md)
 - Advanced configuration: [network and proxies](./docs/network.md), [prompt caching](./docs/prompt-caching.md)

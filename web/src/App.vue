@@ -10,6 +10,7 @@ import { provideWorkspace } from './composables/useWorkspace'
 import { useSidebarWidth } from './composables/useSidebarWidth'
 import { useDrawerSwipe } from './composables/useDrawerSwipe'
 import VistaMark from './VistaMark.vue'
+import VistaStartupMark from './VistaStartupMark.vue'
 import ProfileMenu from './ProfileMenu.vue'
 import SessionIndicators from './SessionIndicators.vue'
 import InlineSessionTitle from './InlineSessionTitle.vue'
@@ -149,7 +150,7 @@ function isExecuting(item: Session) {
     <p v-if="error" class="error">{{ error }}</p>
     <p v-if="stateConnection.phase === 'error'" class="error state-sync-error" role="alert" :title="stateConnection.error"><span>{{ t('stateSyncFailed') }}</span><v-button @click="stateSync.reconnect()">{{ t('retry') }}</v-button></p>
     <p v-else-if="initialLoading" class="state-sync-loading" role="status">
-      <IconLoader2 class="ui-icon-spin" aria-hidden="true" /><span>{{ t(initialLoadDelayed ? 'stateSyncSlow' : 'uiLoading') }}</span>
+      <VistaStartupMark /><span>{{ t(initialLoadDelayed ? 'stateSyncSlow' : 'uiLoading') }}</span>
     </p>
     <div ref="layout" class="layout" :class="{ 'has-session': !!selected }">
       <router-view name="overlay" />

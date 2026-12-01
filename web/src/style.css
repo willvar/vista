@@ -2468,4 +2468,4 @@ body {
   pointer-events: none;
 }
 .state-sync-loading span { min-width: 0; overflow-wrap: anywhere; }
-.state-sync-loading svg { flex: none; width: 1em; height: 1em; }
+.state-sync-loading .vista-startup-mark { flex: none; width: 1.25em; height: 1.25em; }

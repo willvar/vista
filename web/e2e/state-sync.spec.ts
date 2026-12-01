@@ -58,6 +58,30 @@ test('workspace initializes each snapshot once and keeps one stream without peri
   await expect(page.locator('.state-sync-error')).toHaveCount(0)
 })
 
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`startup mark respects ${reducedMotion} and does not delay readiness`, { tag: '@responsive' }, async ({ page, vista }) => {
+    await page.emulateMedia({ reducedMotion })
+    // Hold the initial model snapshot, then let it finish while the first animation frame is active.
+    await page.clock.install()
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    await page.route(/\/api\/models(?:\?|$)/, async route => {
+      await held
+      await route.continue()
+    })
+    const waiting = page.locator('.state-sync-loading')
+    try {
+      await page.goto(vista.origin)
+      await expect(waiting).toHaveText('Loading…')
+      const mark = waiting.locator('.vista-startup-mark')
+      await expect(mark).toBeVisible()
+      await expect(mark.locator(reducedMotion === 'reduce' ? '.vista-mark img:visible' : ':scope > img')).toBeVisible()
+      if (reducedMotion === 'reduce') await expect(mark.locator(':scope > img')).toHaveCount(0)
+    } finally { release() }
+    await expect(waiting).toHaveCount(0)
+  })
+}
+
 test('a cold conversation link shows slow loading instead of a false empty workspace', { tag: '@responsive' }, async ({ page, vista }) => {
   const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
   await vista.api(`/sessions/${session.id}`, { method: 'PATCH', body: JSON.stringify({ title: 'Cold link destination' }) })
