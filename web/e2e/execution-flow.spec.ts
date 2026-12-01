@@ -850,7 +850,8 @@ nativeScrollbarTest.describe('native conversation scrollbar', () => {
     const outputContents: Record<string, string> = {}
     const messages: Message[] = Array.from({ length: 32 }, (_, index) => {
       const turn = index + 1
-      const cold = index > 0 && index < 25
+      // Keep cold rows outside the initial overscan and put the thumb in that range.
+      const cold = index > 0 && index < 8
       if (cold) outputContents[`/sessions/execution-session/runs/${runId}/model-output?turn=${turn}`] = full
       return { id: `thumb-${turn}`, runId, role: index ? 'assistant' : 'user', sequence: turn, createdAt,
         content: `Retained message ${turn}.\n\n` + 'A retained paragraph.\n\n'.repeat(3),
@@ -858,12 +859,14 @@ nativeScrollbarTest.describe('native conversation scrollbar', () => {
     })
     const events: StreamEvent[] = messages.map(data => ({ sequence: data.sequence, kind: 'message', createdAt, data }))
     events.push({ sequence: 33, kind: 'run_finished', createdAt, data: { runId, status: 'succeeded' } })
-    const fixture = await mockExecution(page, mockOrigin, events, { messages, outputContents })
-    const releases = Object.keys(outputContents).map(path => fixture.holdOutput(path))
-    const release = () => releases.forEach(done => done())
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const outputGates = Object.fromEntries(Object.keys(outputContents).map(path => [path, held]))
+    const fixture = await mockExecution(page, mockOrigin, events, { messages, outputContents, outputGates })
     const scroller = page.locator('.messages')
     await expect(scroller).toHaveAttribute('aria-busy', 'false')
     await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
+    expect(fixture.outputReads, 'The destination must still be cold before the drag').toEqual([])
     const origin = await observeScrollLoading(page)
     const bounds = await scroller.evaluate(element => {
       const box = element.getBoundingClientRect(), gutter = (element as HTMLElement).offsetWidth - element.clientWidth
@@ -892,7 +895,7 @@ nativeScrollbarTest.describe('native conversation scrollbar', () => {
               if (element.scrollHeight - element.scrollTop - element.clientHeight > 3) element.dispatchEvent(new Event('scroll'))
             }, 0), { capture: true, once: true })
           })
-          await page.mouse.move(x, y(.4), { steps: 4 })
+          await page.mouse.move(x, y(.12), { steps: 4 })
           // Give the compositor a chance to deliver the real scroll offset.
           await scroller.evaluate(element => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
           distance = await distanceToLatest(page)
