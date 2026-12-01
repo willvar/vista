@@ -2,6 +2,8 @@
 
 [English](./README.md)
 
+<img src="./web/src/brand/mark-light.svg" alt="Vista" width="80" height="80">
+
 ![Vista 中文桌面界面与荣耀 WIN、一加 15、iPhone Pro Max 的游戏手机对比](./docs/assets/vista-hero.zh-CN.png)
 
 Vista 是适用于 Linux、Windows 和 macOS 的通用型智能体。在浏览器界面描述目标，智能体可使用文件、shell 命令、网络查询、MCP 工具及技能完成工作。每个已打开的会话拥有独立的 Worker 进程，会话和历史保存在 Vista 的运行环境中。
@@ -70,6 +72,7 @@ make build
 ## 文档
 
 - [产品范围与受众](./docs/product.zh-CN.md)
+- [品牌素材](./docs/brand.zh-CN.md)
 - [架构与运行时约定](./docs/architecture.zh-CN.md)
 - [服务商路由与模型资料](./docs/providers.zh-CN.md)
 - 高级配置：[网络与代理](./docs/network.zh-CN.md)、[提示词缓存](./docs/prompt-caching.zh-CN.md)

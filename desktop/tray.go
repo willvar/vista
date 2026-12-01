@@ -17,6 +17,9 @@ import (
 //go:embed vista.png
 var vistaIcon []byte
 
+//go:embed vista-tray.png
+var vistaTrayIcon []byte
+
 type trayState struct {
 	ready, created, quitting, controlling, disconnected bool
 	companion                                           string
@@ -61,7 +64,7 @@ func (d *desktop) showTrayIcon() {
 		d.tray.icon.Show()
 		return
 	}
-	tray := d.app.SystemTray.New().SetIcon(vistaIcon).SetMenu(d.tray.menu)
+	tray := d.app.SystemTray.New().SetIcon(vistaTrayIcon).SetMenu(d.tray.menu)
 	d.tray.icon = tray
 	tray.SetTooltip("Vista")
 	tray.OnClick(func() { application.InvokeAsync(d.showHome) })

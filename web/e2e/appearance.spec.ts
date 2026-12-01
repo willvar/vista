@@ -32,6 +32,26 @@ test('appearance follows the system, persists an override, and leaves the conver
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(testInfo.project.use.viewport!.width + 2)
 })
 
+test('Triad uses the Vista theme and serves a static browser icon', async ({ page, vista }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto(vista.origin)
+  const mark = page.locator('.brand-home .vista-mark')
+  // The desktop sidebar is always present; on phones it opens from the drawer.
+  await expect(mark.locator('.vista-mark-light')).toHaveCSS('display', 'block')
+  await expect(mark.locator('.vista-mark-dark')).toHaveCSS('display', 'none')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(mark.locator('.vista-mark-light')).toHaveCSS('display', 'none')
+  await expect(mark.locator('.vista-mark-dark')).toHaveCSS('display', 'block')
+  const href = await page.locator('link[rel="icon"]').getAttribute('href')
+  expect(href).toBeTruthy()
+  const icon = await page.request.get(new URL(href!, vista.origin).href)
+  expect(icon.ok()).toBeTruthy()
+  expect(icon.headers()['content-type']).toContain('image/svg+xml')
+  const svg = await icon.text()
+  expect(svg).toContain('prefers-color-scheme: dark')
+  expect(svg).not.toContain('<animate')
+})
+
 test('appearance updates in another open tab without reloading it', async ({ page, context, vista }) => {
   const other = await context.newPage()
   await other.goto(vista.origin)
