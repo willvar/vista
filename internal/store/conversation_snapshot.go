@@ -176,7 +176,7 @@ func (s *Store) ConversationSnapshot(ctx context.Context, id string) (Conversati
  SELECT sequence,kind FROM history_events WHERE session_id=? AND json_extract(data,'$.runId')=?
  AND COALESCE(json_extract(data,'$.depth'),0)=0 AND COALESCE(json_extract(data,'$.taskId'),'main') IN ('','main')
  AND COALESCE(json_extract(data,'$.purpose'),'')=''
- AND kind IN ('model_request','model_retry','model_delta','model_reasoning_delta','model_result','tool','run_finished')
+ AND kind IN ('model_request','model_retry','model_delta','model_reasoning_delta','model_result','tool','run_background_wait','run_finished')
  ) SELECT sequence,kind,CAST(data AS BLOB) AS data,created_at FROM history_events WHERE session_id=? AND sequence IN (
   (SELECT MAX(sequence) FROM root WHERE kind='model_request'),
   (SELECT MAX(sequence) FROM root WHERE kind<>'model_request')

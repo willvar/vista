@@ -839,6 +839,7 @@ export default {
   "traceOpReadInstructions": "프로젝트 지침 읽기",
   "traceOpListSkills": "스킬 탐색",
   "traceOpReadSkill": "스킬 읽기",
+  "traceOpSearchMessages": "대화 메시지 검색",
   "traceOpBrowseHistory": "대화 기록 탐색",
   "traceOpReadHistory": "이전 메시지 읽기",
   "traceOpListResources": "세션 리소스 탐색",

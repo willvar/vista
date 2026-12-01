@@ -839,6 +839,7 @@ export default {
   "traceOpReadInstructions": "プロジェクトの指示を読む",
   "traceOpListSkills": "スキルを一覧表示",
   "traceOpReadSkill": "スキルを読む",
+  "traceOpSearchMessages": "会話メッセージを検索",
   "traceOpBrowseHistory": "会話履歴を調べる",
   "traceOpReadHistory": "以前のメッセージを読む",
   "traceOpListResources": "セッションのリソースを一覧表示",

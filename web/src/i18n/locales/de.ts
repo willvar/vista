@@ -839,6 +839,7 @@ export default {
   "traceOpReadInstructions": "Projektanweisungen lesen",
   "traceOpListSkills": "Skills durchsuchen",
   "traceOpReadSkill": "Skill lesen",
+  "traceOpSearchMessages": "Unterhaltungsnachrichten durchsuchen",
   "traceOpBrowseHistory": "Unterhaltungsverlauf durchsuchen",
   "traceOpReadHistory": "Frühere Nachricht lesen",
   "traceOpListResources": "Sitzungsressourcen durchsuchen",

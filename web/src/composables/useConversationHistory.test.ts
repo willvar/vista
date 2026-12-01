@@ -15,6 +15,29 @@ function defaults(items = ref([item(1)])) {
     hasOlder: () => false, older: async () => {} }
 }
 
+test('a viewport change during queue teardown still reads the new row', async () => {
+  const scope = effectScope()
+  const full = 'Full body '.repeat(1000)
+  const source = ref([item(1), { ...item(2), outputTurn: 2, outputBytes: full.length }])
+  const reads: string[] = []
+  const history = scope.run(() => useConversationHistory({ ...defaults(source), output: async row => {
+    reads.push(row.id)
+    return new Map([body(row, full)])
+  } }))!
+  try {
+    await settle()
+    const oldViewport = history.prepare()
+    // The empty batch has finished, but the in-flight marker is cleared by
+    // the finally handler in a subsequent microtask.
+    await Promise.resolve()
+    await Promise.resolve()
+    history.setVisible(['2'])
+    await oldViewport
+    assert.deepEqual(reads, ['2'])
+    assert.equal(history.items.value.at(-1)?.content, full)
+  } finally { scope.stop() }
+})
+
 test('short referenced summaries load missing UTF-8 bytes without rereading complete text', async () => {
   const full = '<v>中&</v> '.repeat(600)
   const bytes = Buffer.byteLength(full)

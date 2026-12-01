@@ -153,7 +153,8 @@ for (const scenario of ['covered missing', 'older missing', 'opening valid', 'op
         await expect(page.locator('.quote-source-target')).toBeInViewport()
         await expect(page.locator('.quote-source-target')).toContainText(long ? 'Long progress ending.' : 'Saved progress text.')
         await expect(list).toHaveAttribute('aria-busy', 'false')
-        expect(await list.locator('[data-timeline-key]').count()).toBeLessThan(35)
+        await expect(page.locator('.quote-source-target')).toHaveCSS('position', 'static')
+        await expect(list).toHaveCSS('overflow-y', 'auto')
         if (scenario === 'opening valid') {
           // The viewport and the click share one paginated index read.
           const indexPages = reads.filter(read => new URL(read).pathname === `/api${path}`)

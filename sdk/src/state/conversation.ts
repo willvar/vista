@@ -189,7 +189,9 @@ export function reduceConversationEvent(state: ConversationState, event: StreamE
     next.runProgress = { runId, phase: 'starting' }
     if (next.selected) next.selected = { ...next.selected, pendingReply: undefined, executing: true, latestRunStatus: 'running' }
   } else if (runId && runId === next.activeRunID && !depth && !next.finishedRuns[runId]) {
-    if (event.kind === 'model_request' && !data?.purpose) next.runProgress = { runId, phase: 'model' }
+    if (event.kind === 'run_background_wait' && (data.status === 'waiting' || data.status === 'resumed')) {
+      next.runProgress = { runId, phase: data.status === 'waiting' ? 'waiting-background' : 'processing' }
+    } else if (event.kind === 'model_request' && !data?.purpose) next.runProgress = { runId, phase: 'model' }
     else if (event.kind === 'model_retry' && data?.status === 'waiting' && data?.modelRetry) next.runProgress = { runId, phase: 'retry', retry: data.modelRetry }
     else if (event.kind === 'model_reasoning_delta') next.runProgress = { runId, phase: 'reasoning' }
     else if (event.kind === 'model_delta' && !data.purpose) next.runProgress = { runId, phase: 'response' }

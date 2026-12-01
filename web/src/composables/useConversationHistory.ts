@@ -223,6 +223,9 @@ export function useConversationHistory(options: {
     }).catch(cause => { if (current === generation && !disposed) failure.value = String(cause) }).finally(() => {
       if (current !== generation || disposed) return
       request = undefined
+      // A scroll target can change after the last batch checks `changed`,
+      // while callers can still see this request. Do not lose that demand.
+      if (changed) return prepare()
       loading.value = false
     })
     request = pending

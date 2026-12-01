@@ -25,6 +25,8 @@ test('the session badge shows background running only while the run waits for it
   await expect(row.locator('.session-execution-loading')).toHaveCount(0)
   await page.reload()
   await expect(badge).toHaveText('Background running')
+  await expect(page.getByRole('button', { name: 'Stop current execution', exact: true })).toBeVisible()
+  await expect(page.locator('.sender-status')).toHaveCount(0)
 
   const resumeModel = vista.pauseModelReplies()
   try {

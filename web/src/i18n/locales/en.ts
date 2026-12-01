@@ -836,6 +836,7 @@ export default {
   "traceOpReadInstructions": "Read project instructions",
   "traceOpListSkills": "Browse skills",
   "traceOpReadSkill": "Read skill",
+  "traceOpSearchMessages": "Search conversation messages",
   "traceOpBrowseHistory": "Browse conversation history",
   "traceOpReadHistory": "Read earlier message",
   "traceOpListResources": "Browse session resources",

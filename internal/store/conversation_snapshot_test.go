@@ -11,6 +11,32 @@ import (
 	"vista/internal/workerproto"
 )
 
+func TestConversationSnapshotRetainsBackgroundWaitAcrossLaterEvents(t *testing.T) {
+	s := revertStore(t)
+	ctx := context.Background()
+	if _, _, err := s.BeginRun(ctx, "s", "r", "u", "question"); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"waiting", "resumed"} {
+		event, err := s.AppendRunEvent(ctx, "s", "r", "run_background_wait", workerproto.Result{RunID: "r", Status: status})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 101; i++ {
+			if _, err := s.AppendModelDelta(ctx, "s", "r", 1, 1, "child activity"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		view, err := s.ConversationSnapshot(ctx, "s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(view.Events) != 101 || view.Events[0].Sequence != event.Sequence || view.Events[0].Kind != "run_background_wait" || !view.Session.Executing {
+			t.Fatalf("snapshot lost active run's %s transition outside recent events: count=%d", status, len(view.Events))
+		}
+	}
+}
+
 func TestConversationSnapshotRetainsRootRetryAcrossChildTraffic(t *testing.T) {
 	s := revertStore(t)
 	ctx := context.Background()

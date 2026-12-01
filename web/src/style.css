@@ -196,13 +196,13 @@ a {
   margin: auto;
 }
 .message-space {
-  position: relative;
+  display: flex;
+  flex-direction: column;
   width: 100%;
+  padding-block: var(--history-padding-start, 0px) var(--history-padding-end, 0px);
 }
-.timeline-row { display: flow-root; box-sizing: border-box; min-width: 0; overflow-anchor: none; }
-.timeline-placeholder { box-sizing: border-box; overflow: hidden; }
+.timeline-row { flex: none; display: flow-root; box-sizing: border-box; min-width: 0; overflow-anchor: none; }
 .messages.history-preparing > * { visibility: hidden; }
-.messages.history-scroll-locked { overflow-y: hidden; }
 .history-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
 .history-loading-earlier { bottom: auto; padding: 12px; background: linear-gradient(var(--canvas) 65%, transparent); }
 .messages article.user {

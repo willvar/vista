@@ -76,8 +76,7 @@ test.describe('persistent main output', () => {
       expect(messages[1].modelResults).toHaveLength(7)
       const outputs = await vista.api(`/sessions/${id}/runs/${messages[0].runId}/main-outputs`)
       const check = async () => {
-        await expect(page.locator('.message-space')).toHaveClass(/virtualized/)
-        await expect(page.locator('.message-space')).toHaveAttribute('data-count', '8')
+        await expect(page.locator('.message-row')).toHaveCount(8)
         await expect(page.locator('.run-trace')).toHaveCount(1)
         await expect(page.locator('.trace-steps')).toHaveAttribute('data-step-count', '13')
         await expect(page.locator('[data-display-key^="reasoning/"]')).toHaveCount(0)
@@ -158,7 +157,7 @@ test.describe('persistent main output', () => {
 })
 
 historyTest.describe('long progress history', () => {
-  historyTest('prepares complete long bodies in a continuous timeline with bounded mounted rows', async ({ context, vista, historySeed }, testInfo) => {
+  historyTest('prepares complete long bodies in a paginated native timeline', async ({ context, vista, historySeed }, testInfo) => {
     test.setTimeout(90_000)
     const session = (await vista.api('/sessions')).find((item: { id: string }) => item.id === historySeed.sessionId)
     expect(session.executing).toBe(false)
@@ -171,23 +170,30 @@ historyTest.describe('long progress history', () => {
     // the same real 105-tool run prepared once for this Playwright invocation.
     const page = await context.newPage()
     const indexes: string[] = []
-    page.on('request', request => { if (request.url().includes('/main-outputs')) indexes.push(request.url()) })
+    const bodyTurns = new Set<number>()
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (url.pathname.endsWith('/main-outputs')) indexes.push(url.href)
+      if (url.pathname.endsWith('/model-output') && url.searchParams.get('full') === '1') bodyTurns.add(Number(url.searchParams.get('turn')))
+    })
     await page.goto(`${vista.origin}/sessions/${session.id}`)
     await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
     expect(indexes.some(path => path.includes('?before='))).toBe(true)
-    await expect(page.locator('.message-space')).toHaveClass(/virtualized/)
-    expect(await page.locator('.message-row').count()).toBeLessThan(20)
+    // The native list may mount a whole run's indexes without reading its bodies.
+    expect(bodyTurns.size).toBeLessThan(20)
+    expect(bodyTurns.has(1), 'Opening does not read the first offscreen body').toBe(false)
     const first = page.locator('[data-display-key^="output/"][data-display-key$="/main/1"]')
     await scrollToConversationEntry(page, '[data-display-key^="output/"][data-display-key$="/main/1"]', 1)
     await expect(page.locator('.message-space')).toHaveAttribute('data-count', '107')
     await expect(first).toContainText('Long progress ending.')
+    expect(bodyTurns.has(1), 'The original body is read when the row enters the viewport').toBe(true)
     expect(Buffer.byteLength(await first.locator('.markdown').innerText())).toBeGreaterThan(8192)
     await first.scrollIntoViewIfNeeded()
     await page.screenshot({ path: testInfo.outputPath('long-main-text.png'), animations: 'disabled' })
     await page.locator('.messages').evaluate(el => { el.scrollTop = 0 })
     const steps = page.locator('.run-trace .trace-steps')
     await expect(steps).toHaveAttribute('data-step-count', '211')
-    expect(await steps.locator('.trace-step-row').count()).toBeLessThanOrEqual(50)
+    await expect(steps.locator('.trace-step-row')).toHaveCount(211)
     const reasoning = page.locator('[data-step-key="reasoning/main/1"] .trace-reasoning')
     await scrollToConversationEntry(page, '[data-step-key="reasoning/main/1"]', 2)
     await expect(reasoning).toContainText('Long reasoning ending.')

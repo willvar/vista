@@ -9,7 +9,7 @@ const missing = ref(new Set<string>())
 const parameters = new URLSearchParams(location.search)
 const pendingTarget = parameters.has('pending-target')
 const count = parameters.has('delayed-arrival') || pendingTarget ? 4 : 40
-const rows = computed(() => Array.from({ length: count }, (_, index) => ({ key: `row-${index}`, sequence: index + 1, estimate: 80 })))
+const rows = computed(() => Array.from({ length: count }, (_, index) => ({ key: `row-${index}`, sequence: index + 1 })))
 const scrolling = useConversationScroll({ element, rows, session: () => 'scroll-contract', prepared: ref(true), missing, paused, earlier: async () => {} })
 const growth = ref(0)
 const writeKind = ref('')
@@ -21,7 +21,7 @@ const lastKey = rows.value.at(-1)!.key
 
 function readEarlier() {
   scrolling.inspect()
-  scrolling.virtualizer.value.scrollToOffset(0)
+  element.value?.scrollTo({ top: 0 })
 }
 function jump(delayed = false) {
   delayedArrival = delayed
@@ -35,7 +35,7 @@ function jump(delayed = false) {
   scrolling.jump()
   if (pendingTarget) element.value!.dispatchEvent(new Event('scroll'))
 }
-watch([scrolling.loading, () => scrolling.visible.value.some(item => item.key === lastKey)], ([loading, visible]) => {
+watch([scrolling.loading, () => scrolling.demand.value.some(item => item.key === lastKey)], ([loading, visible]) => {
   if (armed && loading && visible && missing.value.has(lastKey)) missing.value = new Set()
 }, { flush: 'post' })
 watch(scrolling.loading, loading => {
@@ -46,12 +46,11 @@ watch(scrolling.loading, loading => {
 
 // The component owns the same public measurement callback as ConversationPage.
 // Deliver a late row measurement after the prepared scroll write, before the
-// browser reports its position. Do not add a product debug API or mock TanStack.
+// browser reports its position. Observe the native scroll command in this fixture.
 watch(element, (viewport, _, onCleanup) => {
   if (!viewport) return
-  const virtualizer = scrolling.virtualizer.value
-  const offset = virtualizer.scrollToOffset
-  const end = virtualizer.scrollToEnd
+  const original = viewport.scrollTo
+  const scroll = original.bind(viewport) as (options: ScrollToOptions) => void
   function measureAfterWrite(kind: string) {
     if (!armed) return
     armed = false
@@ -64,19 +63,14 @@ watch(element, (viewport, _, onCleanup) => {
     }
     writeKind.value = kind
   }
-  virtualizer.scrollToOffset = (target, options) => {
+  viewport.scrollTo = ((first: ScrollToOptions | number = {}, top?: number) => {
+    const options = typeof first === 'number' ? { left: first, top } : first
     const inject = armed && scrolling.loading.value && scrolling.following.value
-      && target >= virtualizer.getTotalSize() - viewport.clientHeight - 3
-    offset(target, inject && delayedArrival ? { ...options, behavior: 'smooth' } : options)
-    if (inject) measureAfterWrite('offset')
-  }
-  virtualizer.scrollToEnd = options => {
-    const inject = armed && scrolling.loading.value && scrolling.following.value
-    // A native smooth landing separates issuing a jump from reaching it.
-    end(inject && delayedArrival ? { ...options, behavior: 'smooth' } : options)
+      && (options.top ?? 0) >= viewport.scrollHeight - viewport.clientHeight - 3
+    scroll(inject && delayedArrival ? { ...options, behavior: 'smooth' } : options)
     if (inject) measureAfterWrite('end')
-  }
-  onCleanup(() => { virtualizer.scrollToOffset = offset; virtualizer.scrollToEnd = end })
+  }) as typeof viewport.scrollTo
+  onCleanup(() => { viewport.scrollTo = original })
 }, { flush: 'post' })
 </script>
 
@@ -95,10 +89,10 @@ watch(element, (viewport, _, onCleanup) => {
     <output data-testid="jump-visible">{{ scrolling.showJumpToLatest.value }}</output>
     <div ref="element" class="scroll-contract-viewport" :aria-busy="scrolling.loading.value" :inert="!scrolling.presented.value"
       @scroll="scrolling.onScroll" @wheel="scrolling.onWheel" @keydown="scrolling.onKeyDown">
-      <div class="message-space" :style="{ height: `${scrolling.totalSize.value}px` }">
-        <TimelineItem v-for="layout in scrolling.visible.value" :key="String(layout.key)" :layout="layout" :paused="paused || missing.has(String(layout.key))"
-          :placeholder="scrolling.placeholders.value.has(String(layout.key)) || missing.has(String(layout.key))" @measure="scrolling.measure">
-          <div :style="{ height: `${layout.index === rows.length - 1 ? 800 : 80 + layout.index % 4 * 20}px` }">Row {{ layout.index + 1 }}</div>
+      <div class="message-space">
+        <TimelineItem v-for="layout in scrolling.layouts.value" :key="String(layout.key)" :layout="layout" :paused="paused || missing.has(String(layout.key))" @measure="scrolling.measure">
+          <div v-if="missing.has(layout.key)" role="status">Loading row…</div>
+          <div v-else :style="{ height: `${layout.index === rows.length - 1 ? 800 : 80 + layout.index % 4 * 20}px` }">Row {{ layout.index + 1 }}</div>
         </TimelineItem>
       </div>
     </div>

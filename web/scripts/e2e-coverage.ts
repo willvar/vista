@@ -15,7 +15,7 @@ const responsiveFiles = [
 const responsiveTitles: Record<string, string> = {
   'agent-settings': 'full-screen instructions|General and Personalization remain usable|Personalization saves delegation|automatic titles toggle|desktop-only login startup',
   'compaction': 'short referenced summaries|an automatic summary appears|manual compaction preserves chat and draft|interrupted manual compaction',
-  'execution-flow': 'saved replies and default tool rows|execution messages appear|interleaved main and child|long chronological execution|new execution steps|expanded execution history|continuous history prepares|historical full text|earlier history uses one loading indicator|current action, timing|stopping a run|new runs clear|write_file diffs|truncated file and search|usage totals|multi-megabyte process logs|switching monitored processes|token usage uses',
+  'execution-flow': 'saved replies and default tool rows|execution messages appear|interleaved main and child|long chronological execution|new execution steps|expanded execution history|continuous history prepares|historical full text|earlier history shows a row-local loader|current action, timing|stopping a run|new runs clear|write_file diffs|truncated file and search|usage totals|multi-megabyte process logs|switching monitored processes|token usage uses',
   'iteration': 'configured defaults, pending controls|processing tier follows the selected model',
   'mcp-settings': 'MCP dialogs and long tools stay readable',
   'model-catalog': 'OMP and models.dev updates live|catalog conflicts identify',
