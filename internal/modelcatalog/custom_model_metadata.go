@@ -86,7 +86,7 @@ func inventoryModalities(fields ...[]string) []string {
 		var modalities []string
 		for _, value := range values {
 			value = strings.ToLower(strings.TrimSpace(value))
-			if slices.Contains([]string{"text", "image", "audio", "video", "file", "speech", "transcription", "decisions", "embeddings", "rerank"}, value) && !slices.Contains(modalities, value) {
+			if slices.Contains([]string{"text", "image", "audio", "video", "pdf", "file", "speech", "transcription", "decisions", "embeddings", "rerank"}, value) && !slices.Contains(modalities, value) {
 				modalities = append(modalities, value)
 			}
 		}

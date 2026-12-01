@@ -100,7 +100,7 @@ func (s *Store) initializeSchema() error {
 		`CREATE INDEX IF NOT EXISTS resource_sessions ON session_resources(hash)`,
 		`CREATE TABLE IF NOT EXISTS message_resources (
    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-   position INTEGER NOT NULL, hash TEXT NOT NULL REFERENCES resources(hash), name TEXT NOT NULL DEFAULT '',
+   position INTEGER NOT NULL, hash TEXT NOT NULL REFERENCES resources(hash), name TEXT NOT NULL DEFAULT '', reference_only INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(message_id,position)
   )`,
 		`CREATE INDEX IF NOT EXISTS resource_messages ON message_resources(hash)`,
@@ -114,17 +114,17 @@ func (s *Store) initializeSchema() error {
 		`CREATE INDEX IF NOT EXISTS queued_inputs_by_run ON queued_inputs(run_id)`,
 		`CREATE TABLE IF NOT EXISTS queued_input_resources (
    input_id TEXT NOT NULL REFERENCES queued_inputs(id) ON DELETE CASCADE,
-   position INTEGER NOT NULL, hash TEXT NOT NULL REFERENCES resources(hash), name TEXT NOT NULL DEFAULT '',
+   position INTEGER NOT NULL, hash TEXT NOT NULL REFERENCES resources(hash), name TEXT NOT NULL DEFAULT '', reference_only INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(input_id,position)
   )`,
 		`CREATE INDEX IF NOT EXISTS resource_queued_inputs ON queued_input_resources(hash)`,
 		`CREATE TABLE IF NOT EXISTS drafts (
    key TEXT PRIMARY KEY, session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
-   revision INTEGER NOT NULL, text TEXT NOT NULL DEFAULT '', quote BLOB
+   revision INTEGER NOT NULL, text TEXT NOT NULL DEFAULT '', paths TEXT NOT NULL DEFAULT '[]', quote BLOB
   )`,
 		`CREATE TABLE IF NOT EXISTS draft_resources (
    draft_key TEXT NOT NULL REFERENCES drafts(key) ON DELETE CASCADE,
-   position INTEGER NOT NULL, hash TEXT NOT NULL REFERENCES resources(hash), name TEXT NOT NULL DEFAULT '',
+   position INTEGER NOT NULL, hash TEXT NOT NULL REFERENCES resources(hash), name TEXT NOT NULL DEFAULT '', reference_only INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(draft_key,position)
   )`,
 		`CREATE INDEX IF NOT EXISTS resource_drafts ON draft_resources(hash)`,
@@ -179,6 +179,18 @@ func (s *Store) initializeSchema() error {
 	} {
 		if err := s.orm.Exec(q).Error; err != nil {
 			return fmt.Errorf("initialize database: %w", err)
+		}
+	}
+	for _, table := range []string{"draft_resources", "queued_input_resources", "message_resources"} {
+		if !s.orm.Migrator().HasColumn(table, "reference_only") {
+			if err := s.orm.Exec("ALTER TABLE " + table + " ADD COLUMN reference_only INTEGER NOT NULL DEFAULT 0").Error; err != nil {
+				return fmt.Errorf("initialize attachment references: %w", err)
+			}
+		}
+	}
+	if !s.orm.Migrator().HasColumn("drafts", "paths") {
+		if err := s.orm.Exec("ALTER TABLE drafts ADD COLUMN paths TEXT NOT NULL DEFAULT '[]'").Error; err != nil {
+			return err
 		}
 	}
 	if err := s.initBranchHistory(); err != nil {

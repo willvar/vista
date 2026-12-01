@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"vista/internal/workerproto"
 )
 
 func TestDraftCASAndSendRetainNewerVersion(t *testing.T) {
@@ -112,5 +113,47 @@ func TestDraftOriginalIsOwnedBeforeSendAndReclaimedAfterRemoval(t *testing.T) {
 	}
 	if removed, _, err := s.CleanResources(ctx, nil); err != nil || removed != 1 {
 		t.Fatal(removed, err)
+	}
+}
+
+func TestDraftAttachmentOwnershipAndOutputListing(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := Open(filepath.Join(dir, "vista.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, id := range []string{"current", "other"} {
+		if _, err := s.Create(ctx, id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := s.UploadDraftImage(ctx, HomeDraft, 0, "sample.pdf", "application/octet-stream", bytes.NewBufferString("%PDF-1.7\n"), true)
+	if err != nil || len(d.Images) != 1 || !d.Images[0].ReferenceOnly {
+		t.Fatalf("draft: %+v %v", d, err)
+	}
+	ref := d.Images[0]
+	img := Image{Hash: ref.Hash, MediaType: ref.MediaType, Bytes: ref.Bytes, Name: ref.Name, ReferenceOnly: true}
+	if _, _, err = s.BeginDraftRun(ctx, "current", "run", "message", "", []Image{img}, &DraftVersion{HomeDraft, d.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := s.MessageResources(ctx, "current", "message")
+	if err != nil || len(refs) != 1 || refs[0] != ref {
+		t.Fatalf("message references: %+v %v", refs, err)
+	}
+	if _, err = s.SessionResource(ctx, "other", ref.Hash); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign resource lookup: %v", err)
+	}
+	outputs, err := s.SessionOutputs(ctx, "current", "", 16)
+	if err != nil || len(outputs) != 0 {
+		t.Fatalf("input appeared in outputs: %+v %v", outputs, err)
+	}
+	if err := s.AttachResource(ctx, "current", ref, &workerproto.Result{RunID: "run", ResourceOutput: true}); err != nil {
+		t.Fatal(err)
+	}
+	outputs, err = s.SessionOutputs(ctx, "current", "", 16)
+	if err != nil || len(outputs) != 1 || outputs[0].Hash != ref.Hash {
+		t.Fatalf("published output missing: %+v %v", outputs, err)
 	}
 }

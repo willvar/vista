@@ -52,6 +52,7 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 		Draft         *store.DraftVersion `json:"draft,omitempty"`
 		QuestionReply *question.Reply     `json:"questionReply,omitempty"`
 		Images        []resources.Ref     `json:"images"`
+		Paths         []string            `json:"attachmentPaths"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
@@ -59,8 +60,19 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 		return
 	}
 	input.Content = strings.TrimSpace(input.Content)
+	if !resources.ValidAttachmentPaths(input.Paths) || len(input.Paths) > 0 && input.QuestionReply != nil {
+		http.Error(w, "invalid attachment paths", 400)
+		return
+	}
+	if len(input.Paths) > 0 {
+		paths, _ := json.Marshal(input.Paths)
+		if input.Content != "" {
+			input.Content += "\n\n"
+		}
+		input.Content += "Local file attachments (read with tools if needed): " + string(paths)
+	}
 	if input.QuestionReply == nil && input.Content == "" && len(input.Images) == 0 || len(input.Content) > workerproto.MaxPromptBytes {
-		http.Error(w, "message must have text or an image; text is limited to 8192 bytes", 400)
+		http.Error(w, "message must have text or an attachment; text and path references are limited to 8192 bytes", 400)
 		return
 	}
 	if d := input.Draft; d != nil && (d.Revision < 1 || d.Key != sessionID && d.Key != store.HomeDraft || input.QuestionReply != nil || input.ReplacesMessageID != "") {
@@ -69,9 +81,9 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 	}
 	images := make([]store.Image, 0, len(input.Images))
 	for _, image := range input.Images {
-		images = append(images, store.Image{Hash: image.Hash, MediaType: image.MediaType, Bytes: image.Bytes, Name: image.Name})
+		images = append(images, store.Image{Hash: image.Hash, MediaType: image.MediaType, Bytes: image.Bytes, Name: image.Name, ReferenceOnly: image.ReferenceOnly})
 	}
-	if len(images) > 0 {
+	if slices.ContainsFunc(images, func(i store.Image) bool { return !i.ReferenceOnly }) {
 		if err := a.admitHeavy(); err != nil {
 			http.Error(w, err.Error(), 503)
 			return
@@ -156,7 +168,7 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 				http.Error(w, err.Error(), 400)
 				return
 			}
-			imageAllowed := len(images) == 0
+			imageAllowed := !slices.ContainsFunc(images, func(i store.Image) bool { return !i.ReferenceOnly })
 			for _, entry := range catalog.Models {
 				if entry.Key == resolved && slices.Contains(entry.EffectiveInputModalities(), "image") && supportsImageInput(model.Provider) {
 					imageAllowed = true
@@ -226,7 +238,7 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 		if effort == "" && key == item.ManualModelKey {
 			effort = item.ManualReasoningEffort
 		}
-		if len(images) > 0 {
+		if slices.ContainsFunc(images, func(i store.Image) bool { return !i.ReferenceOnly }) {
 			allowed := false
 			for _, entry := range catalog.Models {
 				if entry.Key == item.ModelKey && slices.Contains(entry.EffectiveInputModalities(), "image") && supportsImageInput(entry.Provider) {
@@ -272,7 +284,7 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 		return
 	}
 	model.Key = modelKey
-	if len(images) > 0 {
+	if slices.ContainsFunc(images, func(i store.Image) bool { return !i.ReferenceOnly }) {
 		allowed := false
 		for _, entry := range catalog.Models {
 			if entry.Key == modelKey && slices.Contains(entry.EffectiveInputModalities(), "image") {

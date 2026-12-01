@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"vista/internal/resources"
@@ -14,7 +16,9 @@ import (
 )
 
 func (a *App) uploadResource(w http.ResponseWriter, r *http.Request, sessionID string) {
-	if len(r.URL.Query().Get("name")) > 1024 || !resources.ValidImageType(r.Header.Get("Content-Type")) {
+	attachment := r.URL.Query().Get("attachment") == "1"
+	name := r.URL.Query().Get("name")
+	if len(name) > 1024 || strings.ContainsAny(name, "\r\n\x00") || !attachment && !resources.ValidImageType(r.Header.Get("Content-Type")) {
 		http.Error(w, "upload requires an image content type and a name of at most 1024 bytes", http.StatusBadRequest)
 		return
 	}
@@ -58,7 +62,7 @@ func (a *App) uploadResource(w http.ResponseWriter, r *http.Request, sessionID s
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
-	result, err := worker.rpc(ctx, workerproto.Command{Action: "import_resource", SessionID: sessionID, ResourcePath: file.Name(), ResourceName: r.URL.Query().Get("name"), ResourceType: r.Header.Get("Content-Type")})
+	result, err := worker.rpc(ctx, workerproto.Command{Action: "import_resource", SessionID: sessionID, ResourcePath: file.Name(), ResourceName: name, ResourceReferenceOnly: attachment, ResourceType: r.Header.Get("Content-Type")})
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
@@ -82,6 +86,9 @@ func (a *App) serveResource(w http.ResponseWriter, r *http.Request, ref resource
 		return
 	}
 	defer file.Close()
+	if !resources.ValidImageType(ref.MediaType) && ref.MediaType != "video/mp4" && ref.MediaType != "video/webm" {
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": ref.Name}))
+	}
 	w.Header().Set("Content-Type", ref.MediaType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")

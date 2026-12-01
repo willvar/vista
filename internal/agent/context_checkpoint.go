@@ -37,7 +37,7 @@ func saveContextCheckpoint(ctx context.Context, command workerproto.Command, mes
 
 func saveContextFile(command workerproto.Command, messages []provider.ChatMessage, pattern string) (string, error) {
 	for _, m := range messages {
-		if len(m.Images) > 0 {
+		if len(m.Images)+len(m.InlineMedia) > 0 {
 			return "", errors.New("model history requires resource references, not image bytes")
 		}
 	}

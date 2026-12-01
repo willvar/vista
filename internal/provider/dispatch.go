@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	modelcfg "vista/internal/model"
 )
@@ -10,6 +11,7 @@ import (
 type protocolAdapter struct {
 	turn               func(context.Context, modelcfg.Model, []ChatMessage, []map[string]any, func(string) error, func(string) error) (Turn, error)
 	imageInput         bool
+	inlineInput        []string
 	ambientCredentials bool
 	applyReasoning     func(*modelcfg.Model, string)
 	prepareRun         func(context.Context, modelcfg.Model, string) (modelcfg.Model, string, error)
@@ -24,8 +26,8 @@ var protocolAdapters = map[string]protocolAdapter{
 	"openai-responses":         {turn: openAIResponsesTurnWithReasoning, imageInput: true, applyReasoning: applyResponsesReasoning},
 	"anthropic":                {turn: anthropicTurn, imageInput: true, applyReasoning: applyAnthropicReasoning},
 	"vertex-anthropic":         {turn: anthropicTurn, imageInput: true, applyReasoning: applyAnthropicReasoning},
-	"gemini":                   {turn: geminiTurnWithReasoning, imageInput: true, applyReasoning: applyGeminiReasoning},
-	"vertex-gemini":            {turn: geminiTurnWithReasoning, imageInput: true, applyReasoning: applyGeminiReasoning},
+	"gemini":                   {turn: geminiTurnWithReasoning, imageInput: true, inlineInput: []string{"pdf", "audio", "video"}, applyReasoning: applyGeminiReasoning},
+	"vertex-gemini":            {turn: geminiTurnWithReasoning, imageInput: true, inlineInput: []string{"pdf", "audio", "video"}, applyReasoning: applyGeminiReasoning},
 	"mistral":                  {turn: mistralTurnWithReasoning, imageInput: true},
 	"vercel-gateway":           {turn: vercelGatewayTurn, imageInput: true},
 	"cohere":                   {turn: cohereTurnWithReasoning, imageInput: true},
@@ -54,11 +56,31 @@ func SupportedInputModalities(protocol string, declared []string) []string {
 	}
 	var supported []string
 	for _, modality := range declared {
-		if modality == "text" || modality == "image" && SupportsImageInput(protocol) {
+		if ProtocolAcceptsInput(protocol, modality) {
 			supported = append(supported, modality)
 		}
 	}
 	return supported
+}
+
+func ProtocolAcceptsInput(protocol, modality string) bool {
+	adapter, ok := protocolAdapters[protocol]
+	return ok && (modality == "text" || modality == "image" && adapter.imageInput || slices.Contains(adapter.inlineInput, modality))
+}
+
+// ResourceInputError distinguishes a model declaration from wire support.
+func ResourceInputError(model modelcfg.Model, modality string) error {
+	declared := slices.Contains(model.DeclaredInputModalities, modality)
+	if modality == "image" && len(model.DeclaredInputModalities) == 0 {
+		declared = model.ImageInput == nil || *model.ImageInput // legacy worker commands
+	}
+	if !declared {
+		return fmt.Errorf("current model does not declare %s input", modality)
+	}
+	if !ProtocolAcceptsInput(model.Provider, modality) {
+		return fmt.Errorf("current protocol adapter %s cannot send %s input", model.Provider, modality)
+	}
+	return nil
 }
 
 func ModelTurn(ctx context.Context, model modelcfg.Model, messages []ChatMessage, schemas []map[string]any) (Turn, error) {
@@ -95,6 +117,9 @@ func ModelTurnStreamWithReasoning(ctx context.Context, model modelcfg.Model, mes
 	}
 	adapter, ok := protocolAdapters[model.Provider]
 	for _, message := range messages {
+		if err := validateInlineInputs(model, message.InlineMedia); err != nil {
+			return Turn{}, err
+		}
 		if len(message.Images) > 0 && !adapter.imageInput {
 			return Turn{}, fmt.Errorf("image input is not supported by %s", model.Provider)
 		}

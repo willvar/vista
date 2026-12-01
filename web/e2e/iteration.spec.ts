@@ -187,7 +187,7 @@ test('configured defaults, pending controls, and context fit the viewport', asyn
   await expect(responsePanel.getByRole('combobox', { name: 'Reasoning effort', exact: true })).toHaveValue('High')
   await page.keyboard.press('Escape')
   await expect(responsePanel).toBeHidden()
-  await expect(page.locator('.sender-attach')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Add attachments', exact: true })).toBeEnabled()
 
   await expect(page.getByRole('button', { name: 'Rate answer', exact: true })).toHaveCount(0)
   const queueLayout = await page.locator('.pending-inputs').evaluate(element => {

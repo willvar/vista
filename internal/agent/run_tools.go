@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"vista/internal/provider"
-	"vista/internal/resources"
 	"vista/internal/tools"
 	"vista/internal/workerproto"
 )
@@ -78,7 +77,14 @@ func executeToolBatch(ctx context.Context, command workerproto.Command, turn int
 			}
 			// Each tool publishes its own terminal state as soon as it finishes.
 			emitErr := toolEmit(workerproto.Result{RunID: command.RunID, Kind: "tool", Status: status, Content: bounded.event, Tool: &workerproto.ToolProgress{CallID: call.ID, Name: call.Function.Name, Summary: toolSummary(call), Input: toolInput(call, command), OutputRef: bounded.reference, Truncated: bounded.truncated, Generated: runtime.generated, MediaState: runtime.mediaStopped, SourceSequence: mediaSourceSequence(call, command)}})
-			outcome := &toolOutcome{message: (provider.ChatMessage{Role: "tool", ToolCallID: call.ID, Content: bounded.model, Resources: append([]resources.Ref(nil), runtime.resourceResults...)}).WithVisualInput(true), err: emitErr}
+			outcome := &toolOutcome{message: provider.ChatMessage{Role: "tool", ToolCallID: call.ID, Content: bounded.model}, err: emitErr}
+			if media := runtime.resourceInput; media != nil && toolErr == nil && boundErr == nil {
+				if provider.ResourceModality(media.MediaType) == "image" {
+					outcome.message.Images = []provider.Image{*media}
+				} else {
+					outcome.message.InlineMedia = []provider.Image{*media}
+				}
+			}
 			future.mu.Lock()
 			detached := future.detached
 			if !detached {
@@ -133,7 +139,14 @@ func executeToolBatch(ctx context.Context, command workerproto.Command, turn int
 	messages := make([]provider.ChatMessage, 0, len(calls))
 	for index, call := range calls {
 		future := futures[index]
-		if !yielded {
+		if call.Function.Name == "read_resource" {
+			// Request-only bytes cannot be delivered by a detached event.
+			select {
+			case <-future.ready:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		} else if !yielded {
 			select {
 			case <-future.ready:
 			case <-yield:

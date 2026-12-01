@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { IconPhoto, IconArrowRight, IconArrowUp } from '@tabler/icons-vue'
+import { IconPaperclip, IconArrowRight, IconArrowUp } from '@tabler/icons-vue'
 import { Button as VButton, Tooltip as VTooltip } from './ui'
 import Sender from './ui/Sender.vue'
 import type { TextAreaRef as SenderRef } from './ui/types'
 import ConversationQuotes from './ConversationQuotes.vue'
 import type { QuotedExcerpt } from './state/quotedReply'
+import { attachmentSize, nativeAttachmentPath } from './composables/serviceDrafts'
 import { useWorkspace } from './composables/useWorkspace'
 import { useQuestionComposer } from './composables/useQuestionComposer'
+import { useMessageImageRoute } from './composables/useMessageImageRoute'
 import type { QuestionAnswer } from '@vista/client'
 
 const QuestionForm = defineAsyncComponent(() => import('./QuestionForm.vue'))
@@ -16,7 +18,7 @@ const { t } = useI18n({ useScope: 'global' })
 const emit = defineEmits<{ send: []; locateQuote: [quote: QuotedExcerpt] }>()
 const { selected, busy, modelsReady, needsProvider, senderDisabled, conversation, route, mobileSessionsOpen, modalQuery, workspacePath } = useWorkspace()
 const { draft, quotedTexts, removeQuote, agentWorking, editingMessage, editingHistory, cancelEditMessage, selectedModel,
-  canAttachImage, attachedImages, attachedPreviewURLs, chooseImages, pasteImages, dropImages, removeImage,
+  addLocalAttachments, attachedImages, attachedPreviewURLs, chooseImages, pasteImages, dropImages, removeImage,
   submitMessage, submitQuestion, cancelExecution, recallLastUserMessage,
   continueAfterCompaction, fillContinueDraft, draftPhase, retryDraft } = conversation
 const sender = ref<SenderRef | null>(null)
@@ -84,29 +86,48 @@ async function answerQuestions(runId: string, answers: QuestionAnswer[], callId?
 const continueCompletion = computed(() => continueAfterCompaction.value && !senderDisabled.value)
 const senderPlaceholder = computed(() => t(quotedTexts.value.length ? 'askAboutQuote' : continueCompletion.value ? 'continuePlaceholder' : 'sendMessage'))
 const imageInput = ref<HTMLInputElement | null>(null)
-const imageInputDisabled = computed(() => busy.value || senderDisabled.value || !canAttachImage.value || answering.value)
+const imageInputDisabled = computed(() => busy.value || senderDisabled.value || answering.value)
+const imageViewer = useMessageImageRoute()
+const imageDropActive = computed(() => !!activeInputKey.value && !!sender.value && !busy.value && imageViewer.current.value === undefined)
 const imageDragDepth = ref(0)
-const imageDropHint = computed(() => t(canAttachImage.value ? 'dropImagesHere' : 'imageUnsupported'))
+const imageDropHint = computed(() => t('dropImagesHere'))
 function hasDraggedFiles(event: DragEvent) { return Array.from(event.dataTransfer?.types || []).includes('Files') }
 function resetImageDrag() { imageDragDepth.value = 0 }
 function enterImageDrag(event: DragEvent) {
-  if (!hasDraggedFiles(event)) return
+  if (!imageDropActive.value || !hasDraggedFiles(event)) return
   event.preventDefault()
-  if (!busy.value && !senderDisabled.value && !answering.value) imageDragDepth.value++
+  event.stopPropagation()
+  imageDragDepth.value++
 }
 function overImageDrag(event: DragEvent) {
-  if (!hasDraggedFiles(event)) return
+  if (!imageDropActive.value || !hasDraggedFiles(event)) return
   event.preventDefault()
+  event.stopPropagation()
   if (event.dataTransfer) event.dataTransfer.dropEffect = imageInputDisabled.value ? 'none' : 'copy'
 }
-function leaveImageDrag() { imageDragDepth.value = Math.max(0, imageDragDepth.value - 1) }
+function leaveImageDrag(event: DragEvent) {
+  if (hasDraggedFiles(event)) imageDragDepth.value = Math.max(0, imageDragDepth.value - 1)
+}
 function receiveImageDrop(event: DragEvent) {
   resetImageDrag()
-  if (!hasDraggedFiles(event)) return
+  if (!imageDropActive.value || !hasDraggedFiles(event)) return
   event.preventDefault()
-  if (!busy.value && !senderDisabled.value && !answering.value) dropImages(event)
+  event.stopPropagation()
+  dropImages(event)
 }
-watch([senderDisabled, busy, canAttachImage, answering, () => selected.value?.id], resetImageDrag)
+function receivePathDrop(event: Event) {
+  if (!imageDropActive.value || composing.value || !(event instanceof CustomEvent) || !Array.isArray(event.detail)) return
+  const paths = event.detail.filter((path: unknown): path is string => typeof path === 'string' && path.startsWith('/'))
+  if (!paths.length) return
+  addLocalAttachments(paths)
+  inputEdited.value = true
+}
+watch([activeInputKey, imageDropActive], resetImageDrag)
+// Both clients render this composer. Listen on its window so sidebar and message
+// drops reach it too, without giving settings or hidden composers a drop target.
+// Capture handled events before the desktop runtime applies its native drop policy.
+const fileDragListeners = { dragenter: enterImageDrag, dragover: overImageDrag,
+  dragleave: leaveImageDrag, dragend: resetImageDrag, drop: receiveImageDrop } as const
 function pasteMessageImages(event: ClipboardEvent) { if (!answering.value) pasteImages(event) }
 function chooseMessageImages(event: Event) {
   const count = attachedImages.value.length
@@ -139,7 +160,7 @@ function compositionEnd(event: CompositionEvent) {
   composing.value = false; compositionEndedAt = performance.now()
 }
 function notifySend() {
-  if (busy.value || (!draft.value.trim() && !attachedImages.value.length) || (!!attachedImages.value.length && !canAttachImage.value)) return
+  if (busy.value || (!draft.value.trim() && !attachedImages.value.length)) return
   emit('send')
 }
 function sendMessage() {
@@ -185,15 +206,15 @@ onMounted(() => {
   shortViewport.addEventListener('change', updateSenderMedia)
   smallViewport.addEventListener('change', updateSenderMedia)
   touchPointer.addEventListener('change', updateSenderMedia)
-  window.addEventListener('dragend', resetImageDrag)
-  window.addEventListener('drop', resetImageDrag)
+  window.addEventListener('vista:paths-dropped', receivePathDrop)
+  for (const [type, listener] of Object.entries(fileDragListeners)) window.addEventListener(type, listener as EventListener, true)
 })
 onUnmounted(() => {
   shortViewport.removeEventListener('change', updateSenderMedia)
   smallViewport.removeEventListener('change', updateSenderMedia)
   touchPointer.removeEventListener('change', updateSenderMedia)
-  window.removeEventListener('dragend', resetImageDrag)
-  window.removeEventListener('drop', resetImageDrag)
+  window.removeEventListener('vista:paths-dropped', receivePathDrop)
+  for (const [type, listener] of Object.entries(fileDragListeners)) window.removeEventListener(type, listener as EventListener, true)
 })
 </script>
 
@@ -204,7 +225,7 @@ onUnmounted(() => {
             <span>{{ t('configureModelToStart') }}</span><IconArrowRight aria-hidden="true" />
           </router-link>
         </div>
-        <Sender v-else-if="modelsReady" ref="sender" v-model:value="draft" :class="[senderClass, { 'sender-card-with-status': !!$slots.execution, 'sender-card-answering': answering }]" :content-active="answering" :data-composer-mode="answering ? 'answers' : pendingQuestion ? 'text' : 'message'" :auto-size="senderAutoSize" :disabled="senderDisabled" :loading="busy || agentWorking && !draft.trim() && !attachedImages.length" :placeholder="senderPlaceholder" :aria-label="t('sendMessage')" :enter-key-hint="touchFirst ? 'enter' : undefined" :on-key-down="senderKeyDown" @input.capture="trackInput" @compositionstart.capture="compositionStart" @compositionend.capture="compositionEnd" @paste="pasteMessageImages" @dragenter="enterImageDrag" @dragover="overImageDrag" @dragleave="leaveImageDrag" @drop="receiveImageDrop">
+        <Sender v-else-if="modelsReady" ref="sender" v-model:value="draft" :class="[senderClass, { 'sender-card-with-status': !!$slots.execution, 'sender-card-answering': answering }]" :content-active="answering" :data-composer-mode="answering ? 'answers' : pendingQuestion ? 'text' : 'message'" :auto-size="senderAutoSize" :disabled="senderDisabled" :loading="busy || agentWorking && !draft.trim() && !attachedImages.length" :placeholder="senderPlaceholder" :aria-label="t('sendMessage')" :enter-key-hint="touchFirst ? 'enter' : undefined" :on-key-down="senderKeyDown" @input.capture="trackInput" @compositionstart.capture="compositionStart" @compositionend.capture="compositionEnd" @paste="pasteMessageImages">
           <template #header>
           <router-link v-if="!selectedModel && !agentWorking" class="sender-setup" :to="{ name: 'settings', query: modalQuery() }">{{ t('configureModelToStart') }}<IconArrowRight aria-hidden="true" /></router-link>
           <div v-if="$slots.execution" class="sender-status"><slot name="execution" /></div>
@@ -214,11 +235,11 @@ onUnmounted(() => {
           </div>
           <div v-if="editingMessage" v-show="!answering" class="sender-editing" role="status"><span>{{ t(editingHistory?.branching === false ? 'editingSentMessageInPlace' : 'editingSentMessage') }}</span><v-button variant="text" :disabled="busy" @click="cancelEditMessage">{{ t('cancelEditMessage') }}</v-button></div>
           <div v-show="!answering"><ConversationQuotes :key="selected?.id" :quotes="quotedTexts" :disabled="busy" @remove="removeQuote" @locate="emit('locateQuote', $event)" /></div>
-          <div v-if="imageDragDepth" class="sender-drop-hint" :class="{ unsupported: !canAttachImage }" role="status"><IconPhoto /><strong>{{ imageDropHint }}</strong><small v-if="canAttachImage">{{ t('imageLimit') }}</small></div>
+          <div v-if="imageDragDepth" class="sender-drop-hint" role="status"><IconPaperclip /><strong>{{ imageDropHint }}</strong><small>{{ t('imageLimit') }}</small></div>
           <div v-if="attachedImages.length" v-show="!answering" class="sender-attachments" aria-live="polite">
             <div v-for="(file, index) in attachedImages" :key="index" class="sender-attachment">
-              <img :src="attachedPreviewURLs[index]" :alt="file.name">
-              <span>{{ file.name }}<small>{{ Math.ceil(file.size / 1024) }} KiB</small></span>
+              <img v-if="attachedPreviewURLs[index]" :src="attachedPreviewURLs[index]" :alt="file.name"><IconPaperclip v-else aria-hidden="true" />
+              <span :title="nativeAttachmentPath(file)">{{ file.name }}<small>{{ nativeAttachmentPath(file) || `${Math.ceil(attachmentSize(file) / 1024)} KiB` }}</small></span>
               <v-button variant="text" class="icon-button attachment-close icon-close" :aria-label="t('removeAttachment')" :disabled="busy" @click="removeImage(index)">×</v-button>
             </div>
           </div>
@@ -236,11 +257,11 @@ onUnmounted(() => {
             </div>
             <div class="sender-actions">
              <div class="composer-submit">
-              <v-tooltip v-if="canAttachImage" :title="t('addImagesHint')"><span class="sender-attach">
-                <v-button class="icon-button" variant="text" :aria-label="t('addImage')" :disabled="imageInputDisabled" @click="imageInput?.click()"><IconPhoto /><span class="sender-attach-label">{{ t('addImage') }}</span></v-button>
-                <input ref="imageInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple tabindex="-1" aria-hidden="true" :aria-label="t('addImage')" :disabled="imageInputDisabled" @change="chooseMessageImages">
+              <v-tooltip :title="t('addImagesHint')"><span class="sender-attach">
+                <v-button class="icon-button" variant="text" :aria-label="t('addImage')" :disabled="imageInputDisabled" @click="imageInput?.click()"><IconPaperclip /><span class="sender-attach-label">{{ t('addImage') }}</span></v-button>
+                <input ref="imageInput" type="file" multiple tabindex="-1" aria-hidden="true" :aria-label="t('addImage')" :disabled="imageInputDisabled" @change="chooseMessageImages">
               </span></v-tooltip>
-              <v-button variant="primary" :loading="busy" class="composer-send" :class="{ 'execution-stop-button': agentWorking && !draft.trim() && !attachedImages.length }" :disabled="answering || busy || senderDisabled || (!!attachedImages.length && !canAttachImage) || (!agentWorking && !draft.trim() && !attachedImages.length)" :aria-label="busy ? sendButtonText : sendButtonLabel" :title="agentWorking && !draft.trim() && !attachedImages.length ? `${t('cancelExecution')} · Esc` : defaultSendHint" :aria-keyshortcuts="agentWorking && !draft.trim() && !attachedImages.length ? 'Escape' : undefined" @click="agentWorking && !draft.trim() && !attachedImages.length ? cancelExecution() : sendMessage()"><template v-if="!busy"><span v-if="agentWorking && !draft.trim() && !attachedImages.length" class="composer-stop-mark" aria-hidden="true" /><IconArrowUp v-else aria-hidden="true" /></template><span class="composer-send-label">{{ sendButtonText }}</span></v-button>
+              <v-button variant="primary" :loading="busy" class="composer-send" :class="{ 'execution-stop-button': agentWorking && !draft.trim() && !attachedImages.length }" :disabled="answering || busy || senderDisabled || (!agentWorking && !draft.trim() && !attachedImages.length)" :aria-label="busy ? sendButtonText : sendButtonLabel" :title="agentWorking && !draft.trim() && !attachedImages.length ? `${t('cancelExecution')} · Esc` : defaultSendHint" :aria-keyshortcuts="agentWorking && !draft.trim() && !attachedImages.length ? 'Escape' : undefined" @click="agentWorking && !draft.trim() && !attachedImages.length ? cancelExecution() : sendMessage()"><template v-if="!busy"><span v-if="agentWorking && !draft.trim() && !attachedImages.length" class="composer-stop-mark" aria-hidden="true" /><IconArrowUp v-else aria-hidden="true" /></template><span class="composer-send-label">{{ sendButtonText }}</span></v-button>
             </div></div></div></template>
         </Sender>
 </template>

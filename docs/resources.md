@@ -6,11 +6,10 @@ Vista stores immutable originals in the selected local or encrypted object-stora
 The fixed local location is `state/resources/<first 2 hash characters>/<full SHA-256>`.
 Identical bytes share one active original across all Sessions; retained physical copies are accounted separately. Originals are not resized or
 recompressed. PNG/JPEG/WebP/GIF originals are limited to 50 MiB per image in both the UI and Worker.
-`read_resource` also imports local images, including tool downloads and previously extracted video frames.
-Audio/video input and automatic frame extraction are not supported.
+Uploads retain original bytes of any file format, up to 50 MiB each. `read_resource` reads an accessible path without publishing a retained copy.
 This library is separate from project working directories and output/process logs.
 
-Generated image and video originals reuse the same backends, SHA-256 IDs and Session ownership. Generated MP4/WebM originals are limited to 128 MiB and remain available by resource ID after the upstream URL expires. The original video is a result, not a video attachment or model input. The tool reports success only after the Session owns the original. Decisions retain their structured result as a tool artifact, not a media resource. `list_resources` lists media references; `read_resource` still supplies only image input to models.
+Generated image and video originals reuse the same backends, SHA-256 IDs and Session ownership. Generated MP4/WebM originals are limited to 128 MiB and remain available by resource ID after the upstream URL expires. The original video is retained as a result; direct input requires a compatible model and adapter. The tool reports success only after the Session owns the original. Decisions retain their structured result as a tool artifact, not a media resource. `list_resources` lists generated media and files delivered through `publish_resource`, not user inputs. `stage_resource` makes an owned original available as a local path for other tools without publishing an output. `read_resource` accepts inputs and outputs; Gemini adapters can also inline PDF, audio, or video when declared by the model.
 
 ## Storage location
 
@@ -56,7 +55,7 @@ that request succeeds, later requests retain resource metadata and hashes only.
 The model explicitly calls `read_resource` when it needs to inspect an original
 again. A text-only model sees metadata and an omission notice; switching models
 does not automatically resend earlier attachments or modify canonical history.
-`read_resource` accepts exactly one of `path` (an absolute local image path) or `hash` (an exact hash owned by the conversation).
+`read_resource` accepts exactly one of `path` (an absolute local file path) or `hash` (an exact hash owned by the conversation).
 Path reads copy the original into the library before activating it; later reads survive source-file changes or deletion.
 Both tools return a session-owned HTTP `url` alongside each resource reference. Replies can display it with `![description](url)`; local filesystem paths and `file:` URLs are not browser image URLs. These URLs reuse the existing ownership-checked original download route. Previously saved replies with incorrect paths are not rewritten.
 Summaries include resource hashes. `list_resources` lists retained originals with

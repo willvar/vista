@@ -153,12 +153,12 @@ func TestCompactedHistoricalImageCanBeListedAndRereadWithoutAddingChatMessages(t
 	}
 	runtime := &toolRuntime{parent: command}
 	listed, err := runtime.listResources(ctx, resourceCall("list_resources", `{}`))
-	if err != nil || !strings.Contains(listed, refs[0].Hash) || !strings.Contains(listed, "original.png") {
-		t.Fatalf("compacted resource could not be discovered: %s %v", listed, err)
+	if err != nil || strings.Contains(listed, refs[0].Hash) {
+		t.Fatalf("user input leaked into output listing: %s %v", listed, err)
 	}
 	var listing struct{ Resources []resourceLink }
-	if err := json.Unmarshal([]byte(listed), &listing); err != nil || len(listing.Resources) != 1 || listing.Resources[0].URL != "/api/sessions/session/resources/"+refs[0].Hash {
-		t.Fatalf("listed image has no browser URL: %s %v", listed, err)
+	if err := json.Unmarshal([]byte(listed), &listing); err != nil || len(listing.Resources) != 0 {
+		t.Fatalf("unexpected output listing: %s %v", listed, err)
 	}
 	before, _ := db.MessagesBefore(ctx, "session", 0, 20)
 	answer, err := Run(ctx, command, func(workerproto.Result) error { return nil })
@@ -190,62 +190,25 @@ func resourceCall(name, arguments string) provider.ToolCall {
 	return call
 }
 
-func TestReadResourceImportsLocalOriginalWithSessionOwnership(t *testing.T) {
+func TestReadResourceLocalOriginalIsRequestOnly(t *testing.T) {
 	db, ctx := checkpointFixture(t)
 	path := filepath.Join(t.TempDir(), "downloaded.png")
-	data := append(resourcePNG(t), make([]byte, 2<<20)...)
+	data := resourcePNG(t)
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	command := workerproto.Command{SessionID: "session", RunID: "tool-image", Model: modelcfg.Model{Provider: "openai-chat", ID: "fixture"}}
-	if _, _, err := db.BeginRun(ctx, "session", command.RunID, "tool-input", "Inspect an image"); err != nil {
-		t.Fatal(err)
-	}
-	r := &toolRuntime{parent: command, emit: func(result workerproto.Result) error {
-		if result.Kind == "resource_import" {
-			return db.AttachResource(ctx, "session", *result.Resource, &result)
-		}
+	var imported bool
+	r := &toolRuntime{parent: workerproto.Command{SessionID: "session", Model: modelcfg.Model{Provider: "openai-chat"}}, emit: func(result workerproto.Result) error {
+		imported = imported || result.Kind == "resource_import"
 		return nil
 	}}
 	args, _ := json.Marshal(map[string]string{"path": path})
-	output, err := r.readResource(ctx, resourceCall("read_resource", string(args)))
-	if err != nil || len(r.resourceResults) != 1 || !strings.Contains(output, "visualInput") {
-		t.Fatalf("path image: %v", err)
+	result, err := r.readResource(ctx, resourceCall("read_resource", string(args)))
+	if err != nil || imported || r.resourceInput == nil || !bytes.Equal(r.resourceInput.Data, data) || strings.Contains(result, "url") {
+		t.Fatalf("not a transient read: %s %v", result, err)
 	}
-	ref := r.resourceResults[0]
-	var result struct{ Resource resourceLink }
-	if err := json.Unmarshal([]byte(output), &result); err != nil || result.Resource.URL != "/api/sessions/session/resources/"+ref.Hash || result.Resource.Ref != ref {
-		t.Fatalf("imported image has no original browser reference: %s %v", output, err)
-	}
-	if _, err = db.SessionResource(ctx, "session", ref.Hash); err != nil {
-		t.Fatal("ownership not committed", err)
-	}
-	if err = os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	request, err := materializeResources(ctx, command, []provider.ChatMessage{(provider.ChatMessage{Role: "tool", Resources: []resources.Ref{ref}}).WithVisualInput(true)})
-	if err != nil || len(request[0].Images) != 1 || !bytes.Equal(request[0].Images[0].Data, data) {
-		t.Fatalf("tool image unavailable after source removal: %v", err)
-	}
-	args, _ = json.Marshal(map[string]string{"hash": ref.Hash})
-	if _, err = r.readResource(ctx, resourceCall("read_resource", string(args))); err != nil {
-		t.Fatal("original cannot be reread by hash", err)
-	}
-	events, err := db.EventsAfter(ctx, "session", 0, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reads := 0
-	for _, event := range events {
-		if event.Kind == "resource_import" {
-			reads++
-		}
-	}
-	if reads != 2 {
-		t.Fatal("path and hash reads must both retain their history boundary", reads)
-	}
-	args, _ = json.Marshal(map[string]string{"path": path, "hash": ref.Hash})
-	if _, err = r.readResource(ctx, resourceCall("read_resource", string(args))); err == nil {
-		t.Fatal("ambiguous image selector accepted")
+	refs, err := db.SessionResources(ctx, "session", "", 16)
+	if err != nil || len(refs) != 0 {
+		t.Fatalf("local read retained ownership: %v %v", refs, err)
 	}
 }

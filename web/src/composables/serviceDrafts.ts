@@ -3,9 +3,20 @@ import { VistaAPIError, type VistaClient } from '@vista/client'
 import { profileStorageKey } from '../client/profileScope.ts'
 import type { QuotedReply } from '../state/quotedReply.ts'
 
-export type DraftImage = { hash: string; name: string; mediaType: string; bytes: number }
-type Saved = { revision: number; text: string; quote?: QuotedReply | null; images: DraftImage[] }
+export type DraftImage = { hash: string; name: string; mediaType: string; bytes: number; referenceOnly?: boolean }
+type Saved = { revision: number; text: string; quote?: QuotedReply | null; images: DraftImage[]; paths?: string[] }
 export type DraftInput = { text: string; quote: QuotedReply | null; files: File[] }
+// Native references use the same composer list without treating placeholders as upload bodies.
+const nativePaths = new WeakMap<File, string>()
+export function nativeAttachment(path: string) {
+  const file = new File([], path.split('/').at(-1) || path)
+  nativePaths.set(file, path)
+  return file
+}
+export const nativeAttachmentPath = (file: File) => nativePaths.get(file)
+export const attachmentPaths = (files: File[]) => files.flatMap(file => { const path = nativeAttachmentPath(file); return path ? [path] : [] })
+const referenceSizes = new WeakMap<File, number>()
+export const attachmentSize = (file: File) => referenceSizes.get(file) ?? file.size
 function sameInput(a: DraftInput | undefined,b: DraftInput) { return !!a && a.text===b.text && a.quote===b.quote && a.files.length===b.files.length && a.files.every((file,i)=>file===b.files[i]) }
 
 type Pending = Omit<Saved, 'images'> & { images?: DraftImage[] }
@@ -46,8 +57,8 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
   function remember(key: string, e: Entry) {
     if (!e.current) return false
     const { text, quote, files } = e.current
-    const images = files.map(file => refs.get(file)).map(image => image?.key === key ? image.ref : undefined)
-    const pending = { revision: e.conflictBase ?? e.saved?.revision ?? 0, text, quote, images: images.every(Boolean) ? images : undefined }
+    const images = files.filter(file => !nativeAttachmentPath(file)).map(file => refs.get(file)).map(image => image?.key === key ? image.ref : undefined)
+    const pending = { revision: e.conflictBase ?? e.saved?.revision ?? 0, text, quote, paths: attachmentPaths(files), images: images.every(Boolean) ? images : undefined }
     try {
       sessionStorage.setItem(pendingDraftKey(key), JSON.stringify(pending))
       return true
@@ -87,14 +98,17 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
         const files = await Promise.all(chosen.map(async image => {
           const existing = e.current?.files.find(file => refs.get(file)?.ref.hash === image.hash && file.name === image.name)
           if (existing) return existing
-          const blob = await client.image(`${path(key)}/images/${image.hash}`, signal)
+          const blob = image.referenceOnly && !image.mediaType.startsWith('image/') ? new Blob() : await client.image(`${path(key)}/images/${image.hash}`, signal)
           const file = new File([blob], image.name, { type: image.mediaType })
           refs.set(file, { key, ref: image })
+          referenceSizes.set(file, image.bytes)
           return file
         }))
+        files.push(...((pending?.revision === candidate.revision ? pending.paths : undefined) ?? candidate.paths ?? []).map(nativeAttachment))
         if (signal.aborted || e.dirty) return
         e.saved = candidate
         const matches = pending?.text === candidate.text && JSON.stringify(pending?.quote || null) === JSON.stringify(candidate.quote || null)
+          && (pending?.paths === undefined || JSON.stringify(pending.paths) === JSON.stringify(candidate.paths ?? []))
           && (pending?.images === undefined || JSON.stringify(pending.images) === JSON.stringify(candidate.images))
         if (pending && (!matches || pending.revision === candidate.revision)) {
           e.current = { text: pending.text, quote: pending.quote || null, files }
@@ -142,7 +156,7 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
     if (e.current) apply(key, e.current)
     const pending = !e.current ? readPending(pendingDraftKey(key)) : undefined
     if (pending) {
-      apply(key, { text: pending.text, quote: pending.quote || null, files: [] })
+      apply(key, { text: pending.text, quote: pending.quote || null, files: (pending.paths ?? []).map(nativeAttachment) })
       void refresh(key, signal)
       return
     }
@@ -166,6 +180,7 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
   }
   async function save(key: string, input: DraftInput, caller?: AbortSignal): Promise<{ key: string; revision: number; images: DraftImage[] }> {
     const e = entry(key)
+    const paths = attachmentPaths(input.files)
     const signal = caller ? AbortSignal.any([writeLifetime.signal, caller]) : writeLifetime.signal
     clearTimeout(e.timer)
     return serialize(e, async () => {
@@ -180,16 +195,19 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
         }
         const images: DraftImage[] = []
         for (const file of input.files) {
+          if (nativeAttachmentPath(file)) continue
           const known = refs.get(file)
           if (known?.key === key && e.saved.images.some(image => image.hash === known.ref.hash)) { images.push(known.ref); continue }
-          e.saved = await client.request<Saved>(`${path(key)}/images?revision=${e.saved.revision}&name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': file.type }, body: file, signal })
+          // A restored metadata-only file is not an empty upload.
+          if (known && file.size !== known.ref.bytes) throw Error('The saved attachment is no longer available; reselect the original file.')
+          e.saved = await client.request<Saved>(`${path(key)}/attachments?revision=${e.saved.revision}&name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file, signal })
           const ref = e.saved.images.at(-1)
           if (!ref) throw Error('Attachment upload did not return a reference')
           refs.set(file, { key, ref }); images.push(ref)
           if (e.dirty) remember(key, e)
         }
-        if (input.text !== e.saved.text || JSON.stringify(input.quote || null) !== JSON.stringify(e.saved.quote || null) || JSON.stringify(images) !== JSON.stringify(e.saved.images) || e.saved.revision === 0) {
-          e.saved = await client.request<Saved>(path(key), { method: 'PUT', body: JSON.stringify({ revision: e.saved.revision, text: input.text, quote: input.quote, images }), signal })
+        if (input.text !== e.saved.text || JSON.stringify(input.quote || null) !== JSON.stringify(e.saved.quote || null) || JSON.stringify(images) !== JSON.stringify(e.saved.images) || JSON.stringify(paths) !== JSON.stringify(e.saved.paths ?? []) || e.saved.revision === 0) {
+          e.saved = await client.request<Saved>(path(key), { method: 'PUT', body: JSON.stringify({ revision: e.saved.revision, text: input.text, quote: input.quote, images, ...(paths.length || e.saved.paths?.length ? { paths } : {}) }), signal })
         }
         signal.throwIfAborted()
         if (sameInput(e.current,input) || !e.current) { e.current = input; e.dirty = false }

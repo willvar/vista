@@ -884,6 +884,20 @@ func (a *App) session(w http.ResponseWriter, r *http.Request) {
 		a.uploadResource(w, r, item.ID)
 		return
 	}
+	if len(bits) == 4 && bits[1] == "messages" && bits[3] == "attachments" && r.Method == http.MethodGet {
+		messageID, err := uuid.Parse(bits[2])
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		refs, err := a.store.MessageResources(r.Context(), item.ID, messageID.String())
+		if err != nil {
+			http.Error(w, "could not read message attachments", 500)
+			return
+		}
+		jsonOut(w, refs)
+		return
+	}
 	if len(bits) == 5 && bits[1] == "messages" && bits[3] == "images" && r.Method == "GET" {
 		messageID, parseErr := uuid.Parse(bits[2])
 		index, indexErr := strconv.Atoi(bits[4])

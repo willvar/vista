@@ -1,5 +1,5 @@
 import { profileStorageKey } from '../client/profileScope.ts'
-import { serviceDrafts, type DraftInput } from './serviceDrafts.ts'
+import { attachmentPaths, nativeAttachment, nativeAttachmentPath, serviceDrafts, type DraftInput } from './serviceDrafts.ts'
 import { computed, onScopeDispose, reactive, ref, toRefs, watch, type Ref } from 'vue'
 import { VistaAPIError, mergeSessionTitle, restoreConversationSnapshot, createConversationSync, appendMessage, createConversationState, messageResults, runResults, pruneConversationWindow, reduceConversationEvent, replyTraceSegments, trailingTraceSegment, conversationItems, displayBodyVersion, displayOutputKey, hydrateMainOutput, mainOutputKey, mainOutputText, mergeMainOutputs, confirmInputEvent, projectInputQueue, jobActive } from '@vista/client'
 import type { VistaClient, MessageDraft, HistoryChange, ImageRef, ConversationSyncStatus, ConversationSyncDiagnostics, Artifact, ConversationSnapshot, CompactionStatus, ContextUsage, Job, MainOutput, Message, ModelCatalog, OutputView, QuestionAnswer, QueuedInput, SendMessageResult, Session, SessionActionPreview, StreamEvent, ReplyTraceSegment, ConversationItem, MainOutputRecord } from '@vista/client'
@@ -439,7 +439,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   }, { flush: 'sync' })
   watch(attachedImages, files => {
     for (const url of attachedPreviewURLs.value) URL.revokeObjectURL(url)
-    attachedPreviewURLs.value = files.map(file => URL.createObjectURL(file))
+    attachedPreviewURLs.value = files.map(file => ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type) ? URL.createObjectURL(file) : '')
     stageDraft()
   }, { flush: 'sync' })
   watch(sessions, list => {
@@ -882,22 +882,24 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     input.value = ''
   }
   function addImages(files: File[]) {
+    if (!files.length) return
     const next = [...attachedImages.value, ...files]
-    if (next.some(file => file.size < 1 || file.size > 50 * 1048576 || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type))) { error.value = t('imageLimit'); return }
+    if (persisted ? next.length > 32 || next.some(file => file.size > 50 * 1048576) : next.some(file => file.size < 1 || file.size > 50 * 1048576 || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type))) { error.value = t('imageLimit'); return }
     attachedImages.value = next
     error.value = ''
   }
+  function addLocalAttachments(paths: string[]) { addImages(paths.map(nativeAttachment)) }
   function pasteImages(event: ClipboardEvent) {
     const files = Array.from(event.clipboardData?.items || []).filter(item => item.kind === 'file').map(item => item.getAsFile()).filter((file): file is File => !!file)
     if (!files.length) return
     event.preventDefault()
-    if (canAttachImage.value) addImages(files)
+    if (persisted || canAttachImage.value) addImages(files)
     else error.value = t('imageUnsupported')
   }
   function dropImages(event: DragEvent) {
     const files = Array.from(event.dataTransfer?.files || [])
     if (!files.length) return
-    if (canAttachImage.value) addImages(files)
+    if (persisted || canAttachImage.value) addImages(files)
     else error.value = t('imageUnsupported')
   }
   function removeImage(index: number) { attachedImages.value = attachedImages.value.filter((_, item) => item !== index) }
@@ -974,14 +976,16 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       }
       if (!scope) return
       if (!current(scope)) return
-      const images: ImageRef[] = saved?.images || []
+      // Older drafts can hold direct-input images; the composer sends references only.
+      const images: ImageRef[] = saved?.images.map(image => ({ ...image, referenceOnly: true })) || []
       for (const file of saved ? [] : files) {
-        images.push(await request<ImageRef>(scope, `/sessions/${scope.id}/resources?name=${encodeURIComponent(file.name)}`, {
-          method: 'POST', headers: { 'Content-Type': file.type }, body: file,
+        if (nativeAttachmentPath(file)) continue
+        images.push(await request<ImageRef>(scope, `/sessions/${scope.id}/resources?name=${encodeURIComponent(file.name)}${persisted ? '&attachment=1' : ''}`, {
+          method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file,
         }))
         if (!current(scope)) return
       }
-      const result = await request<SendMessageResult>(scope, `/sessions/${scope.id}/messages`, { method: 'POST', body: JSON.stringify({ content, images, modelKey, reasoningEffort, processingTier, ...(edited ? { replacesMessageId: edited.id, historyChange: editingHistory.value } : {}), ...(saved ? { draft: {key:saved.key,revision:saved.revision} } : {}) }) })
+      const result = await request<SendMessageResult>(scope, `/sessions/${scope.id}/messages`, { method: 'POST', body: JSON.stringify({ content, images, ...(attachmentPaths(files).length ? { attachmentPaths: attachmentPaths(files) } : {}), modelKey, reasoningEffort, processingTier, ...(edited ? { replacesMessageId: edited.id, historyChange: editingHistory.value } : {}), ...(saved ? { draft: {key:saved.key,revision:saved.revision} } : {}) }) })
       if (!current(scope)) return
       if (persisted) restoringDraft = true
       if (draft.value === text) draft.value = ''
@@ -1028,7 +1032,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       if (generation === startedGeneration) firstSendController = null
     }
   }
-  function submitMessage() { if (!busy.value && (!attachedImages.value.length || canAttachImage.value)) void send() }
+  function submitMessage() { if (!busy.value && (persisted || !attachedImages.value.length || canAttachImage.value)) void send() }
   function canRetryFailure(failure: FailureContext) {
     return failure.kind === 'execution' && !!selected.value?.open && !selected.value.executing && !busy.value
       && !manualCompacting.value && !compactionRequestPending.value && canAnalyzeFailure.value
@@ -1280,6 +1284,6 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     selectSession, clearSession, refreshConversation, loadOlderActivity, showRecentActivity, loadOlder, loadNewer, loadLatest, markRead,
     send, submitMessage, analyzingFailure, canAnalyzeFailure, analyzeFailure, canRetryFailure, retryFailure, submitQuestion, cancelExecution, readModelOutput, modelOutputLoading, modelOutputFailure,
     fullMessageText, resultsForMessage, resultsForRun, resultsForTrace, traceSegment, trailingTrace, runStartedAt, runReplyTurns, runActivityAnchor, firstRunSequence, liveDrafts,
-    hasVisibleRun, chooseImages, addImages, pasteImages, dropImages, removeImage,
+    hasVisibleRun, chooseImages, addImages, addLocalAttachments, pasteImages, dropImages, removeImage,
   }
 }

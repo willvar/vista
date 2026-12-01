@@ -135,13 +135,13 @@ export type ServerStatus = {
   sampledAt: string
 }
 export type QuestionReplyInput = { runId: string; callId?: string; answers: QuestionAnswer[] }
-export type SendMessageInput = { content?: string; images?: Array<{ mediaType: string; hash: string; bytes: number; name?: string }>; questionReply?: QuestionReplyInput; modelKey?: string; reasoningEffort?: string }
+export type SendMessageInput = { content?: string; attachmentPaths?: string[]; images?: Array<{ mediaType: string; hash: string; bytes: number; name?: string; referenceOnly?: boolean }>; questionReply?: QuestionReplyInput; modelKey?: string; reasoningEffort?: string }
 export type ConversationBranch = {
   id: string; rootId: string; parentId?: string; forkMessageId?: string; forkBefore?: number; createdAt: string; open: boolean
   firstMessageId?: string; firstMessageSequence?: number
 }
 export type HistoryChange = { branching?: boolean; throughSequence?: number }
-export type ImageRef = { hash: string; name: string; mediaType: string; bytes: number }
+export type ImageRef = { hash: string; name: string; mediaType: string; bytes: number; referenceOnly?: boolean }
 export type MessageDraft = HistoryChange & { message: Message; images: ImageRef[]; session?: Session }
 export type HistoryVersion = { version: number; createdAt: string; reason: 'edit' | 'withdraw' | 'restore' }
 export type HistoryVersionList = { items: HistoryVersion[]; nextBefore?: number }

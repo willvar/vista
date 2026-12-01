@@ -479,6 +479,7 @@ func (c Catalog) resolve(key string, allowDisabled bool) (modelcfg.Model, string
 			model.ProxyID = item.ProxyID
 			imageInput := slices.Contains(item.EffectiveInputModalities(), "image") && provider.SupportsImageInput(model.Provider)
 			model.ImageInput = &imageInput
+			model.DeclaredInputModalities = slices.Clone(item.EffectiveInputModalities())
 			return model, key, nil
 		}
 	}

@@ -82,11 +82,12 @@ type Message struct {
 }
 
 type Image struct {
-	Hash      string
-	Name      string
-	Bytes     int64
-	MediaType string
-	Data      []byte
+	ReferenceOnly bool
+	Hash          string
+	Name          string
+	Bytes         int64
+	MediaType     string
+	Data          []byte
 }
 
 type Event struct {

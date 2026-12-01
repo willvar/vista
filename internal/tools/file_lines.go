@@ -42,13 +42,20 @@ func ReadLines(ctx context.Context, path string, start, count, pageBytes int, ou
 	if !info.Mode().IsRegular() {
 		return LinePage{}, errors.New("file must be regular")
 	}
-	page := LinePage{Path: path, StartLine: start}
+	return ReadLinesFrom(ctx, f, path, start, count, pageBytes, output)
+}
+
+func ReadLinesFrom(ctx context.Context, f io.ReadSeeker, identity string, start, count, pageBytes int, output *os.File) (LinePage, error) {
+	if start < 1 || count < 1 || pageBytes < 1 {
+		return LinePage{}, errors.New("invalid line range")
+	}
+	page := LinePage{Path: identity, StartLine: start}
 	hash := sha256.New()
 	line, selected, lineStart, written := 1, 0, int64(0), int64(0)
 	accepting := true
 	lineOpen := false
 	escapedBytes := 0
-	err = scanText(ctx, io.TeeReader(f, hash), func(fragment []byte, end bool) error {
+	err := scanText(ctx, io.TeeReader(f, hash), func(fragment []byte, end bool) error {
 		page.Bytes += int64(len(fragment))
 		if line >= start && selected < count && accepting {
 			if !lineOpen {

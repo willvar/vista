@@ -3,8 +3,11 @@ package provider
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
+
 	"net/http"
 	"strings"
+	modelcfg "vista/internal/model"
 	"vista/internal/resources"
 )
 
@@ -82,12 +85,12 @@ func imageBase64(dataURL string) string {
 // This never creates a user message in the conversation or checkpoint.
 func projectToolImages(messages []ChatMessage) []ChatMessage {
 	var result []ChatMessage
-	var images []Image
+	var images, media []Image
 	var calls []string
 	flush := func() {
-		if len(images) != 0 {
-			result = append(result, ChatMessage{Role: "user", Content: "Runtime attachments from tool calls " + strings.Join(calls, ", ") + ". These are the tools' image results, not a new user request.", Images: images})
-			images, calls = nil, nil
+		if len(images)+len(media) != 0 {
+			result = append(result, ChatMessage{Role: "user", Content: "Runtime attachments from tool calls " + strings.Join(calls, ", ") + ". These are tool results, not a new user request.", Images: images, InlineMedia: media})
+			images, media, calls = nil, nil, nil
 		}
 	}
 	for _, message := range messages {
@@ -100,13 +103,73 @@ func projectToolImages(messages []ChatMessage) []ChatMessage {
 		}
 		if message.Role != "tool" {
 			flush()
-		} else if len(message.Images) != 0 {
+		} else if len(message.Images)+len(message.InlineMedia) != 0 {
 			images = append(images, message.Images...)
+			media = append(media, message.InlineMedia...)
 			calls = append(calls, message.ToolCallID)
-			message.Images = nil
+			message.Images, message.InlineMedia = nil, nil
 		}
 		result = append(result, message)
 	}
 	flush()
 	return result
+}
+
+// MaxInlineResourceBytes leaves headroom for base64 and the rest of a Gemini
+// request. Other adapters can provide their own limits when they add support.
+const MaxInlineResourceBytes = 14 << 20
+
+func ResourceModality(mediaType string) string {
+	switch mediaType {
+	case "application/pdf":
+		return "pdf"
+	case "audio/aac", "audio/flac", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/wav", "audio/wave", "audio/webm", "application/ogg":
+		return "audio"
+	case "video/mp4", "video/webm":
+		return "video"
+	default:
+		if resources.ValidImageType(mediaType) {
+			return "image"
+		}
+		return ""
+	}
+}
+
+func DetectResourceMedia(data []byte) string { return resources.DetectMediaType(data) }
+
+func ValidateResourceInput(model modelcfg.Model, media Image) error {
+	modality := ResourceModality(media.MediaType)
+	if modality == "" {
+		return fmt.Errorf("original format %q has no supported model input representation; use a file tool instead", media.MediaType)
+	}
+	if err := ResourceInputError(model, modality); err != nil {
+		return err
+	}
+	if modality == "image" {
+		return validateImage(media)
+	}
+	if len(media.Data) == 0 || len(media.Data) > MaxInlineResourceBytes {
+		return errors.New("non-image inline input must be 1 byte to 14 MiB")
+	}
+	if DetectResourceMedia(media.Data) != media.MediaType {
+		return errors.New("resource media type does not match content")
+	}
+	return nil
+}
+
+func validateInlineInputs(model modelcfg.Model, media []Image) error {
+	total := 0
+	for _, item := range media {
+		if ResourceModality(item.MediaType) == "image" {
+			return errors.New("images must use the image input channel")
+		}
+		if err := ValidateResourceInput(model, item); err != nil {
+			return err
+		}
+		total += len(item.Data)
+		if total > MaxInlineResourceBytes {
+			return errors.New("combined non-image inline input exceeds 14 MiB")
+		}
+	}
+	return nil
 }

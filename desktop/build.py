@@ -47,7 +47,9 @@ def build(output, test=False, version="dev"):
         module = staging / f"{WAILS}@{wails_version}"
         version_suffix = wails_version.removeprefix("v")
         patches = [DESKTOP / f"wails-{version_suffix}-host-js.patch"]
-        if platform == "windows":
+        if platform == "linux":
+            patches.append(DESKTOP / f"wails-{version_suffix}-linux-native-drop.patch")
+        elif platform == "windows":
             patches.append(DESKTOP / f"wails-{version_suffix}-windows.patch")
         elif platform == "darwin":
             patches.append(DESKTOP / f"wails-{version_suffix}-darwin-activation.patch")

@@ -18,6 +18,9 @@ const MaxImageBytes = resources.MaxImageBytes
 
 func ValidateImages(images []Image) error {
 	for _, image := range images {
+		if image.ReferenceOnly && resources.ValidAttachmentRef(image.Ref()) {
+			continue
+		}
 		if len(image.Data) == 0 && resources.ValidHash(image.Hash) && image.Bytes > 0 && image.Bytes <= MaxImageBytes && resources.ValidImageType(image.MediaType) && len(image.Name) <= 1024 {
 			continue
 		}
@@ -37,7 +40,7 @@ func ValidateImages(images []Image) error {
 }
 
 func (image Image) Ref() resources.Ref {
-	return resources.Ref{Hash: image.Hash, MediaType: image.MediaType, Bytes: image.Bytes, Name: image.Name}
+	return resources.Ref{Hash: image.Hash, MediaType: image.MediaType, Bytes: image.Bytes, Name: image.Name, ReferenceOnly: image.ReferenceOnly}
 }
 
 func (s *Store) lockImages(ctx context.Context, images []Image) (func(), error) {
@@ -82,19 +85,23 @@ func (s *Store) writeImages(ctx context.Context, tx *gorm.DB, sessionID, table, 
 		if _, err := execSQL(ctx, tx, "INSERT INTO session_resources(session_id,hash,name) VALUES(?,?,?) ON CONFLICT DO NOTHING", sessionID, hash, image.Name); err != nil {
 			return err
 		}
-		if _, err := execSQL(ctx, tx, "INSERT INTO "+table+"("+column+",position,hash,name) VALUES(?,?,?,?)", id, position, hash, image.Name); err != nil {
+		if _, err := execSQL(ctx, tx, "INSERT INTO "+table+"("+column+",position,hash,name,reference_only) VALUES(?,?,?,?,?)", id, position, hash, image.Name, image.ReferenceOnly); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func readResourceRows(rows *sql.Rows) ([]resources.Ref, error) {
+func readResourceRows(rows *sql.Rows, referenceMode ...bool) ([]resources.Ref, error) {
 	defer rows.Close()
 	result := []resources.Ref{}
 	for rows.Next() {
 		var ref resources.Ref
-		if err := rows.Scan(&ref.Hash, &ref.MediaType, &ref.Bytes, &ref.Name); err != nil {
+		dest := []any{&ref.Hash, &ref.MediaType, &ref.Bytes, &ref.Name}
+		if len(referenceMode) > 0 {
+			dest = append(dest, &ref.ReferenceOnly)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		result = append(result, ref)
@@ -103,13 +110,13 @@ func readResourceRows(rows *sql.Rows) ([]resources.Ref, error) {
 }
 
 func (s *Store) MessageResources(ctx context.Context, sessionID, messageID string) ([]resources.Ref, error) {
-	rows, err := s.orm.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name FROM message_resources i
+	rows, err := s.orm.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only FROM message_resources i
  JOIN resources r ON r.hash=i.hash JOIN history_messages m ON m.id=i.message_id
  WHERE m.session_id=? AND m.id=? ORDER BY i.position`, sessionID, messageID).Rows()
 	if err != nil {
 		return nil, err
 	}
-	return readResourceRows(rows)
+	return readResourceRows(rows, true)
 }
 
 func (s *Store) ResolveImages(ctx context.Context, refs []resources.Ref) ([]Image, error) {
@@ -123,6 +130,10 @@ func (s *Store) ResolveImages(ctx context.Context, refs []resources.Ref) ([]Imag
 	defer unlock()
 	images := make([]Image, 0, len(refs))
 	for _, ref := range refs {
+		if ref.ReferenceOnly {
+			images = append(images, Image{Hash: ref.Hash, MediaType: ref.MediaType, Bytes: ref.Bytes, Name: ref.Name, ReferenceOnly: true})
+			continue
+		}
 		if ref.Bytes > MaxImageBytes {
 			return nil, errors.New("image exceeds 50 MiB")
 		}
@@ -174,12 +185,29 @@ func (s *Store) SessionResources(ctx context.Context, sessionID string, after st
 	return readResourceRows(rows)
 }
 
+// SessionOutputs lists completed generation results, not everything that keeps
+// a byte object alive. The event projection also follows restored branches.
+func (s *Store) SessionOutputs(ctx context.Context, sessionID, after string, limit int) ([]resources.Ref, error) {
+	rows, err := s.orm.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,sr.name
+ FROM resources r JOIN session_resources sr ON sr.hash=r.hash
+ JOIN (SELECT DISTINCT json_extract(data,'$.tool.generated.hash') AS hash FROM history_events
+       WHERE session_id=? AND kind='tool' AND json_extract(data,'$.status')='succeeded'
+       AND json_type(data,'$.tool.generated.hash')='text'
+       UNION SELECT json_extract(data,'$.resource.hash') FROM history_events
+       WHERE session_id=? AND kind='resource_import' AND json_extract(data,'$.output')=1) outputs ON outputs.hash=r.hash
+ WHERE sr.session_id=? AND (?='' OR r.hash>?) ORDER BY r.hash LIMIT ?`, sessionID, sessionID, sessionID, after, after, limit).Rows()
+	if err != nil {
+		return nil, err
+	}
+	return readResourceRows(rows)
+}
+
 // AttachResource is called only for Worker-verified originals while that Worker
 // holds the library lock. Workers publish bytes; Server alone commits ownership.
 // A tool source records the history boundary that retains an imported/reread
 // original across later rollbacks. Unsent HTTP uploads have no tool source.
 func (s *Store) AttachResource(ctx context.Context, sessionID string, ref resources.Ref, source *workerproto.Result, stamps ...resources.Stamp) error {
-	if !resources.ValidHash(ref.Hash) || !resources.ValidResourceSize(ref.MediaType, ref.Bytes) || len(ref.Name) > 1024 {
+	if !resources.ValidHash(ref.Hash) || !(resources.ValidResourceSize(ref.MediaType, ref.Bytes) || ref.ReferenceOnly && resources.ValidAttachmentRef(ref)) || len(ref.Name) > 1024 {
 		return errors.New("invalid resource reference")
 	}
 	stamp, err := s.ResourceControl().Current(ctx)
@@ -232,7 +260,7 @@ func (s *Store) AttachResource(ctx context.Context, sessionID string, ref resour
 		return err
 	}
 	if source != nil {
-		if _, err = appendEvent(ctx, tx, sessionID, "resource_import", map[string]any{"runId": source.RunID, "taskId": source.TaskID, "resource": ref}); err != nil {
+		if _, err = appendEvent(ctx, tx, sessionID, "resource_import", map[string]any{"runId": source.RunID, "taskId": source.TaskID, "resource": ref, "output": source.ResourceOutput}); err != nil {
 			return err
 		}
 	}

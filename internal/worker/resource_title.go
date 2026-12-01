@@ -42,6 +42,9 @@ func resourceTitle(ctx context.Context, command workerproto.Command, admit func(
 	}
 	visual := make([]provider.Image, 0, len(images))
 	for _, image := range images {
+		if image.ReferenceOnly {
+			continue
+		}
 		visual = append(visual, provider.Image{MediaType: image.MediaType, Data: image.Data})
 	}
 	return sessiontitle.Generate(replylanguage.WithDefault(ctx, command.ReplyLanguage), command.Model, command.Prompt, visual)

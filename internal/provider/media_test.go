@@ -259,3 +259,33 @@ func TestRuntimeCompletionImagesStayInOutgoingProjectionAcrossProtocols(t *testi
 		t.Fatalf("Responses runtime image: %+v requests=%d err=%v", turn, requests, err)
 	}
 }
+
+func TestGeminiResourceInlineFormats(t *testing.T) {
+	model := modelcfg.Model{Provider: "gemini", DeclaredInputModalities: []string{"pdf", "audio", "video"}}
+	for _, media := range []Image{
+		{MediaType: "application/pdf", Data: []byte("%PDF-1.7\n")},
+		{MediaType: "audio/flac", Data: []byte("fLaCtest")},
+		{MediaType: "video/webm", Data: []byte{0x1a, 0x45, 0xdf, 0xa3}},
+	} {
+		if err := ValidateResourceInput(model, media); err != nil {
+			t.Fatal(err)
+		}
+		messages := projectToolImages([]ChatMessage{{Role: "tool", ToolCallID: "read", Content: "read complete", InlineMedia: []Image{media}}})
+		if len(messages) != 2 || messages[0].Role != "tool" || len(messages[0].InlineMedia) != 0 {
+			t.Fatalf("invalid projection: %+v", messages)
+		}
+		contents, _, err := geminiContents(messages[1:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(contents)
+		if err != nil || !strings.Contains(string(encoded), media.MediaType) || !strings.Contains(string(encoded), base64.StdEncoding.EncodeToString(media.Data)) {
+			t.Fatalf("original missing: %s (%v)", encoded, err)
+		}
+		unsupported := model
+		unsupported.Provider = "openai-chat"
+		if err := ValidateResourceInput(unsupported, media); err == nil || !strings.Contains(err.Error(), "adapter") {
+			t.Fatalf("unsupported adapter: %v", err)
+		}
+	}
+}

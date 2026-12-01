@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
-	"os"
-	"sync"
 )
 
 func (d *desktop) platformOptions(options *application.Options) error {
@@ -38,8 +41,29 @@ func startupError(error) {}
 func (d *desktop) open(address string) *application.WebviewWindow {
 	options := d.presentationOptions()
 	options.URL, options.Hidden = "about:blank", true
+	options.EnableFileDrop = true
 	w := d.app.Window.NewWithOptions(options)
 	d.recordWindowEvents(w)
+	w.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
+		paths := make([]string, 0, len(event.Context().DroppedFiles()))
+		for _, path := range event.Context().DroppedFiles() {
+			if filepath.IsAbs(path) {
+				paths = append(paths, path)
+			}
+		}
+		if len(paths) == 0 {
+			return
+		}
+		application.InvokeAsync(func() {
+			if d.base == nil {
+				return
+			}
+			origin, _ := json.Marshal(d.base.Scheme + "://" + d.base.Host)
+			files, _ := json.Marshal(paths)
+			// Deliver path strings to the current Vista document only. Never open files here.
+			w.ExecHostJS(`if(location.origin===` + string(origin) + `)window.dispatchEvent(new CustomEvent("vista:paths-dropped",{detail:` + string(files) + `}));`)
+		})
+	})
 	w.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) { d.hideOnClose(w, event) })
 	var once sync.Once
 	w.OnWindowEvent(events.Linux.WindowLoadFinished, func(_ *application.WindowEvent) {

@@ -3,6 +3,7 @@ package provider
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -343,11 +344,21 @@ func geminiContents(messages []ChatMessage) ([]map[string]any, string, error) {
 			system.WriteString(message.Content)
 		case "user":
 			parts := []any{}
-			if message.Content != "" || len(images) == 0 {
+			if message.Content != "" || len(images)+len(message.InlineMedia) == 0 {
 				parts = append(parts, map[string]any{"text": message.Content})
 			}
 			for i, url := range images {
 				parts = append(parts, map[string]any{"inlineData": map[string]any{"mimeType": message.Images[i].MediaType, "data": imageBase64(url)}})
+			}
+			for _, media := range message.InlineMedia {
+				mime := media.MediaType
+				if mime == "audio/wave" {
+					mime = "audio/wav"
+				}
+				if mime == "application/ogg" {
+					mime = "audio/ogg"
+				}
+				parts = append(parts, map[string]any{"inlineData": map[string]any{"mimeType": mime, "data": base64.StdEncoding.EncodeToString(media.Data)}})
 			}
 			contents = append(contents, map[string]any{"role": "user", "parts": parts})
 		case "assistant":

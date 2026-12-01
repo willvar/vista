@@ -11,10 +11,11 @@ import (
 )
 
 type ChatMessage struct {
-	Role      string          `json:"role"`
-	Content   string          `json:"content"`
-	Resources []resources.Ref `json:"-"`
-	Images    []Image         `json:"-"`
+	Role        string          `json:"role"`
+	Content     string          `json:"content"`
+	Resources   []resources.Ref `json:"-"`
+	Images      []Image         `json:"-"`
+	InlineMedia []Image         `json:"-"` // one-request non-image media from an explicit tool read
 	// A one-request activation, deliberately unexported so saved history and
 	// checkpoints retain references without reactivating historical images.
 	visualInput bool
@@ -49,6 +50,9 @@ type PromptPrefix struct {
 
 func (message ChatMessage) WithVisualInput(enabled bool) ChatMessage {
 	message.visualInput = enabled && len(message.Resources) > 0
+	if !enabled {
+		message.Images, message.InlineMedia = nil, nil
+	}
 	return message
 }
 
@@ -59,7 +63,10 @@ func (message ChatMessage) VisualInput() bool { return message.visualInput }
 func (message ChatMessage) ResourceText() string {
 	var text strings.Builder
 	for _, ref := range message.Resources {
-		fmt.Fprintf(&text, "\n[Resource %s: %s; %s; %d bytes]", ref.Hash, ref.Name, ref.MediaType, ref.Bytes)
+		fmt.Fprintf(&text, "\n[Resource %s: %q; %s; %d bytes]", ref.Hash, ref.Name, ref.MediaType, ref.Bytes)
+		if ref.ReferenceOnly {
+			text.WriteString(" [Attachment reference only; use read_resource or read_file with the hash.]")
+		}
 	}
 	if len(message.Resources) > 0 && !message.visualInput && len(message.Images) == 0 {
 		text.WriteString("\n[Visual content is not attached; use read_resource with the hash to view it.]")

@@ -74,7 +74,7 @@ func (s *projectInstructionState) prepare(ctx context.Context, call provider.Too
 		if err != nil {
 			return "", err
 		}
-	case "read_file", "write_file", "search", "find_files", "shell", "start_background", "read_resource", "read_skill":
+	case "read_file", "write_file", "search", "find_files", "shell", "start_background", "read_resource", "publish_resource", "read_skill":
 		if err := json.Unmarshal([]byte(call.Function.Arguments), &input); err != nil {
 			return "", err
 		}

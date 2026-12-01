@@ -42,7 +42,12 @@ func importResource(ctx context.Context, command workerproto.Command, emit func(
 	if err != nil {
 		return nil, err
 	}
-	ref, err := library.ImportImage(ctx, command.ResourcePath, command.ResourceName, command.ResourceType)
+	var ref resources.Ref
+	if command.ResourceReferenceOnly {
+		ref, err = library.ImportAttachment(ctx, command.ResourcePath, command.ResourceName)
+	} else {
+		ref, err = library.ImportImage(ctx, command.ResourcePath, command.ResourceName, command.ResourceType)
+	}
 	if err != nil {
 		return nil, err
 	}
