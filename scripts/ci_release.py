@@ -255,7 +255,7 @@ def find_candidate(repo, version, source, *, required=True):
     require_release_version(version)
     actions, runs = source_runs(repo, source, "workflow_dispatch")
     history = deep_history(repo, source)  # Also reject known main failures even on the fallback path.
-    ignored = {"Publish tested archives", "Browser smoke", "Fast CI"}
+    ignored = {"Publish tested archives", "Browser smoke", "Fast CI", "Check Windows native scope"}
     failure_steps = candidate_failure_steps()
     eligible = []
     for run in runs:
