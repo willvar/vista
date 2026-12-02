@@ -3,7 +3,7 @@
 package useragent
 
 // CodexVersion tracks @openai/codex@latest.
-const CodexVersion = "0.172.0"
+const CodexVersion = "0.173.0"
 
 // OpenCodeVersion tracks opencode-ai@latest.
 const OpenCodeVersion = "1.19.6"
@@ -12,10 +12,10 @@ const OpenCodeVersion = "1.19.6"
 const OhMyPiVersion = "19.4.1"
 
 // ClaudeCodeVersion tracks @anthropic-ai/claude-code@latest.
-const ClaudeCodeVersion = "2.1.333"
+const ClaudeCodeVersion = "2.1.334"
 
 // GeminiCLIVersion tracks @google/gemini-cli@latest.
-const GeminiCLIVersion = "0.71.1"
+const GeminiCLIVersion = "0.72.0"
 
 // KimiCodeVersion tracks @moonshot-ai/kimi-code@latest.
 const KimiCodeVersion = "2.8.1"
