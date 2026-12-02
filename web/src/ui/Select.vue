@@ -15,7 +15,7 @@ const props = withDefaults(defineProps<{
   value?: string | number | (string | number)[] | null
   options?: (SelectOption | SelectGroup)[]; disabled?: boolean; placeholder?: string; showSearch?: boolean
   optionFilterProp?: 'searchText' | 'label'; optionLabelProp?: 'fullLabel'; allowClear?: boolean
-  mode?: 'tags'; variant?: 'borderless'; placement?: string; virtual?: boolean; id?: string; sameWidth?: boolean
+  mode?: 'tags'; variant?: 'borderless'; placement?: string; virtual?: boolean; id?: string; sameWidth?: boolean; wideDropdown?: boolean
   styles?: { content?: CSSProperties }
 }>(), { options: () => [], optionFilterProp: 'label', virtual: true, sameWidth: true })
 const emit = defineEmits<{ 'update:value': [value: string | number | (string | number)[] | undefined]; change: [value: string | number | (string | number)[] | undefined] }>()
@@ -127,7 +127,7 @@ function addTag(event: KeyboardEvent) {
   <Combobox class="ui-select" :class="[attrs.class, { 'ui-select-borderless': variant === 'borderless', 'ui-select-multiple': multiple, 'ui-select-disabled': disabled }]" :style="attrs.style"
     :collection="collection" :model-value="selected" :highlighted-value="highlighted" :input-value="editable && (multiple || open) ? text : selectedLabel" :open="open" :multiple="multiple" :allow-custom-value="multiple" :disabled="disabled"
     :close-on-select="!multiple" :open-on-click="false" :ids="id ? { input: id } : undefined"
-    :positioning="{ placement: position(placement), sameWidth, gutter: 5 }"
+    :positioning="{ placement: position(placement), sameWidth: sameWidth && !wideDropdown, gutter: 5 }"
     :translations="{ triggerLabel: t('uiToggleOptions'), clearTriggerLabel: t('uiClear'), resultsCount: count => t('uiResultsCount', { count }), noResults: t('traceNoMatches'), loading: t('uiLoading') }"
     :scroll-to-index-fn="virtualized ? details => virtualizer.scrollToIndex(details.index) : undefined" lazy-mount unmount-on-exit
     @open-change="openChange($event.open)" @input-value-change="inputChange" @highlight-change="highlightChange" @update:model-value="update">
@@ -139,7 +139,7 @@ function addTag(event: KeyboardEvent) {
       <ComboboxClearTrigger v-if="allowClear && selected.length" class="ui-select-clear"><IconX /></ComboboxClearTrigger>
       <ComboboxTrigger class="ui-select-arrow" tabindex="-1" @click.capture="openOnClick($event, true)"><IconChevronDown /></ComboboxTrigger>
     </ComboboxControl>
-    <Teleport to="body"><ComboboxPositioner style="z-index: 1500"><ComboboxContent :ref="setScrolling" class="ui-select-dropdown" :data-virtualized="virtualized || undefined" @layer:request-dismiss="requestDismiss">
+    <Teleport to="body"><ComboboxPositioner style="z-index: 1500"><ComboboxContent :ref="setScrolling" class="ui-select-dropdown" :class="{ 'ui-select-dropdown-wide': wideDropdown }" :data-virtualized="virtualized || undefined" @layer:request-dismiss="requestDismiss">
       <ComboboxEmpty class="ui-select-empty">{{ t('traceNoMatches') }}</ComboboxEmpty>
       <div :style="virtualized ? { height: `${virtualizer.getTotalSize()}px`, position: 'relative' } : undefined">
         <component :is="group.label ? ComboboxItemGroup : 'div'" v-for="group in groups" :key="group.key" class="ui-select-item-group">
