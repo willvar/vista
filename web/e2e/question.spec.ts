@@ -22,7 +22,7 @@ test('a plain question is shown once and continues through the ordinary composer
   expect(vista.modelRequests[1]?.messages?.some(message => message.role === 'assistant' && message.content === 'Mock reply: Which person do you mean?')).toBe(true)
 })
 
-test('question submission preserves the displayed choice across a delayed opening snapshot', { tag: '@responsive' }, async ({ page, vista }) => {
+test('question submission preserves the displayed choice across a delayed recovery snapshot', { tag: '@responsive' }, async ({ page, vista }) => {
   const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
   const catalog = await vista.api('/models')
   await vista.api(`/sessions/${session.id}/messages`, { method: 'POST', body: JSON.stringify({
@@ -33,6 +33,15 @@ test('question submission preserves the displayed choice across a delayed openin
   const oldSnapshot = await vista.api(`/sessions/${session.id}/snapshot`)
   expect(oldSnapshot.session.manualModelKey).toBeTruthy()
 
+  // Route entry now waits for an authoritative snapshot. Delay a later
+  // recovery snapshot instead, while the verified form is already usable.
+  await page.goto(`${vista.origin}/sessions/${session.id}`)
+  const form = page.locator('.sender-card .question-form')
+  await expect(form).toBeVisible()
+  await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.conversation-sync-notice')).toHaveCount(0)
+  await page.route(url => url.pathname === `/api/sessions/${session.id}/event-page` && url.searchParams.has('after'),
+    route => route.fulfill({ status: 503, body: 'Read an authoritative snapshot' }), { times: 1 })
   let releaseSnapshot!: () => void
   const held = new Promise<void>(resolve => { releaseSnapshot = resolve })
   await page.route(url => url.pathname === snapshotPath, async route => {
@@ -40,10 +49,9 @@ test('question submission preserves the displayed choice across a delayed openin
     await route.fulfill({ json: oldSnapshot })
   }, { times: 1 })
   try {
-    const opening = page.waitForRequest(request => new URL(request.url()).pathname === snapshotPath)
-    await page.goto(`${vista.origin}/sessions/${session.id}`)
-    await opening
-    const form = page.locator('.sender-card .question-form')
+    const recovering = page.waitForRequest(request => new URL(request.url()).pathname === snapshotPath)
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await recovering
     await expect(form).toBeVisible()
     await expect(page.getByRole('button', { name: 'Reply with text', exact: true })).toHaveCount(0)
     await expect(page.locator('.sender-card .ui-sender-input')).toBeHidden()

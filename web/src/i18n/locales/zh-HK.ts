@@ -475,6 +475,7 @@ export default { ...base, ...{
   "statusRunning": "運行中",
   "statusStarting": "啓動中",
   "reset": "重置",
+  "followDefaultModel": "跟隨默認",
   "processingTierHint": "切換檔位可能需要重建提示詞緩存並提高輸入費用。加速檔也可能收費更高。",
   "chooseModelBeforeSending": "請先選擇模型，再發送消息。",
   "processingTier_performance": "性能",

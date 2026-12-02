@@ -24,6 +24,11 @@ func TestAutomaticSessionsMigrateWithoutSelectingAnotherConnection(t *testing.T)
 	if err = st.orm.Exec(`UPDATE sessions SET selection_mode='auto', model_key='last-actual', manual_model_key='stale-hand-pick', selection_reasoning_effort='high' WHERE id='legacy'`).Error; err != nil {
 		t.Fatal(err)
 	}
+	for _, column := range []string{"model_override_key", "model_override_revision"} {
+		if err = st.orm.Exec("ALTER TABLE sessions DROP COLUMN " + column).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err = st.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -35,6 +40,9 @@ func TestAutomaticSessionsMigrateWithoutSelectingAnotherConnection(t *testing.T)
 	session, err := st.Get(ctx, "legacy")
 	if err != nil || session.Title != "keep title" || session.ManualModelKey != "last-actual" || session.ManualReasoningEffort != "high" || session.ProcessingTier != "" {
 		t.Fatalf("migration: %+v %v", session, err)
+	}
+	if session.ModelOverrideKey != "" || session.ModelOverrideRevision != 0 {
+		t.Fatalf("legacy model memory became an explicit override: %+v", session)
 	}
 	if _, err = st.PatchSessionSelection(ctx, "legacy", SessionSelectionPatch{ManualModelKey: stringValue("new-choice")}); err != nil {
 		t.Fatal(err)

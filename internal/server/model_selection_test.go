@@ -125,3 +125,58 @@ func TestModelSelectionRestoresDefaultModelAndValidEffort(t *testing.T) {
 		t.Fatal("explicit invalid effort was silently accepted")
 	}
 }
+
+func TestConversationModelOverrideIsScopedAndPreservesActiveAndQueuedWork(t *testing.T) {
+	a := selectionApp(t)
+	ctx := t.Context()
+	a.models.Models = append(a.models.Models,
+		configuredModel{Key: "second", ID: "gpt-6-astra", Provider: "openai-chat", ProviderID: "openai", BaseURL: "https://models.example/v1"},
+		configuredModel{Key: "disabled", ID: "gpt-6-astra", Provider: "openai-chat", ProviderID: "openai", Disabled: true})
+	for _, id := range []string{"one", "two"} {
+		if _, err := a.store.Create(ctx, id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	patch := func(id, body string, status int) store.Session {
+		t.Helper()
+		w := httptest.NewRecorder()
+		a.sessionSelection(w, httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(body)), id)
+		if w.Code != status {
+			t.Fatalf("%s = %d: %s", body, w.Code, w.Body.String())
+		}
+		var session store.Session
+		if status == http.StatusOK {
+			if err := json.Unmarshal(w.Body.Bytes(), &session); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return session
+	}
+	for _, key := range []string{"missing", "disabled"} {
+		patch("one", `{"modelOverrideKey":"`+key+`"}`, http.StatusBadRequest)
+	}
+	if _, _, err := a.store.BeginRun(ctx, "one", "before", "first", "start", "manual-luna"); err != nil {
+		t.Fatal(err)
+	}
+	chosen := patch("one", `{"modelOverrideKey":"second"}`, http.StatusOK)
+	if chosen.ModelOverrideKey != "second" || chosen.ModelOverrideRevision != 1 || chosen.ModelKey != "manual-luna" || chosen.ManualModelKey != "second" {
+		t.Fatalf("override changed the active run or failed to save: %+v", chosen)
+	}
+	if _, _, err := a.store.QueueInput(ctx, "one", "queued", "later", "second"); err != nil {
+		t.Fatal(err)
+	}
+	patch("one", `{"modelOverrideKey":""}`, http.StatusConflict)
+	point, err := a.store.Checkpoint(ctx, "one")
+	if err != nil || point.Session.ModelOverrideKey != "second" || point.Session.ModelOverrideRevision != 1 || !point.Session.Executing {
+		t.Fatalf("checkpoint changed after conflict: %+v %v", point, err)
+	}
+	untouched, err := a.store.Get(ctx, "two")
+	if err != nil || untouched.ModelOverrideKey != "" || untouched.ModelOverrideRevision != 0 || a.models.Default != "manual-luna" {
+		t.Fatalf("override affected outside its session: %+v %v", untouched, err)
+	}
+	patch("two", `{"modelOverrideKey":"second"}`, http.StatusOK)
+	cleared := patch("two", `{"modelOverrideKey":""}`, http.StatusOK)
+	if cleared.ModelOverrideKey != "" || cleared.ModelOverrideRevision != 2 || cleared.ManualModelKey != "manual-luna" {
+		t.Fatalf("did not restore follow-default: %+v", cleared)
+	}
+}

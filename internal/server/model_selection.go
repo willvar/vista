@@ -153,6 +153,27 @@ func restoredManualEffort(model modelcfg.Model, effort string) string {
 	return effort
 }
 
+// conversationOverride resolves only an eligible enabled chat model. Clearing
+// an override is allowed even if no default is currently configured.
+func (a *App) conversationOverride(ctx context.Context, key string) (string, error) {
+	if len(key) > 512 {
+		return "", errors.New("invalid model selection")
+	}
+	prefs, err := a.store.Preferences(ctx)
+	if err != nil {
+		return "", err
+	}
+	catalog := a.modelsSnapshot()
+	if key == "" {
+		return configuredChatKey(catalog, prefs.ShowUnrecognizedModels), nil
+	}
+	if visibleModelKey(catalog, key, prefs.ShowUnrecognizedModels) == "" {
+		return "", errors.New("choose an available conversation model")
+	}
+	_, selected, err := catalog.ResolveEnabled(key)
+	return selected, err
+}
+
 func (a *App) sessionSelection(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != http.MethodPatch {
 		http.Error(w, "method", 405)
@@ -166,7 +187,19 @@ func (a *App) sessionSelection(w http.ResponseWriter, r *http.Request, id string
 		http.Error(w, "invalid session selection", 400)
 		return
 	}
-	hasExplicitModel := patch.ManualModelKey != nil && *patch.ManualModelKey != ""
+	if patch.ModelOverrideKey != nil {
+		if patch.ManualModelKey != nil || patch.ManualReasoningEffort != nil || patch.ProcessingTier != nil {
+			http.Error(w, "change the model separately from its response settings", 400)
+			return
+		}
+		key, err := a.conversationOverride(r.Context(), *patch.ModelOverrideKey)
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		patch.ManualModelKey = &key
+	}
+	hasExplicitModel := patch.ManualModelKey != nil && *patch.ManualModelKey != "" && patch.ModelOverrideKey == nil
 	hasTier := patch.ProcessingTier != nil && *patch.ProcessingTier != ""
 	if hasTier && !hasExplicitModel {
 		http.Error(w, "a processing tier requires an explicit model", 400)
@@ -185,6 +218,10 @@ func (a *App) sessionSelection(w http.ResponseWriter, r *http.Request, id string
 		}
 	}
 	value, err := a.store.PatchSessionSelection(r.Context(), id, patch)
+	if errors.Is(err, store.ErrBusy) || errors.Is(err, store.ErrClosed) {
+		http.Error(w, "cannot change the model of a closed conversation or one with pending inputs", http.StatusConflict)
+		return
+	}
 	if err != nil {
 		http.Error(w, "could not save session selection", 500)
 		return
@@ -219,15 +256,25 @@ func applyManualSelection(model *modelcfg.Model, key string, session store.Sessi
 	return effort, provider.ApplyProcessingTier(model, tier)
 }
 
+func sessionModelKey(session store.Session, explicit string) string {
+	if explicit != "" {
+		return explicit
+	}
+	if session.ModelOverrideKey != "" {
+		return session.ModelOverrideKey
+	}
+	if session.ManualModelKey != "" {
+		return session.ManualModelKey
+	}
+	return session.ModelKey
+}
+
 func (a *App) resolveSelection(ctx context.Context, sessionID string, input selectionInput) (modelcfg.Model, string, error) {
 	session, err := a.store.Get(ctx, sessionID)
 	if err != nil {
 		return modelcfg.Model{}, "", err
 	}
-	key := input.ModelKey
-	if key == "" {
-		key = session.ManualModelKey
-	}
+	key := sessionModelKey(session, input.ModelKey)
 	prefs, err := a.store.Preferences(ctx)
 	if err != nil {
 		return modelcfg.Model{}, "", err

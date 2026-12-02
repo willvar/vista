@@ -17,6 +17,22 @@ test('a server-projected background wait preserves the executing target', () => 
   assert.equal(sessionListActivity(resumed).waitingForBackground, undefined)
 })
 
+test('late list and recovery snapshots cannot revive a cleared model override', () => {
+  const pinned = { ...session, modelOverrideKey: 'alternate', modelOverrideRevision: 4, manualModelKey: 'alternate' }
+  const following = { ...session, modelOverrideRevision: 5, manualModelKey: 'default' }
+  const boundary = { sessionId: session.id, eventSequence: 0 }
+  const synced = mergeSessionSnapshot([pinned], following, boundary, 0)[0]!
+  assert.equal(synced.modelOverrideKey, undefined)
+  assert.equal(synced.modelOverrideRevision, 5)
+  assert.equal(synced.manualModelKey, 'default')
+  const recovered = restoreConversationSnapshot(createConversationState(synced), {
+    session: pinned, throughSequence: 0, messages: [], events: [], queuedInputs: [], hasOlder: false, hasOlderEvents: false,
+  })
+  assert.equal(recovered.selected?.modelOverrideKey, undefined)
+  assert.equal(recovered.selected?.modelOverrideRevision, 5)
+  assert.equal(mergeSessionSnapshot([following], pinned, boundary, 0)[0]?.modelOverrideKey, undefined)
+})
+
 test('local insertions and recovery keep pins first and preserve the server creation-time and ID order', () => {
   const sessions = [
     { ...session, id: 'new', createdAt: '2026-11-04T12:00:00Z' },

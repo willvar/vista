@@ -107,3 +107,70 @@ test.describe('explicit reasoning budgets and toggles', () => {
     }
   })
 })
+
+test.describe('conversation model override', () => {
+  test.use({ additionalModelIDs: ['gpt-6-astra'] })
+
+  test('chooses a conversation model in response options without replacing its active run', { tag: '@responsive' }, async ({ page, vista }) => {
+    const before = await vista.api('/models')
+    const defaultKey = before.conversationDefault || before.default
+    const otherID = 'gpt-6-astra'
+    await vista.api('/provider-config', { method: 'POST', body: JSON.stringify({ name: 'Alternate for this conversation',
+      provider: 'openai-chat', providerId: 'custom', credentialMode: 'bearer', baseUrl: vista.modelEndpoint, apiKey: 'test-key', ids: [otherID],
+    }) })
+    await vista.api('/preferences', { method: 'PATCH', body: JSON.stringify({ showUnrecognizedModels: true }) })
+    const catalog = await vista.api('/models')
+    const alternate = catalog.models.find((model: { id: string; key: string }) => model.id === otherID && model.key !== defaultKey)
+    expect(alternate).toBeTruthy()
+    const sessionCount = (await vista.api('/sessions')).length
+    await page.goto(vista.origin)
+    const trigger = page.getByRole('button', { name: 'Response options', exact: true })
+    const panel = page.getByRole('dialog', { name: 'Response options', exact: true })
+    const picker = panel.getByRole('combobox', { name: 'Model', exact: true })
+    const draft = page.locator('.sender-card textarea')
+    const choice = (name: string | RegExp) => page.locator('.ui-select-dropdown:visible').getByRole('option', { name })
+    const first = 'Start a conversation with the alternate model'
+    await draft.fill(first)
+    await trigger.click()
+    await expect(picker).toHaveValue('Follow default')
+    await picker.click()
+    await choice(/astra/i).click()
+    await expect(trigger).toContainText(/astra/i)
+    await expect(draft).toHaveValue(first)
+    expect((await vista.api('/sessions')).length).toBe(sessionCount)
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
+    const release = vista.pauseModelReplies()
+    let id = ''
+    try {
+      await page.getByRole('button', { name: 'Send', exact: true }).click()
+      await expect.poll(() => vista.modelRequests.at(-1)?.model).toBe(otherID)
+      await expect(page).toHaveURL(/\/sessions\/[^/]+$/)
+      id = new URL(page.url()).pathname.split('/').at(-1)!
+      const active = { modelOverrideKey: alternate.key, modelKey: alternate.key, executing: true }
+      await expect.poll(async () => (await vista.api(`/sessions/${id}/checkpoint`)).session).toMatchObject(active)
+      await page.reload()
+      await expect(trigger).toContainText(/astra/i)
+      await trigger.click()
+      await expect(picker).toHaveValue(/astra/i)
+      await picker.click()
+      await choice('Follow default').click()
+      await expect(picker).toHaveValue('Follow default')
+      await expect(trigger).not.toContainText(/astra/i)
+      const point = await vista.api(`/sessions/${id}/checkpoint`)
+      expect(point.session).toMatchObject({ modelKey: alternate.key, executing: true })
+      expect(point.session.modelOverrideKey).toBeUndefined()
+      expect(vista.modelRequests.at(-1)?.model).toBe(otherID)
+    } finally { release() }
+    await expect.poll(async () => (await vista.api(`/sessions/${id}/checkpoint`)).session.executing).toBe(false)
+    await page.reload()
+    await trigger.click()
+    await expect(picker).toHaveValue('Follow default')
+    await page.keyboard.press('Escape')
+    await draft.fill('Continue using the default model')
+    await page.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect.poll(() => vista.modelRequests.at(-1)?.model).toBe(vista.modelId)
+    const after = await vista.api('/models')
+    expect(after.conversationDefault || after.default).toBe(defaultKey)
+  })
+})
