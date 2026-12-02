@@ -246,9 +246,26 @@ jobs:
           python-version: "3.14"
       - name: Install native Linux desktop dependencies
         if: runner.os == 'Linux'
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-3-0t64 libwebkit2gtk-4.1-0 kwin-wayland plasma-desktop plasma-workspace qtwayland5 qml-module-qt-labs-platform plasma-pa
+          # Use the signed Ubuntu archive directly: runner mirror selection
+          # can stall before apt has selected a package source.
+          case "$(dpkg --print-architecture)" in
+            amd64) archive=https://archive.ubuntu.com/ubuntu; security=https://security.ubuntu.com/ubuntu ;;
+            arm64) archive=https://ports.ubuntu.com/ubuntu-ports; security=$archive ;;
+            *) exit 1 ;;
+          esac
+          sources=$(mktemp "$RUNNER_TEMP/vista-native-apt.XXXXXX.list")
+          trap 'rm -f -- "$sources"' EXIT
+          keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+          printf 'deb [signed-by=%s] %s %s main restricted universe multiverse\n' \
+            "$keyring" "$archive" noble "$keyring" "$archive" noble-updates \
+            "$keyring" "$security" noble-security > "$sources"
+          chmod 644 "$sources" # apt's _apt user reads this runner-local list.
+          apt=(sudo apt-get -o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-
+               -o Acquire::Retries=2 -o Acquire::https::Timeout=25)
+          timeout 90 "${apt[@]}" update
+          timeout 360 "${apt[@]}" install -y --no-install-recommends libgtk-3-0t64 libwebkit2gtk-4.1-0 kwin-wayland plasma-desktop plasma-workspace qtwayland5 qml-module-qt-labs-platform plasma-pa
       - name: Build, unpack and run the native application
         if: runner.os != 'Windows'
         env:
