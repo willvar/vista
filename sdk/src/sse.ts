@@ -16,13 +16,17 @@ export type EventStreamOptions = {
 }
 
 // Decode complete lines so UTF-8 characters may span any number of chunks.
-// Buffer only the current frame; state budgets belong to the server and must
-// not reject complete conversation records in this shared parser.
+// Keep partial frame bytes without imposing a size limit on any record.
 export async function* parseSSE(body: ReadableStream<Uint8Array>, signal: AbortSignal, onActivity?: () => void): AsyncGenerator<string> {
-  for await (const frame of parseFrames(body, signal, onActivity)) yield frame.data
+  for await (const frames of parseFrameBatches(body, signal, onActivity)) {
+    for (const frame of frames) {
+      if (signal.aborted) return
+      yield frame.data
+    }
+  }
 }
 
-async function* parseFrames(body: ReadableStream<Uint8Array>, signal: AbortSignal, onActivity?: () => void): AsyncGenerator<{ event: string; data: string }> {
+async function* parseFrameBatches(body: ReadableStream<Uint8Array>, signal: AbortSignal, onActivity?: () => void): AsyncGenerator<SSEFrame[]> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
   let parts: Uint8Array[] = []
@@ -38,6 +42,7 @@ async function* parseFrames(body: ReadableStream<Uint8Array>, signal: AbortSigna
       if (signal.aborted) return
       if (done) { complete = true; return }
       if (value.length) onActivity?.()
+      let frames: SSEFrame[] = []
       let start = 0
       for (let i = 0; i < value.length; i++) {
         if (value[i] !== 10) continue
@@ -54,8 +59,14 @@ async function* parseFrames(body: ReadableStream<Uint8Array>, signal: AbortSigna
           const payload = data.length ? { event: eventName, data: data.join('\n') } : null
           data = []
           eventName = ''
-          if (payload !== null && !signal.aborted) yield payload
           if (signal.aborted) return
+          if (payload !== null) frames.push(payload)
+          // Bound dispatch work, not record size. Deliver without waiting for another read.
+          if (frames.length === 32) {
+            yield frames
+            if (signal.aborted) return
+            frames = []
+          }
         } else if (line === 'data' || line.startsWith('data:')) {
           data.push(line === 'data' ? '' : line.slice(5).replace(/^ /, ''))
         } else if (line.startsWith('event:')) {
@@ -66,6 +77,7 @@ async function* parseFrames(body: ReadableStream<Uint8Array>, signal: AbortSigna
         parts.push(value.subarray(start))
         lineBytes += value.length - start
       }
+      if (frames.length && !signal.aborted) yield frames
     }
   } finally {
     signal.removeEventListener('abort', cancel)
@@ -121,10 +133,15 @@ export async function streamSSE(
       options.onConnect?.()
       const activity = () => { arm(options.idleTimeoutMs ?? 45_000); options.onActivity?.() }
       activity()
-      for await (const frame of parseFrames(response.body, attempt.signal, activity)) {
-        if (signal.aborted) return
-        await options.onFrame(frame, attempt.signal)
-        attempts = 0
+      for await (const frames of parseFrameBatches(response.body, attempt.signal, activity)) {
+        for (const frame of frames) {
+          if (signal.aborted) return
+          if (attempt.signal.aborted) throw attempt.signal.reason
+          // A needless microtask between synchronous callbacks can trigger a render per record.
+          const handled = options.onFrame(frame, attempt.signal)
+          if (handled) await handled
+          attempts = 0
+        }
       }
       if (!signal.aborted && attempt.signal.aborted) throw attempt.signal.reason
       if (!signal.aborted) options.onDisconnect?.()
@@ -151,7 +168,7 @@ export async function streamSessionEvents(
   let cursor = options.after()
   return streamSSE(signal => { cursor = options.after(); return openStream(cursor, signal) }, {
     ...options,
-    async onFrame(frame) {
+    onFrame(frame) {
       if (frame.event === 'session-action') {
         const action: SessionActionPreview | null = JSON.parse(frame.data)
         if (action !== null && (typeof action?.requestId !== 'string' || !['close', 'delete'].includes(action.kind)
@@ -163,8 +180,7 @@ export async function streamSessionEvents(
       if (frame.event === 'sync') {
         const point: SyncCheckpoint = JSON.parse(frame.data)
         if (!Number.isSafeInteger(point.throughSequence) || point.throughSequence < 0 || !point.session?.id) throw new Error('invalid synchronization checkpoint')
-        await options.onCheckpoint?.(point)
-        return
+        return options.onCheckpoint?.(point)
       }
       if (frame.event && frame.event !== 'record') return
       const event: StreamEvent & { afterSequence?: number } = JSON.parse(frame.data)
@@ -172,7 +188,8 @@ export async function streamSessionEvents(
       cursor = Math.max(cursor, options.after())
       if (event.sequence <= cursor) return
       if (event.afterSequence !== undefined && event.afterSequence !== cursor) throw new Error('Conversation event coverage does not match cursor')
-      await options.onEvent(event)
+      const applied = options.onEvent(event)
+      if (applied) return applied.then(() => { cursor = event.sequence })
       cursor = event.sequence
     },
   })

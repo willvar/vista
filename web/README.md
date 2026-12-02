@@ -138,10 +138,13 @@ Main model text is a message-area row, distinct from execution details. `main-ou
 
 Checklists exist only in model context, not frontend state or chat display projections. Empty `internal` public events preserve cursor coverage; execution traces omit checklist-update tools. `PendingInputs.vue` sits above the whole composer card. `CapacitySettings.vue` edits the per-conversation active background-job limit under About Vista → Advanced settings → Memory and capacity. `BackgroundProcesses.vue` shows deadlines, scheduled warnings and warning delivery times on demand, synchronized through the existing event stream without polling.
 
-`useConversationHistory` extends one continuous timeline in internal preparation batches of 20 messages; it does not expose page controls.
+`useConversationHistory` prepares records in internal batches of 20 messages; these batches are not the number of rows rendered and do not expose page controls.
 Complete snapshot messages publish without waiting for output indexes or execution history. Incomplete bodies keep a local loading row until the full text is ready, with at most four concurrent body reads for a bounded range near the viewport or explicit scroll destination.
 The same range requests output indexes and starts execution overviews; compact event pages resume when the corresponding execution rows enter it.
 `conversationTimeline.ts` orders loaded messages and prepared execution steps by stable key and event sequence. They render in normal document flow in a native scroll container, without a virtual list or a synthetic spacer. The browser determines scrollbar geometry. Only the viewport and a bounded preparation range demand message bodies and execution details.
+The latest window is fitted to at most two heights of the message viewport on entry and resize, using measured collapsed row heights. A single taller row stays whole; manually browsed history is not discarded on resize.
+Scrolling toward the beginning extends the real mounted history. Newer rows remain unmounted while reading elsewhere; at the latest end, burst updates reveal the bounded tail or append incrementally to an already browsed window.
+
 Loaded message indexes remain at both ends, so browsing older history does not evict the latest replies.
 Model-output bodies use a separate 32-entry, roughly 8 MiB presentation cache; bodies required by the current viewport can exceed the cache budget without truncation. Eviction releases full-body copies in synchronization state and leaves indexes and measured heights intact.
 Body reads return their snapshot version with the text. Presentation caching and source-buffer release require that version to match the current row; a newer SSE update keeps its buffer and prepares the row again.

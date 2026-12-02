@@ -22,7 +22,7 @@ function expandRow(item: Node, keys: string[]) {
   <div class="trace-steps" :data-step-count="items.length">
     <TimelineItem v-for="row in rows" :key="row.item.key" :layout="row.layout" :paused="paused" @measure="element => emit('measure', element)"
       class="timeline-row trace-step-row trace-task trace-task-group" :class="{ 'trace-step-last': row.index === items.length - 1 }"
-      :data-step-key="row.item.key" :data-timeline-sequence="row.item.sequence"
+      :data-step-key="row.item.key" :data-timeline-sequence="row.item.sequence" :data-timeline-expanded="expandedKeys.includes(row.item.key) || undefined"
       :data-task-id="row.item.taskId" :data-agent-role="row.item.taskId === 'main' ? 'main' : 'subagent'">
         <slot name="before-step" :node="row.item" :index="row.index" />
         <TraceStep :item="row.item" :expanded="expandedKeys.includes(row.item.key)" :loading="!!nodeLoading[row.item.lastSequence]" :failure="nodeFailure[row.item.lastSequence]" :node-id="nodeId"

@@ -184,7 +184,7 @@ function rowReady(row: TimelineEntry) {
 }
 const openingReady = ref(false)
 const scrolling = useConversationScroll({ element: messageList, rows: timeline, session: () => selected.value?.id,
-  prepared: history.prepared, openingReady, rowReady, missing: history.missing, paused, earlier: history.earlier })
+  prepared: history.prepared, openingReady, rowReady, missing: history.missing, paused, earlier: history.earlier, viewportBudget: true })
 const { showJumpToLatest } = scrolling
 onUnmounted(setFollowLatest(() => scrolling.following.value))
 function retainHistoryWindow() {
@@ -199,13 +199,13 @@ const recentSent = computed(() => {
   if (!scrolling.presented.value || hasNewer.value || route.name !== 'session'
     || pendingInputs.value.length || mobileSessionsOpen.value) return
   const first = scrolling.viewport.value[0]
-  return recentSentMessage(messages.value, first ? timeline.value[first.index]?.sequence : undefined)
+  return recentSentMessage(messages.value, first ? scrolling.rows.value[first.index]?.sequence : undefined)
 })
 const visibleMessages = computed(() => scrolling.layouts.value.flatMap(layout => {
-  const row = timeline.value[layout.index]!
+  const row = scrolling.rows.value[layout.index]!
   return row.message ? [{ key: row.key, index: layout.index, message: row.message, layout }] : []
 }))
-const demandedRows = computed(() => scrolling.demand.value.map(layout => timeline.value[layout.index]).filter(row => !!row))
+const demandedRows = computed(() => scrolling.demand.value.map(layout => scrolling.rows.value[layout.index]).filter(row => !!row))
 watchEffect(() => {
   openingReady.value = !openingIndexes.value && demandedRows.value.every(rowReady)
     && (agentWorking.value || !trailingTrace.value || settledTraces.value.has(trailingTrace.value.key))
@@ -241,7 +241,7 @@ watch([() => demandedRows.value.map(row => row.key).join('\0'), history.prepared
 const traceLayouts = computed(() => {
   const groups: Record<string, Record<string, TimelineLayout>> = {}
   for (const layout of scrolling.layouts.value) {
-    const row = timeline.value[layout.index]!
+    const row = scrolling.rows.value[layout.index]!
     if (row.trace) (groups[row.trace] ||= {})[row.step!] = layout
   }
   return groups
@@ -303,6 +303,7 @@ async function jumpToLatest() {
   // prepare() publishes the window synchronously, then reads its demanded
   // bodies. Let the jump select that demand before waiting for any body.
   void history.prepare()
+  scrolling.showLatest()
   await nextTick()
   if (selected.value?.id === sessionId && scrolling.following.value) scrolling.jump()
 }
@@ -400,11 +401,11 @@ onUnmounted(() => {
         <div class="conversation-column" :class="{ 'has-execution': showExecution }">
         <div class="conversation-history">
         <div ref="messageList" class="messages" :class="{ empty, 'history-preparing': !scrolling.presented.value }"
-          :data-history-start="history.items.value[0]?.displaySequence" :data-history-loading="history.loading.value" :aria-busy="scrolling.loading.value || openingIndexes" :inert="!scrolling.presented.value" @scroll="scrolling.onScroll" @wheel="scrolling.onWheel"
-          @touchstart="scrolling.onTouchStart" @touchend.passive="scrolling.onTouchEnd" @touchcancel.passive="scrolling.onTouchEnd"
+          :data-history-start="history.items.value[0]?.displaySequence" :data-history-end="history.items.value.at(-1)?.displaySequence" :data-render-start="scrolling.rows.value[0]?.sequence" :data-history-loading="history.loading.value" :aria-busy="scrolling.loading.value || openingIndexes" :inert="!scrolling.presented.value" @scroll="scrolling.onScroll" @wheel="scrolling.onWheel"
+          @touchstart="scrolling.onTouchStart" @touchmove.passive="scrolling.onTouchMove" @touchend.passive="scrolling.onTouchEnd" @touchcancel.passive="scrolling.onTouchEnd"
           @pointerdown.capture="scrolling.onPointerDown" @keydown.capture="scrolling.onKeyDown">
           <v-empty v-if="empty" class="vista-empty-state conversation-empty" :description="t('conversationEmpty')" />
-          <div class="message-space" :data-count="history.items.value.length" :data-row-count="timeline.length">
+          <div class="message-space" :data-count="history.items.value.length" :data-row-count="scrolling.rows.value.length">
           <RenderGuard v-for="source in traceSources" :key="`${source.segment.key}/${viewRevision}`" :reset-key="source.segment.key" @failure="renderFailure"><RunTrace
             :key="`${source.segment.key}/${viewRevision}`"
             :detailed="detailedTraces.has(source.segment.key)"

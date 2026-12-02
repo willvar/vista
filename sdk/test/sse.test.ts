@@ -115,6 +115,42 @@ test('complete large records retain all content across chunks and adjacent frame
   assert.equal(stream.locked, false)
 })
 
+test('synchronous records in one read are delivered together and stop on cancellation', async () => {
+  const controller = new AbortController()
+  const received: string[] = []
+  const checkpoint = 'event: sync\ndata: {"throughSequence":2,"session":{"id":"s"}}\n\n'
+  const record = (sequence: number) => `event: record\ndata: ${JSON.stringify({ sequence, afterSequence: sequence - 1, kind: 'message', data: {} })}\n\n`
+  await streamSessionEvents(async () => sseResponse(body(encoder.encode(record(1) + record(2) + checkpoint + record(3)))), {
+    signal: controller.signal, after: () => 0,
+    onEvent(item) {
+      received.push(`record ${item.sequence}`)
+      if (item.sequence === 1) queueMicrotask(() => received.push('render opportunity'))
+    },
+    onCheckpoint(point) {
+      received.push(`checkpoint ${point.throughSequence}`)
+      controller.abort()
+    },
+    onError(error) { throw error },
+  })
+  assert.deepEqual(received, ['record 1', 'record 2', 'checkpoint 2', 'render opportunity'])
+})
+
+test('an asynchronous callback still finishes before the next record or checkpoint', async () => {
+  const controller = new AbortController()
+  const received: string[] = []
+  const checkpoint = 'event: sync\ndata: {"throughSequence":2,"session":{"id":"s"}}\n\n'
+  await streamSessionEvents(async () => sseResponse(body(encoder.encode(event(1) + event(2) + checkpoint))), {
+    signal: controller.signal, after: () => 0,
+    onEvent(item) {
+      received.push(`record ${item.sequence}`)
+      if (item.sequence === 1) return Promise.resolve().then(() => { received.push('applied 1') })
+    },
+    onCheckpoint() { received.push('checkpoint'); controller.abort() },
+    onError(error) { throw error },
+  })
+  assert.deepEqual(received, ['record 1', 'applied 1', 'record 2', 'checkpoint'])
+})
+
 test('sync frames are separate from records and cannot advance the replay cursor', async () => {
   const controller = new AbortController()
   let cursor = 0

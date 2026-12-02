@@ -85,13 +85,12 @@ for (const scenario of ['covered missing', 'older missing', 'opening valid', 'op
         const reply = page.locator('article.assistant:not(.main-output)')
         await expect(reply).toContainText('Final progress answer.')
         if (scenario === 'opening valid') {
-          // The answer must stay at the end when delayed trace rows grow the
-          // timeline above it, even though the source index is still blocked.
+          // Delayed execution metadata need not mount offscreen rows during
+          // an opening quote lookup. It must not displace the saved reply.
           await expect.poll(() => overviewStarted).toBe(true)
-          const space = list.locator('.message-space')
-          const initialRows = Number(await space.getAttribute('data-row-count'))
+          const received = page.waitForResponse(r => r.ok() && new URL(r.url()).pathname === `/api${base}/runs/${runId}/overview`)
           releaseOverview()
-          await expect.poll(async () => Number(await space.getAttribute('data-row-count'))).toBeGreaterThan(initialRows)
+          await (await received).finished()
           await expect.poll(() => list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(3)
           await expect(reply).toBeInViewport()
         }
