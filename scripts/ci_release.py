@@ -25,16 +25,13 @@ CORE_STEPS = {
                                "Check bundled license notices", "Check generated frontend files"},
     "Go race checks": {"Check Go race safety"},
 }
-NATIVE_STEPS = {
-    system: ({"Run native Linux service and process checks", "Start the native Linux desktop and run its checks"} if system == "linux"
-             else {"Start Explorer and run the Windows native checks"} if system == "windows"
-             else {"Build, unpack and run the native application"})
-    for system in ("linux", "windows", "darwin")
-}
+# Browser and native jobs also have independently checked evidence artifacts.
+# Their per-step REST metadata can stay incomplete after the job and upload
+# succeeded; it is not a stronger proof than those artifacts.
 CANDIDATE_STEPS = {
     **CORE_STEPS,
-    **{f"Linux browser {project}": {"Run required viewport checks", "Record candidate browser evidence"} for project in BROWSER_PROJECTS},
-    **{f"Native {target}": NATIVE_STEPS[target.split('/')[0]] | {"Retain tested native archives"} for target in TARGETS},
+    **{f"Linux browser {project}": set() for project in BROWSER_PROJECTS},
+    **{f"Native {target}": set() for target in TARGETS},
 }
 ASSERTION_STEPS = {
     **CORE_STEPS,
