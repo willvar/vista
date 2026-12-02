@@ -1,7 +1,7 @@
 import { profileStorageKey } from '../client/profileScope.ts'
 import { attachmentPaths, nativeAttachment, nativeAttachmentPath, serviceDrafts, type DraftInput } from './serviceDrafts.ts'
 import { computed, onScopeDispose, reactive, ref, toRefs, watch, type Ref } from 'vue'
-import { VistaAPIError, mergeSessionTitle, restoreConversationSnapshot, createConversationSync, appendMessage, createConversationState, messageResults, runResults, pruneConversationWindow, reduceConversationEvent, replyTraceSegments, trailingTraceSegment, conversationItems, displayBodyVersion, displayOutputKey, hydrateMainOutput, mainOutputKey, mainOutputText, mergeMainOutputs, confirmInputEvent, projectInputQueue, jobActive } from '@vista/client'
+import { VistaAPIError, mergeSessionMetadata, restoreConversationSnapshot, createConversationSync, appendMessage, createConversationState, messageResults, runResults, pruneConversationWindow, reduceConversationEvent, replyTraceSegments, trailingTraceSegment, conversationItems, displayBodyVersion, displayOutputKey, hydrateMainOutput, mainOutputKey, mainOutputText, mergeMainOutputs, confirmInputEvent, projectInputQueue, jobActive } from '@vista/client'
 import type { VistaClient, MessageDraft, HistoryChange, ImageRef, ConversationSyncStatus, ConversationSyncDiagnostics, Artifact, ConversationSnapshot, CompactionStatus, ContextUsage, Job, MainOutput, Message, ModelCatalog, OutputView, QuestionAnswer, QueuedInput, SendMessageResult, Session, SessionActionPreview, StreamEvent, ReplyTraceSegment, ConversationItem, MainOutputRecord } from '@vista/client'
 import { toolOperationLabelKey, compactTraceText, toolSummaryText } from '../state/runTrace.ts'
 import { useInteractionPreferences, type InteractionPreferences } from './useInteractionPreferences.ts'
@@ -56,7 +56,13 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   const hasOlderActivity = ref(false)
   const activityPaging = ref(false)
   const paging = ref(false)
-  const selectedModel = ref('')
+  const welcomeModelOverrideKey = ref('')
+  const modelOverrideKey = computed(() => selected.value ? selected.value.modelOverrideKey || '' : welcomeModelOverrideKey.value)
+  function chosenModel(override: string) {
+    if (!override) return configuredConversationModel(modelCatalog.value)
+    return visibleModels(modelCatalog.value).some(model => model.key === override) ? override : ''
+  }
+  const selectedModel = computed(() => chosenModel(modelOverrideKey.value))
   const selectedModelInfo = computed(() => visibleModels(modelCatalog.value).find(model => model.key === selectedModel.value))
   const pendingBusy = ref<Record<string, boolean>>({})
   const compaction = ref<CompactionStatus | null>(null)
@@ -154,11 +160,6 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   function readWelcomeDraft() {
     try { return localStorage.getItem(welcomeKey) || '' } catch { return '' }
   }
-  function initializeWelcomeSelection() {
-    if (selected.value) return
-    selectedModel.value = configuredConversationModel(modelCatalog.value)
-  }
-
   function rememberSelectedModel() {
     const model = selectedModelInfo.value
     if (model) rememberedModel.value = { key: model.key, id: model.id, reasoningEffort: selectedReasoning.value }
@@ -181,6 +182,31 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
         if (!selected.value.executing) void refreshContextUsage()
       }
     } catch (failure) { report(scope, failure) }
+  }
+  const pendingModelLocked = computed(() => !!selected.value && pendingInputs.value.length > 0)
+  const canChooseModel = computed(() => !busy.value && !openingSessionId.value && !pendingModelLocked.value &&
+    (!selected.value || selected.value.open && snapshotReady.value))
+  async function chooseModelOverride(key: string) {
+    if (!canChooseModel.value || key === modelOverrideKey.value || key && !chosenModel(key)) return
+    if (!selected.value) { welcomeModelOverrideKey.value = key; return }
+    const scope = currentScope
+    if (!scope || !current(scope)) return
+    const owner = startBusy()
+    try {
+      const update = selectionSave.then(() => request<Session>(scope, `/sessions/${scope.id}/selection`, {
+        method: 'PATCH', body: JSON.stringify({ modelOverrideKey: key }),
+      }))
+      selectionSave = update.then(() => {}, () => {})
+      const updated = await update
+      if (!current(scope) || updated.id !== scope.id || (updated.modelOverrideRevision || 0) < (selected.value?.modelOverrideRevision || 0)) return
+      const choice = { modelOverrideKey: updated.modelOverrideKey, modelOverrideRevision: updated.modelOverrideRevision,
+        manualModelKey: updated.manualModelKey, manualReasoningEffort: updated.manualReasoningEffort, processingTier: updated.processingTier }
+      selected.value = { ...selected.value!, ...choice }
+      sessions.value = sessions.value.map(item => item.id === updated.id ? { ...item, ...choice } : item)
+      error.value = ''
+      if (!selected.value.executing) void refreshContextUsage()
+    } catch (failure) { report(scope, failure) }
+    finally { endBusy(scope, owner) }
   }
   const selectedProcessingTier = ref('')
   const discoveredTiers = ref<string[] | null>(null)
@@ -364,10 +390,11 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     // Locally created first-send scopes keep their not-yet-persisted choice.
     const restore = scope.initialSelectionVersion === selectionVersion
     delete scope.initialSelectionVersion
-    if (restore) restoreSelection(snapshot.session)
-    const choice = restore ? snapshot.session : selected.value
+    const saved = mergeSessionMetadata(snapshot.session, selected.value)
+    if (restore) restoreSelection(saved)
+    const choice = restore || (saved.modelOverrideRevision || 0) > (selected.value?.modelOverrideRevision || 0) ? saved : selected.value
     const old = state
-    const updated = { ...snapshot.session, readSequence: Math.max(snapshot.session.readSequence || 0, selected.value?.readSequence || 0),
+    const updated = { ...saved, readSequence: Math.max(snapshot.session.readSequence || 0, selected.value?.readSequence || 0),
       manualModelKey: choice?.manualModelKey, manualReasoningEffort: choice?.manualReasoningEffort, processingTier: choice?.processingTier }
     const rollback = (snapshot.revertedSequence || 0) > old.lastEvent
     const next = restoreConversationSnapshot(old, snapshot, updated, preferLatest && followsLatest())
@@ -409,8 +436,10 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       applyCheckpoint: point => {
         if (!current(scope) || !selected.value) return
         const previous = selected.value
-        const verified = { ...mergeSessionTitle(point.session, previous), readSequence: Math.max(point.session.readSequence || 0, previous.readSequence || 0),
-              manualModelKey: previous.manualModelKey, manualReasoningEffort: previous.manualReasoningEffort, processingTier: previous.processingTier }
+        const saved = mergeSessionMetadata(point.session, previous)
+        const choice = (saved.modelOverrideRevision || 0) > (previous.modelOverrideRevision || 0) ? saved : previous
+        const verified = { ...saved, readSequence: Math.max(point.session.readSequence || 0, previous.readSequence || 0),
+          manualModelKey: choice.manualModelKey, manualReasoningEffort: choice.manualReasoningEffort, processingTier: choice.processingTier }
         if (state.activeRunSequence > point.throughSequence) {
           verified.executing = previous.executing
           verified.pendingReply = previous.pendingReply
@@ -467,21 +496,16 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     const updated = list.find(item => item.id === selected.value?.id)
     // The workspace list contains open summaries only. Its owner verifies
     // omission (closing versus deletion) before clearing the selected view.
-    if (updated) selected.value = mergeSessionTitle(updated, selected.value)
+    if (updated) selected.value = mergeSessionMetadata(updated, selected.value)
   }, { flush: 'sync' })
   watch(() => selected.value?.open, (open, previous) => {
     if (open && previous === false && synchronization.value.phase === 'stopped') currentScope?.sync?.reconnect('conversation reopened', true)
   }, { flush: 'sync' })
-  watch(modelCatalog, catalog => {
-    const primary = configuredConversationModel(catalog)
-    if (selectedModel.value === primary) return
-    // Direct history can arrive before the first usable model list.
-    if (!selectedModel.value && selected.value) restoreSelection(selected.value)
-    else {
-      selectedModel.value = primary
-      selectedProcessingTier.value = ''
-    }
-  }, { flush: 'sync', immediate: true })
+  watch([selectedModel, () => selected.value?.modelOverrideRevision], ([model, revision], [previous, priorRevision]) => {
+    // Catalog and saved model choices can arrive independently.
+    if (selected.value && (!previous || revision !== priorRevision)) restoreSelection(selected.value)
+    else if (model !== previous) selectedProcessingTier.value = ''
+  }, { flush: 'sync' })
 
   // Retain indexes independently of the trace and the active viewport.
   watch(() => [...new Set([...messages.value.filter(message => !message.contextSummary).map(message => message.runId), ...(state.hasNewer ? [] : [activeRunID.value])])].filter(Boolean), runs => {
@@ -565,7 +589,6 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     indexedRuns.clear()
     draft.value = readWelcomeDraft()
     restoringDraft = false
-    initializeWelcomeSelection()
     selectedProcessingTier.value = ''
     pendingBusy.value = {}
     compaction.value = null
@@ -592,9 +615,8 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
 
   function restoreSelection(session: Session) {
     const saved = session.manualModelKey || session.modelKey
-    selectedModel.value = configuredConversationModel(modelCatalog.value)
     localReasoning.value = saved && session.manualReasoningEffort ? { modelKey: saved, effort: session.manualReasoningEffort } : undefined
-    selectedProcessingTier.value = selectedModel.value === saved ? session.processingTier || '' : ''
+    selectedProcessingTier.value = chosenModel(session.modelOverrideKey || '') === saved ? session.processingTier || '' : ''
   }
   function adoptSession(session: Session) {
     if (persisted) restoringDraft = true
@@ -611,7 +633,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   async function selectSession(target: Session | string) {
     const id = typeof target === 'string' ? target : target.id
     if (openingSessionId.value === id) return
-    const session = typeof target === 'string' ? null : mergeSessionTitle(target, selected.value)
+    const session = typeof target === 'string' ? null : mergeSessionMetadata(target, selected.value)
     clearSession(false)
     const scope: Scope = { id, generation, controller: new AbortController(), initialSelectionVersion: selectionVersion }
     currentScope = scope
@@ -993,7 +1015,8 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
         firstSendController = controller
         await interactionPreferences.flush()
         if (generation !== startedGeneration || selected.value || controller.signal.aborted) return
-        const created = await client.request<Session>('/sessions', { method: 'POST', body: '{}', signal: controller.signal })
+        const override = welcomeModelOverrideKey.value
+        const created = await client.request<Session>('/sessions', { method: 'POST', body: JSON.stringify(override ? { modelOverrideKey: override } : {}), signal: controller.signal })
         if (generation !== startedGeneration || selected.value || controller.signal.aborted) return
         firstSendController = null
         session = { ...created, manualModelKey: modelKey, manualReasoningEffort: reasoningEffort, processingTier }
@@ -1001,6 +1024,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
         scope = { id: session.id, generation, controller: new AbortController() }
         currentScope = scope
         selected.value = session
+        welcomeModelOverrideKey.value = ''
         welcomeImages = []
         if (!persisted) try {
           localStorage.removeItem(welcomeKey)
@@ -1312,7 +1336,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     draftPhase: persisted?.phase, refreshDraft, retryDraft, flushDrafts: () => persisted?.flush(),
     ...refs, displayMessages, readOutputIndexes, readDisplayOutput, releaseDisplayOutput, olderActivity, hasOlderActivity, activityPaging, paging, selectedModel, selectedModelInfo,
     selectedReasoning, reasoningChoices, canAttachImage, attachedImages, attachedPreviewURLs,
-    selectedProcessingTier, processingTiers, chooseProcessingTier,
+    selectedProcessingTier, processingTiers, chooseProcessingTier, modelOverrideKey, chooseModelOverride, canChooseModel, pendingModelLocked,
      pendingInputs, inputQueuePaused, pendingBusy, mutateInput, resumeInputs, compaction, compacting, compactionResult, contextUsage, canCompact, compactSession, manualCompacting, compactionRequestPending, continueAfterCompaction, fillContinueDraft,
     draft, quotedTexts, quoteSelection, removeQuote, agentWorking, agentStatus, hasTaskDetails, recallLastUserMessage,
     synchronization, syncDiagnostics, snapshotReady, openingSessionId, viewRevision, resynchronize, renderFailure, setFollowLatest,

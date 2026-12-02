@@ -280,6 +280,31 @@ test('opening a conversation follows the Settings default without rewriting its 
   assert.equal(f.conversation.selected.value?.manualModelKey, 'other')
 })
 
+test('a scoped override survives changing defaults and does not fall back when unavailable', async t => {
+  let saved: Session = { ...session('a'), modelOverrideKey: 'other', modelOverrideRevision: 1, manualModelKey: 'other' }
+  const { conversation, modelCatalog } = fixture(t, (path, request) => {
+    if (path === '/sessions/a/snapshot') return Promise.resolve({ session: saved, throughSequence: 0, messages: [], events: [],
+      queuedInputs: [], hasOlder: false, hasOlderEvents: false })
+    if (path === '/sessions/a/selection' && request?.method === 'PATCH') {
+      assert.deepEqual(JSON.parse(String(request.body)), { modelOverrideKey: '' })
+      saved = { ...saved, modelOverrideKey: undefined, modelOverrideRevision: 2, manualModelKey: 'example' }
+      return Promise.resolve(saved)
+    }
+  })
+  const second = { key: 'other', id: 'other-model', recognized: true, provider: 'openai-chat' }
+  modelCatalog.value = { ...modelCatalog.value, models: [...modelCatalog.value.models, second] }
+  await conversation.selectSession('a')
+  assert.equal(conversation.selectedModel.value, second.key)
+  modelCatalog.value = { ...modelCatalog.value, models: modelCatalog.value.models.filter(row => row.key !== second.key) }
+  assert.equal(conversation.selectedModel.value, '')
+  assert.equal(conversation.modelOverrideKey.value, second.key)
+  const draft = conversation.draft.value
+  await conversation.chooseModelOverride('')
+  assert.equal(conversation.selectedModel.value, 'example')
+  assert.equal(conversation.modelOverrideKey.value, '')
+  assert.equal(conversation.draft.value, draft)
+})
+
 test('opening by ID restores the saved processing tier when the catalog arrives later', async t => {
   const saved: Session = { ...session('a'), manualModelKey: 'example', processingTier: 'fast' }
   const f = fixture(t, path => path === '/sessions/a/snapshot' ? Promise.resolve({ session: saved,

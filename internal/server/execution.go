@@ -148,13 +148,7 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 	if input.ReplacesMessageID != "" {
 		// Reject malformed model/image choices before discarding usable history.
 		{
-			key := input.ModelKey
-			if key == "" {
-				key = item.ManualModelKey
-			}
-			if key == "" {
-				key = item.ModelKey
-			}
+			key := sessionModelKey(item, input.ModelKey)
 			model, resolved, resolveErr := catalog.ResolveEnabled(key)
 			if resolveErr != nil {
 				http.Error(w, resolveErr.Error(), 400)
@@ -228,13 +222,7 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 	if input.QuestionReply == nil && runningErr == nil {
 		// Queue acceptance does not mutate an
 		// active execution. Model preferences apply when a new run starts.
-		key, effort := input.ModelKey, input.ReasoningEffort
-		if key == "" {
-			key = item.ManualModelKey
-		}
-		if key == "" {
-			key = item.ModelKey
-		}
+		key, effort := sessionModelKey(item, input.ModelKey), input.ReasoningEffort
 		if effort == "" && key == item.ManualModelKey {
 			effort = item.ManualReasoningEffort
 		}
@@ -633,17 +621,9 @@ func (a *App) launchQueuedInput(sessionID string) {
 		a.notifySession(sessionID)
 		return
 	}
-	selection, err := a.store.Get(a.ctx, sessionID)
-	if err != nil {
-		a.admissionLock().Unlock()
-		return
-	}
-	// Pending items retain their submission metadata for display. The next
-	// execution uses the user's current preference, including edits made while
-	// the previous task was running.
-	model, _, err := a.resolveSelection(a.ctx, sessionID, selectionInput{
-		ModelKey: selection.ManualModelKey, ReasoningEffort: selection.ManualReasoningEffort,
-	})
+	// Preserve existing queue selection semantics. The response-options
+	// override cannot change while queued or paused inputs still exist.
+	model, _, err := a.resolveSelection(a.ctx, sessionID, selectionInput{})
 	if err != nil {
 		_ = a.store.MarkQueuedInputs(a.ctx, sessionID, "", "interrupted")
 		a.admissionLock().Unlock()

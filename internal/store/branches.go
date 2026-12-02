@@ -106,8 +106,8 @@ func (s *Store) fork(ctx context.Context, source, child, messageID string, chang
 			return branch, ErrNotFound
 		}
 	}
-	if _, err = execSQL(ctx, tx, `INSERT INTO sessions(id,title,is_open,model_key,manual_model_key,manual_reasoning_effort,processing_tier,created_at)
- SELECT ?,'',is_open,model_key,manual_model_key,manual_reasoning_effort,processing_tier,? FROM sessions WHERE id=?`, child, branch.CreatedAt, source); err != nil {
+	if _, err = execSQL(ctx, tx, `INSERT INTO sessions(id,title,is_open,model_key,model_override_key,manual_model_key,manual_reasoning_effort,processing_tier,created_at)
+ SELECT ?,'',is_open,model_key,model_override_key,manual_model_key,manual_reasoning_effort,processing_tier,? FROM sessions WHERE id=?`, child, branch.CreatedAt, source); err != nil {
 		return branch, err
 	}
 	if _, err = execSQL(ctx, tx, `INSERT INTO conversation_branches(branch_id,root_id,parent_id,fork_message_id,fork_before) VALUES(?,?,?,?,?)`, child, branch.RootID, source, messageID, branch.ForkBefore); err != nil {

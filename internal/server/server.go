@@ -640,7 +640,8 @@ func (a *App) sessions(w http.ResponseWriter, r *http.Request) {
 	case "POST":
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
 		var input struct {
-			Title string `json:"title"`
+			Title            string `json:"title"`
+			ModelOverrideKey string `json:"modelOverrideKey"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			http.Error(w, "invalid body", 400)
@@ -654,13 +655,26 @@ func (a *App) sessions(w http.ResponseWriter, r *http.Request) {
 		if input.Title == "" {
 			input.Title = "New session"
 		}
+		var override string
+		if input.ModelOverrideKey != "" {
+			var err error
+			override, err = a.conversationOverride(r.Context(), input.ModelOverrideKey)
+			if err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+		}
 		id := uuid.NewString()
 		item, err := a.store.Create(r.Context(), id, input.Title)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		item, err = a.initializeSessionSelection(r.Context(), id)
+		if override != "" {
+			item, err = a.store.PatchSessionSelection(r.Context(), id, store.SessionSelectionPatch{ModelOverrideKey: &override, ManualModelKey: &override})
+		} else {
+			item, err = a.initializeSessionSelection(r.Context(), id)
+		}
 		if err != nil {
 			_ = a.store.Delete(r.Context(), id)
 			http.Error(w, "could not initialize session preferences", 500)

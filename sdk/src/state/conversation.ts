@@ -2,7 +2,7 @@ import type { Artifact, ConversationSnapshot, Job, Message, ModelDraft, ModelInf
 import { reduceMainOutputEvent, type MainOutputRecord } from './mainOutputs.js'
 import { isInputQueueEvent, projectInputQueue, reduceInputQueue } from './inputQueue.js'
 import { agentFailureReason, isTimelineEvent } from './events.js'
-import { mergeSessionTitle } from './workspace.js'
+import { mergeSessionMetadata } from './workspace.js'
 
 export function jobActive(job: Job) { return job.status === 'starting' || job.status === 'running' }
 
@@ -284,7 +284,7 @@ export function restoreConversationSnapshot(old: ConversationState, snapshot: Co
   next.inputConfirmations = old.inputConfirmations.filter(event => event.sequence > snapshot.throughSequence)
   const queue = projectInputQueue(next)
   // The database snapshot wins over older lifecycle records in its event window.
-  next.selected = { ...mergeSessionTitle(session, old.selected), inputQueuePaused: queue.paused, pendingInputCount: queue.items.length }
+  next.selected = { ...mergeSessionMetadata(session, old.selected), inputQueuePaused: queue.paused, pendingInputCount: queue.items.length }
   if (!session.executing && next.activeRunID) {
     next.finishedRuns = { ...next.finishedRuns, [next.activeRunID]: true }
     next.runProgress = { runId: next.activeRunID, phase: 'finished' }

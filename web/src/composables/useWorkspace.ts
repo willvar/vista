@@ -2,7 +2,7 @@ import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { layerTokens, returnToParent, useRouteLayer, withLayers } from './routeLayers'
 import { useI18n } from 'vue-i18n'
-import { VistaAPIError, createWorkspaceSync, mergeSessionSnapshot, mergeSessionTitle, sessionEntryId, sessionListActivity } from '@vista/client'
+import { VistaAPIError, createWorkspaceSync, mergeSessionSnapshot, mergeSessionMetadata, sessionEntryId, sessionListActivity } from '@vista/client'
 import type { StateTopic, StateConnection, WorkspaceSnapshots, ModelCatalog, ServerStatus, Session, SessionSort, SyncCheckpoint } from '@vista/client'
 import { createProfileClient, profilePath, profileStorageKey, routeProfileId } from '../client/profileScope'
 import { draftStoragePrefix, useConversation } from './useConversation'
@@ -61,7 +61,7 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
   watch(sidebar.snapshot, (current, previous) => {
     const local = new Map(sessions.value.map(item => [item.id, item]))
     sessions.value = current?.items.map((item, index) => item === previous?.items[index]
-      ? local.get(item.id) ?? item : mergeSessionTitle(item, local.get(item.id))) ?? []
+      ? local.get(item.id) ?? item : mergeSessionMetadata(item, local.get(item.id))) ?? []
     if (current) {
       sessionsReady.value = true
       attentionCount.value = current.attention ?? 0

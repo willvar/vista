@@ -34,6 +34,8 @@ type Session struct {
 	CreatedAt            string        `json:"createdAt"`
 	UpdatedAt            string        `json:"updatedAt,omitempty"`
 
+	ModelOverrideKey      string `json:"modelOverrideKey,omitempty"`
+	ModelOverrideRevision int64  `json:"modelOverrideRevision,omitempty"`
 	ManualModelKey        string `json:"manualModelKey"`
 	ManualReasoningEffort string `json:"manualReasoningEffort"`
 	ProcessingTier        string `json:"processingTier,omitempty"`
@@ -130,6 +132,8 @@ type sessionRow struct {
 	PendingRunID   string `gorm:"column:pending_run_id"`
 	CreatedAt      string `gorm:"column:created_at"`
 
+	ModelOverrideKey      string `gorm:"not null;default:''"`
+	ModelOverrideRevision int64  `gorm:"not null;default:0"`
 	ManualModelKey        string `gorm:"column:manual_model_key;not null;default:''"`
 	ManualReasoningEffort string `gorm:"column:manual_reasoning_effort;not null;default:''"`
 	ProcessingTier        string `gorm:"not null;default:''"`
@@ -143,6 +147,7 @@ func (sessionRow) TableName() string { return "sessions" }
 
 func sessionFromRow(row sessionRow) Session {
 	item := Session{ID: row.ID, Title: row.Title, ModelKey: row.ModelKey, Open: row.IsOpen == 1, Pinned: row.Pinned, CreatedAt: row.CreatedAt}
+	item.ModelOverrideKey, item.ModelOverrideRevision = row.ModelOverrideKey, row.ModelOverrideRevision
 	item.ManualModelKey, item.ManualReasoningEffort = row.ManualModelKey, row.ManualReasoningEffort
 	item.ProcessingTier, item.InputQueuePaused = row.ProcessingTier, row.InputQueuePaused
 	item.ReadSequence = row.ReadSequence

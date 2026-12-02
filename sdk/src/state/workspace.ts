@@ -44,6 +44,14 @@ export function mergeSessionTitle(session: Session, current: Session | null | un
   return { ...session, title: current.title, titleThroughSequence: current.titleThroughSequence }
 }
 
+// Override revisions also cover resetting to the default (absent key).
+export function mergeSessionMetadata(session: Session, current: Session | null | undefined): Session {
+  const titled = mergeSessionTitle(session, current)
+  if (!current || current.id !== session.id || (current.modelOverrideRevision || 0) <= (session.modelOverrideRevision || 0)) return titled
+  return { ...titled, modelOverrideKey: current.modelOverrideKey, modelOverrideRevision: current.modelOverrideRevision,
+    manualModelKey: current.manualModelKey, manualReasoningEffort: current.manualReasoningEffort, processingTier: current.processingTier }
+}
+
 // A snapshot can arrive by HTTP or global SSE after newer conversation events.
 // Its saved boundary keeps those events authoritative in the selected view.
 export function mergeSessionSnapshot(
@@ -53,7 +61,7 @@ export function mergeSessionSnapshot(
   const live = lastEvent > started.eventSequence
   const saved = snapshot.find(session => session.id === selected.id)
   if (!saved) return snapshot
-  const titled = mergeSessionTitle(saved, selected)
+  const titled = mergeSessionMetadata(saved, selected)
   if (!live && titled === saved && (selected.readSequence || 0) <= (saved.readSequence || 0)) return snapshot
   return snapshot.map(session => session === saved ? {
     ...titled, readSequence: Math.max(session.readSequence || 0, selected.readSequence || 0),
