@@ -132,9 +132,16 @@ def validation_attempts(actions, run, required):
         for job in jobs:
             checked = required.get(job["name"], ())
             for step in job["steps"]:
-                if step["name"] in checked and (step["conclusion"] in {"failure", "timed_out"}
-                        or step["conclusion"] == "cancelled" and job["conclusion"] == "timed_out"):
-                    raise ValueError(f"validation run {run['id']}, attempt {attempt}: {job['name']} / {step['name']} failed; fix and validate a new source commit")
+                conclusion = step["conclusion"]
+                interrupted = (job["conclusion"] in {"failure", "timed_out", "cancelled"}
+                               and step.get("started_at") and conclusion in {None, "cancelled"})
+                # The API can lose the terminal step status after the test has
+                # started. That is not evidence of a preflight-only failure.
+                setup_or_test = step["name"] in {"Start the native Linux desktop and run its checks",
+                                                "Start Explorer and run the Windows native checks"}
+                if (step["name"] in checked and conclusion in {"failure", "timed_out"}
+                        or interrupted and (step["name"] in checked or setup_or_test)):
+                    raise ValueError(f"validation run {run['id']}, attempt {attempt}: {job['name']} / {step['name']} failed or lost results after starting; fix and validate a new source commit")
         yield jobs
 
 
