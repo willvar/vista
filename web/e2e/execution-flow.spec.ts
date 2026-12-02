@@ -1077,6 +1077,10 @@ test('long chronological execution uses native rows and loads full outputs only 
   expect(loadedSteps).toBeGreaterThan(500)
   expect(await steps.locator('.trace-step-row').count()).toBeLessThan(loadedSteps)
   expect(fixture.outputReads).toEqual([])
+  // The complete index can arrive before the latest rows have been placed.
+  // Start the gesture only when the mounted window reaches its actual tail.
+  await expect(page.getByRole('button', { name: 'Jump to latest', exact: true })).toHaveCount(0)
+  await settleLayout(page)
   await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/call-20')
   const title = await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/call-310')
   const node = stepNode(title)

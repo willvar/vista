@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures'
+import { scrollToConversationEntry } from './conversation-scroll'
 
 test.use({ detachedTask: true, replyWithPrompt: true })
 
@@ -58,7 +59,8 @@ test('background child survives refresh and the next reply, then saves its tool 
   await page.reload()
   await expect(page.locator('article.assistant').last()).toContainText('Background completion received: succeeded.')
   expect(vista.modelRequests.length).toBe(requests)
-  await child.scrollIntoViewIfNeeded()
+  await scrollToConversationEntry(page, '.trace-agent-message-heading[data-task-id="main/background"]')
+  await expect(child).toBeInViewport()
   await page.screenshot({ path: testInfo.outputPath('detached-complete.png'), animations: 'disabled' })
 })
 

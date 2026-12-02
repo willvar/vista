@@ -298,6 +298,7 @@ test('Escape dismisses settings, the context popup, or the title editor before s
     await expect.poll(fixture.cancellations).toBe(before + 1)
     await expect(page.locator('.alternate-delivery')).toHaveCount(0)
     await expect(textarea).toHaveValue(draft)
+    await scrollToConversationEntry(page, 'article.user .markdown')
     await expect(page.locator('.messages article.user .markdown')).toHaveText('Controlled follow-up fixture')
   }
   expect(fixture.cancelPaths).toEqual(overlays.map(() => `/api/sessions/${fixture.session.id}/cancel`))
