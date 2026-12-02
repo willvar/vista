@@ -2,14 +2,14 @@
 """Verify a GitHub release candidate and collect its exact native archives."""
 
 import argparse
-from datetime import datetime
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
-import time
+import tempfile
 from urllib.parse import urlencode
 
 from ci_native import ROOT, TARGETS, build_version, sha256
@@ -19,34 +19,34 @@ from package_release import archive_name
 UNNOTARIZED_NOTICE = "The macOS downloads are not notarized by Apple."
 
 
+BROWSER_PROJECTS = ("desktop-1", "desktop-2", "mobile-portrait", "mobile-landscape")
 CORE_STEPS = {
-    "Go and frontend checks": {
-        "Check release safeguards", "Check Go and frontend types and units",
-        "Check bundled license notices", "Check generated frontend files",
-    },
+    "Go and frontend checks": {"Check release safeguards", "Check Go and frontend types and units",
+                               "Check bundled license notices", "Check generated frontend files"},
     "Go race checks": {"Check Go race safety"},
 }
-BROWSER_JOBS = tuple(f"Linux browser {project}"
-                     for project in ("desktop", "mobile-portrait", "mobile-landscape"))
-DEEP_STEPS = {**CORE_STEPS, **{name: {"Run viewport browser checks"} for name in BROWSER_JOBS},
-              "Browser smoke": {"Run fixed browser smoke checks"},
-              "Fast CI": {"Require fast code and browser checks"}}
-DESKTOP_SHARDS = {f"Linux browser desktop-{shard}": DEEP_STEPS["Linux browser desktop"] for shard in (1, 2)}
-SHARDED_DEEP_STEPS = {**{name: steps for name, steps in DEEP_STEPS.items() if name != "Linux browser desktop"},
-                      **DESKTOP_SHARDS}
-CANDIDATE_ALWAYS = {
-    **{f"Native {target}": {
-        "Build, unpack and run the Windows desktop application" if target.startswith("windows/")
-        else "Build, unpack and run the native application",
-    } for target in TARGETS},
-    "Plan candidate validation": {"Resolve exact-source deep validation"},
-    "Verify candidate archives": {"Verify all tested native archives"},
+NATIVE_STEPS = {
+    system: ({"Run native Linux service and process checks", "Start the native Linux desktop and run its checks"} if system == "linux"
+             else {"Start Explorer and run the Windows native checks"} if system == "windows"
+             else {"Build, unpack and run the native application"})
+    for system in ("linux", "windows", "darwin")
 }
-CANDIDATE_STEPS = {**CANDIDATE_ALWAYS, **CORE_STEPS,
-                   **{name: {"Run viewport browser checks"} for name in BROWSER_JOBS}}
-REUSE_STEPS = {**CANDIDATE_ALWAYS,
-               **{name: {"Run release-version browser checks"} for name in BROWSER_JOBS}}
-DEEP_MAX_AGE_SECONDS = 14 * 24 * 60 * 60
+CANDIDATE_STEPS = {
+    **CORE_STEPS,
+    **{f"Linux browser {project}": {"Run required viewport checks", "Record candidate browser evidence"} for project in BROWSER_PROJECTS},
+    **{f"Native {target}": NATIVE_STEPS[target.split('/')[0]] | {"Retain tested native archives"} for target in TARGETS},
+}
+ASSERTION_STEPS = {
+    **CORE_STEPS,
+    "Browser smoke": {"Run fixed browser smoke checks"},
+    **{f"Linux browser {project}": {"Run required viewport checks", "Run viewport browser checks",
+                                    "Run affected viewport browser checks", "Run release-version browser checks"}
+       for project in (*BROWSER_PROJECTS, "desktop")},
+    **{f"Native {target}": {"Reject failed native assertions", "Run native Linux service and process checks",
+                            "Build, unpack and run the native application", "Build, unpack and run the Windows desktop application"}
+       for target in TARGETS},
+}
+HASH = r"[0-9a-f]{64}"
 
 
 def git(*args):
@@ -126,23 +126,6 @@ def github_entries(endpoint, field, **query):
     return entries
 
 
-def skipped_job(job):
-    return (job["status"] == "completed" and job["conclusion"] == "skipped"
-            and all(step["conclusion"] == "skipped" for step in job["steps"]))
-
-
-def passed_jobs(jobs, required, optional_skipped=(), *, exact=True):
-    by_name = {job["name"]: job for job in jobs}
-    if len(jobs) != len(by_name) or not required.keys() <= by_name.keys():
-        return False
-    if exact and any(name not in optional_skipped or not skipped_job(by_name[name])
-                     for name in by_name.keys() - required.keys()):
-        return False
-    return all(by_name[name]["status"] == "completed" and by_name[name]["conclusion"] == "success"
-               and steps <= {step["name"] for step in by_name[name]["steps"] if step["conclusion"] == "success"}
-               for name, steps in required.items())
-
-
 def validation_attempts(actions, run, required):
     for attempt in range(1, run["run_attempt"] + 1):
         jobs = github_entries(f"{actions}/runs/{run['id']}/attempts/{attempt}/jobs", "jobs")
@@ -165,119 +148,36 @@ def source_runs(repo, source, event, **query):
                      and (run.get("head_repository") or {}).get("full_name", "").lower() == repo.lower()]
 
 
-def timestamp(text):
-    return datetime.fromisoformat(text).timestamp()
-
-
-def main_runs(repo, source):
-    actions, pushes = source_runs(repo, source, "push", branch="main")
-    _, scheduled = source_runs(repo, source, "schedule", branch="main")
-    return actions, [run for run in (*pushes, *scheduled)
-                     if run.get("head_branch") == "main" and run["display_title"] == "Validate main"]
-
-
-def deep_history(repo, source):
-    actions, runs = main_runs(repo, source)
-    completed = []
-    # An aggregate can fail because a runner never reached the actual test.
-    test_steps = {name: steps for name, steps in DEEP_STEPS.items() if name != "Fast CI"}
-    test_steps.update(DESKTOP_SHARDS)
-    for name in BROWSER_JOBS:
-        test_steps[name] = test_steps[name] | {"Run affected viewport browser checks"}
-    test_steps.update({name: steps for name, steps in CANDIDATE_ALWAYS.items() if name.startswith("Native ")})
-    for run in runs:
-        for jobs in validation_attempts(actions, run, test_steps):
-            required = SHARDED_DEEP_STEPS if any(job["name"] in DESKTOP_SHARDS for job in jobs) else DEEP_STEPS
-            if (run["status"] == "completed" and run["run_attempt"] == 1 and run["conclusion"] == "success"
-                    and passed_jobs(jobs, required, exact=False)):
-                completed.append((timestamp(run["updated_at"]), run["id"]))
-    return completed
-
-
-def eligible_deep(history, before):
-    return max((run_id for completed, run_id in history
-                if before - DEEP_MAX_AGE_SECONDS <= completed <= before), default=None)
-
-
-def candidate_failure_steps():
-    steps = {**CANDIDATE_STEPS, **{name: CANDIDATE_STEPS[name] | REUSE_STEPS[name] for name in BROWSER_JOBS}}
-    # Evidence lookup is not a test assertion.
-    del steps["Plan candidate validation"]
-    return steps
-
-
-def check_tag_history(repo, source):
-    actions, runs = source_runs(repo, source, "push")
-    for run in runs:
-        if re.fullmatch(r"Publish v[0-9]+\.[0-9]+\.[0-9]+", run["display_title"]):
-            # Inspect previous attempts too; rerunning a tag cannot erase a test failure.
-            for _ in validation_attempts(actions, run, candidate_failure_steps()):
+def check_candidate_history(repo, source):
+    # Only inspect exact-source results. Never wait for or choose a green run.
+    for event in ("push", "schedule", "workflow_dispatch"):
+        actions, runs = source_runs(repo, source, event)
+        for run in runs:
+            if event == "workflow_dispatch" and not run["display_title"].startswith("Release candidate "):
+                continue
+            for _ in validation_attempts(actions, run, ASSERTION_STEPS):
                 pass
 
 
-def wait_for_runs(repo, runs):
-    for run in runs:
-        if run["status"] != "completed":
-            print(f"Waiting for exact-source CI run {run['id']}", file=sys.stderr, flush=True)
-            # The planning job bounds the total wait. Re-read test outcomes
-            # afterwards to distinguish infrastructure failures from assertions.
-            endpoint = f"repos/{repo}/actions/runs/{run['id']}"
-            while True:
-                status = subprocess.check_output(["gh", "api", endpoint, "--jq", ".status"], text=True).strip()
-                if status == "completed":
-                    break
-                time.sleep(20)
-
-
-def plan_tag(repo, version, source):
-    require_release_version(version)
-    _, mains = main_runs(repo, source)
-    wait_for_runs(repo, mains)
-    _, candidates = source_runs(repo, source, "workflow_dispatch")
-    wait_for_runs(repo, [run for run in candidates if run["display_title"] == f"Release candidate {version}"])
-    check_tag_history(repo, source)
-    candidate = find_candidate(repo, version, source, required=False)
-    deep = None if candidate else eligible_deep(deep_history(repo, source), time.time())
-    return candidate, deep
-
-
-def find_candidate(repo, version, source, *, required=True):
-    require_release_version(version)
-    actions, runs = source_runs(repo, source, "workflow_dispatch")
-    history = deep_history(repo, source)  # Also reject known main failures even on the fallback path.
-    ignored = {"Publish tested archives", "Browser smoke", "Fast CI", "Check Windows native scope", "Determine validation scope"}
-    failure_steps = candidate_failure_steps()
-    eligible = []
-    for run in runs:
-        title = re.fullmatch(r"Release candidate (v[0-9]+\.[0-9]+\.[0-9]+)", run["display_title"])
-        if not title:
-            continue
-        try:
-            build_version(title[1])
-        except argparse.ArgumentTypeError:
-            continue  # A mistyped version is not a test of this source.
-        matching_version = title[1] == version
-        run_id, attempts = run["id"], run["run_attempt"]
-        if matching_version and run["status"] != "completed":
-            raise ValueError(f"candidate run {run_id} is not complete")
-        # Do not erase this source's test failures by retrying or renaming the version.
-        for jobs in validation_attempts(actions, run, failure_steps):
-            if not (matching_version and attempts == 1 and run["status"] == "completed"
-                    and run["conclusion"] == "success"):
-                continue
-            full = passed_jobs(jobs, CANDIDATE_STEPS, ignored)
-            reused = (passed_jobs(jobs, REUSE_STEPS, ignored | CORE_STEPS.keys())
-                      and eligible_deep(history, timestamp(run["created_at"])))
-            if full or reused:
-                eligible.append(run_id)
-    native_names = sorted(f"native-{target.replace('/', '-')}" for target in TARGETS)
-    for run_id in sorted(eligible, reverse=True):
-        artifacts = github_entries(f"{actions}/runs/{run_id}/artifacts", "artifacts")
-        if sorted(item["name"] for item in artifacts if not item["expired"] and item["name"].startswith("native-")) == native_names:
-            return run_id
-    if required:
-        raise ValueError(f"no complete first-attempt candidate for {version} at {source} with retained native archives")
-    return None
+def check_tested_run(repo, source, run_id):
+    if not re.fullmatch(r"[0-9]+", run_id):
+        raise ValueError("candidate certification requires its own Actions run")
+    actions = f"repos/{repo}/actions"
+    run = json.loads(subprocess.check_output(["gh", "api", f"{actions}/runs/{run_id}"], text=True))
+    if (run.get("head_sha") != source or run.get("event") != "workflow_dispatch"
+            or run.get("path", "").split("@", 1)[0] != ".github/workflows/validate.yml"):
+        raise ValueError("candidate run did not test the requested source")
+    # A retry after a setup failure can reuse the jobs that completed. No
+    # failed required test in any attempt can be erased by a green retry.
+    passed = set()
+    for jobs in validation_attempts(actions, run, ASSERTION_STEPS):
+        for job in jobs:
+            name = job["name"]
+            steps = {step["name"] for step in job["steps"] if step["conclusion"] == "success"}
+            if job["conclusion"] == "success" and name in CANDIDATE_STEPS and CANDIDATE_STEPS[name] <= steps:
+                passed.add(name)
+    if missing := CANDIDATE_STEPS.keys() - passed:
+        raise ValueError("candidate evidence is incomplete: " + ", ".join(sorted(missing)))
 
 
 def collect(version, source, artifacts, output, tag_notes=None):
@@ -321,75 +221,201 @@ def collect(version, source, artifacts, output, tag_notes=None):
         raise ValueError("both macOS targets must use the same distribution policy")
     if macos == {"ad-hoc-unnotarized"} and tag_notes is not None and UNNOTARIZED_NOTICE not in tag_notes:
         raise ValueError("release notes must disclose that the macOS downloads are not notarized")
+    checksums = "".join(f"{checksum}  {archive.name}\n" for archive, checksum in sorted(archives, key=lambda item: item[0].name))
+    if output is None:
+        return checksums
     # Validate every report before producing any public release assets.
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise ValueError("release output directory must be empty")
     for archive, _ in archives:
         shutil.copyfile(archive, output / archive.name)
-    checksums = "".join(f"{checksum}  {archive.name}\n" for archive, checksum in sorted(archives, key=lambda item: item[0].name))
     (output / "SHA256SUMS").write_text(checksums, encoding="utf-8")
     return checksums
+
+
+def browser_record(project, version, source):
+    verdict = json.loads((ROOT / "web/.vista/test-state/browser-report.json.result.json").read_text())
+    if (verdict.get("status") != "passed" or type(verdict.get("planned")) is not int
+            or verdict["planned"] <= 0 or verdict["planned"] != verdict.get("passed")):
+        raise ValueError("browser gate did not pass its complete test plan")
+    path = ROOT / ".vista/ci/browser-evidence.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"project": project, "version": version, "source": source,
+                                "binary_sha256": sha256(ROOT / ".vista/test-bin/vista"), **verdict}) + "\n")
+
+
+def certify(version, source, artifacts, browsers, output, run_id):
+    reports = [json.loads(path.read_text()) for path in sorted(artifacts.glob("**/report.json"))]
+    base = next((report for report in reports if report.get("target") == "linux/amd64"), {})
+    results = [json.loads(path.read_text()) for path in sorted(browsers.glob("**/browser-evidence.json"))]
+    if (sorted(result.get("project", "") for result in results) != sorted(BROWSER_PROJECTS)
+            or any(result.get("source") != source or result.get("version") != version
+                   or result.get("status") != "passed" or not result.get("binary_sha256")
+                   or result["binary_sha256"] != base.get("binary_sha256")
+                   or type(result.get("planned")) is not int or result["planned"] <= 0
+                   or result["planned"] != result.get("passed") for result in results)):
+        raise ValueError("all browser projects must pass on the exact Linux amd64 archive executable")
+    collect(version, source, artifacts, output)
+    manifest = {"schema": 1, "source": source, "version": version, "run": run_id,
+                "checks": sorted(CORE_STEPS), "browsers": results,
+                "native": sorted(reports, key=lambda report: report["target"]),
+                "checksums_sha256": sha256(output / "SHA256SUMS")}
+    path = output / "candidate.json"
+    path.write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    return sha256(path)
+
+
+def verify_bundle(version, source, bundle):
+    manifest_file = bundle / "candidate.json"
+    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    if (manifest.get("schema") != 1 or manifest.get("version") != version or manifest.get("source") != source
+            or sorted(manifest.get("checks", [])) != sorted(CORE_STEPS)
+            or not re.fullmatch(r"[0-9]+", manifest.get("run", ""))):
+        raise ValueError("candidate manifest does not match release identity and required checks")
+    # Reuse the original archive/evidence verifier rather than weakening its
+    # checks in a second publication implementation.
+    with tempfile.TemporaryDirectory(dir=bundle) as scratch:
+        scratch = Path(scratch)
+        for i, report in enumerate(manifest["native"]):
+            folder = scratch / str(i)
+            dist = folder / "dist"
+            dist.mkdir(parents=True)
+            name = report.get("archive", "")
+            if not re.fullmatch(r"vista_v[0-9.]+_(linux|darwin|windows)_(amd64|arm64)\.(tar\.gz|zip)", name):
+                raise ValueError("invalid candidate archive name")
+            (dist / name).symlink_to((bundle / name).resolve(strict=True))
+            (folder / "report.json").write_text(json.dumps(report), encoding="utf-8")
+        # Verify without recompressing or copying the archives during publishing.
+        checksums = collect(version, source, scratch, None)
+    if ((bundle / "SHA256SUMS").read_text(encoding="utf-8") != checksums
+            or sha256(bundle / "SHA256SUMS") != manifest["checksums_sha256"]):
+        raise ValueError("candidate checksum manifest does not match its tested bytes")
+    base_hash = next(report["binary_sha256"] for report in manifest["native"] if report["target"] == "linux/amd64")
+    results = manifest.get("browsers", [])
+    if (sorted(b.get("project", "") for b in results) != sorted(BROWSER_PROJECTS)
+            or any(b.get("binary_sha256") != base_hash or b.get("source") != source or b.get("version") != version
+                   or b.get("status") != "passed" or type(b.get("planned")) is not int or b["planned"] < 1
+                   or b["planned"] != b.get("passed") for b in results)):
+        raise ValueError("browser evidence is missing or belongs to another executable")
+    return sha256(manifest_file), manifest
+
+
+def release_notes(version, manifest, digest):
+    ref = f"refs/tags/{version}"
+    contents = git("for-each-ref", "--format=%(contents)", ref)
+    body = re.split(r"^-----BEGIN SSH SIGNATURE-----$", contents, maxsplit=1, flags=re.M)[0].strip()
+    line = f"Vista-Candidate-SHA256: {digest}"
+    trailers = [text for text in body.splitlines() if text.startswith("Vista-Candidate-SHA256:")]
+    if trailers != [line] or not body.endswith("\n\n" + line):
+        raise ValueError("signed tag must bind the exact candidate manifest")
+    notes = body.rsplit("\n\n", 1)[0]
+    if any(report.get("macos_distribution") == "ad-hoc-unnotarized" for report in manifest["native"]):
+        if UNNOTARIZED_NOTICE not in notes or "#first-launch-on-macos" not in notes:
+            raise ValueError("release notes require the macOS notarization disclosure and first-launch link")
+    return notes
+
+
+def upload_candidate(repo, version, source, bundle):
+    digest, manifest = verify_bundle(version, source, bundle)
+    tag = verify_release_tag(version, source, repo)
+    notes = release_notes(version, manifest, digest)
+    marker = f"<!-- Vista-Candidate-SHA256: {digest} -->"
+
+    def gh(*args):
+        return subprocess.check_output(["gh", *args], text=True)
+
+    def api(endpoint, *args):
+        return json.loads(gh("api", f"repos/{repo}/{endpoint}", *args))
+
+    def existing():
+        pages = json.loads(gh("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"))
+        matches = [release for page in pages for release in page if release["tag_name"] == version]
+        if len(matches) > 1:
+            raise ValueError("multiple releases have the same tag")
+        return next(iter(matches), None)
+
+    release = existing()
+    if release is None:
+        check_release_lineage(repo, version, source)
+        subprocess.run(["gh", "release", "create", version, "--repo", repo, "--verify-tag", "--draft",
+                        "--title", version, "--notes-file", "-"], input=f"{notes}\n\n{marker}\n", text=True, check=True)
+        release = existing()
+    if not release or marker not in (release.get("body") or ""):
+        raise ValueError("refusing to replace or resume a release not created for this candidate")
+
+    wanted = {row["archive"]: (row["archive_sha256"], row["archive_size"]) for row in manifest["native"]}
+    sums = bundle / "SHA256SUMS"
+    wanted[sums.name] = (sha256(sums), sums.stat().st_size)
+
+    def verified_assets():
+        fresh = api(f"releases/{release['id']}")
+        assets = {}
+        for item in fresh["assets"]:
+            name = item["name"]
+            if (name in assets or name not in wanted or item["state"] != "uploaded"
+                    or (item.get("digest"), item["size"]) != ("sha256:" + wanted[name][0], wanted[name][1])):
+                raise ValueError("unexpected, incomplete or mismatched release asset: " + name)
+            assets[name] = item
+        return fresh, assets
+
+    fresh, assets = verified_assets()
+    if fresh["draft"]:
+        for name in sorted(wanted.keys() - assets.keys()):
+            verify_release_tag(version, source, repo, tag)
+            print(gh("release", "upload", version, str(bundle / name), "--repo", repo), end="")
+        fresh, assets = verified_assets()
+        if wanted.keys() != assets.keys():
+            raise ValueError("draft has not received all verified assets")
+        check_release_lineage(repo, version, source)
+        verify_release_tag(version, source, repo, tag)
+        fresh = api(f"releases/{release['id']}", "--method", "PATCH", "-F", "draft=false")
+    elif assets.keys() != wanted.keys():
+        raise ValueError("existing published release is incomplete; refusing to modify it")
+    if fresh["draft"] or fresh["tag_name"] != version:
+        raise ValueError("release did not become public with the specified tag")
+    return fresh["html_url"]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", type=build_version, required=True)
     parser.add_argument("--source", required=True)
-    modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--candidate", action="store_true", help="Verify candidate archives without a tag")
-    modes.add_argument("--find-candidate", metavar="OWNER/REPO", help="Print the promotable GitHub run ID")
-    modes.add_argument("--find-deep", metavar="OWNER/REPO", help="Print reusable main run ID, or nothing")
-    modes.add_argument("--plan-tag", metavar="OWNER/REPO", help="Wait for reusable release evidence and plan tag validation")
-    modes.add_argument("--verify-release-tag", metavar="OWNER/REPO", help="Verify signature and remote identity; print the tag object")
-    modes.add_argument("--check-release-history", metavar="OWNER/REPO", help="Reject known exact-source test failures before publishing")
-    modes.add_argument("--check-release-lineage", metavar="OWNER/REPO")
-    parser.add_argument("--tag-object", help="Require the remote signed tag object captured by planning")
-    parser.add_argument("--before", help="GitHub creation timestamp for the candidate run")
-    parser.add_argument("--check-tag", action="store_true", help="Require an annotated tag pointing at the supplied source")
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--candidate", action="store_true")
+    modes.add_argument("--browser-record", choices=BROWSER_PROJECTS)
+    modes.add_argument("--check-candidate", metavar="OWNER/REPO")
+    modes.add_argument("--check-tested-run", metavar="OWNER/REPO")
+    modes.add_argument("--verify-bundle", action="store_true")
+    modes.add_argument("--publish", metavar="OWNER/REPO")
     parser.add_argument("--artifacts", type=Path, default=ROOT / ".vista/ci/artifacts")
+    parser.add_argument("--browsers", type=Path, default=ROOT / ".vista/ci/browser-evidence")
     parser.add_argument("--output", type=Path, default=ROOT / ".vista/ci/release")
     args = parser.parse_args()
-    if args.tag_object and not args.verify_release_tag:
-        parser.error("--tag-object requires --verify-release-tag")
-    if args.check_release_lineage:
-        check_release_lineage(args.check_release_lineage, args.version, args.source)
-        return
-    if args.verify_release_tag:
-        print(verify_release_tag(args.version, args.source, args.verify_release_tag, args.tag_object))
-        return
-    if args.plan_tag:
-        candidate, deep = plan_tag(args.plan_tag, args.version, args.source)
-        print(f"candidate_run={candidate or ''}\ndeep_run={deep or ''}")
-        return
-    if args.check_release_history:
-        check_tag_history(args.check_release_history, args.source)
-        find_candidate(args.check_release_history, args.version, args.source, required=False)
-        return
-    if args.find_deep:
-        if not args.before or args.check_tag:
-            parser.error("--find-deep needs --before and does not accept --check-tag")
-        require_release_version(args.version)
-        run_id = eligible_deep(deep_history(args.find_deep, args.source), timestamp(args.before))
-        if run_id is not None:
-            print(run_id)
-        return
-    if args.before:
-        parser.error("--before requires --find-deep")
-    if args.candidate and args.check_tag:
-        parser.error("a candidate runs without a release tag")
-    if args.check_tag or not (args.candidate or args.find_candidate):
-        check_tag(args.version, args.source)
-    if args.find_candidate:
-        print(find_candidate(args.find_candidate, args.version, args.source))
-    elif not args.check_tag:
-        require_release_version(args.version)
-        notes = None if args.candidate else git("for-each-ref", "--format=%(contents)", f"refs/tags/{args.version}")
-        print(collect(args.version, args.source, args.artifacts, args.output, tag_notes=notes), end="")
+    require_release_version(args.version)
+    if not re.fullmatch(r"[0-9a-f]{40}", args.source):
+        raise ValueError("candidate requires a full source commit SHA")
+    repo = args.publish or args.check_candidate or args.check_tested_run
+    if repo and not re.fullmatch(r"[\w.-]+/[\w.-]+", repo, re.ASCII):
+        raise ValueError("candidate requires OWNER/REPO")
+    if args.check_candidate:
+        check_release_lineage(repo, args.version, args.source)
+        check_candidate_history(repo, args.source)
+    elif args.check_tested_run:
+        check_candidate_history(repo, args.source)
+        check_tested_run(repo, args.source, os.environ["GITHUB_RUN_ID"])
+    elif args.browser_record:
+        browser_record(args.browser_record, args.version, args.source)
+    elif args.candidate:
+        print(certify(args.version, args.source, args.artifacts, args.browsers, args.output, os.environ["GITHUB_RUN_ID"]))
+    elif args.verify_bundle:
+        print(verify_bundle(args.version, args.source, args.output)[0])
+    elif args.publish:
+        print(upload_candidate(repo, args.version, args.source, args.output.resolve()))
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error)) from None

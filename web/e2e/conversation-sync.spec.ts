@@ -215,8 +215,7 @@ test('restored connectivity reconciles saved replies immediately without waiting
   expect(vista.modelRequests).toHaveLength(2)
 })
 
-test('real server checkpoints keep a silent model healthy across two heartbeat intervals', async ({ page, vista }, info) => {
-  test.skip(info.project.name !== 'desktop', 'One real-time transport control suffices; recovery UI is tested at every viewport')
+test('real server checkpoints keep a silent model healthy across two heartbeat intervals', { tag: '@desktop-only' }, async ({ page, vista }, info) => {
   test.setTimeout(50_000)
   const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
   await page.goto(`${vista.origin}/sessions/${session.id}`)

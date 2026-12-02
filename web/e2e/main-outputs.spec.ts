@@ -186,7 +186,6 @@ historyTest.describe('long progress history', () => {
     })
     await page.goto(`${vista.origin}/sessions/${session.id}`)
     await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
-    expect(indexes.some(path => path.includes('?before='))).toBe(true)
     // The native list may mount a whole run's indexes without reading its bodies.
     expect(bodyTurns.size).toBeLessThan(20)
     expect(bodyTurns.has(1), 'Opening does not read the first offscreen body').toBe(false)
@@ -194,6 +193,7 @@ historyTest.describe('long progress history', () => {
     await scrollToConversationEntry(page, '[data-display-key^="output/"][data-display-key$="/main/1"]', 1)
     await expect(page.locator('.message-space')).toHaveAttribute('data-count', '107')
     await expect(first).toContainText('Long progress ending.')
+    expect(indexes.some(path => new URL(path).searchParams.has('before')), 'Earlier indexes use a bounded cursor').toBe(true)
     expect(bodyTurns.has(1), 'The original body is read when the row enters the viewport').toBe(true)
     expect(Buffer.byteLength(await first.locator('.markdown').innerText())).toBeGreaterThan(8192)
     await first.scrollIntoViewIfNeeded()

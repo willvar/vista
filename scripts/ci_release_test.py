@@ -3,12 +3,13 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from ci_native import ROOT, build_version
-from ci_release import TARGETS, UNNOTARIZED_NOTICE, check_tag, collect
+from ci_release import TARGETS, UNNOTARIZED_NOTICE, check_tag, collect, BROWSER_PROJECTS, certify, verify_bundle, release_notes, upload_candidate
 
 
 class ReleaseTests(unittest.TestCase):
@@ -75,11 +76,92 @@ class ReleaseTests(unittest.TestCase):
         expected = {f"{system}/{arch}" for system in ("linux", "windows", "darwin") for arch in ("amd64", "arm64")}
         self.assertEqual(set(TARGETS), expected)
         workflow = (ROOT / ".github/workflows/validate.yml").read_text()
-        matrix, = re.findall(r"^\s+target: .*fromJSON\(needs\.scope\.outputs\.native \|\| '(\[.*?\])'\)", workflow, re.M)
+        matrix, = re.findall(r"^\s+target: .* '((?:\[\"linux/amd64\").*?\])'\)", workflow, re.M)
         self.assertCountEqual(json.loads(matrix), TARGETS)
-        for mapping in ("runs-on", "name: native-"):
-            match, = re.findall(rf"^\s+{mapping}.*?fromJSON\('([^']+)'\)\[matrix\.target\]", workflow, re.M)
-            self.assertCountEqual(json.loads(match), TARGETS)
+        mapping, = re.findall(r"^\s+runs-on: .*?fromJSON\('([^']+)'\)\[matrix\.target\]", workflow, re.M)
+        self.assertCountEqual(json.loads(mapping), TARGETS)
+        self.assertNotIn("contents: write", workflow)
+        self.assertNotRegex(workflow, r"(?m)^\s+tags:")
+
+    def make_browser_reports(self):
+        root = self.root / "browsers"
+        for project in BROWSER_PROJECTS:
+            folder = root / project
+            folder.mkdir(parents=True)
+            (folder / "browser-evidence.json").write_text(json.dumps({"project": project, "source": self.source,
+                "version": self.version, "binary_sha256": "b" * 64, "planned": 2, "passed": 2, "status": "passed"}))
+        return root
+
+    def test_bundle_is_bound_to_same_browser_binary_and_rejects_missing_or_tampered_files(self):
+        browsers = self.make_browser_reports()
+        output = self.root / "release"
+        report = browsers / BROWSER_PROJECTS[0] / "browser-evidence.json"
+        original = report.read_text()
+        for value in ({"binary_sha256": "c" * 64}, {"passed": 1}, {"planned": 0, "passed": 0}):
+            report.write_text(json.dumps({**json.loads(original), **value}))
+            with self.assertRaisesRegex(ValueError, "exact Linux"):
+                certify(self.version, self.source, self.root / "artifacts", browsers, output, "600")
+        report.write_text(original)
+        digest = certify(self.version, self.source, self.root / "artifacts", browsers, output, "600")
+        # No Actions or other GitHub lookup is needed once CI certified the bundle.
+        with patch("ci_release.github_entries", side_effect=AssertionError("Actions unavailable")):
+            self.assertEqual(verify_bundle(self.version, self.source, output)[0], digest)
+        for archive in output.glob("*.zip"):
+            archive.write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "archive differs"):
+                verify_bundle(self.version, self.source, output)
+            break
+
+    def test_publication_resumes_a_partial_draft_without_querying_actions(self):
+        output = self.root / "release"
+        digest = certify(self.version, self.source, self.root / "artifacts", self.make_browser_reports(), output, "600")
+        release = {"id": 7, "tag_name": self.version, "draft": True, "assets": [], "html_url": "https://example.test/release",
+                   "body": f"<!-- Vista-Candidate-SHA256: {digest} -->"}
+        release_calls = []
+        interrupted = False
+
+        def github(command, **kwargs):
+            nonlocal interrupted
+            self.assertFalse(any("/actions/" in arg for arg in command))
+            release_calls.append(command)
+            if command[1:3] == ["release", "upload"]:
+                self.assertTrue(release["draft"])
+                self.assertNotIn("--clobber", command)
+                if release["assets"] and not interrupted:
+                    interrupted = True
+                    raise subprocess.CalledProcessError(1, command)
+                asset = Path(command[4])
+                self.assertNotIn(asset.name, [entry["name"] for entry in release["assets"]])
+                release["assets"].append({"name": asset.name, "size": asset.stat().st_size, "state": "uploaded",
+                                          "digest": "sha256:" + hashlib.sha256(asset.read_bytes()).hexdigest()})
+                return ""
+            if any("releases?" in arg for arg in command):
+                return json.dumps([[release]])
+            if "PATCH" in command:
+                self.assertEqual(len(release["assets"]), 7)
+                release["draft"] = False
+            return json.dumps(release)
+
+        with patch("ci_release.subprocess.check_output", side_effect=github),              patch("ci_release.verify_release_tag", return_value="c" * 40),              patch("ci_release.release_notes", return_value="Release notes"),              patch("ci_release.check_release_lineage"):
+            with self.assertRaises(subprocess.CalledProcessError):
+                upload_candidate("owner/repo", self.version, self.source, output)
+            self.assertTrue(release["draft"])
+            self.assertEqual(len(release["assets"]), 1)
+            self.assertEqual(upload_candidate("owner/repo", self.version, self.source, output), release["html_url"])
+            self.assertFalse(release["draft"])
+            self.assertEqual(upload_candidate("owner/repo", self.version, self.source, output), release["html_url"])
+            self.assertEqual(sum("PATCH" in args for args in release_calls), 1)
+            release["assets"][0]["digest"] = "sha256:wrong"
+            with self.assertRaisesRegex(ValueError, "mismatched release asset"):
+                upload_candidate("owner/repo", self.version, self.source, output)
+
+    def test_signed_notes_bind_exact_manifest(self):
+        notes, digest = "Changes for this version.", "d" * 64
+        for payload in (notes, notes + "\n\nVista-Candidate-SHA256: " + "b" * 64):
+            with patch("ci_release.git", return_value=payload), self.assertRaisesRegex(ValueError, "exact candidate"):
+                release_notes(self.version, {"native": []}, digest)
+        with patch("ci_release.git", return_value=f"{notes}\n\nVista-Candidate-SHA256: {digest}\n\n-----BEGIN SSH SIGNATURE-----\nexample"):
+            self.assertEqual(release_notes(self.version, {"native": []}, digest), notes)
 
     def test_rejects_incomplete_platform_results(self):
         for path in self.reports:

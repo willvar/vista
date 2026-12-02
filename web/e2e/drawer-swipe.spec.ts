@@ -4,10 +4,6 @@ import { test, expect } from './fixtures'
 type Session = { id: string; title: string; open: boolean }
 type Vista = { origin: string; api: (path: string, options?: RequestInit) => Promise<any> }
 
-test.beforeEach(async ({ isMobile }) => {
-  test.skip(!isMobile, 'The session drawer is a mobile interaction')
-})
-
 async function prepareSessions(page: Page, vista: Vista, extraRows = 0) {
   const active: Session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Current conversation' }) })
   const other: Session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Other conversation' }) })
@@ -38,7 +34,7 @@ async function openDrawer(page: Page) {
   return panel
 }
 
-test('one Back closes the drawer and choosing a destination does not reopen it', async ({ page, vista }) => {
+test('one Back closes the drawer and choosing a destination does not reopen it', { tag: '@mobile-only' }, async ({ page, vista }) => {
   const { active, other } = await prepareSessions(page, vista)
   const original = page.url()
   const draft = page.locator('.sender-card textarea')
@@ -123,7 +119,7 @@ test.describe('attention badge', () => {
     type: 'invalid_request_error', message: 'Synthetic provider failure for badge positioning',
   } } } })
 
-  test('stays anchored across navigation and dismisses failures only after their errors are read', async ({ page, vista }, testInfo) => {
+  test('stays anchored across navigation and dismisses failures only after their errors are read', { tag: '@mobile-only' }, async ({ page, vista }, testInfo) => {
     const session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Failed conversation' }) })
     const other = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Other conversation' }) })
     await vista.api(`/sessions/${session.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Create a failed run', modelKey: 'test' }) })
@@ -197,7 +193,7 @@ test.describe('attention badge', () => {
   })
 })
 
-test('a slow short left drag follows the finger, fades the backdrop, and springs back', async ({ page, vista }, testInfo) => {
+test('a slow short left drag follows the finger, fades the backdrop, and springs back', { tag: '@mobile-only' }, async ({ page, vista }, testInfo) => {
   const { active, other } = await prepareSessions(page, vista)
   const panel = await openDrawer(page)
   const card = panel.locator('.session-card').filter({ hasText: other.title })
@@ -226,7 +222,7 @@ test('a slow short left drag follows the finger, fades the backdrop, and springs
   await expectCurrentSession(page, vista, active, other)
 })
 
-test('a long left drag and a short fast fling both close without activating a card', async ({ page, vista }) => {
+test('a long left drag and a short fast fling both close without activating a card', { tag: '@mobile-only' }, async ({ page, vista }) => {
   const { active, other } = await prepareSessions(page, vista)
   const touch = await touchInput(page)
   for (const fast of [false, true]) {
@@ -247,7 +243,7 @@ test('a long left drag and a short fast fling both close without activating a ca
   }
 })
 
-test('dragging from a menu button preserves the session and the next tap still activates it', async ({ page, vista }) => {
+test('dragging from a menu button preserves the session and the next tap still activates it', { tag: '@mobile-only' }, async ({ page, vista }) => {
   const { active, other } = await prepareSessions(page, vista)
   const panel = await openDrawer(page)
   const card = panel.locator('.session-card').filter({ hasText: other.title })
@@ -273,7 +269,7 @@ test('dragging from a menu button preserves the session and the next tap still a
   await expect(page.locator('.sender-card textarea')).toBeFocused()
 })
 
-test('vertical touch scrolling keeps the drawer open without switching or closing sessions', async ({ page, vista }) => {
+test('vertical touch scrolling keeps the drawer open without switching or closing sessions', { tag: '@mobile-only' }, async ({ page, vista }) => {
   const { active, other } = await prepareSessions(page, vista, 24)
   const panel = await openDrawer(page)
   const list = panel.locator('ul')

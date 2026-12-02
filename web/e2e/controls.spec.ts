@@ -428,8 +428,7 @@ test('modal rejects busy backdrop clicks delivered after unlocking', async ({ pa
   await expect(page.getByTestId('cancelled')).toHaveText('2')
 })
 
-test('modal keeps a busy touch gesture blocked through unlock and permits a new gesture', { tag: '@responsive' }, async ({ page, isMobile }) => {
-  test.skip(!isMobile, 'Native touch gestures require a touch viewport')
+test('modal keeps a busy touch gesture blocked through unlock and permits a new gesture', { tag: ['@responsive', '@mobile-only'] }, async ({ page, isMobile }) => {
   const trigger = page.getByRole('button', { name: 'Open dialog', exact: true })
   await trigger.tap()
   const dialog = page.getByRole('dialog', { name: 'Control dialog', exact: true })
@@ -503,8 +502,7 @@ test('status, empty and loading controls keep readable content and reduced motio
   await expect(feedback.locator('.ui-spinner')).toHaveCSS('animation-name', 'none')
 })
 
-test('touch text actions, toggles and selections keep their native behavior', { tag: '@responsive' }, async ({ page, isMobile }) => {
-  test.skip(!isMobile, 'Touch behavior is exercised in the touch-enabled projects')
+test('touch text actions, toggles and selections keep their native behavior', { tag: ['@responsive', '@mobile-only'] }, async ({ page, isMobile }) => {
   await page.getByRole('button', { name: 'Ordinary', exact: true }).tap()
   await expect(page.getByTestId('clicks')).toHaveText('1')
   const text = page.getByRole('textbox', { name: 'Text', exact: true })
@@ -536,8 +534,7 @@ test('touch text actions, toggles and selections keep their native behavior', { 
   await expect(select).toBeFocused()
 })
 
-test('touch menus, popovers, dialogs, tabs and pagination respond without a mouse', { tag: '@responsive' }, async ({ page, isMobile }) => {
-  test.skip(!isMobile, 'Touch behavior is exercised in the touch-enabled projects')
+test('touch menus, popovers, dialogs, tabs and pagination respond without a mouse', { tag: ['@responsive', '@mobile-only'] }, async ({ page, isMobile }) => {
   await page.getByRole('button', { name: 'Menu', exact: true }).tap()
   await tapDisabledPopupItem(page.getByRole('menuitem', { name: 'Disabled item', exact: true }))
   await expect(page.getByTestId('menu')).toHaveText('')
@@ -566,8 +563,7 @@ test('touch menus, popovers, dialogs, tabs and pagination respond without a mous
   await expect(pagination.getByRole('button', { name: 'Page 2', exact: true })).toHaveAttribute('aria-current', 'page')
 })
 
-test('touch slider follows a finger and releases its drag state', { tag: '@responsive' }, async ({ page, isMobile }) => {
-  test.skip(!isMobile, 'Touch behavior is exercised in the touch-enabled projects')
+test('touch slider follows a finger and releases its drag state', { tag: ['@responsive', '@mobile-only'] }, async ({ page, isMobile }) => {
   const section = page.getByTestId('slider')
   await section.scrollIntoViewIfNeeded()
   const track = (await section.locator('.ui-slider-control').first().boundingBox())!

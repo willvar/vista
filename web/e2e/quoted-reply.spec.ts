@@ -495,8 +495,7 @@ test('an oversized quoted message reports the existing input limit without losin
   expect(vista.modelRequests).toHaveLength(1)
 })
 
-test('a real mouse drag can quote text without changing the existing question', async ({ page, vista, isMobile }) => {
-  test.skip(isMobile, 'Mouse selection is exercised on the desktop project')
+test('a real mouse drag can quote text without changing the existing question', { tag: '@desktop-only' }, async ({ page, vista, isMobile }) => {
   await createConversation(page, vista)
   const input = page.locator('.sender-card textarea')
   await input.fill('Keep this question.')

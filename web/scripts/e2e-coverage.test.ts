@@ -77,6 +77,7 @@ test('mixed suites repeat explicitly tagged layout and touch cases without dropp
     ['controls', 'touch slider follows a finger and releases its drag state', 'number fields keep integer precision, bounds, empty drafts and fractional budgets'],
     ['ui-contracts', 'composer retains its text padding and borderless model search states', 'ordinary selects reject typing without filtering and still support keyboard selection'],
     ['quoted-reply', 'long selections remain complete while the quote preview keeps the composer reachable', 'a quote sent during execution reaches the next model request intact'],
+    ['generation-tools', 'chooses classified media and decision models by name from saved connections', 'discovers a running ONNX model only in classifications and reuses its local connection'],
     ['background-process', 'real process survives foreground completion, persists metadata and logs, and stops from the monitor', 'explicit background timeout beyond 24 hours reaches the model and process monitor'],
   ]) {
     const spec = `${file}.spec.ts`
@@ -111,6 +112,8 @@ test('high-risk, native and unknown differences keep conservative coverage', () 
   assert.equal(validationScope(['web/package-lock.json'], files).deep, true)
   assert.equal(validationScope(['.github/workflows/validate.yml'], files).deep, true)
   assert.deepEqual(validationScope(['desktop/service_tray.go'], files).native, nativeTargets)
+  assert.deepEqual(validationScope(['internal/platform/ownership_windows.go'], files).native, ['windows/amd64', 'windows/arm64'])
+  assert.deepEqual(validationScope(['web/src/style.css'], files).native, [])
   assert.equal(validationScope(undefined, files).docsOnly, false)
   assert.equal(validationScope(undefined, files).deep, true)
   assert.equal(validationScope(['internal/agent/run.go'], files).deep, false)

@@ -3,7 +3,32 @@ import { test, expect } from './fixtures'
 import { deferPointerDownFrames } from './deferred-frames'
 import type { UserAgentSettings } from '@vista/client'
 
-test('UA presets preview exact headers and custom changes reach a resident Worker @responsive @release-version', async ({ page, vista }, testInfo) => {
+test('the built version is sent in the default Worker User-Agent', { tag: ['@release-version', '@desktop-only'] }, async ({ vista }) => {
+  const version = process.env.VISTA_EXPECT_VERSION || 'dev'
+  expect((await vista.api('/status')).version).toBe(version)
+  const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
+  await vista.api(`/sessions/${session.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Version probe' }) })
+  await expect.poll(() => vista.modelUserAgents[0]).toMatch(/^vista\/\S+ \((Linux|Windows|macOS); (x86_64|arm64)\)$/)
+  expect(vista.modelUserAgents[0]!.split(' ', 1)[0]).toBe(`vista/${version.replace(/^v/, '')}`)
+})
+
+test('a long User-Agent preview fits the phone settings panel', { tag: '@mobile-only' }, async ({ page, vista }, info) => {
+  await page.goto(vista.origin + '/settings/about')
+  await openAboutAdvanced(page)
+  const region = page.getByRole('region', { name: 'User-Agent', exact: true })
+  await region.getByRole('combobox', { name: 'Preset', exact: true }).click()
+  await page.getByRole('option', { name: 'Custom', exact: true }).click()
+  const custom = 'MyClient/2.0 (' + 'details; '.repeat(50) + 'test)'
+  await region.getByRole('textbox', { name: 'Custom UA', exact: true }).fill(custom)
+  const preview = region.locator('.user-agent-preview code')
+  await expect(preview).toHaveText('User-Agent: ' + custom)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await preview.scrollIntoViewIfNeeded()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(info.project.use.viewport!.width + 2)
+})
+
+test('UA presets preview exact headers and custom changes reach a resident Worker', async ({ page, vista }, testInfo) => {
   const initial = await vista.api('/user-agent') as UserAgentSettings
   expect(initial.preset).toBe('vista')
   const version = (await vista.api('/status')).version.replace(/^v/, '')

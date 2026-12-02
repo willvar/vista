@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from package_release import archive_entries, executable_entry, executable_location, settings
+from package_release import archive_entries, archive_name, executable_entry, executable_location, settings
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -176,7 +176,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", required=True, choices=TARGETS)
     parser.add_argument("--version", type=build_version, default="dev")
+    parser.add_argument("--phase", choices=("all", "package", "service", "desktop"), default="all")
     args = parser.parse_args()
+    if args.phase != "all" and not args.target.startswith("linux/"):
+        parser.error("individual native phases are only used on Linux")
     env = {key: value for key, value in os.environ.items() if not key.startswith("VISTA_")}
     env.update(GOWORK="off", CGO_ENABLED="0", VISTA_NO_BROWSER="1",
                VISTA_WEBSEARCH_EXA_ENDPOINT="http://127.0.0.1:1/exa",
@@ -194,6 +197,16 @@ def main():
     report = {"source_commit": source, "source_modified": dirty, "version": args.version,
               "target": args.target, "go": go, "runner_os": os.environ.get("RUNNER_OS"),
               "runner_arch": os.environ.get("RUNNER_ARCH"), "status": "running"}
+    report_path = output / "report.json"
+    if args.phase in ("service", "desktop"):
+        previous = json.loads(report_path.read_text(encoding="utf-8"))
+        expected = "packaged" if args.phase == "service" else "service-passed"
+        if any(previous.get(key) != report[key] for key in ("source_commit", "source_modified", "version", "target")) or previous.get("status") != expected:
+            raise ValueError(f"native {args.phase} needs matching {expected} evidence")
+        report = previous
+    report.update(phase=args.phase, status="running")
+    # Flush stage evidence before launching tests, including on a killed runner.
+    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     staging = ExitStack()
     try:
         system = go["GOOS"]
@@ -204,35 +217,62 @@ def main():
             subprocess.run([sys.executable, "-c", "pass"], env=env, check=True,
                            creationflags=subprocess.CREATE_BREAKAWAY_FROM_JOB)
 
-        binary = output / Path(executable_location(system)).name
-        run([sys.executable, "desktop/build.py", "--output", str(binary), "--version", args.version], env)
-        bundle = None
-        if system == "darwin":
-            stage = Path(staging.enter_context(tempfile.TemporaryDirectory(prefix="sign-", dir=output)))
-            bundle = sign_macos(binary, args.version, stage, credentials, env)
-            binary = stage / executable_location(system)
-        info = run(["go", "version", "-m", str(binary)], env)
-        build = settings(info)
-        for key, expected in {"GOOS": system, "GOARCH": go["GOARCH"], "CGO_ENABLED": "0",
-                              "vcs.revision": source, "vcs.modified": str(dirty).lower()}.items():
-            if build.get(key) != expected:
-                raise ValueError("Vista binary metadata mismatch for " + key)
-        command = [sys.executable, "scripts/package_release.py", "--binary", str(binary),
-                   "--version", args.version, "--output-dir", str(output / "dist")]
-        if bundle is not None:
-            command += ["--bundle", str(bundle)]
-        archive = Path(run(command, env).strip())
-        checksum = sha256(archive)
-        if checksum + "  " + archive.name not in (output / "dist/SHA256SUMS").read_text(encoding="utf-8").splitlines():
-            raise ValueError("archive checksum file does not match")
-        report.update(archive=archive.name, archive_sha256=checksum, archive_size=archive.stat().st_size,
-                      build_metadata=info, binary_sha256=sha256(binary), cgo_enabled=False)
-        packed = unpack(archive, binary, output / "unpacked", system, args.version, bundle)
-        if bundle is not None:
-            report["macos_distribution"] = verify_macos_bundle(packed.parents[2], credentials is not None, env)
+        if args.phase in ("service", "desktop"):
+            name = archive_name(args.version, system, go["GOARCH"])
+            archive = output / "dist" / name
+            if (report.get("archive") != name or sha256(archive) != report.get("archive_sha256")
+                    or archive.stat().st_size != report.get("archive_size")):
+                raise ValueError("prepared native archive does not match its report")
+            binary = output / executable_location(system)
+            with tarfile.open(archive) as package:
+                member = package.getmember(executable_location(system))
+                if not member.isfile():
+                    raise ValueError("prepared Linux archive needs a regular executable")
+                binary.write_bytes(package.extractfile(member).read())
+            if sha256(binary) != report.get("binary_sha256"):
+                raise ValueError("prepared executable does not match its report")
+            packed = unpack(archive, binary, output / "unpacked", system, args.version)
+        else:
+            binary = output / Path(executable_location(system)).name
+            run([sys.executable, "desktop/build.py", "--output", str(binary), "--version", args.version], env)
+            bundle = None
+            if system == "darwin":
+                stage = Path(staging.enter_context(tempfile.TemporaryDirectory(prefix="sign-", dir=output)))
+                bundle = sign_macos(binary, args.version, stage, credentials, env)
+                binary = stage / executable_location(system)
+            info = run(["go", "version", "-m", str(binary)], env)
+            build = settings(info)
+            for key, expected in {"GOOS": system, "GOARCH": go["GOARCH"], "CGO_ENABLED": "0",
+                                  "vcs.revision": source, "vcs.modified": str(dirty).lower()}.items():
+                if build.get(key) != expected:
+                    raise ValueError("Vista binary metadata mismatch for " + key)
+            command = [sys.executable, "scripts/package_release.py", "--binary", str(binary),
+                       "--version", args.version, "--output-dir", str(output / "dist")]
+            if bundle is not None:
+                command += ["--bundle", str(bundle)]
+            archive = Path(run(command, env).strip())
+            checksum = sha256(archive)
+            if checksum + "  " + archive.name not in (output / "dist/SHA256SUMS").read_text(encoding="utf-8").splitlines():
+                raise ValueError("archive checksum file does not match")
+            report.update(archive=archive.name, archive_sha256=checksum, archive_size=archive.stat().st_size,
+                          build_metadata=info, binary_sha256=sha256(binary), cgo_enabled=False)
+            packed = unpack(archive, binary, output / "unpacked", system, args.version, bundle)
+            if bundle is not None:
+                report["macos_distribution"] = verify_macos_bundle(packed.parents[2], credentials is not None, env)
 
-        # The same unpacked image must pass both service and native window tests.
-        report["tests"] = native_tests(packed, output, env)
+        if args.phase == "package":
+            report["status"] = "packaged"
+            return
+        # Keep the exact archive and its service evidence independent of the real desktop.
+        if args.phase != "desktop":
+            report.update(phase="service", status="running")
+            report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            report["tests"] = native_tests(packed, output, env)
+            if args.phase == "service":
+                report["status"] = "service-passed"
+                return
+        report.update(phase="desktop", status="running")
+        report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         test = output / ("vista.test.exe" if sys.platform == "win32" else "vista.test")
         run([sys.executable, "desktop/build.py", "--test", "--output", str(test)], env)
         test_env = dict(env, VISTA_TEST_DESKTOP=str(packed))
@@ -259,7 +299,7 @@ def main():
         raise
     finally:
         staging.close()
-        (output / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(summary, "a", encoding="utf-8") as stream:
                 stream.write(f"### Native {args.target}: {report['status']}\n\n")
@@ -268,7 +308,7 @@ def main():
                     stream.write(f"Passed: {tests['passed']}; skipped: {len(tests['skipped'])}.\n\n")
                     for skipped in tests["skipped"]:
                         stream.write(f"- Skipped: `{skipped['package']}/{skipped['test']}`: {skipped['reason']}\n")
-                stream.write("\nArchives validated; publication is a separate workflow job.\n")
+                stream.write("\nPublication is independent of native validation.\n")
         print(json.dumps(report, indent=2), flush=True)
 
 

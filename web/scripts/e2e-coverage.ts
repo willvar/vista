@@ -7,7 +7,7 @@ const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // Mixed contract/state suites opt in per scenario with @responsive rather
 // than repeating every keyboard, value-rule and request assertion on phones.
 const responsiveFiles = [
-  'appearance', 'generation-tools', 'composer-sizing', 'drawer-swipe', 'images', 'layout',
+  'appearance', 'composer-sizing', 'drawer-swipe', 'images', 'layout',
   'main-outputs', 'modal-header', 'modal-motion', 'model-names', 'reduced-motion',
   'session-batch', 'session-bulk', 'session-reminders', 'settings-batch', 'settings-navigation',
   'sidebar-width', 'worker-status',
@@ -32,6 +32,7 @@ const responsiveTitles: Record<string, string> = {
 }
 export const responsiveGrep = new RegExp([
   '@responsive',
+  '@mobile-only',
   ...responsiveFiles.map(name => `${escape(name + '.spec.ts')} `),
   ...Object.entries(responsiveTitles).map(([name, titles]) => `${escape(name + '.spec.ts')} .*?(?:${titles})`),
 ].join('|'))
@@ -114,7 +115,11 @@ export function validationScope(paths: readonly string[] | undefined, available:
   const docsOnly = paths !== undefined && paths.every(documentationPath)
   const highRisk = paths === undefined || paths.some(path => /^(?:\.github\/|scripts\/(?:ci_|package_release)|Makefile$|AGENTS\.md$|desktop\/build\.py$|web\/(?:playwright\.config\.ts|scripts\/(?:test-scope|test-local|e2e-coverage)))|(?:^|\/)(?:go\.(?:mod|sum)|package(?:-lock)?\.json)$/.test(path))
   const browser = highRisk ? { full: true, files: [] } : browserScope(paths!, available)
-  const native = highRisk || paths?.some(path => /^(?:desktop\/|internal\/(?:launch|platform|instance|appdirs)\/)/.test(path)) ? nativeTargets : []
+  const nativePaths = paths?.filter(path => /^(?:desktop\/|internal\/(?:launch|platform|instance|appdirs)\/)/.test(path)) ?? []
+  const native = nativeTargets.filter(target => highRisk || nativePaths.some(path => {
+    const os = path.match(/_(linux|windows|darwin)(?:_(amd64|arm64))?(?:_test)?\.go$/)
+    return !os || (os[2] ? target === `${os[1]}/${os[2]}` : target.startsWith(`${os[1]}/`))
+  }))
   return { docsOnly, deep: highRisk || browser.full, browser, native }
 }
 

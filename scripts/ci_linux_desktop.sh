@@ -61,6 +61,7 @@ if [ "${1:-}" = --session ]; then
         sleep 0.25
     done
     printf '%s\n' 'Isolated KDE Wayland compositor and StatusNotifierItem host ready.'
+    : > "$VISTA_DISPLAY_LOG/application-started"
     python3 -u scripts/ci_native.py "$@"
     exit
 fi
@@ -79,10 +80,12 @@ export XDG_CONFIG_HOME="$sandbox/config" XDG_DATA_HOME="$sandbox/data" XDG_CACHE
 export GOCACHE="$(GOWORK=off go env GOCACHE)"
 export QT_QPA_PLATFORM=wayland GDK_BACKEND=wayland XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE LIBGL_ALWAYS_SOFTWARE=1
 # Start the shell and its tray watcher only on the private bus.
-dbus-run-session -- sh "$0" --session "$@" 2>"$sandbox/bus.log" || {
+# The private session can start D-Bus services with inherited descriptors.
+# Never let a fixture daemon keep the runner output pipe open.
+dbus-run-session -- sh "$0" --session "$@" >"$sandbox/session.log" 2>"$sandbox/bus.log" || {
     # Preserve private-session diagnostics before the EXIT trap removes them.
     mkdir -p .vista/ci/linux-display-logs
-    for log in "$sandbox/"*.log; do
+    for log in "$sandbox/"*.log "$sandbox/application-started"; do
         [ -f "$log" ] || continue
         cp "$log" .vista/ci/linux-display-logs/
         printf '\n--- %s ---\n' "${log##*/}" >&2
@@ -90,3 +93,4 @@ dbus-run-session -- sh "$0" --session "$@" 2>"$sandbox/bus.log" || {
     done
     exit 1
 }
+cat "$sandbox/session.log"
