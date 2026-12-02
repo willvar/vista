@@ -6,6 +6,6 @@
 
 `loading.svg` is the one-shot startup asset, not a generic spinner. It runs the four shapes twice and settles on Triad after 4.48 seconds. It is displayed only during initial workspace synchronization and never delays readiness or error handling. Reduced motion uses a static mark.
 
-Keep the approved SVGs and their shipping derivatives in Git. To regenerate the tray bitmap, run `rsvg-convert -w 64 -o desktop/vista-tray.png web/src/brand/small-light.svg` from the repository root. The tray uses one fixed full-color asset because the WebUI theme does not describe the host's tray background. Native app-window and package icon resources are independent of the tray bitmap.
+Keep the approved SVGs and their shipping derivatives in Git. The launcher and native window use the transparent primary mark (`rsvg-convert -w 64 -o desktop/vista.png web/src/brand/mark-light.svg`). Regenerate `desktop/vista-tray.png` and `desktop/vista-tray-dark.png` at 64 px from `small-light.svg` and `small-dark.svg`, respectively. Both tray images preserve the 16 px silhouette and B gradient. Windows follows the taskbar theme; Linux and macOS use the desktop appearance reported by the host, with the light-background asset as the fallback. The WebUI theme does not control the tray.
 
 Keep usage boards, GIF previews and exploration files outside the product repository. Do not use those files as build inputs.

@@ -32,6 +32,6 @@ Vista 保存主窗口的普通尺寸和最大化状态，不把最小化或隐�
 
 用户点击的站外 HTTP(S) 链接交给系统浏览器，原生窗口的 WebView 仍只显示本机服务。浏览器和 WebView 各自保存本地偏好。「关于 Vista」的「宿主系统」显示运行服务的系统，「运行环境」显示当前客户端。
 
-Windows 可执行文件内嵌图标，`Vista.app` 使用应用包图标。Windows 图标资源来自 `desktop/vista.png`（ImageMagick `icon:auto-resize=64,48,32,24,16`、`llvm-rc` 的单个 `ICON` 资源，以及 `llvm-cvtres` 生成 X64 和 ARM64 对象）。Linux 裸二进制没有可移植的文件图标。
+Windows 可执行文件和 `Vista.app` 使用 Triad 启动图标。macOS 应用包和 Linux 安装包集成使用 `desktop/vista.png`；Linux 裸二进制没有可移植的文件图标。生成 Windows 资源时，从 `web/src/brand/mark-light.svg` 导出 64、48、32、24 px，从 `small-light.svg` 导出 16 px。用 ImageMagick 合成 ICO，再用 `llvm-rc` 编译单个 `ICON` 项、`llvm-cvtres` 生成 X64 和 ARM64 对象。托盘使用[独立的深浅底图标](brand.zh-CN.md)。
 
 原生包测试和 macOS 签名验收见[验证](./testing.zh-CN.md)。
