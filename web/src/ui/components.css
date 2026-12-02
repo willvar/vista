@@ -88,6 +88,7 @@ a.ui-btn { text-decoration: none; }
 .ui-select-tag { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 0 6px; border: 1px solid var(--border-subtle); border-radius: 4px; background: var(--surface-subtle); font-size: 14px; line-height: 24px; overflow-wrap: anywhere; }
 .ui-select-tag button { flex: none; padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
 .ui-select-dropdown, .ui-menu { max-height: min(320px, var(--available-height, calc(100dvh - 96px))); min-width: 100px; max-width: calc(100vw - 24px); padding: 4px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--surface); color: var(--text); box-shadow: var(--modal-shadow); outline: none; font-size: var(--font-size-body); }
+.ui-select-dropdown-wide { inline-size: min(26rem, calc(100dvw - 24px)); }
 .ui-menu:focus-visible { outline: none; }
 .ui-select-item-option, .ui-menu-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 6px 10px; border-radius: 5px; cursor: pointer; line-height: 1.5; }
 .ui-select-item-option-content { min-width: 0; overflow-wrap: anywhere; }

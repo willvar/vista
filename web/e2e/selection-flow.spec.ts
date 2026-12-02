@@ -122,6 +122,20 @@ test.describe('conversation model override', () => {
     const catalog = await vista.api('/models')
     const alternate = catalog.models.find((model: { id: string; key: string }) => model.id === otherID && model.key !== defaultKey)
     expect(alternate).toBeTruthy()
+    const dropdown = page.locator('.ui-select-dropdown:visible')
+    const geometry = () => dropdown.evaluate(element => {
+      const { left, right, width } = element.getBoundingClientRect()
+      return { width, inside: left >= 0 && right <= innerWidth + 1 }
+    })
+    await page.goto(`${vista.origin}/settings/models`)
+    await page.locator('.default-model-setting').getByRole('combobox').click()
+    await expect.poll(async () => (await geometry()).inside).toBe(true)
+    const settingsWidth = (await geometry()).width
+    const expectSameWidth = async () => {
+      await expect.poll(async () => Math.abs((await geometry()).width - settingsWidth),
+        { message: 'The conversation model dropdown matches Settings width' }).toBeLessThanOrEqual(1)
+      await expect.poll(async () => (await geometry()).inside).toBe(true)
+    }
     const sessionCount = (await vista.api('/sessions')).length
     await page.goto(vista.origin)
     const trigger = page.getByRole('button', { name: 'Response options', exact: true })
@@ -134,6 +148,7 @@ test.describe('conversation model override', () => {
     await trigger.click()
     await expect(picker).toHaveValue('Follow default')
     await picker.click()
+    await expectSameWidth()
     await choice(/astra/i).click()
     await expect(trigger).toContainText(/astra/i)
     await expect(draft).toHaveValue(first)
@@ -154,6 +169,7 @@ test.describe('conversation model override', () => {
       await trigger.click()
       await expect(picker).toHaveValue(/astra/i)
       await picker.click()
+      await expectSameWidth()
       await choice('Follow default').click()
       await expect(picker).toHaveValue('Follow default')
       await expect(trigger).not.toContainText(/astra/i)

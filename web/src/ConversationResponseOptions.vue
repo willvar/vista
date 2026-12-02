@@ -53,7 +53,7 @@ watch([() => route.fullPath, mobileSessionsOpen, hasResponseOptions], () => { op
         <div v-if="showModelChoice" class="response-options-model">
           <div class="response-options-row">
             <label :for="modelID">{{ t('model') }}</label>
-            <v-select :id="modelID" :value="modelOverrideKey" :options="modelOptions" :show-search="modelCount > 6"
+            <v-select :id="modelID" :value="modelOverrideKey" :options="modelOptions" :show-search="modelCount > 6" wide-dropdown
               option-filter-prop="searchText" option-label-prop="fullLabel" :aria-label="t('model')"
               :aria-describedby="modelHint ? modelHintID : undefined" :disabled="!canChooseModel"
               @update:value="chooseModelOverride(String($event ?? ''))" />

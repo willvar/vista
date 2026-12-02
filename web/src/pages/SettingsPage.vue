@@ -402,7 +402,7 @@ watch([() => route.name, () => route.query.session], () => {
             <div class="generation-binding default-model-setting" data-generation-purpose="chat">
               <label for="generation-chat-model">{{ t('generationChat') }}</label>
               <div class="chat-model-controls">
-                <v-select id="generation-chat-model" :value="modelCatalog.conversationDefault ?? modelCatalog.default" :options="defaultModelChoices" show-search option-filter-prop="searchText" option-label-prop="fullLabel" :placeholder="t('chooseModel')" :disabled="settingsBusy || !defaultModelChoices.length" @update:value="setDefaultModel(String($event))" />
+                <v-select id="generation-chat-model" :value="modelCatalog.conversationDefault ?? modelCatalog.default" :options="defaultModelChoices" show-search wide-dropdown option-filter-prop="searchText" option-label-prop="fullLabel" :placeholder="t('chooseModel')" :disabled="settingsBusy || !defaultModelChoices.length" @update:value="setDefaultModel(String($event))" />
                 <p v-if="missingDefaultModel" class="provider-help" role="status">{{ t('modelUnavailable') }} · {{ t('chooseModel') }}</p>
                 <div class="model-visibility-setting general-setting">
                   <div>
