@@ -118,7 +118,7 @@ func modelStreamReadError(adapter string, err error, safe bool) error {
 }
 
 // IsModelStreamDisconnect never matches an exhausted request retry or a
-// protocol error. The agent separately requires observed output.
+// protocol error. The agent separately checks for unfinished or unknown work.
 func IsModelStreamDisconnect(err error) bool {
 	var disconnect *modelStreamDisconnect
 	return errors.As(err, &disconnect)

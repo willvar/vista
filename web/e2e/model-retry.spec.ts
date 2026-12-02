@@ -56,23 +56,34 @@ test.describe('cancellable recovery', () => {
   })
 })
 
-test.describe('interrupted model stream', () => {
-  test.use({ providerOutput: 'responses', modelFailure: { status: 200, attempts: 1, disconnect: true,
-    body: { type: 'response.reasoning_summary_text.delta', item_id: 'partial', delta: 'Checking before the interruption.' } } })
+for (const scenario of [
+  { name: 'Responses before output', providerOutput: 'responses', body: { type: 'response.created' }, reply: 'Cited answer.' },
+  { name: 'Responses after partial reasoning', providerOutput: 'responses', reply: 'Cited answer.',
+    body: { type: 'response.reasoning_summary_text.delta', item_id: 'partial', delta: 'Checking before the interruption.' } },
+  { name: 'Chat before output', providerOutput: undefined, body: { choices: [{ delta: { role: 'assistant' } }] }, reply: 'Mock reply: Hi' },
+] as const) {
+  test.describe(`interrupted model stream: ${scenario.name}`, () => {
+    test.use({ providerOutput: scenario.providerOutput, modelFailure: { status: 200, attempts: 1, disconnect: true, body: scenario.body } })
 
-  test('partial reasoning followed by a disconnect resumes without a new user message', async ({ page, vista }) => {
-    await page.locator('.sender-card textarea').fill('Finish the original task')
-    await page.locator('.sender-card textarea').press('Enter')
-    await expect(page.locator('article.assistant:not(.main-output) .markdown')).toContainText('Cited answer.')
-    await expect(page.locator('.run-failure-retry')).toHaveCount(0)
-    expect(vista.modelRequests).toHaveLength(2)
-    const path = new URL(page.url()).pathname
-    const messages: Message[] = await vista.api(`${path}/messages`)
-    expect(messages.filter(message => message.role === 'user')).toHaveLength(1)
-    await page.reload()
-    await expect(page.locator('article.assistant:not(.main-output) .markdown')).toContainText('Cited answer.')
+    test('resumes in the same execution without a new user message', async ({ page, vista }) => {
+      await page.locator('.sender-card textarea').fill('Finish the original task')
+      await page.locator('.sender-card textarea').press('Enter')
+      const reply = page.locator('article.assistant:not(.main-output) .markdown')
+      await expect(reply).toContainText(scenario.reply)
+      await expect(page.locator('.run-failure-message')).toHaveCount(0)
+      expect(vista.modelRequests).toHaveLength(2)
+      const path = new URL(page.url()).pathname
+      const messages: Message[] = await vista.api(`${path}/messages`)
+      const users = messages.filter(message => message.role === 'user')
+      expect(users).toHaveLength(1)
+      const events: StreamEvent[] = await vista.api(`${path}/event-page`)
+      expect(events.filter(event => event.kind === 'model_request').map(event => event.data.runId))
+        .toEqual([users[0]!.runId, users[0]!.runId])
+      await page.reload()
+      await expect(reply).toContainText(scenario.reply)
+    })
   })
-})
+}
 
 test.describe('exhausted recovery', () => {
   test.use({ modelFailure: { status: 502, attempts: 4, body: { error: { message: 'Upstream is unavailable' } } } })

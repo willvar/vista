@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,8 +25,15 @@ func TestContinueInterruptedResponses(t *testing.T) {
 		calls int
 		fail  bool
 	}{
-		{"resume from tool result", 3, false}, {"budget exhausted", 4, true},
-		{"unfinished hosted action", 1, true}, {"no output", 1, true}, {"protocol error", 1, true}, {"cancel", 1, true}, {"new input", 2, false},
+		{"resume from tool result", 3, false},
+		{"no output", 2, false},
+		{"budget exhausted before output", 4, true},
+		{"incomplete SSE event", 1, true},
+		{"unfinished function call", 1, true},
+		{"unfinished hosted action", 1, true},
+		{"protocol error", 1, true},
+		{"cancel", 1, true},
+		{"new input", 2, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -64,11 +73,17 @@ func TestContinueInterruptedResponses(t *testing.T) {
 				switch tc.name {
 				case "no output":
 					chunk = ""
+				case "budget exhausted before output":
+					chunk = "data: {\"type\":\"response.created\"}\n\n"
 				case "protocol error":
 					fmt.Fprint(w, chunk+"data: not-json\n\n")
 					return
+				case "incomplete SSE event":
+					chunk = `data: {"type":"response.output_item.added","item":{`
+				case "unfinished function call":
+					chunk = "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"item\",\"type\":\"function_call\",\"call_id\":\"call\",\"name\":\"read_file\"}}\n\n"
 				case "unfinished hosted action":
-					chunk += "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"hosted\",\"type\":\"web_search_call\"}}\n\n"
+					chunk = "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"hosted\",\"type\":\"mcp_call\"}}\n\n"
 				}
 				w.Header().Set("Content-Length", fmt.Sprint(len(chunk)+1024))
 				w.WriteHeader(http.StatusOK)
@@ -99,6 +114,12 @@ func TestContinueInterruptedResponses(t *testing.T) {
 			}, inputs)
 			if (err != nil) != tc.fail || !tc.fail && answer != "finished" || int(requests.Load()) != tc.calls || retries != 0 || len(turns) != tc.calls {
 				t.Fatalf("answer=%q err=%v requests=%d retries=%d turns=%v", answer, err, requests.Load(), retries, turns)
+			}
+			switch tc.name {
+			case "budget exhausted before output", "incomplete SSE event", "unfinished function call", "unfinished hosted action":
+				if !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Fatalf("expected unexpected EOF, got %v", err)
+				}
 			}
 			if tc.name == "resume from tool result" && tools != 1 {
 				t.Fatalf("tool started %d times", tools)
