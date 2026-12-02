@@ -29,15 +29,16 @@ async function mockConversation(page: Page, vista: FixtureAPI, options: { cancel
   let sequence = Math.max(modelRequest.sequence, ...messages.map(message => message.sequence))
   const sent: Submission[] = []
   let executing = true
+  let readSequence = 0
   let cancelRequests = 0
   let cancelFailures = options.cancelFailures || 0
   const cancelPaths: string[] = []
-  const snapshot = () => coreSnapshot({ ...session, executing }, messages, events, inputs)
+  const snapshot = () => coreSnapshot({ ...session, executing, readSequence }, messages, events, inputs)
   const publish = await installConversationStream(page, snapshot)
 
-  await page.route('**/api/sessions**', async route => {
+  await page.route(url => url.pathname === '/api/sessions' || url.pathname.startsWith('/api/sessions/'), async route => {
     const request = route.request()
-    const path = new URL(request.url()).pathname
+    const { pathname: path, searchParams } = new URL(request.url())
     if (request.method() === 'POST' && path === `/api/sessions/${session.id}/messages`) {
       const input = request.postDataJSON() as Submission
       sent.push(input)
@@ -74,13 +75,34 @@ async function mockConversation(page: Page, vista: FixtureAPI, options: { cancel
       if (path.endsWith('/cancel')) cancelPaths.push(path)
       return route.abort()
     }
+    // A read receipt for mocked history must not mutate the real empty
+    // session and broadcast its idle status over the fixture's running state.
+    if (request.method() === 'POST' && path === `/api/sessions/${session.id}/read`) {
+      readSequence = Math.max(readSequence, request.postDataJSON().sequence)
+      return route.fulfill({ json: { readSequence } })
+    }
     if (request.method() !== 'GET') return route.continue()
     if (path === '/api/sessions') return patchSessionPage(route, session.id, executing)
     if (path === `/api/sessions/${session.id}/snapshot`) return route.fulfill({ json: snapshot() })
+    if (path === `/api/sessions/${session.id}/checkpoint`) {
+      const { session, throughSequence } = snapshot()
+      return route.fulfill({ json: { session, throughSequence } })
+    }
+    if (path === `/api/sessions/${session.id}/runs/${runId}/overview`) {
+      const after = Number(searchParams.get('after'))
+      const through = Number(searchParams.get('through')) || sequence
+      const visible = events.filter(event => after < event.sequence && event.sequence <= through)
+      return route.fulfill({ json: { modelCalls: visible.filter(event => event.kind === 'model_request').length,
+        throughSequence: sequence, startedAt: user.createdAt, events: visible } })
+    }
     if (path === `/api/sessions/${session.id}/messages`) return route.fulfill({ json: messages })
     if (path.includes('/runs/') && path.endsWith('/main-outputs')) return route.fulfill({ json: [] })
     if (options.compactionStatus && path === `/api/sessions/${session.id}/context`) return route.fulfill({ json: { runId, manual: false, phase: 'compacted', sequence: 2 } })
-    if (path === `/api/sessions/${session.id}/event-page`) return route.fulfill({ json: [modelRequest] })
+    if (path === `/api/sessions/${session.id}/event-page`) {
+      const after = Number(searchParams.get('after')), through = Number(searchParams.get('through')) || sequence
+      const before = Number(searchParams.get('before')) || Infinity
+      return route.fulfill({ json: events.filter(event => after < event.sequence && event.sequence <= through && event.sequence < before) })
+    }
     return route.continue()
   })
   await page.goto(`${vista.origin}/sessions/${session.id}`)
@@ -155,10 +177,8 @@ test('sending from older history returns the conversation to the latest position
   await expect(old).toBeInViewport()
   await expect.poll(distance).toBeGreaterThan(3)
 
-  await page.locator('.sender-card textarea').fill('Return to the newest message')
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await expect.poll(() => distance()).toBeLessThanOrEqual(3)
-  expect(fixture.sent.at(-1)).toMatchObject({ content: 'Return to the newest message' })
+  await assertSend(page, fixture.sent, 'Return to the newest message', 'click')
+  await expect.poll(distance).toBeLessThanOrEqual(3)
 })
 
 test('stale Queue preferences cannot change Send or Enter after refresh', async ({ page, vista }) => {
@@ -369,15 +389,20 @@ test('ArrowUp recalls only the latest user message into the current empty draft 
   await page.route('**/api/models', async route => { await delayedModels; return route.continue() })
   try {
     await page.goto(`${vista.origin}/sessions/${fixture.session.id}`)
-    // A running conversation can load its history before the model catalog
-    // allows the composer to mount. Focus must follow the mounted input.
-    await expect(messages).toHaveText(history.map(message => message.content))
+    // The readable tail can show before the model catalog or remaining rows.
+    // Verify the composer is still absent until that catalog is released.
+    await expect(messages.last()).toHaveText(history.at(-1)!.content)
     await expect(textarea).toHaveCount(0)
   } finally { releaseModels() }
   await expect(textarea).toBeFocused()
   await page.keyboard.press('ArrowUp')
   await expect(textarea).toHaveValue(latest)
-  await expect(messages).toHaveText(history.map(message => message.content))
+  await expect(messages.last()).toHaveText(history.at(-1)!.content)
+  // The page need not remount every old row when the composer is revealed.
+  // All displayed messages still have the original text and order.
+  const normalize = (value: string) => value.replace(/\s+/g, ' ').trim()
+  const shown = (await messages.allTextContents()).map(normalize)
+  expect(shown).toEqual(history.map(message => normalize(message.content)).filter(text => shown.includes(text)))
   expect(requests).toEqual([])
   expect(fixture.sent).toHaveLength(0)
   expect(fixture.cancellations()).toBe(0)
