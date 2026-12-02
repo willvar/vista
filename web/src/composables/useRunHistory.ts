@@ -8,6 +8,7 @@ type RunHistoryOptions = RunTraceRange & {
   before: number
   first: number
   events: StreamEvent[]
+  recentOnly?: boolean
 }
 
 export type RunHistoryCache = {
@@ -140,7 +141,7 @@ export function useRunHistory(client: VistaClient, options: RunHistoryOptions, e
             retainPage(page.filter(event => event.sequence <= catchupThrough && event.data?.runId === runId))
             throughSequence = Math.min(catchupThrough, Math.max(...page.map(event => event.sequence)))
             saveCache()
-          } while (throughSequence < catchupThrough && expanded.value)
+          } while (throughSequence < catchupThrough && expanded.value && !options.recentOnly)
         }
         if (!hasMore.value || current.signal.aborted || current !== controller) return
         if (!before) {
@@ -169,9 +170,9 @@ export function useRunHistory(client: VistaClient, options: RunHistoryOptions, e
           throughSequence = Math.max(throughSequence, requestedBefore - 1)
           hasMore.value = page.length >= 100 && cursor > firstSequence()
           saveCache()
-          // A collapsed execution doesn't keep walking its history. Opening it
-          // resumes this cursor; live events never restart completed pages.
-        } while (hasMore.value && expanded.value)
+          // First paint reads only the recent page. Older history resumes
+          // this cursor when the reader browses it, not on mounting rows.
+        } while (hasMore.value && expanded.value && !options.recentOnly)
       } catch (cause) { if (!current.signal.aborted && current === controller) failure.value = String(cause) }
       finally {
         if (current === controller) {
@@ -254,6 +255,7 @@ export function useRunHistory(client: VistaClient, options: RunHistoryOptions, e
     if (expanded.value) void load()
   }, { immediate: true })
   watch(expanded, value => { if (value && (hasMore.value || catchupTarget > throughSequence)) void load() }, { immediate: true })
+  watch(() => options.recentOnly, recent => { if (!recent && expanded.value) void load() })
   onScopeDispose(() => controller.abort())
   const events = computed(() => {
     const unique = new Map<number, StreamEvent>()
@@ -268,6 +270,6 @@ export function useRunHistory(client: VistaClient, options: RunHistoryOptions, e
     return [...unique.values()].sort((a, b) => a.sequence - b.sequence)
   })
   const ready = computed(() => !loading.value && !overviewLoading.value && !Object.values(nodeLoading.value).some(Boolean)
-    && (!!failure.value || !!overviewFailure.value || !expanded.value && !!overview.value || !hasMore.value))
+    && (!!failure.value || !!overviewFailure.value || (!expanded.value || options.recentOnly) && !!overview.value || !hasMore.value))
   return { events, ready, loading, failure, load, hasMore, overview, overviewLoading, overviewFailure, loadOverview, loadNode, nodeLoading, nodeFailure, loadedSequences }
 }

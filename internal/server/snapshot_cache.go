@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -16,6 +17,7 @@ const idleSnapshotBudget = 8 << 20
 type snapshotCacheKey struct {
 	ID       string
 	Revision store.SnapshotRevision
+	Limit    int
 }
 
 type idleSnapshotCache struct {
@@ -33,10 +35,19 @@ func (c *idleSnapshotCache) get() *otter.Cache[snapshotCacheKey, []byte] {
 }
 
 func (a *App) conversationSnapshot(w http.ResponseWriter, r *http.Request, id string) {
+	limit := store.MaxConversationSnapshotLimit
+	if values := r.URL.Query()["limit"]; len(values) != 0 {
+		n, err := strconv.Atoi(values[0])
+		if len(values) != 1 || err != nil || n < 1 || n > limit {
+			http.Error(w, "invalid snapshot limit", http.StatusBadRequest)
+			return
+		}
+		limit = n
+	}
 	ctx := r.Context()
 	w.Header().Set("Cache-Control", "no-store")
 	rev, versioned := a.store.SnapshotRevision(ctx)
-	key := snapshotCacheKey{id, rev}
+	key := snapshotCacheKey{id, rev, limit}
 	if versioned {
 		if body, ok := a.idleSnapshots.get().GetIfPresent(key); ok {
 			w.Header().Set("Content-Type", "application/json")
@@ -44,7 +55,7 @@ func (a *App) conversationSnapshot(w http.ResponseWriter, r *http.Request, id st
 			return
 		}
 	}
-	snapshot, err := a.store.ConversationSnapshot(ctx, id)
+	snapshot, err := a.store.ConversationSnapshot(ctx, id, limit)
 	if err != nil {
 		http.Error(w, "could not load conversation snapshot", 500)
 		return
@@ -57,7 +68,8 @@ func (a *App) conversationSnapshot(w http.ResponseWriter, r *http.Request, id st
 		store.ConversationSnapshot
 		Messages []messageWithResults `json:"messages"`
 	}{snapshot, messages}
-	idle := !snapshot.Session.Running && snapshot.Session.Pending == nil && len(snapshot.QueuedInputs) == 0 && len(messages) >= 50
+	idle := !snapshot.Session.Running && snapshot.Session.Pending == nil && len(snapshot.QueuedInputs) == 0 &&
+		(snapshot.HasOlder || len(messages) >= 50)
 	if !versioned || !idle {
 		jsonOut(w, response)
 		return

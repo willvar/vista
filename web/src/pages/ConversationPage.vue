@@ -46,7 +46,7 @@ const { selected, sessionsReady, modelsReady, needsProvider, busy, error, worker
 const selectedWorkerMemory = computed(() => selected.value ? workerMemory(selected.value.id) : undefined)
 const renamingTitle = ref(false)
 watch(() => selected.value?.id, () => { renamingTitle.value = false })
-const { synchronization, snapshotReady, viewRevision, resynchronize, renderFailure,
+const { synchronization, snapshotReady, openingSessionId, viewRevision, resynchronize, renderFailure,
   beginEditMessage, previewWithdrawal, withdrawMessage, rollbackFailure, draft, attachedImages, editingMessage,
   pendingInputs, inputQueuePaused, pendingBusy, mutateInput, resumeInputs,
   displayMessages: messages, processEvents, mainOutputs, modelOutput,
@@ -135,6 +135,7 @@ const processes = ref<InstanceType<typeof BackgroundProcesses> | null>(null)
 const paused = ref(false)
 const requestedTraces = shallowRef(new Set<string>())
 const openingIndexes = ref(true)
+const browsingHistory = ref(false)
 let openingRead: Promise<void> | undefined
 const settledTraces = shallowRef(new Set<string>())
 const traceEntries = shallowRef<Record<string, TraceTimelineEntry[]>>({})
@@ -163,7 +164,7 @@ const traceSources = computed(() => availableTraces.value
   .filter(source => requestedTraces.value.has(source.segment.key))
   .map(source => ({ ...source, replyTurns: runReplyTurns(source.segment.runId), modelResults: resultsForTrace(source.segment) })))
 watch(() => selected.value?.id, () => {
-  openingIndexes.value = true; openingRead = undefined
+  openingIndexes.value = true; openingRead = undefined; browsingHistory.value = false
   requestedTraces.value = new Set(); settledTraces.value = new Set(); traceEntries.value = {}
 }, { flush: 'sync' })
 const timeline = computed(() => history.prepared.value ? conversationTimeline(history.items.value,
@@ -178,22 +179,31 @@ const tracesByRun = computed(() => {
   }
   return result
 })
+function readableSavedReply(row: TimelineEntry) {
+  const message = row.message
+  return !!message && message.role === 'assistant' && !message.progress && !message.contextSummary &&
+    !!message.content.trim() && !needsFullMessageText(message) && !history.missing.value.has(row.key)
+}
 function rowReady(row: TimelineEntry) {
   if (row.trace) return settledTraces.value.has(row.trace)
   return (tracesByRun.value.get(row.message?.runId || '') || []).every(key => settledTraces.value.has(key))
 }
 const openingReady = ref(false)
 const scrolling = useConversationScroll({ element: messageList, rows: timeline, session: () => selected.value?.id,
-  prepared: history.prepared, openingReady, rowReady, missing: history.missing, paused, earlier: history.earlier, viewportBudget: true })
+  prepared: history.prepared, openingReady, readableSavedReply, rowReady, missing: history.missing, paused, earlier: history.earlier, viewportBudget: true })
 const { showJumpToLatest } = scrolling
 onUnmounted(setFollowLatest(() => scrolling.following.value))
 function retainHistoryWindow() {
   history.retainWindow()
   openingIndexes.value = false
 }
-watch(scrolling.following, following => {
-  if (!following && scrolling.presented.value) retainHistoryWindow()
-}, { flush: 'sync' })
+// Resolving a quote only pauses following. Read older execution details
+// when the reader actually browses history or has a destination to reveal.
+watch(() => scrolling.presented.value && !scrolling.following.value && !scrolling.resolvingLocation.value, browsing => {
+  if (!browsing) return
+  retainHistoryWindow()
+  browsingHistory.value = true
+})
 const recentSent = computed(() => {
   // Navigation preparation keeps the readable window; keep its header geometry too.
   if (!scrolling.presented.value || hasNewer.value || route.name !== 'session'
@@ -206,17 +216,27 @@ const visibleMessages = computed(() => scrolling.layouts.value.flatMap(layout =>
   return row.message ? [{ key: row.key, index: layout.index, message: row.message, layout }] : []
 }))
 const demandedRows = computed(() => scrolling.demand.value.map(layout => scrolling.rows.value[layout.index]).filter(row => !!row))
+const openingRun = computed(() => trailingTrace.value?.runId || history.items.value.at(-1)?.runId)
+const executionRows = computed(() => {
+  if (browsingHistory.value) return demandedRows.value
+  // The fitting probes and overscan can briefly mount older runs. Do not
+  // turn them into opening HTTP requests or readiness dependencies.
+  if (!scrolling.presented.value) return demandedRows.value.filter(row => row.message?.runId === openingRun.value ||
+    row.trace && tracesByRun.value.get(openingRun.value || '')?.includes(row.trace))
+  return scrolling.viewport.value.map(layout => scrolling.rows.value[layout.index]).filter(row => !!row)
+})
 watchEffect(() => {
-  openingReady.value = !openingIndexes.value && demandedRows.value.every(rowReady)
+  openingReady.value = !openingIndexes.value && executionRows.value.every(rowReady)
     && (agentWorking.value || !trailingTrace.value || settledTraces.value.has(trailingTrace.value.key))
 }, { flush: 'post' })
-const detailedTraces = computed(() => new Set(demandedRows.value.flatMap(row => row.trace ? [row.trace]
+const detailedTraces = computed(() => new Set(executionRows.value.flatMap(row => row.trace ? [row.trace]
   : tracesByRun.value.get(row.message?.runId || '') || [])))
-watch([() => demandedRows.value.map(row => row.key).join('\0'), history.prepared, viewRevision, scrolling.presented, scrolling.following, activeRunID, agentWorking, () => trailingTrace.value?.key], () => {
-  const rows = demandedRows.value
-  const demandedMessages = rows.flatMap(row => row.message ? [row.message] : [])
-  history.setVisible(demandedMessages.map(message => message.displayKey))
-  const runs = new Set(demandedMessages.map(message => message.runId))
+watch([() => demandedRows.value.map(row => row.key).join('\0'), () => executionRows.value.map(row => row.key).join('\0'),
+  history.prepared, viewRevision, scrolling.presented, scrolling.following, openingRun, activeRunID, agentWorking, () => trailingTrace.value?.key], () => {
+  const rows = executionRows.value
+  history.setVisible(demandedRows.value.flatMap(row => row.message ? [row.message.displayKey] : []))
+  const runs = new Set(rows.flatMap(row => row.message ? [row.message.runId] : []))
+  if (!scrolling.presented.value && openingRun.value) runs.add(openingRun.value)
   if (!hasNewer.value && scrolling.following.value) {
     if (agentWorking.value && activeRunID.value) runs.add(activeRunID.value)
     if (trailingTrace.value) runs.add(trailingTrace.value.runId)
@@ -401,7 +421,7 @@ onUnmounted(() => {
         <div class="conversation-column" :class="{ 'has-execution': showExecution }">
         <div class="conversation-history">
         <div ref="messageList" class="messages" :class="{ empty, 'history-preparing': !scrolling.presented.value }"
-          :data-history-start="history.items.value[0]?.displaySequence" :data-history-end="history.items.value.at(-1)?.displaySequence" :data-render-start="scrolling.rows.value[0]?.sequence" :data-history-loading="history.loading.value" :aria-busy="scrolling.loading.value || openingIndexes" :inert="!scrolling.presented.value" @scroll="scrolling.onScroll" @wheel="scrolling.onWheel"
+          :data-history-start="history.items.value[0]?.displaySequence" :data-history-end="history.items.value.at(-1)?.displaySequence" :data-render-start="scrolling.rows.value[0]?.sequence" :data-history-loading="history.loading.value" :aria-busy="scrolling.loading.value" :inert="!scrolling.presented.value" @scroll="scrolling.onScroll" @wheel="scrolling.onWheel"
           @touchstart="scrolling.onTouchStart" @touchmove.passive="scrolling.onTouchMove" @touchend.passive="scrolling.onTouchEnd" @touchcancel.passive="scrolling.onTouchEnd"
           @pointerdown.capture="scrolling.onPointerDown" @keydown.capture="scrolling.onKeyDown">
           <v-empty v-if="empty" class="vista-empty-state conversation-empty" :description="t('conversationEmpty')" />
@@ -409,6 +429,7 @@ onUnmounted(() => {
           <RenderGuard v-for="source in traceSources" :key="`${source.segment.key}/${viewRevision}`" :reset-key="source.segment.key" @failure="renderFailure"><RunTrace
             :key="`${source.segment.key}/${viewRevision}`"
             :detailed="detailedTraces.has(source.segment.key)"
+            :recent-only="!browsingHistory"
             :session-id="selected.id"
             :run-id="source.segment.runId"
             :view-state="traceView(source.segment.key)"
@@ -472,7 +493,10 @@ onUnmounted(() => {
           <v-button variant="text" class="icon-button mobile-sessions-trigger" :aria-label="t('sessions')" :aria-expanded="mobileSessionsOpen" @click="workspace.openMobileSessions"><IconMenu2 /><span v-if="attentionCount" class="session-attention-dot" role="img" :aria-label="t('sessionsNeedAttention', { count: attentionCount })"></span></v-button>
           <div class="conversation-header-tools"><ConversationResponseOptions /></div>
         </div>
-        <div v-if="route.name !== 'session' || sessionsReady" class="welcome-content">
+        <div v-if="openingSessionId && synchronization.phase === 'error'" class="conversation-sync-notice" role="alert">
+          <span>{{ t('conversationSyncFailed') }}</span><v-button @click="resynchronize">{{ t('conversationResynchronize') }}</v-button>
+        </div>
+        <div v-else-if="!openingSessionId && (route.name !== 'session' || sessionsReady)" class="welcome-content">
           <div class="welcome-intro"><div class="welcome-icon"><VistaMark /></div><h2>{{ t('welcomeHeading') }}</h2></div>
           <ConversationSender @send="prepareForSend" />
           <p v-if="modelsReady && !needsProvider" class="composer-hint"><kbd>Enter</kbd> {{ t('enterToSend') }}<span>·</span><kbd>Shift + Enter</kbd> {{ t('newLine') }}</p>

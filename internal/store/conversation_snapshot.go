@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"gorm.io/gorm"
 )
@@ -113,10 +114,16 @@ func (s *Store) Checkpoint(ctx context.Context, id string) (SyncCheckpoint, erro
 	return point, err
 }
 
+// MaxConversationSnapshotLimit is also the default when no limit is requested.
+const MaxConversationSnapshotLimit = 100
+
 // ConversationSnapshot keeps the core view and its replay boundary in the same
 // SQLite read transaction. Auxiliary UI reads cannot block its establishment.
-func (s *Store) ConversationSnapshot(ctx context.Context, id string) (ConversationSnapshot, error) {
+func (s *Store) ConversationSnapshot(ctx context.Context, id string, limit int) (ConversationSnapshot, error) {
 	var snapshot ConversationSnapshot
+	if limit < 1 || limit > MaxConversationSnapshotLimit {
+		return snapshot, errors.New("invalid conversation snapshot limit")
+	}
 	err := s.readView(ctx, func(view *Store) (err error) {
 		if snapshot.SyncCheckpoint, err = view.checkpoint(ctx, id); err != nil {
 			return err
@@ -124,13 +131,19 @@ func (s *Store) ConversationSnapshot(ctx context.Context, id string) (Conversati
 		if snapshot.QueuedInputs, err = view.PendingInputs(ctx, id); err != nil {
 			return err
 		}
-		if snapshot.Messages, err = view.DisplayMessagesBefore(ctx, id, 0, 100); err != nil {
+		if snapshot.Messages, err = view.DisplayMessagesBefore(ctx, id, 0, limit+1); err != nil {
 			return err
 		}
-		if snapshot.Events, err = view.EventsBefore(ctx, id, 0, 100); err != nil {
+		if snapshot.Events, err = view.EventsBefore(ctx, id, 0, limit+1); err != nil {
 			return err
 		}
-		snapshot.HasOlder, snapshot.HasOlderEvents = len(snapshot.Messages) == 100, len(snapshot.Events) == 100
+		snapshot.HasOlder, snapshot.HasOlderEvents = len(snapshot.Messages) > limit, len(snapshot.Events) > limit
+		if snapshot.HasOlder {
+			snapshot.Messages = snapshot.Messages[1:]
+		}
+		if snapshot.HasOlderEvents {
+			snapshot.Events = snapshot.Events[1:]
+		}
 		if len(snapshot.Events) > 0 {
 			snapshot.EventsBefore = snapshot.Events[0].Sequence
 		}

@@ -367,7 +367,7 @@ func TestRuntimeContinuationSnapshotUsesActualRunClock(t *testing.T) {
 	if _, err := s.BeginRuntimeRun(ctx, "session", "continuation", "model"); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := s.ConversationSnapshot(ctx, "session")
+	snapshot, err := s.ConversationSnapshot(ctx, "session", MaxConversationSnapshotLimit)
 	if err != nil || snapshot.CurrentRun == nil || snapshot.CurrentRun.ID != "continuation" {
 		t.Fatalf("wrong execution clock: %+v %v", snapshot.CurrentRun, err)
 	}

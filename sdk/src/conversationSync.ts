@@ -4,6 +4,7 @@ import type { VistaClient } from './vista.js'
 export type ConversationSyncStatus = {
   phase: 'connecting' | 'recovering' | 'ready' | 'error' | 'stopped'
   error?: string
+  httpStatus?: number
 }
 export type SyncDiagnostic = { at: string; reason: string; cursor: number; error?: string }
 export type ConversationSyncDiagnostics = {
@@ -11,6 +12,8 @@ export type ConversationSyncDiagnostics = {
 }
 type Options = {
   client: Pick<VistaClient, 'request' | 'streamEvents'>; sessionId: string; scope?: number; signal: AbortSignal
+  /** Recent message and event page size for initial reads and recovery (1–100). */
+  snapshotLimit?: number
   cursor: () => number; replySequence: () => number
   inputQueue: () => { count: number; paused: boolean }
   applyEvent: (event: StreamEvent, live: boolean) => void
@@ -67,7 +70,8 @@ export function createConversationSync(options: Options) {
     return queue.count !== (point.session.pendingInputCount || 0) || queue.paused !== !!point.session.inputQueuePaused
   }
   async function rebuild() {
-    const snapshot = await read<ConversationSnapshot>(`${base}/snapshot`)
+    const query = options.snapshotLimit === undefined ? '' : `?limit=${encodeURIComponent(options.snapshotLimit)}`
+    const snapshot = await read<ConversationSnapshot>(`${base}/snapshot${query}`)
     validate(snapshot)
     if (!active()) return
     options.applySnapshot(snapshot, preferLatest)
@@ -163,7 +167,7 @@ export function createConversationSync(options: Options) {
         verifiedStream = false
         dirty = true
         stopped = !!permanent
-        options.status({ phase: 'error', error: String(error).slice(0, 2000) })
+        options.status({ phase: 'error', error: String(error).slice(0, 2000), httpStatus: failureStatus(error) || undefined })
         diagnostic(permanent ? 'stream stopped' : 'stream failed', error)
       },
     }).catch(error => {
@@ -173,7 +177,7 @@ export function createConversationSync(options: Options) {
   async function start() {
     try { await reconcile() }
     catch (error) {
-      if (active()) { options.status({ phase: 'error', error: String(error) }); diagnostic('initialization failed', error) }
+      if (active()) { options.status({ phase: 'error', error: String(error), httpStatus: failureStatus(error) || undefined }); diagnostic('initialization failed', error) }
       if (terminal(error)) { stopped = true; return }
     }
     if (active()) launch()
@@ -219,7 +223,11 @@ export function createConversationSync(options: Options) {
   return { start, foreground, reconnect, diagnostic }
 }
 
+function failureStatus(error: unknown) {
+  return error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0
+}
+
 function terminal(error: unknown) {
-  const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0
+  const status = failureStatus(error)
   return status >= 400 && status < 500 && status !== 408 && status !== 429
 }

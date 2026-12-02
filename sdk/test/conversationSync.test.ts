@@ -16,7 +16,7 @@ function snapshot(sequence = 1): ConversationSnapshot {
   return { session: { id: 's', title: '', modelKey: '', open: true, running: false, executing: false, createdAt: '', latestReplySequence: sequence },
     throughSequence: sequence, messages: [{ id: `m${sequence}`, sequence, runId: 'r', role: 'assistant', content: 'reply', createdAt: '' }], events: [], hasOlder: false, queuedInputs: [], hasOlderEvents: false }
 }
-function fixture(t: TestContext, read?: (path: string) => Promise<unknown> | undefined) {
+function fixture(t: TestContext, read?: (path: string) => Promise<unknown> | undefined, snapshotLimit?: number) {
   const controller = new AbortController()
   t.after(() => controller.abort())
   const requests: string[] = [], streams: EventStreamOptions[] = [], applied: number[] = [], rebuilt: number[] = []
@@ -31,7 +31,7 @@ function fixture(t: TestContext, read?: (path: string) => Promise<unknown> | und
     },
     async streamEvents(_id, options) { streams.push(options); await options.beforeConnect?.() },
   }
-  const sync = createConversationSync({ client, sessionId: 's', signal: controller.signal,
+  const sync = createConversationSync({ client, sessionId: 's', signal: controller.signal, snapshotLimit,
     cursor: () => cursor, replySequence: () => reply, inputQueue: () => ({ count: queueCount, paused: queuePaused }),
     applyEvent(item) { if (failEvent) throw new Error('apply failed'); applied.push(item.sequence); cursor = item.sequence; reply = item.sequence },
     applySnapshot(view) { queueCount = view.queuedInputs.length; queuePaused = !!view.session.inputQueuePaused; rebuilt.push(view.throughSequence); cursor = view.throughSequence; reply = view.session.latestReplySequence || 0 },
@@ -114,6 +114,7 @@ test('authorization failure stops initial retries until a manual recovery', asyn
   const f = fixture(t, () => Promise.reject(new VistaAPIError('denied', 403)))
   await f.sync.start()
   assert.equal(f.status.phase, 'error')
+  assert.equal(f.status.httpStatus, 403)
   assert.equal(f.requests.length, 1)
   assert.equal(f.streams.length, 0)
   f.sync.reconnect('foreground')
@@ -213,13 +214,13 @@ test('a foreground check leaves an in-sync stream open', async t => {
 
 test('a foreground follower restores a committed reply without paging through intermediate events', async t => {
   let view = snapshot()
-  const f = fixture(t, path => /\/(snapshot|checkpoint)$/.test(path) ? Promise.resolve(view) : undefined)
+  const f = fixture(t, path => ['/sessions/s/snapshot?limit=20', '/sessions/s/checkpoint'].includes(path) ? Promise.resolve(view) : undefined, 20)
   await f.sync.start()
   await f.streams[0]!.onCheckpoint!(view)
   view = snapshot(5000)
   await f.sync.foreground(() => true)
   await f.streams[1]!.beforeConnect!()
-  assert.deepEqual(f.requests, ['/sessions/s/snapshot', '/sessions/s/checkpoint', '/sessions/s/snapshot'])
+  assert.deepEqual(f.requests, ['/sessions/s/snapshot?limit=20', '/sessions/s/checkpoint', '/sessions/s/snapshot?limit=20'])
   assert.deepEqual(f.rebuilt, [1, 5000])
   assert.deepEqual(f.applied, [])
 })

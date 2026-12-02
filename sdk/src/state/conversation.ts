@@ -297,9 +297,9 @@ export function restoreConversationSnapshot(old: ConversationState, snapshot: Co
   } else if (!rollback && !(preferLatest && snapshot.hasOlder &&
     (old.messages.at(-1)?.sequence || 0) < (snapshot.messages[0]?.sequence || 0))) {
     const window = new Map(old.messages.filter(message => message.sequence < (snapshot.messages[0]?.sequence || 0)).map(message => [message.id, message]))
+    if (window.size) next.hasOlder = old.hasOlder
     for (const message of next.messages) window.set(message.id, message)
     next.messages = [...window.values()].sort((a, b) => a.sequence - b.sequence)
-    next.hasOlder = old.hasOlder
   }
   // A POST acknowledgement can finish after the snapshot's read boundary.
   for (const message of old.messages.filter(message => message.sequence > snapshot.throughSequence)) next = appendMessage(next, message)

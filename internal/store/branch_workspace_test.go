@@ -155,7 +155,7 @@ func TestBranchTitleBelongsToRoot(t *testing.T) {
 		}
 		cp, err := s.Checkpoint(ctx, id)
 		must(err)
-		snap, err := s.ConversationSnapshot(ctx, id)
+		snap, err := s.ConversationSnapshot(ctx, id, MaxConversationSnapshotLimit)
 		must(err)
 		if cp.Session.Title != title || snap.Session.Title != title || cp.Session.ID != id || snap.Session.ID != id {
 			t.Fatalf("%s read different titles: checkpoint %q, snapshot %q", id, cp.Session.Title, snap.Session.Title)

@@ -452,6 +452,14 @@ test('background output growth preserves job details and does not displace execu
   assert.equal(state.lastEvent, 1599)
 })
 
+test('the first snapshot preserves its older-history boundary', () => {
+  const view = { session, throughSequence: 502, messages: [message('latest', 501, 'latest')], events: [],
+    queuedInputs: [], hasOlder: true, hasOlderEvents: true }
+  const restored = restoreConversationSnapshot(createConversationState(session), view)
+  assert.equal(restored.hasOlder, true)
+  assert.equal(restored.lastEvent, 502)
+})
+
 test('a latest-window recovery does not join two disjoint message ranges', () => {
   const old = appendMessage(createConversationState(session), message('old', 1, 'old'))
   const view = { session, throughSequence: 502, messages: [message('latest', 501, 'latest')], events: [],

@@ -267,7 +267,7 @@ function fullOutputText(label: string) {
   return text
 }
 
-type MockOptions = { imageContents?: Record<string, Buffer>; attachmentRefs?: Record<string, ImageRef[]>; messages?: Message[]; jobs?: Job[]; outputContents?: Record<string, string>; outputFailures?: Record<string, number>; outputDelayMs?: number; outputGates?: Record<string, Promise<void>>; historyDelayMs?: number; indexDelayMs?: number; holdDetails?: Promise<void> }
+type MockOptions = { imageContents?: Record<string, Buffer>; attachmentRefs?: Record<string, ImageRef[]>; messages?: Message[]; jobs?: Job[]; outputContents?: Record<string, string>; outputFailures?: Record<string, number>; outputDelayMs?: number; outputGates?: Record<string, Promise<void>>; historyDelayMs?: number; indexDelayMs?: number; holdDetails?: Promise<void>; holdEarlierPages?: Promise<void> }
 async function mockExecution(page: Page, origin: string, source = replayEvents(), options: MockOptions = {}) {
   const events = source
   replaySources.set(page, events)
@@ -430,7 +430,10 @@ async function mockExecution(page: Page, origin: string, source = replayEvents()
       return reply([...outputs.values()].filter(output => !before || output.sequence < before).slice(-100))
     }
     if (path.endsWith('/event-page')) {
-      if (!url.searchParams.has('after')) historyPages.push(url.search)
+      if (!url.searchParams.has('after')) {
+        historyPages.push(url.search)
+        if (historyPages.length > 2 && options.holdEarlierPages) await options.holdEarlierPages
+      }
       const before = Number(url.searchParams.get('before'))
       const after = Number(url.searchParams.get('after'))
       const through = Number(url.searchParams.get('through'))
@@ -1037,7 +1040,7 @@ test('interleaved main and child activity stays ordered and does not disturb ear
   await page.screenshot({ path: testInfo.outputPath('interleaved-execution.png'), animations: 'disabled' })
 })
 
-test('saved replies and default tool rows appear together on opening @responsive', async ({ page, context, mockOrigin }) => {
+test('complete saved replies open before held execution details @responsive', async ({ page, context, mockOrigin }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const runId = 'display-first', createdAt = '2026-01-01T12:00:00Z'
   const user: Message = { id: 'display-first-user', runId, sequence: 1, role: 'user', content: 'What changed?', createdAt }
@@ -1052,14 +1055,18 @@ test('saved replies and default tool rows appear together on opening @responsive
     ], { messages: [user, reply], holdDetails })
     const answer = page.locator('article.assistant:not(.main-output)')
     await expect.poll(() => fixture.overviewReads.length).toBe(1)
-    await expect(answer).toBeHidden()
+    await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
+    await expect(answer.locator('.markdown')).toHaveText(reply.content)
+    await expect(answer).toBeInViewport()
     expect(fixture.outputReads).toEqual([])
     release()
     await expect(answer.locator('.markdown')).toBeVisible()
     await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
     await scrollToTraceStep(page, page.locator('.run-trace'), runId, 'tool/main/read')
-    await expect(page.locator('.trace-step-row')).toBeVisible()
+    const step = page.locator('.trace-step-row')
+    await expect(step).toBeVisible()
     await expect(answer.locator('.markdown')).toHaveText(reply.content)
+    expect((await step.boundingBox())!.y).toBeLessThan((await answer.boundingBox())!.y)
     await answer.getByRole('button', { name: 'Copy reply', exact: true }).click()
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(reply.content)
   } finally { release() }
@@ -1068,8 +1075,17 @@ test('saved replies and default tool rows appear together on opening @responsive
 test('long chronological execution uses native rows and loads full outputs only on request', async ({ page, mockOrigin }, testInfo) => {
   // Includes travelling from the tail to the beginning of a 500-step run.
   test.setTimeout(180_000)
-  const fixture = await mockExecution(page, mockOrigin, deterministicEvents(true))
+  let release!: () => void
+  const holdEarlierPages = new Promise<void>(resolve => { release = resolve })
+  const fixture = await mockExecution(page, mockOrigin, deterministicEvents(true), { holdEarlierPages })
   const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
+  try {
+    await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
+    await expect(trace.locator('.trace-step-row').last()).toBeInViewport()
+    expect(fixture.historyPages).toHaveLength(2) // Core snapshot plus one recent page.
+    await scrollConversationTo(page, 0)
+    await expect.poll(() => fixture.historyPages.length).toBe(3)
+  } finally { release() }
   await expect.poll(() => fixture.historyPages.length).toBe(1 + Math.ceil(fixture.events.length / 100))
   await expect(trace.locator('.trace-loading')).toHaveCount(0)
   const steps = trace.locator('.trace-steps')
@@ -1077,9 +1093,6 @@ test('long chronological execution uses native rows and loads full outputs only 
   expect(loadedSteps).toBeGreaterThan(500)
   expect(await steps.locator('.trace-step-row').count()).toBeLessThan(loadedSteps)
   expect(fixture.outputReads).toEqual([])
-  // The complete index can arrive before the latest rows have been placed.
-  // Start the gesture only when the mounted window reaches its actual tail.
-  await expect(page.getByRole('button', { name: 'Jump to latest', exact: true })).toHaveCount(0)
   await settleLayout(page)
   await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/call-20')
   const title = await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/call-310')

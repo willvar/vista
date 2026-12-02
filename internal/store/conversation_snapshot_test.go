@@ -27,7 +27,7 @@ func TestConversationSnapshotRetainsBackgroundWaitAcrossLaterEvents(t *testing.T
 				t.Fatal(err)
 			}
 		}
-		view, err := s.ConversationSnapshot(ctx, "s")
+		view, err := s.ConversationSnapshot(ctx, "s", MaxConversationSnapshotLimit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,7 +57,7 @@ func TestConversationSnapshotRetainsRootRetryAcrossChildTraffic(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	view, err := s.ConversationSnapshot(ctx, "s")
+	view, err := s.ConversationSnapshot(ctx, "s", MaxConversationSnapshotLimit)
 	if err != nil || len(view.Events) != 102 || view.Events[0].Sequence != request.Sequence || view.Events[1].Sequence != waiting.Sequence || !view.Session.Executing {
 		t.Fatalf("retry progress lost from bounded snapshot: %+v err=%v", view, err)
 	}
@@ -100,7 +100,7 @@ func TestConversationSnapshotLeavesChecklistInModelContextOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	view, err := s.ConversationSnapshot(ctx, "s")
+	view, err := s.ConversationSnapshot(ctx, "s", MaxConversationSnapshotLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestConversationSnapshotClockSurvivesPagingAndIgnoresAuxiliaryTraffic(t *te
 	if _, err := s.AppendRunEvent(ctx, "s", "r", "model_request", map[string]any{"runId": "r", "purpose": "summary"}); err != nil {
 		t.Fatal(err)
 	}
-	view, err := s.ConversationSnapshot(ctx, "s")
+	view, err := s.ConversationSnapshot(ctx, "s", MaxConversationSnapshotLimit)
 	if err != nil || view.CurrentRun == nil || *view.CurrentRun != (RunClock{ID: "r", StartedAt: started, LastActivityAt: activity}) {
 		t.Fatalf("paged execution clock: %+v error=%v", view.CurrentRun, err)
 	}
@@ -164,7 +164,7 @@ func TestConversationSnapshotBoundariesAndRootProgress(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	view, err := s.ConversationSnapshot(ctx, "s")
+	view, err := s.ConversationSnapshot(ctx, "s", MaxConversationSnapshotLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,6 +177,15 @@ func TestConversationSnapshotBoundariesAndRootProgress(t *testing.T) {
 	if view.ThroughSequence != view.Events[len(view.Events)-1].Sequence {
 		t.Fatal("boundary does not cover events")
 	}
+	small, err := s.ConversationSnapshot(ctx, "s", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if small.ThroughSequence != view.ThroughSequence || !small.Session.Executing || !small.HasOlderEvents || small.HasOlder || len(small.Messages) != 1 ||
+		len(small.Events) != 3 || small.Events[0].Sequence != request.Sequence || small.Events[1].Sequence != root.Sequence ||
+		small.EventsBefore != small.ThroughSequence {
+		t.Fatal("small snapshot lost the cursor or root progress outside its recent page")
+	}
 	result, err := s.AppendRunEvent(ctx, "s", "r", "model_result", workerproto.Result{RunID: "r", Turn: 1, ModelResult: &workerproto.ModelResult{Provider: "openai-chat", ID: "model", FinishReason: "stop"}})
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +194,7 @@ func TestConversationSnapshotBoundariesAndRootProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, err = s.ConversationSnapshot(ctx, "s")
+	view, err = s.ConversationSnapshot(ctx, "s", MaxConversationSnapshotLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +214,7 @@ func TestConversationSnapshotBoundariesAndRootProgress(t *testing.T) {
 	if _, err = s.Revert(ctx, "s", "u", 1); err != nil {
 		t.Fatal(err)
 	}
-	view, err = s.ConversationSnapshot(ctx, "s")
+	view, err = s.ConversationSnapshot(ctx, "s", MaxConversationSnapshotLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +267,7 @@ func TestSnapshotReadViewDoesNotMixConcurrentCommits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := s.ConversationSnapshot(ctx, "s")
+	after, err := s.ConversationSnapshot(ctx, "s", MaxConversationSnapshotLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +304,7 @@ func TestConversationSnapshotOwnsCompletePendingQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	view, err := s.ConversationSnapshot(ctx, "s")
+	view, err := s.ConversationSnapshot(ctx, "s", MaxConversationSnapshotLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +384,7 @@ func TestPendingQueueSharesSnapshotReadTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := reader.ConversationSnapshot(ctx, "s")
+	after, err := reader.ConversationSnapshot(ctx, "s", MaxConversationSnapshotLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +440,7 @@ func TestConversationViewsWithUnrelatedOlderEvents(t *testing.T) {
  SELECT 's',MAX(sequence)+1,'model_result',CAST('{"runId":"recent","depth":1}' AS BLOB),'detached' FROM events WHERE session_id='s'`)
 	read := func() (ConversationSnapshot, RunOverview) {
 		t.Helper()
-		snapshot, err := s.ConversationSnapshot(ctx, "s")
+		snapshot, err := s.ConversationSnapshot(ctx, "s", MaxConversationSnapshotLimit)
 		if err != nil || len(snapshot.Results) != 110 || len(snapshot.Messages) != 2 || snapshot.CurrentRun == nil || snapshot.CurrentRun.ID != "recent" {
 			t.Fatalf("unexpected snapshot: %d results, %d messages, run %+v, err %v", len(snapshot.Results), len(snapshot.Messages), snapshot.CurrentRun, err)
 		}

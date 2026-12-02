@@ -35,7 +35,7 @@ test('question submission preserves the displayed choice across a delayed openin
 
   let releaseSnapshot!: () => void
   const held = new Promise<void>(resolve => { releaseSnapshot = resolve })
-  await page.route(`**${snapshotPath}`, async route => {
+  await page.route(url => url.pathname === snapshotPath, async route => {
     await held
     await route.fulfill({ json: oldSnapshot })
   }, { times: 1 })

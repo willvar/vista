@@ -161,6 +161,30 @@ test('expansion drains the whole run in compact pages once and live events never
   scope.stop()
 })
 
+test('the recent page is ready without fetching earlier pages until history is requested', async () => {
+  const paths: number[] = []
+  const records = Array.from({ length: 230 }, (_, i) => event(i + 1))
+  const options = reactive({ sessionId: 'session', runId: 'run', before: 231, first: 1, events: [], recentOnly: true })
+  const scope = effectScope()
+  const history = scope.run(() => useRunHistory(client(async <T>(path: string) => {
+    if (path.endsWith('/overview')) return { firstSequence: 1, throughSequence: 230, startedAt: '', modelCalls: 0, events: [] } as T
+    const before = Number(new URL(path, 'http://vista.test').searchParams.get('before'))
+    paths.push(before)
+    return records.filter(record => record.sequence < before).slice(-100) as T
+  }), options, ref(true)))!
+  await settle()
+  assert.deepEqual(paths, [231])
+  assert.equal(history.ready.value, true)
+  assert.equal(history.hasMore.value, true)
+  assert.deepEqual(history.events.value.map(record => record.sequence), records.slice(-100).map(record => record.sequence))
+  options.recentOnly = false
+  await settle()
+  assert.deepEqual(paths, [231, 131, 31])
+  assert.deepEqual(history.events.value.map(record => record.sequence), records.map(record => record.sequence))
+  assert.equal(history.hasMore.value, false)
+  scope.stop()
+})
+
 test('late overview responses cannot leak across sessions', async () => {
   let complete!: (value: RunOverview) => void
   const old = new Promise<RunOverview>(resolve => { complete = resolve })

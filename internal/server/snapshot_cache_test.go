@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"path/filepath"
@@ -31,40 +32,67 @@ func TestIdleSnapshotCacheNeverReusesUnversionedMetadata(t *testing.T) {
 		}
 	}
 	a := &App{store: s}
-	read := func() []byte {
+	read := func(query string) []byte {
 		t.Helper()
 		w := httptest.NewRecorder()
-		a.conversationSnapshot(w, httptest.NewRequest("GET", "/", nil), id)
+		a.conversationSnapshot(w, httptest.NewRequest("GET", "/snapshot"+query, nil), id)
 		if w.Code != 200 {
 			t.Fatalf("snapshot: %d", w.Code)
 		}
 		return w.Body.Bytes()
 	}
-	x := read()
+	x := read("")
 	version, ok := s.SnapshotRevision(ctx)
 	if !ok {
 		t.Fatal("missing revision")
 	}
-	entry, ok := a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version})
-	if !ok || !bytes.Equal(x, entry) || !bytes.Equal(x, read()) {
+	entry, ok := a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, store.MaxConversationSnapshotLimit})
+	if !ok || !bytes.Equal(x, entry) || !bytes.Equal(x, read("")) {
 		t.Fatal("idle snapshot was not reused")
+	}
+	for _, query := range []string{"?limit=", "?limit=0", "?limit=-1", "?limit=101", "?limit=2.5", "?limit=3&limit=4"} {
+		w := httptest.NewRecorder()
+		a.conversationSnapshot(w, httptest.NewRequest("GET", "/snapshot"+query, nil), id)
+		if w.Code != 400 {
+			t.Fatalf("%s: got status %d", query, w.Code)
+		}
+	}
+	var full, small, exact store.ConversationSnapshot
+	compact := read("?limit=3")
+	for _, item := range []struct {
+		body []byte
+		view *store.ConversationSnapshot
+	}{{x, &full}, {compact, &small}, {read("?limit=50"), &exact}} {
+		if err := json.Unmarshal(item.body, item.view); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(full.Messages) != 50 || len(small.Messages) != 3 || len(small.Events) != 3 || !small.HasOlder || !small.HasOlderEvents ||
+		small.EventsBefore != small.Events[0].Sequence || small.Messages[0].Sequence != full.Messages[47].Sequence ||
+		small.ThroughSequence != full.ThroughSequence || small.Session.LatestReplySequence != full.Session.LatestReplySequence ||
+		exact.HasOlder || exact.HasOlderEvents || len(exact.Messages) != 50 || len(exact.Events) != 50 {
+		t.Fatal("changing the page size changed committed state or returned the wrong history window")
+	}
+	entry, ok = a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, 3})
+	if !ok || !bytes.Equal(compact, entry) || !bytes.Equal(compact, read("?limit=3")) || !bytes.Equal(x, read("")) || len(compact) >= len(x) {
+		t.Fatal("snapshot sizes did not remain separate in the cache")
 	}
 	if err = s.SetPinned(ctx, id, true); err != nil {
 		t.Fatal(err)
 	}
-	y := read()
-	if bytes.Equal(x, y) || !bytes.Contains(y, []byte(`"pinned":true`)) {
+	y := read("")
+	if bytes.Equal(x, y) || !bytes.Contains(y, []byte(`"pinned":true`)) || !bytes.Contains(read("?limit=3"), []byte(`"pinned":true`)) {
 		t.Fatal("served stale metadata after commit")
 	}
 	if _, _, err = s.BeginRun(ctx, id, "working", "current", "new input"); err != nil {
 		t.Fatal(err)
 	}
-	_ = read()
+	_ = read("")
 	version, ok = s.SnapshotRevision(ctx)
 	if !ok {
 		t.Fatal("missing active revision")
 	}
-	if _, ok = a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version}); ok {
+	if _, ok = a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, store.MaxConversationSnapshotLimit}); ok {
 		t.Fatal("active snapshot was cached")
 	}
 }
