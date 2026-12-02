@@ -211,6 +211,8 @@ def collect(version, source, artifacts, output, tag_notes=None):
             raise ValueError("release requires one tested non-CGO executable with native desktop coverage")
         if not {"vista/internal/launch/TestNativeApplication", "vista/internal/launch/TestNativeResetPort"} <= set(report["tests"]["required_passed"]):
             raise ValueError("release requires the tested service, Workers and restart paths")
+        if system == "windows" and "vista/internal/instance/TestReplaceRecordWaitsForWindowsReader" not in report["tests"]["required_passed"]:
+            raise ValueError("Windows archive lacks native atomic instance-record replacement evidence")
         if system == "darwin":
             distribution = report.get("macos_distribution")
             if distribution not in ("ad-hoc-unnotarized", "developer-id-notarized"):

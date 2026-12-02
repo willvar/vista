@@ -130,6 +130,8 @@ def native_tests(binary, output, env):
     env = dict(env, VISTA_TEST_BINARY=str(binary))
     command = ["go", "test", "-json", "-count=1", "-timeout=5m",
                "./internal/launch", "./internal/platform", "./internal/mcphost"]
+    if sys.platform == "win32":
+        command.append("./internal/instance")
     log_path = output / "native-tests.jsonl"
     print("+ " + " ".join(command), flush=True)
     passed, skipped, latest_output = set(), [], {}
@@ -165,6 +167,7 @@ def native_tests(binary, output, env):
         "TestNativeFileLock", "TestNativeMemory", "TestNativeOwnedSession", "TestNativeShell", "TestNativeShellErrorsRemainText")}
     if sys.platform == "win32":
         required.add(("vista/internal/launch", "TestNativeWindowsDesktopLauncher"))
+        required.add(("vista/internal/instance", "TestReplaceRecordWaitsForWindowsReader"))
     elif sys.platform == "darwin":
         required.add(("vista/internal/platform", "TestNativeReapedOwnedSession"))
     if missing := required - passed:

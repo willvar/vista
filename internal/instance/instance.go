@@ -69,7 +69,7 @@ func Write(dir string, x Info) error {
 	if err = tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, "instance.json"))
+	return replaceRecord(func() error { return os.Rename(tmp.Name(), filepath.Join(dir, "instance.json")) })
 }
 func Lock(dir string) (*os.File, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
