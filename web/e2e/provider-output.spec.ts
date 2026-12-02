@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures'
+import { scrollToConversationEntry } from './conversation-scroll'
 import type { StreamEvent } from '@vista/client'
 
 const source = 'https://example.com/source'
@@ -57,6 +58,8 @@ test.describe('Responses terminal reasoning', () => {
       const reasoning = page.locator('.run-trace .trace-reasoning')
       const answer = page.locator('article.assistant .markdown')
       await expect(reasoning).toBeVisible()
+      // A terminal reasoning row can occupy the latest window on its own.
+      await scrollToConversationEntry(page, 'article.user .markdown')
       await expect(answer).toHaveText('Cited answer.')
       await expect(page.locator('.message-row article .markdown')).toHaveText([
         'Find the source', 'Cited answer.',

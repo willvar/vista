@@ -74,6 +74,9 @@ export async function scrollToConversationEntry(page: Page, selector: string, se
     }
     fraction = (low + high) / 2
   }
+  // Geometry can settle between inspect() and the final assertion. Once a
+  // row is mounted, let the browser scroll its final box rather than a stale offset.
+  if (await target.count() === 1) await target.scrollIntoViewIfNeeded()
   await expect(target, `Conversation entry ${selector} remains reachable`).toBeInViewport()
   return target
 }
