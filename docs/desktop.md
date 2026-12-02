@@ -32,6 +32,6 @@ Open `vista` without a command to show the window, or `vista web` to open the br
 
 Clicked external HTTP(S) links open in the system browser. The native window keeps the local service in its own WebView. Browser and WebView preferences remain separate. The **Host OS** in About describes the service's system, while **Runtime environment** describes the current client.
 
-The Windows executable has an embedded icon and `Vista.app` has a bundle icon. The generated Windows resources come from `desktop/vista.png` (ImageMagick `icon:auto-resize=64,48,32,24,16`, `llvm-rc` with one `ICON` resource, and `llvm-cvtres` for X64 and ARM64). A bare Linux binary has no portable file icon.
+The Windows executable and `Vista.app` use the Triad launcher icon. The macOS bundle and Linux package integrations use `desktop/vista.png`; a bare Linux binary has no portable file icon. For the Windows icon resource, render `web/src/brand/mark-light.svg` at 64, 48, 32 and 24 px, and `small-light.svg` at 16 px. Combine the PNGs into one ICO with ImageMagick, then use `llvm-rc` with one `ICON` entry and `llvm-cvtres` for X64 and ARM64. The tray has [separate appearance-aware icons](brand.md).
 
 See [verification](./testing.md) for native archive tests and macOS signing checks.

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"net"
 	"net/url"
 	"os"
@@ -154,7 +157,9 @@ printf '%s\n' "$1" > "$VISTA_TEST_BROWSER_URL"
 	}
 	waitDesktop(t, "the packaged desktop registers one item", func() bool { return len(itemList()) == 1 })
 	first := itemList()
-	menu := bus.Object(strings.SplitN(first[0], "/", 2)[0], "/StatusNotifierMenu")
+	service, path, _ := strings.Cut(first[0], "/")
+	assertLinuxTrayArtwork(t, bus, bus.Object(service, dbus.ObjectPath("/"+path)))
+	menu := bus.Object(service, "/StatusNotifierMenu")
 	type menuEntry struct {
 		ID         int32
 		Properties map[string]dbus.Variant
@@ -274,4 +279,66 @@ printf '%s\n' "$1" > "$VISTA_TEST_BROWSER_URL"
 	if _, err := readStatus(base); err == nil {
 		t.Fatal("service was restarted by the tray")
 	}
+}
+
+func assertLinuxTrayArtwork(t *testing.T, bus *dbus.Conn, item dbus.BusObject) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var preference dbus.Variant
+	portal := bus.Object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
+	if portal.CallWithContext(ctx, "org.freedesktop.portal.Settings.Read", 0, "org.freedesktop.appearance", "color-scheme").Store(&preference) == nil {
+		if inner, wrapped := preference.Value().(dbus.Variant); wrapped {
+			preference = inner
+		}
+	}
+	// Unknown and unspecified preferences use the light-background asset.
+	want := vistaTrayIcon
+	if preference.Value() == uint32(1) {
+		want = vistaTrayDarkIcon
+	}
+	decoded, err := png.Decode(bytes.NewReader(want))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDesktop(t, "the registered Vista tray pixels match the host appearance", func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		var property dbus.Variant
+		const sni = "org.kde.StatusNotifierItem"
+		if item.CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, sni, "IconPixmap").Store(&property) != nil {
+			return false
+		}
+		var pixmaps []struct {
+			Width, Height int32
+			Pixels        []byte
+		}
+		if property.Store(&pixmaps) != nil {
+			return false
+		}
+		for _, pixmap := range pixmaps {
+			if pixmap.Width == int32(decoded.Bounds().Dx()) && pixmap.Height == int32(decoded.Bounds().Dy()) && trayPixmapMatches(decoded, pixmap.Pixels) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func trayPixmapMatches(expected image.Image, argb []byte) bool {
+	bounds := expected.Bounds()
+	if len(argb) != bounds.Dx()*bounds.Dy()*4 {
+		return false
+	}
+	index := 0
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r, g, b, a := expected.At(x, y).RGBA()
+			if argb[index] != byte(a>>8) || a == 0xffff && (argb[index+1] != byte(r>>8) || argb[index+2] != byte(g>>8) || argb[index+3] != byte(b>>8)) {
+				return false
+			}
+			index += 4
+		}
+	}
+	return true
 }

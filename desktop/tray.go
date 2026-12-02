@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -20,8 +21,12 @@ var vistaIcon []byte
 //go:embed vista-tray.png
 var vistaTrayIcon []byte
 
+//go:embed vista-tray-dark.png
+var vistaTrayDarkIcon []byte
+
 type trayState struct {
 	ready, created, quitting, controlling, disconnected bool
+	dark                                                bool
 	companion                                           string
 	menu                                                *application.Menu
 	controls                                            [2]*application.MenuItem
@@ -53,6 +58,30 @@ func (d *desktop) setupTray(executable string, status serviceStatus) {
 	d.showTrayIcon()
 	ctx, cancel := context.WithCancel(context.Background())
 	d.app.OnShutdown(cancel)
+	if runtime.GOOS != "windows" {
+		// Read the host preference off the UI thread. Serialize reads so a
+		// slower startup read cannot overwrite a newer appearance change.
+		var appearance sync.Mutex
+		refresh := func(_ *application.ApplicationEvent) {
+			appearance.Lock()
+			defer appearance.Unlock()
+			if ctx.Err() != nil {
+				return
+			}
+			dark := d.app.Env.IsDarkMode()
+			application.InvokeAsync(func() {
+				if ctx.Err() != nil || d.tray.dark == dark {
+					return
+				}
+				d.tray.dark = dark
+				if d.tray.icon != nil {
+					d.tray.icon.SetIcon(trayArtwork(dark))
+				}
+			})
+		}
+		d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, refresh)
+		d.app.Event.OnApplicationEvent(events.Common.ThemeChanged, refresh)
+	}
 	base, dir := d.base, d.dir
 	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
 		go d.monitorService(ctx, dir, base, status)
@@ -64,11 +93,22 @@ func (d *desktop) showTrayIcon() {
 		d.tray.icon.Show()
 		return
 	}
-	tray := d.app.SystemTray.New().SetIcon(vistaTrayIcon).SetMenu(d.tray.menu)
+	tray := d.app.SystemTray.New().SetIcon(trayArtwork(d.tray.dark)).SetMenu(d.tray.menu)
+	if runtime.GOOS == "windows" {
+		// Wails selects between these assets using the Windows taskbar mode.
+		tray.SetDarkModeIcon(vistaTrayDarkIcon)
+	}
 	d.tray.icon = tray
 	tray.SetTooltip("Vista")
 	tray.OnClick(func() { application.InvokeAsync(d.showHome) })
 	tray.OnDoubleClick(func() { application.InvokeAsync(d.showHome) })
+}
+
+func trayArtwork(dark bool) []byte {
+	if dark {
+		return vistaTrayDarkIcon
+	}
+	return vistaTrayIcon
 }
 
 func (d *desktop) hideTrayIcon() {
