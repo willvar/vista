@@ -1,5 +1,4 @@
 import { test, expect } from './fixtures'
-import { scrollToConversationEntry } from './conversation-scroll'
 
 test.use({ replyWithPrompt: true, timezoneId: 'Asia/Hong_Kong' })
 
@@ -50,13 +49,18 @@ test('scheduled task UI sends a plain message into a new session and updates the
   await row.getByRole('button', { name: 'Run history' }).click()
   await panel.getByRole('button', { name: 'Open', exact: true }).click()
   await expect(page).toHaveURL(/\/sessions\/[^/?]+\?history=1$/)
-  await scrollToConversationEntry(page, 'article.user')
-  await expect(page.locator('article.user')).toHaveCount(1)
-  await expect(page.locator('article.user')).toContainText('Review the project release notes.')
+  const prompt = 'Review the project release notes.'
+  // During first paint the prompt may be in the timeline or in its read-only
+  // recent-message reference. This test owns navigation, not scroll gestures.
+  const visiblePrompt = page.locator('.messages article.user').filter({ hasText: prompt }).or(
+    page.getByRole('button', { name: 'View sent message', exact: true }).and(page.locator(`[aria-description="${prompt}"]`)))
+  await expect(visiblePrompt.first()).toBeVisible()
   await expect(page.locator('article.assistant')).toContainText('Review the project release notes.')
   const sessions = await vista.api('/sessions')
   expect(sessions).toHaveLength(1)
   expect(sessions[0].open).toBe(false)
+  const posted = await vista.api(`/sessions/${sessions[0].id}/messages`)
+  expect(posted.filter((message: { role: string }) => message.role === 'user').map((message: { content: string }) => message.content)).toEqual([prompt])
   await page.reload()
   await expect(page.locator('article.assistant')).toContainText('Review the project release notes.')
   expect((await vista.api('/sessions'))[0].open).toBe(false)
