@@ -152,7 +152,7 @@ func TestAsyncInstructionReadRestoresFullTextBeforeAcknowledging(t *testing.T) {
 	if len(events) != 1 || events[0].ContentOutput == nil {
 		t.Fatalf("large rule result lost its exact-output reference: %+v", events)
 	}
-	actual, err := runtimeMessage(events[0])
+	actual, err := runtimeMessage("", events[0])
 	if err != nil || !strings.Contains(actual.Content, page.Content) {
 		t.Fatalf("rule text was clipped in runtime transport: %v", err)
 	}
@@ -204,7 +204,7 @@ func TestInlineRulesRequirePairedActualTextAndSupportRuntimeDelivery(t *testing.
 	messages := []provider.ChatMessage{
 		{Role: "assistant", ToolCalls: []provider.ToolCall{call}},
 		{Role: "tool", ToolCallID: call.ID, Content: `{"status":"running"}`},
-		runtimeNotice(workerproto.RuntimeEvent{Kind: "tool", SourceID: call.ID, Content: output}),
+		runtimeNotice("", workerproto.RuntimeEvent{Kind: "tool", SourceID: call.ID, Content: output}),
 	}
 	state.acknowledge(messages)
 	requireInstructionNotice(t, &state, call)
@@ -243,7 +243,7 @@ func TestAsyncInstructionRulesRemainAcknowledgedAfterCompaction(t *testing.T) {
 			origin[0].Content = strings.Repeat("Observations before reading directory rules. ", 500)
 			origin[0].ToolCalls[0].Function = call.Function
 			origin[1].Content = `{"status":"running"}`
-			runtime := runtimeNotice(workerproto.RuntimeEvent{Kind: "tool", SourceID: call.ID, Content: output})
+			runtime := runtimeNotice("", workerproto.RuntimeEvent{Kind: "tool", SourceID: call.ID, Content: output})
 			unrelated := strings.Repeat("Unrelated completed work. ", 200)
 			messages := []provider.ChatMessage{{Role: "system", Content: "system"}, {Role: "user", Content: "task"}}
 			messages = append(messages, origin...)

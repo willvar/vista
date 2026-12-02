@@ -256,7 +256,7 @@ func run(ctx context.Context, command workerproto.Command, emit func(workerproto
 			}
 		}
 		for _, event := range events {
-			notice, err := runtimeMessage(event)
+			notice, err := runtimeMessage(command.SessionID, event)
 			if err != nil {
 				return 0, err
 			}

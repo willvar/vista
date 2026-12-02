@@ -2417,8 +2417,8 @@ test('grouped search results keep full paths and permission warnings after refre
 })
 
 test('conversation message search renders inline and saved hits, and distinguishes an empty page @responsive', async ({ page, mockOrigin }) => {
-  const hit = { sessionId: 'layout-session', title: 'Layout discussion', sequence: 42, role: 'user', snippet: '把上下结构换成左右结构\n<layout>' }
-  const matches = Array.from({ length: 10 }, (_, index) => ({ ...hit, sequence: hit.sequence + index, snippet: `Saved excerpt ${index + 1}: ${hit.snippet}` }))
+  const hit = { sessionId: 'layout-session', title: 'Layout discussion', sequence: 42, role: 'user', snippet: '把上下结构换成左右结构\n<layout>', readRef: 'layout-session/message/42/0' }
+  const matches = Array.from({ length: 10 }, (_, index) => ({ ...hit, sequence: hit.sequence + index, readRef: `layout-session/message/${hit.sequence + index}/0`, snippet: `Saved excerpt ${index + 1}: ${hit.snippet}` }))
   const nextCursor = { row: 27 }
   const full = JSON.stringify({ matches, nextCursor })
   const artifactId = 'artifact-message-search'
@@ -2447,6 +2447,7 @@ test('conversation message search renders inline and saved hits, and distinguish
   await expect(inline.locator('.trace-message-search-results li')).toHaveCount(1)
   await expect(inline.locator('.trace-search-path')).toHaveText('Layout discussion · #42')
   await expect(inline.locator('.trace-output')).toHaveText(hit.snippet)
+  await expect(inline).not.toContainText(hit.readRef)
 
   const empty = await open('message-empty')
   await expect(empty.locator('.trace-result-summary')).toHaveText('Matches on this page: 0')
