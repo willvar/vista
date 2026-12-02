@@ -127,7 +127,7 @@ test-e2e-bin: check-browser web
 	python3 desktop/build.py --output "$(TEST_E2E_BIN)" --version "$(VERSION)"
 
 e2e: test-e2e-bin
-	VISTA_BIN="$(TEST_E2E_BIN)" VISTA_CHROME="$(VISTA_CHROME)" npm --prefix web run test:e2e -- $(E2E_ARGS)
+	VISTA_EXPECT_VERSION="$(VERSION)" VISTA_BIN="$(TEST_E2E_BIN)" VISTA_CHROME="$(VISTA_CHROME)" npm --prefix web run test:e2e -- $(E2E_ARGS)
 
 integration: check-sqlite test-bin
 	VISTA_TEST_BINARY="$(TEST_BIN)" GOWORK=off CGO_ENABLED=0 go test ./internal/launch -run '^TestNative(Application|ResetPort|WindowsDesktopLauncher)$$' -count=1

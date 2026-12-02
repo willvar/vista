@@ -62,32 +62,36 @@ Pure state/protocol checks also run through Node and Go tests rather than depend
 
 ## GitHub builds and releases
 
-[`validate.yml`](../.github/workflows/validate.yml) runs on PRs to `main`, pushes to `main`, the nightly schedule, manual dispatches, and `v*` tag pushes.
-The branch scope job reads the complete Git diff. PRs compare against their base; `main` compares against a previous successful ancestor so a failed or canceled push does not advance the baseline. Missing evidence selects full scope. Confirmed documentation-only changes stop there without running any build or test.
-`Fast CI` reports Go/frontend checks and independent fixed `@smoke` checks on product changes. Affected browser checks run separately. Shared, build, CI and unclassified changes run the broader browser and race checks; desktop and launcher changes also run relevant native checks.
-Nightly runs full browser and race coverage on `main`. Full branch or nightly evidence can be reused only for the exact source and only when every required job and step passed on the first attempt. Desktop full validation keeps two shards with two workers each.
-For a manual browser diagnosis use `gh workflow run validate.yml -f browser=true -f browser_project=desktop`, or select either mobile project. A manual branch run without a release version and with `browser_project=all` retains Go and native validation.
+[`validate.yml`](../.github/workflows/validate.yml) gives Go/frontend and browser smoke feedback on `main` pushes.
+PRs additionally verify affected browser scenarios and native targets against the tested merge result.
+Missing diffs select conservative checks; confirmed documentation changes skip product jobs.
+`Merge gate` requires the selected jobs; `Fast CI` alone is not merge or release evidence.
+Declare viewport applicability using `@mobile-only` and `@desktop-only` before test selection; skipped, absent, or retried required cases are not passes.
 
-A signed annotated `vMAJOR.MINOR.PATCH` tag requests publication; there is no need to wait before pushing it. An optional manual candidate validates without publishing. The tag plan waits up to the planning job's 45-minute deadline for existing exact-commit `main` runs and same-version candidates. It reuses complete first-attempt evidence, using a candidate only while all six archives remain available. A known required-test failure on the source blocks publication.
-Before scheduling a release candidate or tag build, the workflow checks that its commit descends from the highest published stable version. An unpublished tag does not count.
-Without reusable main evidence, version validation runs the full browser and Go/frontend checks. With reusable main evidence it runs the `@release-version` browser cases (currently the version-derived default User-Agent check). Either path validates all six native release archives on the intended version if no tested candidate can be reused.
+A candidate tests an exact SHA and version without publishing. It requires Go, frontend, race, four browser shards and six native archives.
+Browser shards use the executable unpacked from the Linux amd64 candidate; they do not rebuild it.
+Linux service checks run before desktop setup; a real desktop is still required for tray and window checks.
+After a verified preflight failure, rerun the unfinished jobs, not the entire matrix; a product assertion failure requires a fix.
 
-The native matrix builds and packages committed source separately for x86-64 and ARM64 on Linux, Windows and macOS, covering all six system/architecture combinations.
-[`ci_native.py`](../scripts/ci_native.py) rejects a cross-compiled target, checks source/platform build metadata, verifies archive contents and checksums, and runs the unpacked executable through the existing application, platform and MCP-host tests.
-Its report lists the toolchain, source commit, executable/archive hashes and skipped tests; mandatory application and process checks must pass.
-The script uses the committed frontend assets, UA versions and notices without rewriting them.
-It can also run locally with Python 3.11+, for example `python3 scripts/ci_native.py --target linux/amd64 --version dev`; local reports identify uncommitted source explicitly.
-On Windows, [`ci_windows.ps1`](../scripts/ci_windows.ps1) runs the checks through Explorer or a local WMI desktop process so the runner's enclosing process Job does not prevent detached application startup.
-Hosted Windows ARM64 jobs dismiss first-logon privacy setup before desktop checks.
-When the runner lacks an Explorer desktop entry, the process starts Explorer and requires a ready taskbar before validation; desktop-launch, tray and native status tests must pass on both architectures.
-The native script checks process-breakaway permission before building, without changing the application's launch flags.
+Dispatch and save `candidate-bundle` after its workflow passes:
 
-The Linux browser matrix installs the Chromium version matching the pinned Playwright package and runs each viewport project on a separate runner with two workers, using the coverage classification above.
-The browser setup installs the locked Chromium and uses the runner’s existing shared libraries when possible. Only missing libraries trigger installation from the official Ubuntu archive/security sources through temporary APT configuration; system source files and DNS remain unchanged. The setup verifies that Chromium can render a page and is bounded to five minutes, separate from test assertions.
-Native reports, archives and browser summaries are retained for three days; browser traces/screenshots are uploaded on failure only.
-Runner results establish the checks actually run; simulated model endpoints do not establish live-provider compatibility.
+```sh
+source=$(git rev-parse HEAD)
+version=vMAJOR.MINOR.PATCH
+gh workflow run validate.yml --ref <branch> -f source="$source" -f release_version="$version"
+bundle=.vista/ci/release-$version
+gh run download <candidate-run-id> -n candidate-bundle -D "$bundle"
+python3 scripts/ci_release.py --verify-bundle --source "$source" --version "$version" --output "$bundle"
+```
 
-Only the publishing job has repository write permission. It verifies the trusted tag signature and remote tag identity again, collects the exact tested archives with `SHA256SUMS`, and uses the tag message as release notes. It never moves a tag or replaces assets of an existing release or draft. If validation fails, the tag stays but no release is created.
+Add `Vista-Candidate-SHA256: <printed-digest>` as the final paragraph in the signed annotated tag, then push the tag and publish the saved bundle:
+
+```sh
+python3 scripts/ci_release.py --publish willvar/vista --source "$source" --version "$version" --output "$bundle"
+```
+
+Publication verifies the tag, source, lineage and hashes without building, testing or contacting Actions.
+It only publishes a draft after verifying all seven assets; retrying resumes the same draft and never overwrites an asset.
 
 ## Target-platform application checks
 

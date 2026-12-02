@@ -189,8 +189,7 @@ test('batch failure details remain scrollable inside the secondary modal', async
   await expect(manager.getByRole('button', { name: /^Close selected/ })).toBeEnabled()
 })
 
-test('bulk failures and SSE reconnect preserve the frozen view and reveal remote changes at completion', async ({ page, vista }, info) => {
-  test.skip(info.project.name !== 'desktop', 'Recovery and partial-result semantics are independent of viewport')
+test('bulk failures and SSE reconnect preserve the frozen view and reveal remote changes at completion', { tag: '@desktop-only' }, async ({ page, vista }, info) => {
   await page.addInitScript(() => {
     const original = window.fetch.bind(window)
     let stream: AbortController | undefined
@@ -266,8 +265,7 @@ test('bulk failures and SSE reconnect preserve the frozen view and reveal remote
   }
 })
 
-test('batch completion replaces an older in-flight page read before releasing the view', async ({ page, vista }, info) => {
-  test.skip(info.project.name !== 'desktop', 'Read-ordering semantics are independent of viewport')
+test('batch completion replaces an older in-flight page read before releasing the view', { tag: '@desktop-only' }, async ({ page, vista }, info) => {
   for (let i = 0; i < 2; i++) await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: `Read order ${i}` }) })
   await page.goto(vista.origin + '/sessions')
   await filterSessions(page, 'Open sessions')

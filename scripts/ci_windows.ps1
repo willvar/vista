@@ -153,6 +153,7 @@ if ($Desktop) {
             [VistaCITaskbar]::LastProbe | Add-Content -LiteralPath $logPath
         }
         Set-Location -LiteralPath $root
+        New-Item -ItemType File -Path (Join-Path $output 'application-started') -Force | Out-Null
         & $state.python -u scripts/ci_native.py --target $state.target --version $state.version *>> $logPath
         $exitCode = $LASTEXITCODE
     } catch {

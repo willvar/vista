@@ -68,8 +68,7 @@ test('dialog programmatic focus is quiet while its keyboard controls remain visi
   expect(focus.outline).toBe('solid')
 })
 
-test('dark tooltips keep a dark surface and readable light text', async ({ page, vista, isMobile }) => {
-  test.skip(isMobile, 'Hover tooltip colors are checked with a desktop pointer')
+test('dark tooltips keep a dark surface and readable light text', { tag: '@desktop-only' }, async ({ page, vista, isMobile }) => {
   await page.addInitScript(() => localStorage.setItem('vista-appearance', 'dark'))
   await page.goto(vista.origin)
   const sender = page.locator('.sender-card')

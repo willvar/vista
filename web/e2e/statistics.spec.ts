@@ -293,8 +293,7 @@ test('token comparisons change reference with scale, reveal exact totals without
   expect(errors).toEqual([])
 })
 
-test('only real visible input creates activity reports, with no idle heartbeat or detailed interaction data',async({page,vista},info)=>{
-  test.skip(info.project.name!=='desktop','Input collection is independent of viewport')
+test('only real visible input creates activity reports, with no idle heartbeat or detailed interaction data', { tag: '@desktop-only' }, async ({page,vista},info)=>{
   const bodies:unknown[]=[]
   page.on('request',request=>{if(new URL(request.url()).pathname==='/api/activity')bodies.push(request.postDataJSON())})
   await page.clock.install()

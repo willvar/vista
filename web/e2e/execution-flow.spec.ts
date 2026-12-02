@@ -817,8 +817,7 @@ const nativeScrollbarTest = test.extend({ launchOptions: {
   args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking'],
 } })
 nativeScrollbarTest.describe('native conversation scrollbar', () => {
-  for (const delayed of [false, true]) nativeScrollbarTest(`keeps the native scrollbar usable while a cold row loads (${delayed ? 'delayed scroll event' : 'native scroll events'})`, async ({ page, mockOrigin }, testInfo) => {
-    test.skip(testInfo.project.name !== 'desktop', 'Native desktop scrollbar interaction')
+  for (const delayed of [false, true]) nativeScrollbarTest(`keeps the native scrollbar usable while a cold row loads (${delayed ? 'delayed scroll event' : 'native scroll events'})`, { tag: '@desktop-only' }, async ({ page, mockOrigin }, testInfo) => {
     const runId = 'thumb-cold-history', createdAt = '2026-01-01T12:00:00Z'
     const full = fullOutputText('Earlier reply')
     const outputContents: Record<string, string> = {}
@@ -901,8 +900,7 @@ nativeScrollbarTest.describe('native conversation scrollbar', () => {
     expect(await scroller.locator('.message-row').count()).toBeGreaterThanOrEqual(20)
     expect(fixture.unexpected).toEqual([])
   })
-  for (const longMessages of [false, true]) nativeScrollbarTest(`dragging the native thumb keeps expanded child history stable and reaches both ends${longMessages ? ' with earlier messages' : ''}`, async ({ page, mockOrigin }, testInfo) => {
-    test.skip(testInfo.project.name !== 'desktop', 'Native desktop scrollbar interaction')
+  for (const longMessages of [false, true]) nativeScrollbarTest(`dragging the native thumb keeps expanded child history stable and reaches both ends${longMessages ? ' with earlier messages' : ''}`, { tag: '@desktop-only' }, async ({ page, mockOrigin }, testInfo) => {
     test.setTimeout(longMessages ? 150_000 : 90_000)
     const events = deterministicEvents(true)
     const messages: Message[] | undefined = longMessages ? [events[0].data, ...Array.from({ length: 110 }, (_, index): Message => ({
@@ -1202,7 +1200,9 @@ test('continuous native history fits two collapsed screens and loads earlier pag
     // A single completely rendered row may exceed two very short screens.
     return space.getBoundingClientRect().height <= el.clientHeight * 2 + 2 || rows.length === 1
   })
-  expect(await fits()).toBe(true)
+  // First paint can precede the late trace/index measurement. The settled
+  // viewport still has the same two-screen budget as after a resize.
+  await expect.poll(fits, { message: 'Initial rows fit the collapsed two-screen viewport' }).toBe(true)
   const opening = Number(await list.getAttribute('data-render-start'))
   const viewport = page.viewportSize()!
   await page.setViewportSize({ ...viewport, height: viewport.height + 180 })
@@ -1546,8 +1546,7 @@ test('jump to latest survives offset corrections without a total height change',
   await page.screenshot({ path: testInfo.outputPath('jump-latest-measurement.png'), animations: 'disabled' })
 })
 
-for (const input of ['wheel', 'keyboard', 'touch'] as const) test(`manual scrolling cancels a jump before a new reply changes the target (${input})`, { tag: '@responsive' }, async ({ page, mockOrigin, isMobile }) => {
-  test.skip(input === 'touch' && !isMobile, 'Native touch scrolling uses a touch viewport')
+for (const input of ['wheel', 'keyboard', 'touch'] as const) test(`manual scrolling cancels a jump before a new reply changes the target (${input})`, { tag: input === 'touch' ? ['@responsive', '@mobile-only'] : '@responsive' }, async ({ page, mockOrigin, isMobile }) => {
   const touch = input === 'touch' ? await page.context().newCDPSession(page) : null
   const runId = 'interrupted-jump', createdAt = '2026-01-01T12:00:00Z'
   const messages: Message[] = Array.from({ length: 30 }, (_, index) => ({
@@ -1891,8 +1890,12 @@ test('historical full text is prepared before display and revisiting does not re
     expect(referenceGeometry.top).toBeGreaterThanOrEqual(referenceGeometry.headingBottom)
     expect(referenceGeometry.height).toBeLessThanOrEqual(48)
   }
-  const originalReads = { history: fixture.historyPages.length, outputs: fixture.outputReads.length, overview: fixture.overviewReads.length }
+  // The first readable reply can be shown before its trace index is ready.
+  // Set the no-extra-reads baseline after that initial demand, not on the first paint.
+  await expect.poll(() => fixture.historyPages.length).toBe(2)
+  await expect.poll(() => fixture.overviewReads.length).toBe(1)
   await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
+  const originalReads = { history: fixture.historyPages.length, outputs: fixture.outputReads.length, overview: fixture.overviewReads.length }
   const originalPosition = await page.locator('.messages').evaluate(element => element.scrollTop)
   await recent.getByRole('button', { name: 'View sent message', exact: true }).click()
   const detail = page.locator('.recent-sent-detail')

@@ -1,8 +1,7 @@
 import { test, expect } from './fixtures'
 import { selectSessions, sessionManagerAction } from './session-manager-actions'
 
-test('manager rows share one hover surface and clear menu highlighting after dismissal', async ({ page, vista, isMobile }, info) => {
-  test.skip(isMobile, 'Mouse hover is checked on a device with a pointer')
+test('manager rows share one hover surface and clear menu highlighting after dismissal', { tag: '@desktop-only' }, async ({ page, vista, isMobile }, info) => {
   const open = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Open conversation hover' }) })
   const closed = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Closed conversation hover' }) })
   await vista.api(`/sessions/${closed.id}/close`, { method: 'POST' })

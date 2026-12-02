@@ -3,8 +3,7 @@ import { test, expect } from './fixtures'
 import { openSettingsSection } from './settings-navigation'
 
 
-test('view interests share one connection and release server work without reloading core snapshots', async ({page,vista},info)=>{
-  test.skip(info.project.name!=='desktop','Transport behavior is independent of viewport')
+test('view interests share one connection and release server work without reloading core snapshots', { tag: '@desktop-only' }, async ({page,vista},info)=>{
   const interests:string[][]=[],reads:string[]=[],streams:string[]=[]
   page.on('request',request=>{
     const path=new URL(request.url()).pathname
@@ -37,8 +36,7 @@ test('view interests share one connection and release server work without reload
   await expect(page.locator('.state-sync-error')).toHaveCount(0)
 })
 
-test('workspace initializes each snapshot once and keeps one stream without periodic requests', { tag: '@smoke' }, async ({ page, vista }, info) => {
-  test.skip(info.project.name !== 'desktop', 'Transport behavior is independent of viewport')
+test('workspace initializes each snapshot once and keeps one stream without periodic requests', { tag: ['@smoke', '@desktop-only'] }, async ({ page, vista }, info) => {
   test.setTimeout(45_000)
   await page.goto('about:blank')
   const reads: string[] = []
@@ -143,8 +141,7 @@ test('another client changes the sidebar without refreshing the model inventory'
   expect(modelReads).toBe(0)
 })
 
-test('reading a reply in another client clears unread without querying workspace metadata', async ({ page, vista }, info) => {
-  test.skip(info.project.name !== 'desktop', 'Request counts are independent of viewport')
+test('reading a reply in another client clears unread without querying workspace metadata', { tag: '@desktop-only' }, async ({ page, vista }, info) => {
   const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
   await vista.api(`/sessions/${session.id}`, { method: 'PATCH', body: JSON.stringify({ title: 'Unread synchronization' }) })
   await vista.api(`/sessions/${session.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Reply in another client' }) })
@@ -166,8 +163,7 @@ test('reading a reply in another client clears unread without querying workspace
 test.describe('message lifecycle request counts', () => {
   test.use({ progressCalls: 3 })
 
-  test('tool progress keeps replies live without refreshing workspace state for each step', async ({ page, vista }, info) => {
-    test.skip(info.project.name !== 'desktop', 'Request counts are independent of viewport')
+  test('tool progress keeps replies live without refreshing workspace state for each step', { tag: '@desktop-only' }, async ({ page, vista }, info) => {
     await vista.api('/preferences', { method: 'PATCH', body: JSON.stringify({ manualModelKey: 'test' }) })
     const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
     await vista.api(`/sessions/${session.id}`, { method: 'PATCH', body: JSON.stringify({ title: 'Message request counts' }) })
@@ -291,8 +287,7 @@ for (const action of ['Close', 'Delete'] as const) {
 test.describe('new conversations', () => {
   test.use({ replyWithPrompt: true })
 
-  test('first and subsequent replies update the sidebar without sessions or status reads', async ({ page, vista }, info) => {
-    test.skip(info.project.name !== 'desktop', 'Request counts are independent of viewport')
+  test('first and subsequent replies update the sidebar without sessions or status reads', { tag: '@desktop-only' }, async ({ page, vista }, info) => {
     await page.goto(vista.origin + '/')
     await expect(page.locator('.sender-card textarea')).toBeEnabled()
     await page.waitForTimeout(350)
@@ -322,8 +317,7 @@ function withheldState(page: Page) {
   return page.evaluate(() => (window as unknown as { stateStreamTest: { withheld: string } }).stateStreamTest.withheld)
 }
 
-test('a heartbeat repairs a lost state payload without reconnecting or polling unchanged topics', async ({ page, vista }, info) => {
-  test.skip(info.project.name !== 'desktop', 'Transport recovery is independent of viewport')
+test('a heartbeat repairs a lost state payload without reconnecting or polling unchanged topics', { tag: '@desktop-only' }, async ({ page, vista }, info) => {
   test.setTimeout(30_000)
   const other = await vista.api('/sessions', { method: 'POST', body: '{}' })
   await stateDeliveryFault(page)

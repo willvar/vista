@@ -59,7 +59,7 @@ function reachMediaSource(page: Page, sequence: number) {
 
 test.use({ replyWithPrompt: true, imageModel: true })
 
-test('chooses classified media and decision models by name from saved connections', async ({ page, vista }) => {
+test('chooses classified media and decision models by name from saved connections', { tag: '@responsive' }, async ({ page, vista }) => {
   const requests: { path: string; hasSavedAuth: boolean; body?: any }[] = []
   let ready = false
   const fixture = createServer(async (req, res) => {
@@ -185,7 +185,7 @@ test('chooses classified media and decision models by name from saved connection
 })
 
 for (const stop of ['media', 'execution'] as const) {
-  test(`stops a pending ${stop} without resubmitting or declaring upstream cancellation`, async ({ page, vista }) => {
+  test(`stops a pending ${stop} without resubmitting or declaring upstream cancellation`, { tag: '@responsive' }, async ({ page, vista }) => {
     let posts = 0
     const fixture = createServer((req, res) => {
       res.setHeader('content-type', 'application/json')
@@ -221,7 +221,7 @@ for (const stop of ['media', 'execution'] as const) {
 test.describe('without an existing provider', () => {
   test.use({ configuredProvider: false })
 
-  test('explains missing choices and selects a media-only model after connecting once', async ({ page, vista }) => {
+  test('explains missing choices and selects a media-only model after connecting once', { tag: '@responsive' }, async ({ page, vista }) => {
     await page.goto(`${vista.origin}/settings/models`)
     const image = page.locator('[data-generation-purpose="image"]')
     await expect(image.getByText('Connect a compatible service first.')).toBeVisible()

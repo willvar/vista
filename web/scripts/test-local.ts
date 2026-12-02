@@ -38,22 +38,22 @@ const before = sourceHash()
 const head = git('rev-parse', 'HEAD')
 const make = spawnSync('make', [plan.deep ? 'go' : 'go-fast', 'frontend', 'test-e2e-bin'], { cwd: root, stdio: 'inherit' })
 if (make.status !== 0) process.exit(make.status ?? 1)
-if (plan.native.length) console.log(`Native checks require the corresponding environments: ${plan.native.join(', ')}.`)
+if (plan.native.length) console.log(`This change also requires native evidence: ${plan.native.join(', ')}. Use the PR gate to verify those targets.`)
 const output = resolve(root, '.vista/acceptance/local-checks', new Date().toISOString().replace(/[:.]/g, '-'))
 mkdirSync(output, { recursive: true })
-const command = ['web/node_modules/@playwright/test/cli.js', 'test', '--config=web/playwright.config.ts', '--forbid-only', ...args]
+const command = ['web/scripts/e2e-check.ts', ...args]
 const binary = process.env.VISTA_BIN || resolve(root, '.vista/test-state/bin/vista-e2e' + (process.platform === 'win32' ? '.exe' : ''))
 const identity = {
   base, sourceCommit: head.trim(), sourceModified: !!git('status', '--porcelain'), sourceDiffHash: before, paths, ...scope,
   binaryHash: binary ? createHash('sha256').update(readFileSync(binary)).digest('hex') : null,
-  selection: grep, command,
+  selection: grep, command, nativePending: plan.native, listOnly: args.includes('--list'),
 }
 writeFileSync(resolve(output, 'selection.json'), JSON.stringify(identity, null, 2) + '\n')
 console.log(plan.deep ? 'Browser scope: complete coverage (shared or unclassified changes).' : `Browser scope: core smoke + ${scope.files.length} affected spec files.`)
 console.log(`Verification record: ${output}`)
 const started = performance.now()
-const result = spawnSync(process.execPath, command, { cwd: root, stdio: 'inherit', env: { ...process.env, VISTA_BIN: binary, VISTA_E2E_SELECTION: grep || '' } })
+const result = spawnSync(process.execPath, command, { cwd: root, stdio: 'inherit', env: { ...process.env, VISTA_BIN: binary, VISTA_E2E_SELECTION: grep || '', PLAYWRIGHT_JSON_OUTPUT_FILE: resolve(output, 'browser.json') } })
 const sourceUnchanged = identity.sourceDiffHash === sourceHash() && head === git('rev-parse', 'HEAD')
 writeFileSync(resolve(output, 'result.json'), JSON.stringify({ ...identity, sourceUnchanged, durationMs: performance.now() - started, exitCode: result.status, signal: result.signal, error: result.error?.message }, null, 2) + '\n')
 if (!sourceUnchanged) console.error('Source changed during verification; rerun checks affected by those changes.')
-process.exitCode = sourceUnchanged ? result.status ?? 1 : 1
+process.exitCode = !sourceUnchanged ? 1 : (result.status ?? 1) || (identity.listOnly ? 0 : plan.native.length ? 2 : 0)

@@ -290,8 +290,7 @@ test('a stale image preview link falls back to its own conversation without open
   await expect(page.locator('.sender-card textarea')).toBeVisible()
 })
 
-test('pending image-only input restores all attachments to the draft', async ({ page, vista }, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop', 'The same queue API is shared across layouts; the image workflow above covers all viewports.')
+test('pending image-only input restores all attachments to the draft', { tag: '@desktop-only' }, async ({ page, vista }, testInfo) => {
   const release = vista.pauseModelReplies()
   try {
     const sender = page.locator('.sender-card')

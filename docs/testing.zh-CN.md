@@ -62,32 +62,36 @@ Make 在 `.vista/test-state/bin` 构建隔离测试产物，使用独立配置�
 
 ## GitHub 构建与发布
 
-[`validate.yml`](../.github/workflows/validate.yml) 在指向 `main` 的 PR、推送 `main`、夜间定时、手动触发及推送 `v*` tag 时运行。
-分支范围判断读取完整 Git 差异。PR 与基线比较；`main` 与此前已成功验证的祖先比较，不让失败或取消的推送推进基线。证据不足时选完整范围。确认仅改文档时在范围判断处结束，不执行构建或测试。
-产品改动的 `Fast CI` 汇总 Go／前端检查与独立的固定 `@smoke` 冒烟。受影响的浏览器用例另跑。共享、构建、CI 及未分类改动跑完整浏览器和竞态检查；桌面与启动相关改动还跑相关原生检查。
-夜间在 `main` 上跑完整浏览器和竞态检查。完整的分支或夜间证据只有在对应同一源码、所有必需任务和步骤均首轮通过时才能复用。完整桌面检查保留双分片，每片两个 worker。
-手动浏览器诊断可运行 `gh workflow run validate.yml -f browser=true -f browser_project=desktop`，也可选择任一移动视口。不指定发布版本且 `browser_project=all` 的手动分支运行保留 Go 和原生验证。
+[`validate.yml`](../.github/workflows/validate.yml) 在推送 `main` 时自动反馈 Go／前端和浏览器冒烟结果。
+PR 还对实际受测的合并结果验证受影响的浏览器场景和原生目标。
+差异不可用时保守选测；确认仅改文档时不运行产品任务。
+`Merge gate` 要求已选任务通过；`Fast CI` 不能单独作为合入或发布证据。
+用 `@mobile-only`、`@desktop-only` 在选测前声明适用视口；必测跳过、缺失或重试通过都不算通过。
 
-推送签名且带注释的 `vMAJOR.MINOR.PATCH` 标签即发出发布请求，无需先等待 CI。也可手动运行只验证、不发布的候选。标签流程在规划任务的 45 分钟期限内等待已有的同提交 `main` 验证和同版本候选，复用首次完整通过的结果；候选必须仍保有全部六个归档。相同源码已有必要测试失败则阻止发布。
-安排发布候选或标签构建前，工作流会验证其提交是否继承已发布的最高正式版本。未发布的标签不计入。
-没有可复用的 `main` 结果时，版本验证运行完整浏览器和 Go／前端检查；可复用时，仍用正式版本运行 `@release-version` 用例（当前为依赖版本号的默认 User-Agent 检查）。若不能复用已测试候选，则两条路径都用正式版本验证六个原生归档。
+候选验证精确 SHA 和版本，不触发发布。它要求 Go、前端和竞态检查、四个浏览器分片及六个原生包。
+浏览器分片使用 Linux amd64 候选包解出的可执行文件，不重新构建。
+Linux 服务检查先于桌面准备执行；托盘和窗口仍需真实桌面验收。
+确认是环境预检失败才补跑未完成任务；产品断言失败必须修复，不能靠重跑抹掉。
 
-原生矩阵分别在 Linux、Windows 和 macOS 的 x86-64 与 ARM64 环境中构建并打包已提交源码，覆盖六种系统／架构组合。
-[`ci_native.py`](../scripts/ci_native.py) 拒绝交叉编译目标，校验源码／平台构建信息、压缩包内容及校验和，再用解压后的可执行文件运行现有应用、平台和 MCP host 测试。
-报告列出工具链、源码提交、二进制／压缩包哈希及跳过项，必要的应用及进程检查必须通过。
-脚本使用已提交的前端资源、UA 版本及许可声明，不改写这些快照。
-也可在本地使用 Python 3.11+ 运行，例如 `python3 scripts/ci_native.py --target linux/amd64 --version dev`；本地报告会明确记录未提交源码状态。
-Windows 通过 [`ci_windows.ps1`](../scripts/ci_windows.ps1) 经由 Explorer 或本地 WMI 桌面进程运行检查，避免 runner 外层的进程 Job 阻止应用脱离启动进程。
-Windows ARM64 托管 runner 会在桌面检查前关闭首次登录隐私设置向导。
-runner 缺少 Explorer 桌面入口时，该进程会启动 Explorer，并在任务栏就绪后开始验证；两种架构均要求桌面启动、托盘和原生状态窗口测试通过。
-原生脚本在编译前检查进程脱离权限，不改写应用的启动标志。
+提交候选，运行通过后保存 `candidate-bundle`：
 
-Linux 浏览器矩阵安装与锁定 Playwright 包匹配的 Chromium，三个视口项目分别使用独立 runner，各运行两个工作进程，并应用上述覆盖分类。
-浏览器环境安装锁定的 Chromium，并优先使用 runner 已有的动态库。只有缺库时才通过临时 APT 配置使用 Ubuntu 官方软件源，不改写系统源或 DNS。环境准备限时五分钟，验证 Chromium 能渲染页面，与测试断言分别处理。
-原生报告、压缩包和浏览器结果摘要保留三天，浏览器 trace／截图仅在失败时上传。
-runner 结果只证明实际运行的检查，模拟模型端点不证明真实服务商兼容性。
+```sh
+source=$(git rev-parse HEAD)
+version=vMAJOR.MINOR.PATCH
+gh workflow run validate.yml --ref <branch> -f source="$source" -f release_version="$version"
+bundle=.vista/ci/release-$version
+gh run download <candidate-run-id> -n candidate-bundle -D "$bundle"
+python3 scripts/ci_release.py --verify-bundle --source "$source" --version "$version" --output "$bundle"
+```
 
-只有发布任务拥有仓库写权限。它再次验证可信标签签名和远端标签身份，汇总实际测试的压缩包及 `SHA256SUMS`，并以标签说明作为 Release 正文。不移动标签，也不替换已有 Release 或草稿的资产。验证失败时保留标签，不创建 Release。
+把 `Vista-Candidate-SHA256: <输出的哈希>` 作为签名注释标签的最后一段，再推标签并发布保存的原包：
+
+```sh
+python3 scripts/ci_release.py --publish willvar/vista --source "$source" --version "$version" --output "$bundle"
+```
+
+发布核对标签、源码、继承关系和哈希，不构建、不测试、不访问 Actions。
+七个附件校验完才公开草稿；中断后可续传同一草稿，不覆盖附件。
 
 ## 目标平台应用检查
 

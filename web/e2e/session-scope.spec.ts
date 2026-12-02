@@ -1,8 +1,7 @@
 import { test, expect } from './fixtures'
 import type { Session, SessionListSnapshot, SessionWindowSnapshot } from '@vista/client'
 
-test('sidebar uses only bounded pages and archives synchronize only while the manager is open', async ({ page, vista }, info) => {
-  test.skip(info.project.name !== 'desktop', 'Payload ownership is independent of viewport')
+test('sidebar uses only bounded pages and archives synchronize only while the manager is open', { tag: '@desktop-only' }, async ({ page, vista }, info) => {
   await page.goto('about:blank')
   const live = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Open summary' }) })
   const closed: Session[] = []
