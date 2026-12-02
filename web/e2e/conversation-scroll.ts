@@ -6,8 +6,9 @@ export async function scrollConversationTo(page: Page, fraction: number) {
   await scroller.evaluate((element, value) => {
     // Input and its movement belong to the same gesture. Separate round trips
     // can let the input-idle timer expire before the scroll reaches the page.
-    element.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true, cancelable: true }))
-    element.scrollTop = (element.scrollHeight - element.clientHeight) * value
+    const destination = (element.scrollHeight - element.clientHeight) * value
+    element.dispatchEvent(new WheelEvent('wheel', { deltaY: destination > element.scrollTop || value === 1 ? 1 : -1, bubbles: true, cancelable: true }))
+    element.scrollTop = destination
     element.dispatchEvent(new Event('scroll'))
   }, fraction)
 }
@@ -22,9 +23,9 @@ export async function scrollToConversationEntry(page: Page, selector: string, se
     const span = Math.max(1, element.scrollHeight - element.clientHeight)
     const visible = !!box && box.bottom > bounds.top && box.top < bounds.bottom
     return { visible, position: box && !visible ? Math.min(1, Math.max(0,
-      (element.scrollTop + box.top - bounds.top) / span)) : undefined,
+      (element.scrollTop + box.top - bounds.top - element.clientHeight / 4) / span)) : undefined,
       fraction: element.scrollTop / span,
-      start: Number((element as HTMLElement).dataset.historyStart),
+      start: Number((element as HTMLElement).dataset.renderStart ?? (element as HTMLElement).dataset.historyStart),
       count: Number(element.querySelector('.message-space')?.getAttribute('data-row-count')),
       // Loaded rows stay mounted. Only intersecting rows describe the viewport.
       sequences: [...element.querySelectorAll<HTMLElement>('[data-timeline-sequence]')].flatMap(row => {
@@ -48,7 +49,11 @@ export async function scrollToConversationEntry(page: Page, selector: string, se
       await expect.poll(async () => {
         state = await inspect()
         return state.visible || state.position !== undefined || state.start < start
-      }, { timeout: 20_000, message: `Entry ${selector} appears or older history advances` }).toBe(true)
+      }, { timeout: 20_000, intervals: [70, 150, 240], message: `Entry ${selector} appears or older history advances` }).toBe(true)
+      // An earlier row can appear before ResizeObserver corrects the reading
+      // anchor. Recheck its position after the browser applies that correction.
+      await scroller.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      state = await inspect()
       continue
     }
     // Native wheel ownership lasts 180 ms, including gestures at an edge.

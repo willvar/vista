@@ -73,7 +73,7 @@ const consumers: [RegExp, string[]][] = [
   [/^internal\/(?:generation\/|provider\/output_catalog|modelcatalog\/(?:generation|inventory|custom_model_metadata)|resources\/generated\.go|server\/generation_settings\.go)|^scripts\/onnx-decision\/|^web\/src\/(?:Generation|state\/generationCards)/, ['models', 'conversation']],
   [/^web\/src\/(?:App\.vue$|SessionActionDialog\.vue$)|^internal\/(?:server|store)\/(?:session|conversation)_actions\.go$|^internal\/agent\/tool_(?:session|history)\.go$/, ['sessions', 'conversation']],
   [/^web\/src\/(?:RunTrace\.vue|composables\/useConversation(?:Scroll)?\.ts)$/, ['conversation']],
-  [/^sdk\/src\/(?:conversationSync\.ts|state\/workspace\.ts)$/, ['sessions', 'conversation']],
+  [/^sdk\/src\/(?:sse\.ts|conversationSync\.ts|state\/workspace\.ts)$/, ['sessions', 'conversation']],
   [/^sdk\/src\/state\/(?:conversation|events|inputQueue|mainOutputs)\.ts$/, ['conversation']],
   [/^web\/src\/ui\/TabbedModal\.vue$/, ['about']],
   [/^web\/src\/ui\/Tabs\.vue$/, ['controls', 'about', 'models', 'conversation']],

@@ -16,8 +16,41 @@ export function useConversationScroll(options: {
   missing: Ref<Set<string>>
   paused: Ref<boolean>
   earlier: () => Promise<unknown>
+  viewportBudget?: boolean
 }) {
-  const { element, rows, paused } = options
+  const { element, rows: available, paused } = options
+  type Boundary = Pick<TimelineEntry, 'key' | 'sequence'>
+  const first = shallowRef<Boundary>(), last = shallowRef<Boundary>()
+  const earlierOpened = ref(false)
+  const windowReady = ref(!options.viewportBudget)
+  const collapsedSizes = new Map<string, number>()
+  let measuredWidth = 0, olderWindow: Promise<void> | undefined
+  const knownOrder = computed(() => new Map(available.value.map((row, index) => [row.key, index])))
+  function positionOf(mark: Boundary, edge: 'start' | 'end') {
+    const index = knownOrder.value.get(mark.key)
+    if (index !== undefined) return index + Number(edge === 'end')
+    return available.value.findIndex(row => row.sequence > mark.sequence || row.sequence === mark.sequence && row.key.localeCompare(mark.key) >= 0)
+  }
+  const range = computed(() => {
+    const count = available.value.length
+    if (!options.viewportBudget || !count) return { start: 0, end: count }
+    const position = last.value ? positionOf(last.value, 'end') : count
+    const end = position > 0 ? position : count
+    const start = first.value ? positionOf(first.value, 'start') : end - 1
+    return { start: start >= 0 ? Math.min(start, end - 1) : end - 1, end }
+  })
+  const rows = computed<TimelineEntry[]>(previous => {
+    const { start, end } = range.value
+    const next = available.value.slice(start, end)
+    return previous?.length === next.length && previous.every((row, index) => {
+      const item = next[index]!
+      return row.key === item.key && row.sequence === item.sequence && row.message === item.message
+    }) ? previous : next
+  })
+  const pendingNewer = computed(() => range.value.end < available.value.length)
+  function bound(edge: typeof first, row: TimelineEntry | undefined) {
+    if (edge.value?.key !== row?.key || edge.value?.sequence !== row?.sequence) edge.value = row && { key: row.key, sequence: row.sequence }
+  }
   const following = ref(true)
   const atEnd = ref(true)
   const atStart = ref(true)
@@ -60,6 +93,8 @@ export function useConversationScroll(options: {
   let idleTimer: ReturnType<typeof setTimeout> | undefined
   let viewportObserver: ResizeObserver | undefined
   let touchTarget: EventTarget | null = null
+  let touchStartY: number | undefined
+  let seekEarlierAtEdge = false
 
   function clearPreparation() {
     preparation.value = null
@@ -83,6 +118,7 @@ export function useConversationScroll(options: {
     cancelDestination()
     const offset = element.value?.scrollTop || 0
     if (!input) {
+      seekEarlierAtEdge = false
       updatePosition()
       inputAtEnd = atEnd.value
       inputOffset = offset
@@ -113,12 +149,16 @@ export function useConversationScroll(options: {
     if (input && offset !== undefined && offset !== inputOffset) onScroll()
     clearTimeout(idleTimer)
     const reachedEnd = input && inputAtEnd
+    // Publication resumes when motion ends. Capture the last measured reader
+    // position before any buffered reply or output can change the geometry.
+    if (input && !reachedEnd && !preparation.value && !location.value) measureVisible()
     input = false
     motion.value = false
     if (preparation.value || location.value) return
     updatePosition()
-    following.value = reachedEnd || atEnd.value
-    void nextTick(() => { measureVisible(); syncEnd(); maybeEarlier() })
+    following.value = !seekEarlierAtEdge && (reachedEnd || atEnd.value)
+    seekEarlierAtEdge = false
+    void nextTick(() => { measureVisible(); syncEnd(); maybeEarlier(); queueMeasure() })
   }
   const scrollbar = useScrollbarDrag(element, takeControl, () => {
     // Pointerup can precede the last native scroll event.
@@ -300,7 +340,7 @@ export function useConversationScroll(options: {
       scrollToEnd({ behavior: smoothCommand ? 'smooth' : 'auto' })
     }
   }
-  const showJumpToLatest = computed(() => presented.value && !jumpPhase.value && !atEnd.value)
+  const showJumpToLatest = computed(() => presented.value && !jumpPhase.value && (!atEnd.value || pendingNewer.value))
   watch(scrollHeight, () => {
     // The native range can grow after a prepared jump already wrote its end.
     if (applying && preparation.value?.follow && !smoothCommand) scrollToEnd()
@@ -317,16 +357,72 @@ export function useConversationScroll(options: {
     }
     queueMeasure()
   }
+  function fitViewport(view: HTMLElement) {
+    if (!options.viewportBudget || !view.clientHeight || paused.value || location.value || preparation.value || jumpPhase.value === 'preparing') return
+    const all = available.value, { start, end } = range.value
+    if (!all.length) { windowReady.value = true; return }
+    if (!last.value) bound(last, all[end - 1])
+    if (presented.value && !following.value) { windowReady.value = true; return }
+    if (end < all.length) {
+      // While reading, the tail is retained as data, not mounted Markdown.
+      // At the latest end, a large burst can start with its last complete row.
+      if (!earlierOpened.value && all.length - end > 1) {
+        bound(last, all.at(-1)); bound(first, all.at(-1))
+      } else bound(last, all[end])
+      queueMeasure()
+      return
+    }
+    if (earlierOpened.value) { windowReady.value = true; return }
+    // Probe at most one previously unmeasured row. Keep a complete oversized
+    // newest row instead of truncating it or inventing a scrollbar spacer.
+    const space = view.firstElementChild
+    const style = space && getComputedStyle(space)
+    const padding = (parseFloat(style?.paddingTop || '0') || 0) + (parseFloat(style?.paddingBottom || '0') || 0)
+    const budget = Math.max(0, view.clientHeight * 2 - padding)
+    let total = 0
+    for (let index = end - 1; index >= 0; index--) {
+      const row = all[index]!
+      const size = collapsedSizes.get(row.key)
+      if (!size || options.missing.value.has(row.key)) {
+        // Keep the existing range while a mounted body is pending. Rows that
+        // are already outside it can be measured on the next frame.
+        if (index < start) bound(first, row)
+        else if (!first.value) bound(first, all[start])
+        return
+      }
+      if (total > 0 && total + size > budget) {
+        bound(first, all[index + 1]); windowReady.value = true; return
+      }
+      total += size
+      if (total >= budget) {
+        bound(first, row); windowReady.value = true; return
+      }
+    }
+    bound(first, all[0]); windowReady.value = true
+  }
+  watch(available, () => {
+    if (options.viewportBudget && !last.value && available.value.length) bound(last, available.value.at(-1))
+    if (options.viewportBudget) queueMeasure()
+  }, { flush: 'post' })
   function measureVisible() {
     const view = element.value
     if (!view) return
     const origin = view.getBoundingClientRect().top - view.scrollTop
+    if (options.viewportBudget && measuredWidth !== view.clientWidth) {
+      measuredWidth = view.clientWidth; collapsedSizes.clear()
+    }
     let changed = false
     for (const row of observedRows) {
       if (!view.contains(row)) { observedRows.delete(row); rowObserver?.unobserve(row); continue }
       const key = row.dataset.timelineKey
       if (!key) continue
       const rect = row.getBoundingClientRect(), old = measurements.get(key), start = rect.top - origin
+      if (options.viewportBudget && rect.height > 0 && !paused.value && !options.missing.value.has(key)
+        && !row.querySelector('.trace-loading')) {
+        const disclosure = row.dataset.timelineExpanded ? row.querySelector('.trace-step-details') : null
+        const height = rect.height - (disclosure?.getBoundingClientRect().height || 0)
+        if (height > 0) collapsedSizes.set(key, height)
+      }
       if (rect.height > 0 && (!old || Math.abs(old.start - start) > .25 || Math.abs(old.size - rect.height) > .25)) {
         measurements.set(key, { start, size: rect.height }); changed = true
       }
@@ -342,13 +438,32 @@ export function useConversationScroll(options: {
     scrollHeight.value = view.scrollHeight
     updatePosition()
     rememberPosition()
+    fitViewport(view)
   }
   onUpdated(queueMeasure)
 
   function maybeEarlier() {
     const viewport = element.value
     if (!presented.value || preparation.value || location.value || following.value || !viewport) return
-    if (viewport.scrollTop < Math.max(240, viewport.clientHeight * 1.5)) void options.earlier()
+    const threshold = options.viewportBudget ? Math.min(200, viewport.clientHeight / 2) : Math.max(240, viewport.clientHeight * 1.5)
+    if (viewport.scrollTop >= threshold) return
+    if (!options.viewportBudget) { void options.earlier(); return }
+    if (olderWindow || paused.value) return
+    earlierOpened.value = true
+    const current = generation
+    const before = available.value[range.value.start]
+    // Fill about one viewport per upward request. The same four rows are a
+    // reasonable page of tall replies but only a sliver of compact trace steps.
+    const sample = rows.value.slice(0, 8).flatMap(row => collapsedSizes.get(row.key) ?? [])
+    const average = sample.length ? sample.reduce((sum, size) => sum + size, 0) / sample.length : 80
+    const count = Math.max(4, Math.min(24, Math.ceil(viewport.clientHeight / average)))
+    olderWindow = (async () => {
+      if (!range.value.start) await options.earlier()
+      await nextTick()
+      if (current !== generation || !before) return
+      const index = knownOrder.value.get(before.key)
+      if (index !== undefined && index > 0) bound(first, available.value[Math.max(0, index - count)])
+    })().finally(() => { if (current === generation) olderWindow = undefined })
   }
   function onScroll() {
     updatePosition()
@@ -366,6 +481,7 @@ export function useConversationScroll(options: {
   function navigate(nextDirection: number) {
     if (!nextDirection || element.value?.classList.contains('usage-scroll-locked')) return
     takeControl()
+    if (options.viewportBudget && nextDirection < 0 && atStart.value) seekEarlierAtEdge = true
   }
   function onWheel(event: WheelEvent) {
     navigate(Math.sign(event.deltaY))
@@ -379,14 +495,20 @@ export function useConversationScroll(options: {
     if (!touching.value) {
       // A touch can end on a row removed by conversation navigation.
       touchTarget = event.target
+      touchStartY = event.touches[0]?.clientY
       touchTarget?.addEventListener('touchend', onTouchEnd as EventListener, { passive: true })
       touchTarget?.addEventListener('touchcancel', onTouchEnd as EventListener, { passive: true })
     }
     touching.value = true
     takeControl()
   }
+  function onTouchMove(event: TouchEvent) {
+    const y = event.touches[0]?.clientY
+    if (options.viewportBudget && atStart.value && y !== undefined && touchStartY !== undefined && y - touchStartY > 10) seekEarlierAtEdge = true
+  }
   function onTouchEnd(event?: TouchEvent) {
     if (event?.touches.length) return
+    touchStartY = undefined
     releaseTouchTarget()
     touching.value = false
     scheduleIdle()
@@ -432,7 +554,16 @@ export function useConversationScroll(options: {
   }
   function revealLocation(signal: AbortSignal, key: string, lost: () => void) {
     const pending = location.value
-    if (!pending || pending.controller.signal !== signal || !indices.value.has(key)) return false
+    if (!pending || pending.controller.signal !== signal) return false
+    if (options.viewportBudget) {
+      const index = knownOrder.value.get(key)
+      if (index === undefined) return false
+      earlierOpened.value = true
+      windowReady.value = true
+      if (index < range.value.start) bound(first, available.value[index])
+      if (index >= range.value.end) bound(last, available.value[index])
+    }
+    if (!indices.value.has(key)) return false
     location.value = { ...pending, key, lost }
     return true
   }
@@ -472,6 +603,9 @@ export function useConversationScroll(options: {
   // Prepare the destination before moving. An early automatic scroll would
   // bypass the later smooth journey and make user interruption ineffective.
   function beginJump() { follow(null); jumpPhase.value = 'preparing' }
+  function showLatest() {
+    if (options.viewportBudget && pendingNewer.value) bound(last, available.value.at(-1))
+  }
   const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
   let presenting: number | undefined
   async function present() {
@@ -489,14 +623,18 @@ export function useConversationScroll(options: {
     if (current !== generation) return
     follow('auto', true)
     presenting = undefined
-    if (options.openingReady && (!options.openingReady.value || viewport.value.some(item => options.missing.value.has(String(item.key))))) return
+    if ((!windowReady.value && !location.value) || options.openingReady && (!options.openingReady.value || viewport.value.some(item => options.missing.value.has(String(item.key))))) return
     presented.value = true
     readingAnchor = anchorAt(element.value?.scrollTop || 0)
   }
-  watch([options.prepared, () => options.openingReady?.value, options.missing], () => { void present() }, { immediate: true, flush: 'post' })
+  watch([options.prepared, () => options.openingReady?.value, options.missing, windowReady], () => { void present() }, { immediate: true, flush: 'post' })
   watch(options.session, () => {
     generation++
     cancelDestination()
+    first.value = undefined; last.value = undefined; earlierOpened.value = false; olderWindow = undefined
+    seekEarlierAtEdge = false; touchStartY = undefined
+    windowReady.value = !options.viewportBudget
+    collapsedSizes.clear()
     presented.value = false
     readingAnchor = undefined
     jumpPhase.value = null
@@ -520,6 +658,6 @@ export function useConversationScroll(options: {
     measureVisible()
   }, { flush: 'post' })
   onScopeDispose(() => { generation++; cancelDestination(); clearTimeout(idleTimer); releaseTouchTarget(); window.removeEventListener('blur', onBlur); viewportObserver?.disconnect(); rowObserver?.disconnect(); cancelAnimationFrame(measureFrame) })
-  return { layouts, viewport, demand, presented, loading, following, atStart, showJumpToLatest, dragging,
-    measure, follow, beginJump, jump, inspect, beginLocation, revealLocation, restoreLocation, onScroll, onWheel, onTouchStart, onTouchEnd, onPointerDown, onKeyDown }
+  return { rows, layouts, viewport, demand, presented, loading, following, atStart, showJumpToLatest, dragging,
+    measure, follow, beginJump, showLatest, jump, inspect, beginLocation, revealLocation, restoreLocation, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onPointerDown, onKeyDown }
 }
