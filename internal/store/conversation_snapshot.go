@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 
 	"gorm.io/gorm"
 )
@@ -203,6 +204,37 @@ func (s *Store) ConversationSnapshot(ctx context.Context, id string, limit int) 
 				}
 			}
 			snapshot.Events = append(prefix, snapshot.Events...)
+		}
+		// Media cards belong to the visible sent messages, not to the short
+		// recent event tail. Restore their latest lifecycle state without
+		// extending that tail or replaying the intervening execution history.
+		var sourceSequences []int64
+		for _, message := range snapshot.Messages {
+			if message.Role == "user" {
+				sourceSequences = append(sourceSequences, message.Sequence)
+			}
+		}
+		if snapshot.HasOlderEvents && len(sourceSequences) > 0 {
+			var media []Event
+			if err = view.orm.Raw(`WITH latest_media AS (
+ SELECT MAX(sequence) AS sequence FROM history_events WHERE session_id=? AND kind='tool'
+ AND json_extract(data,'$.tool.name') IN ('generate_image','generate_video')
+ AND json_extract(data,'$.tool.sourceSequence') IN ?
+ GROUP BY json_extract(data,'$.runId'), json_extract(data,'$.tool.callId')
+) SELECT session_id,sequence,kind,CAST(data AS BLOB) AS data,created_at FROM history_events
+ WHERE session_id=? AND sequence IN (SELECT sequence FROM latest_media WHERE sequence < ?)`, id, sourceSequences, id, snapshot.EventsBefore).Scan(&media).Error; err != nil {
+				return err
+			}
+			existing := make(map[int64]bool, len(snapshot.Events))
+			for _, event := range snapshot.Events {
+				existing[event.Sequence] = true
+			}
+			for _, event := range media {
+				if !existing[event.Sequence] {
+					snapshot.Events = append(snapshot.Events, event)
+				}
+			}
+			sort.Slice(snapshot.Events, func(i, j int) bool { return snapshot.Events[i].Sequence < snapshot.Events[j].Sequence })
 		}
 		return nil
 	})
