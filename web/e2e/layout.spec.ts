@@ -129,6 +129,25 @@ for (const modal of [
     expect(new URL(page.url()).pathname).toBe(modal.route)
     await settleLayout(page)
     await expectModalLayout(page, modal.route === '/sessions' ? 960 : undefined)
+    if (modal.route === '/settings/about') {
+      const brand = page.locator('.about-brand')
+      await expect(brand.locator('.about-version')).toBeVisible()
+      const { logo, title, tagline } = await brand.evaluate(element => {
+        const bounds = (selector: string) => element.querySelector(selector)!.getBoundingClientRect()
+        const rect = ({ left, right, top, bottom }: DOMRect) => ({ left, right, top, bottom })
+        const text = document.createRange()
+        text.selectNodeContents(element.querySelector('.about-tagline')!)
+        return {
+          logo: rect(bounds('.vista-mark')),
+          title: rect(bounds('h3')),
+          tagline: rect(text.getBoundingClientRect()),
+        }
+      })
+      expect(title.left, 'The logo sits to the left of the title').toBeGreaterThan(logo.right)
+      expect(title.top, 'The logo and title share the row').toBeLessThan(logo.bottom)
+      expect(tagline.top, 'The slogan sits below the title').toBeGreaterThanOrEqual(title.bottom)
+      expect(Math.abs(tagline.left - title.left), 'The slogan aligns with the title').toBeLessThanOrEqual(1)
+    }
     if (modal.route === '/sessions') {
       const title = page.locator('.managed-session-info .session-name')
       const text = await title.evaluate(element => {
