@@ -1,4 +1,6 @@
 import { test, expect } from './fixtures'
+import { scrollToConversationEntry } from './conversation-scroll'
+import type { Message } from '@vista/client'
 
 test.use({ replyWithPrompt:true })
 
@@ -84,7 +86,11 @@ test('Profiles isolate setup and two active conversations across tabs', { tag: '
   } finally { releaseLast() }
   await expect.poll(async () => (await call('', '/status')).sessions.running + (await call(prefix, '/status')).sessions.running).toBe(0)
   await call('',`/profiles/${id}`,{name:'Writing'},'PATCH')
+  const researchHistory: Message[] = await call(prefix, `/sessions/${other.id}/messages`)
+  const saved = researchHistory.find(message => message.role === 'assistant' && message.content.includes('Answer from Research'))
+  expect(saved).toBeDefined()
   await second.reload()
+  await scrollToConversationEntry(second, `article[data-reply-sequence="${saved!.sequence}"]`, saved!.sequence)
   await expect(second.locator('article.assistant').filter({ hasText: 'Answer from Research' })).toHaveCount(1)
   await expect(page).toHaveURL(vista.origin + `/sessions/${session.id}` + (info.project.name === 'desktop' ? '' : '?layer=sessions-drawer:'))
   await trigger.click()

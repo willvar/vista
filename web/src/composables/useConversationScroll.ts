@@ -411,8 +411,12 @@ export function useConversationScroll(options: {
     fitted(all[0])
   }
   watch(available, () => {
-    if (options.viewportBudget && !last.value && available.value.length) bound(last, available.value.at(-1))
-    if (options.viewportBudget) queueMeasure()
+    if (!options.viewportBudget) return
+    // A late trace or output index can change the opening tail after it was
+    // measured. Present only after fitting the new rows, not the old window.
+    if (!presented.value) windowReady.value = false
+    if (!last.value && available.value.length) bound(last, available.value.at(-1))
+    queueMeasure()
   }, { flush: 'post' })
   function measureVisible() {
     const view = element.value
