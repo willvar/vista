@@ -48,7 +48,7 @@ func TestRepeatedCompactionIncludesRuntimeReportsAtTail(t *testing.T) {
 			messages = append(messages, latest...)
 			for i := 0; i < 3; i++ {
 				text := jsonTextPreview(textPrefix(strings.Repeat(fmt.Sprintf("REPORT_%d ", i), 2400), maxRuntimeReportBytes), 24<<10)
-				messages = append(messages, runtimeNotice(workerproto.RuntimeEvent{ID: fmt.Sprintf("reports:%d", i), RunID: "reports", Recipient: "main", Kind: "agent", SourceID: fmt.Sprintf("main/child-%d", i), Status: "succeeded", Content: text, Output: &workerproto.OutputRef{RunID: "reports", Turn: int32(i + 1), Bytes: 21600}}))
+				messages = append(messages, runtimeNotice("session", workerproto.RuntimeEvent{ID: fmt.Sprintf("reports:%d", i), RunID: "reports", Recipient: "main", Kind: "agent", SourceID: fmt.Sprintf("main/child-%d", i), Status: "succeeded", Content: text, Output: &workerproto.OutputRef{RunID: "reports", Turn: int32(i + 1), Bytes: 21600}}))
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -100,6 +100,13 @@ func TestJoinedReportsCompactAndRemainReadable(t *testing.T) {
 				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 					t.Error(err)
 					return
+				}
+				for _, message := range request.Messages {
+					_, payload, ok := strings.Cut(message.Content, "\n")
+					var notice struct{ Kind, SourceID, ReadRef string }
+					if ok && json.Unmarshal([]byte(payload), &notice) == nil && notice.Kind == "agent" && notice.ReadRef != "" {
+						refs.Store(notice.SourceID, notice.ReadRef)
+					}
 				}
 				if strings.HasPrefix(request.Messages[0].Content, executionSummaryPrompt) {
 					summaries.Add(1)
@@ -167,9 +174,6 @@ func TestJoinedReportsCompactAndRemainReadable(t *testing.T) {
 			sink := historyTestSink(db, command, &final)
 			answer, err := Run(ctx, command, func(result workerproto.Result) error {
 				if result.Kind == "agent_task" {
-					if result.Depth > 0 && result.Task.Report != nil {
-						refs.Store(result.Task.ID, *result.Task.Report)
-					}
 					_, err := db.RecordAgentTask(ctx, "session", result)
 					return err
 				}
@@ -204,21 +208,7 @@ func TestJoinedReportsCompactAndRemainReadable(t *testing.T) {
 				if !ok {
 					t.Fatalf("report %d lost its original reference", i)
 				}
-				ref := value.(workerproto.OutputRef)
-				var restored strings.Builder
-				for offset := int64(0); offset < ref.Bytes; {
-					arguments, _ := json.Marshal(map[string]any{"runId": ref.RunID, "turn": ref.Turn, "offset": offset})
-					output, err := (&toolRuntime{parent: command}).readSession(ctx, scriptedToolCall("read-report", "read_session", string(arguments)))
-					var page store.ModelOutputPage
-					if err != nil || json.Unmarshal([]byte(output), &page) != nil || page.NextOffset <= offset {
-						t.Fatalf("cannot read compacted report %d at %d: %v", i, offset, err)
-					}
-					restored.WriteString(page.Content)
-					offset = page.NextOffset
-				}
-				if restored.String() != full[i] {
-					t.Fatalf("compaction altered report %d: got %d bytes want %d", i, restored.Len(), len(full[i]))
-				}
+				readHistoryText(t, ctx, &toolRuntime{parent: command}, value.(string), full[i])
 			}
 		})
 	}

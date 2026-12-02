@@ -23,7 +23,7 @@ func openSessionStore() (*store.Store, error) {
 
 var listSessionsSchema = map[string]any{"type": "function", "function": map[string]any{
 	"name":        "list_sessions",
-	"description": "Find saved conversations in this Vista instance by title, open state or last activity. Returns metadata and work flags, never message previews or bodies. Use idleOnly for cleanup suggestions: excludes the current, pinned, unread and non-idle sessions. Use nextOffset to continue. Use read_session for messages.",
+	"description": "Find saved conversations in this Vista instance by title, open state or last activity. Returns metadata and work flags, never message previews or bodies. Use idleOnly for cleanup suggestions: excludes the current, pinned, unread and non-idle sessions. Use nextOffset to continue. Use a listed session ID as ref in read_session to browse messages.",
 	"parameters": map[string]any{"type": "object", "properties": map[string]any{
 		"title":         map[string]any{"type": "string", "description": "Case-insensitive substring of title."},
 		"open":          map[string]any{"type": "boolean", "description": "Omit for both open and closed conversations."},

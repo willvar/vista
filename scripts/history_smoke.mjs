@@ -11,6 +11,8 @@ const binary = process.env.VISTA_BIN || join(process.cwd(), 'bin', 'vista')
 const stateParent = join(process.cwd(), '.vista', 'test-state')
 mkdirSync(stateParent, { recursive: true })
 const state = mkdtempSync(join(stateParent, 'vista-history-'))
+const early = 'EARLY CONSTRAINT: keep output concise.\n' + 'ab\n'.repeat(2200) + 'End of early message.'
+let recalled = ''
 let calls = 0
 let summaries = 0
 let mockError = ''
@@ -40,20 +42,28 @@ async function handleProvider(request, response) {
     return sendText('Summary: keep output concise.')
   }
   calls++
-  if (calls <= 2) return sendText('Noted.')
-  if (calls === 3) {
+  if (calls <= 3) return sendText('Noted.')
+  if (calls === 4) {
     if (!JSON.stringify(body.messages).includes('Summary: keep output concise.')) throw new Error('persisted summary was not loaded into the Agent context')
+    const read = body.tools?.find(tool => tool.function?.name === 'read_session')?.function
+    if (Object.keys(read?.parameters?.properties ?? {}).join() !== 'ref') throw new Error('read_session must expose only ref to the model')
     return sendTool('history_index_call', 'read_session', {})
   }
-  if (calls === 4) {
-    const index = JSON.parse(body.messages.at(-1).content)
-    const old = index.messages.find(message => message.preview.includes('EARLY CONSTRAINT'))
-    if (!old) throw new Error(`early message not indexed: ${JSON.stringify(index)}`)
-    return sendTool('history_read_call', 'read_session', { sequence: old.sequence })
-  }
+  const result = JSON.parse(body.messages.at(-1).content)
   if (calls === 5) {
-    const page = JSON.parse(body.messages.at(-1).content)
-    if (!page.content.includes('EARLY CONSTRAINT')) throw new Error('early constraint was not recalled')
+    if (!result.nextRef || result.messages.some(message => message.preview.includes('EARLY CONSTRAINT'))) throw new Error('expected an older history page')
+    return sendTool('history_older_call', 'read_session', { ref: result.nextRef })
+  }
+  if (calls === 6) {
+    const old = result.messages.find(message => message.preview.includes('EARLY CONSTRAINT'))
+    if (!old?.readRef) throw new Error('earlier message did not include readRef')
+    return sendTool('history_read_call', 'read_session', { ref: old.readRef })
+  }
+  if (calls <= 14) {
+    if (typeof result.content !== 'string' || !result.content) throw new Error('expected a text page from read_session')
+    recalled += result.content
+    if (result.nextRef) return sendTool(`history_continue_${calls}`, 'read_session', { ref: result.nextRef })
+    if (calls === 7 || recalled !== early) throw new Error('paged text did not recover the exact original message')
     return sendText('I found the early constraint.')
   }
   throw new Error('unexpected model call')
@@ -85,8 +95,9 @@ try {
     }
     throw new Error('run did not finish')
   }
-  await send('EARLY CONSTRAINT: keep output concise. ' + 'a'.repeat(6900))
+  await send(early)
   await send('SECOND TURN: ' + 'b'.repeat(6900))
+  await send('THIRD TURN: make the oldest message require a backward page.')
   const before = await api(`/sessions/${session.id}/messages`)
   const compaction = await api(`/sessions/${session.id}/compact`, { method: 'POST', body: '{}' })
   let compacted = false
@@ -108,9 +119,9 @@ try {
   const events = await api(`/sessions/${session.id}/event-page?after=${compaction.event.sequence}`)
   const checkpoint = events.find(event => event.kind === 'context_notice' && event.data.checkpoint?.path)?.data.checkpoint
   if (!checkpoint || !existsSync(checkpoint.path)) throw new Error('compaction checkpoint was not persisted')
-  const third = await send('What was my early constraint?')
-  if (third.result.data.message?.content !== 'I found the early constraint.' || calls !== 5 || summaries === 0 || mockError) throw new Error(`history summary and recall failed: ${JSON.stringify(third.result.data)}, calls=${calls}, summaries=${summaries}; mock: ${mockError}`)
-  console.log('Manual compaction checkpoint and original history recall passed')
+  const recall = await send('What was my early constraint?')
+  if (recall.result.data.message?.content !== 'I found the early constraint.' || summaries === 0 || mockError) throw new Error(`history summary and recall failed: ${JSON.stringify(recall.result.data)}, calls=${calls}, summaries=${summaries}; mock: ${mockError}`)
+  console.log('Manual compaction and original history recall through ref passed')
 } catch (error) {
   try { console.error(readFileSync(join(state, 'vista', 'state', 'server.log'), 'utf8')) } catch {}
   throw error

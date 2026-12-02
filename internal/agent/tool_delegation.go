@@ -104,5 +104,6 @@ func (r *toolRuntime) cancelAgent(ctx context.Context, call provider.ToolCall) (
 	if err != nil {
 		return "", err
 	}
+	result.ReadRef = reportReadRef(r.parent.SessionID, result.Report)
 	return marshalResult(result)
 }

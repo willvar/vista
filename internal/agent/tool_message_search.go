@@ -5,14 +5,13 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/google/uuid"
 	"vista/internal/provider"
 	"vista/internal/store"
 )
 
 var searchMessagesSchema = map[string]any{"type": "function", "function": map[string]any{
 	"name":        "search_messages",
-	"description": "Find saved messages by a case-insensitive literal keyword or phrase, including short Chinese terms. Searches this Profile, including closed conversations; set sessionId to narrow it. Results follow visible history versions and include a short untrusted excerpt and a sequence for read_session. Copy nextCursor unchanged with the same query to continue, even if the current page found nothing. Does not search attachments or unsaved streaming output.",
+	"description": "Find saved messages by a case-insensitive literal keyword or phrase, including short Chinese terms. Searches this Profile, including closed conversations; set sessionId to narrow it. Results follow visible history versions and include a short untrusted excerpt and a readRef to pass unchanged to read_session. Copy nextCursor unchanged with the same query to continue, even if the current page found nothing. Does not search attachments or unsaved streaming output.",
 	"parameters": map[string]any{"type": "object", "properties": map[string]any{
 		"query": map[string]any{"type": "string"}, "sessionId": map[string]any{"type": "string"}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 20},
 		"cursor": map[string]any{"type": "object", "properties": map[string]any{"row": map[string]any{"type": "integer", "minimum": 1}, "offset": map[string]any{"type": "integer", "minimum": 0}, "messageId": map[string]any{"type": "string"}}, "required": []string{"row"}},
@@ -28,11 +27,8 @@ func (r *toolRuntime) searchMessages(ctx context.Context, call provider.ToolCall
 	if err := decodeArguments(call.Function.Arguments, &input); err != nil {
 		return "", err
 	}
-	if id := input.SessionID; id != "" && id != r.parent.SessionID {
-		parsed, err := uuid.Parse(id)
-		if err != nil || parsed.String() != id {
-			return "", errors.New("invalid session ID")
-		}
+	if id := input.SessionID; id != "" && id != r.parent.SessionID && !canonicalSessionID(id) {
+		return "", errors.New("invalid session ID")
 	}
 	if input.Limit == 0 {
 		input.Limit = 8
@@ -49,5 +45,16 @@ func (r *toolRuntime) searchMessages(ctx context.Context, call provider.ToolCall
 	if err != nil {
 		return "", err
 	}
-	return marshalResult(page)
+	type match struct {
+		store.MessageSearchHit
+		ReadRef string `json:"readRef"`
+	}
+	matches := make([]match, 0, len(page.Matches))
+	for _, hit := range page.Matches {
+		matches = append(matches, match{hit, messageReadRef(hit.SessionID, hit.Sequence)})
+	}
+	return marshalResult(struct {
+		Matches []match                    `json:"matches"`
+		Next    *store.MessageSearchCursor `json:"nextCursor,omitempty"`
+	}{matches, page.Next})
 }

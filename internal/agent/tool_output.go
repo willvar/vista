@@ -61,7 +61,13 @@ func modelToolPreview(output string, reference *workerproto.OutputRef) string {
 }
 
 func modelToolPreviewLimit(output string, reference *workerproto.OutputRef, maximum int) string {
-	location := fmt.Sprintf("run %s, turn %d; use read_session with runId and turn", reference.RunID, reference.Turn)
+	var content map[string]any
+	_ = json.Unmarshal([]byte(output), &content)
+	readRef, _ := content["readRef"].(string)
+	location := fmt.Sprintf("run %s, turn %d", reference.RunID, reference.Turn)
+	if readRef != "" {
+		location = "readRef; pass it as ref to read_session"
+	}
 	if reference.ArtifactID != "" {
 		location = "artifact " + reference.ArtifactID + "; use read_tool_output with artifactId and offset 0"
 	}
@@ -69,13 +75,10 @@ func modelToolPreviewLimit(output string, reference *workerproto.OutputRef, maxi
 	modelRef.OutputPath = ""
 	notice := fmt.Sprintf("Output preview truncated. Full output: %d bytes at %s.", reference.Bytes, location)
 	previewText := output
-	var content map[string]any
-	if json.Unmarshal([]byte(output), &content) == nil {
-		for _, key := range []string{"answer", "content", "preview"} {
-			if text, ok := content[key].(string); ok {
-				previewText = text
-				break
-			}
+	for _, key := range []string{"answer", "content", "preview"} {
+		if text, ok := content[key].(string); ok {
+			previewText = text
+			break
 		}
 	}
 	_, hasFileHash := content["sha256"].(string)
@@ -120,6 +123,8 @@ func modelToolPreviewLimit(output string, reference *workerproto.OutputRef, maxi
 		}
 		if reference.ArtifactID != "" {
 			value["artifactId"] = reference.ArtifactID
+		} else if readRef != "" {
+			value["readRef"] = readRef
 		}
 		if filePage {
 			for _, key := range []string{"path", "sha256", "startLine", "endLine", "lineCount", "totalLines", "nextLine"} {

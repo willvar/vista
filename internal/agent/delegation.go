@@ -29,6 +29,7 @@ type delegationResult struct {
 	Join             string                 `json:"join,omitempty"`
 	Answer           string                 `json:"answer,omitempty"`
 	Report           *workerproto.OutputRef `json:"report,omitempty"`
+	ReadRef          string                 `json:"readRef,omitempty"`
 	Error            string                 `json:"error,omitempty"`
 	AlreadyCollected bool                   `json:"alreadyCollected,omitempty"`
 	PendingTaskIDs   []string               `json:"pendingTaskIds,omitempty"`

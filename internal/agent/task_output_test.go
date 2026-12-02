@@ -159,7 +159,8 @@ func TestBoundedShellOutputKeepsHeadTailAndSourceOffsets(t *testing.T) {
 func TestLongCollectedReportRetainsTaskIdentityInModelPreview(t *testing.T) {
 	for _, answer := range []string{strings.Repeat("evidence\n", 2200), strings.Repeat("证据", 10000)} {
 		ref := &workerproto.OutputRef{RunID: "run", Turn: 7, Bytes: int64(len(answer))}
-		full, err := marshalResult(delegationResult{TaskID: "main/fast", Status: "succeeded", Answer: answer, Report: ref, AlreadyCollected: true})
+		readRef := "session/output/run/7/0"
+		full, err := marshalResult(delegationResult{TaskID: "main/fast", Status: "succeeded", Answer: answer, Report: ref, ReadRef: readRef, AlreadyCollected: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +173,7 @@ func TestLongCollectedReportRetainsTaskIdentityInModelPreview(t *testing.T) {
 		if err != nil || json.Unmarshal([]byte(bounded.model), &preview) != nil {
 			t.Fatalf("report preview failed: %v", err)
 		}
-		if !preview.Truncated || len(bounded.model) > maxToolResult || preview.TaskID != "main/fast" || preview.Status != "succeeded" || !preview.AlreadyCollected || preview.OutputRef == nil || *preview.OutputRef != *ref {
+		if !preview.Truncated || len(bounded.model) > maxToolResult || preview.TaskID != "main/fast" || preview.Status != "succeeded" || !preview.AlreadyCollected || preview.OutputRef == nil || *preview.OutputRef != *ref || preview.ReadRef != readRef {
 			t.Fatalf("long report lost identity or recovery reference: %+v", preview)
 		}
 	}
