@@ -115,7 +115,7 @@ func TestHistoryVersionsKeepCanonicalHistoryAndFrozenBranches(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(page)
-		view, err := s.ConversationSnapshot(ctx, id)
+		view, err := s.ConversationSnapshot(ctx, id, MaxConversationSnapshotLimit)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -353,7 +353,7 @@ test('ArrowUp recalls only the latest user message into the current empty draft 
   const secondText = 'Only the second session request'
   await installConversationStream(page, coreSnapshot(second, [{ id: 'second-user', runId: 'second-run', sequence: 1, role: 'user', content: secondText, createdAt: new Date().toISOString() }]))
   await page.route(`**/api/sessions/${second.id}/messages`, route => route.fulfill({ json: [{ id: 'second-user', runId: 'second-run', sequence: 1, role: 'user', content: secondText, createdAt: new Date().toISOString() }] }))
-  await page.route(`**/api/sessions/${second.id}/snapshot`, route => route.fulfill({ json: coreSnapshot(second, [{ id: 'second-user', runId: 'second-run', sequence: 1, role: 'user', content: secondText, createdAt: new Date().toISOString() }]) }))
+  await page.route(url => url.pathname === `/api/sessions/${second.id}/snapshot`, route => route.fulfill({ json: coreSnapshot(second, [{ id: 'second-user', runId: 'second-run', sequence: 1, role: 'user', content: secondText, createdAt: new Date().toISOString() }]) }))
   await page.goto(`${vista.origin}/sessions/${second.id}`)
   await expect(page.locator('.messages article.user .markdown')).toHaveText(secondText)
   await expect(textarea).toBeFocused()

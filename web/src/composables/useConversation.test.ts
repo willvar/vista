@@ -175,6 +175,8 @@ function fixture(t: TestContext, response?: (path: string, options?: RequestInit
   const client: VistaClient = {
     ...createVistaClient({ fetch: async () => { throw new Error('Unexpected request') } }),
     async request<T>(path: string, options?: RequestInit): Promise<T> {
+      // Match snapshots by endpoint; contract tests check the actual URL.
+      if (path.endsWith('/snapshot?limit=20')) path = path.slice(0, -'?limit=20'.length)
       const custom = response?.(path, options)
       if (custom) return await custom as T
       if (path === '/sessions') return sessions.value as T
@@ -276,6 +278,20 @@ test('opening a conversation follows the Settings default without rewriting its 
   await f.conversation.selectSession({ ...session('a') })
   assert.equal(f.conversation.selectedModel.value, 'example')
   assert.equal(f.conversation.selected.value?.manualModelKey, 'other')
+})
+
+test('opening by ID restores the saved processing tier when the catalog arrives later', async t => {
+  const saved: Session = { ...session('a'), manualModelKey: 'example', processingTier: 'fast' }
+  const f = fixture(t, path => path === '/sessions/a/snapshot' ? Promise.resolve({ session: saved,
+    throughSequence: 0, messages: [], events: [], hasOlder: false, queuedInputs: [], hasOlderEvents: false }) : undefined)
+  const catalog = f.modelCatalog.value
+  catalog.models[0]!.processingTiers = ['fast']
+  f.modelCatalog.value = { default: '', models: [] }
+  await f.conversation.selectSession('a')
+  assert.equal(f.conversation.snapshotReady.value, true)
+  assert.equal(f.conversation.selectedModel.value, '')
+  f.modelCatalog.value = catalog
+  assert.equal(f.conversation.selectedProcessingTier.value, 'fast')
 })
 
 test('a delayed opening snapshot does not overwrite a newly selected processing tier', async t => {
@@ -1633,6 +1649,23 @@ test('recalling from an older history window finds the latest user behind a full
   assert.deepEqual(conversation.messages.value, olderWindow)
   assert.equal(conversation.hasNewer.value, true)
   assert.deepEqual(paths, ['/sessions/a/messages', '/sessions/a/messages', '/sessions/a/messages?before=201'])
+})
+
+test('recall can page before a compact snapshot with no user message', async t => {
+  const latest = message('latest reply', 30, 'reply', 'assistant')
+  const question = message('previous question', 5, 'earlier')
+  let olderReads = 0
+  const { conversation } = fixture(t, path => {
+    if (path === '/sessions/a/snapshot') return Promise.resolve({ session: session('a'), throughSequence: 30,
+      messages: [latest], events: [], hasOlder: true, queuedInputs: [], hasOlderEvents: true })
+    if (path === '/sessions/a/messages?before=30') { olderReads++; return Promise.resolve([question]) }
+  })
+  await conversation.selectSession(session('a'))
+  conversation.draft.value = ''
+  assert.equal(await conversation.recallLastUserMessage(), true)
+  assert.equal(conversation.draft.value, question.content)
+  assert.equal(olderReads, 1)
+  assert.deepEqual(conversation.messages.value, [latest])
 })
 
 test('a pending recall cannot restore text after the user edits and clears the draft', async t => {

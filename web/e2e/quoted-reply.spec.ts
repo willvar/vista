@@ -63,16 +63,23 @@ for (const scenario of ['covered missing', 'older missing', 'opening valid', 'op
         await route.continue()
       })
     }
-    if (opening) await page.addInitScript(() => {
-      const observer = new MutationObserver(() => {
-        const source = document.querySelector<HTMLElement>('.sender-quote-source')
-        if (!source || document.querySelector('.messages')?.getAttribute('aria-busy') !== 'true') return
-        source.click()
-        document.body.dataset.quoteOpening = 'true'
-        observer.disconnect()
+    let release = () => {}
+    let sourceReadStarted = false
+    if (scenario === 'older long valid') {
+      // The native fitting probes can reach this body before the quote click.
+      // Hold the first matching read, even if it starts during opening.
+      const held = new Promise<void>(resolve => { release = resolve })
+      page.once('close', release)
+      let first = true
+      await page.route(url => url.pathname === `/api${base}/runs/${runId}/model-output`
+        && url.searchParams.get('turn') === String(target.turn), async route => {
+        if (!first) return route.continue()
+        first = false
+        sourceReadStarted = true
+        await held
+        await route.continue()
       })
-      observer.observe(document, { childList: true, subtree: true })
-    })
+    }
     const reads: string[] = []
     page.on('request', request => {
       if (/\/(?:model-output|main-outputs)(?:\?|$)|\/messages\?before=/.test(request.url())) reads.push(request.url())
@@ -81,8 +88,10 @@ for (const scenario of ['covered missing', 'older missing', 'opening valid', 'op
     const list = page.locator('.messages')
     if (opening) {
       try {
-        await expect(page.locator('body')).toHaveAttribute('data-quote-opening', 'true')
         await expect.poll(() => indexStarted).toBe(true)
+        // The source click must overlap the held index, not a whole-view
+        // loading flag: a complete saved reply can already be readable.
+        await page.locator('.sender-quote-source').click()
         const reply = page.locator('article.assistant:not(.main-output)')
         await expect(reply).toContainText('Final progress answer.')
         if (scenario === 'opening valid') {
@@ -121,27 +130,27 @@ for (const scenario of ['covered missing', 'older missing', 'opening valid', 'op
     } else {
       await expect(list).toHaveAttribute('aria-busy', 'false')
     }
+    // Readable text can precede the output index that defines the initial
+    // history boundary. An older missing quote must start outside that range.
+    if (scenario === 'older missing') {
+      await expect.poll(async () => Number(await list.getAttribute('data-history-start'))).toBeGreaterThan(target.sequence)
+    }
+    if (scenario === 'covered missing') {
+      // Establish the actual indexed tail and let its bodies settle before
+      // asserting that looking up a missing key makes no additional reads.
+      await expect.poll(async () => Number(await list.getAttribute('data-history-start'))).toBeGreaterThan(outputs[0]!.sequence)
+      const visibleOutput = list.locator(`[data-display-key="output/${runId}/main/${target.turn}"] .markdown`)
+      await expect(visibleOutput).toContainText(`Progress ${target.turn}.`)
+      await expect(list).toHaveAttribute('data-history-loading', 'false')
+    }
     const start = Number(await list.getAttribute('data-history-start'))
     const before = reads.length
-    let release = () => {}, started = Promise.resolve()
-    if (scenario === 'older long valid') {
-      const held = new Promise<void>(resolve => { release = resolve })
-      let received!: () => void
-      started = new Promise<void>(resolve => { received = resolve })
-      let first = true
-      await page.route('**/model-output?*', async route => {
-        if (!first || new URL(route.request().url()).searchParams.get('turn') !== '1') return route.continue()
-        first = false
-        const response = await route.fetch()
-        received()
-        await held
-        await route.fulfill({ response })
-      })
-    }
     try {
       if (scenario !== 'opening valid') await page.locator('.sender-quote-source').click()
-      await started
-      if (scenario === 'older long valid') await expect(page.locator('article.assistant:not(.main-output)')).toBeInViewport()
+      if (scenario === 'older long valid') {
+        await expect.poll(() => sourceReadStarted).toBe(true)
+        await expect(page.locator('article.assistant:not(.main-output)')).toBeInViewport()
+      }
       release()
       if (scenario === 'older long interrupted') {
         await expect(page.locator('body')).toHaveAttribute('data-quote-interrupted', 'true')

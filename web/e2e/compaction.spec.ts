@@ -19,7 +19,7 @@ for (const failedRead of [false, true]) {
     }))
     const snapshot = coreSnapshot(session, [message], references)
     await installConversationStream(page, snapshot)
-    await page.route(`**/api/sessions/${session.id}/snapshot`, route => route.fulfill({ json: snapshot }))
+    await page.route(url => url.pathname === `/api/sessions/${session.id}/snapshot`, route => route.fulfill({ json: snapshot }))
     await page.route(`**/api/sessions/${session.id}/runs/summary-run/main-outputs*`, route => route.fulfill({ json: [] }))
     let reads = 0
     let release!: () => void

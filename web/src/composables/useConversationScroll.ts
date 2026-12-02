@@ -12,6 +12,7 @@ export function useConversationScroll(options: {
   session: WatchSource<string | undefined>
   prepared: Ref<boolean>
   openingReady?: Ref<boolean>
+  readableSavedReply?: (row: TimelineEntry) => boolean
   rowReady?: (row: TimelineEntry) => boolean
   missing: Ref<Set<string>>
   paused: Ref<boolean>
@@ -58,6 +59,7 @@ export function useConversationScroll(options: {
   const presented = ref(false)
   const jumpPhase = ref<'preparing' | 'scrolling' | null>(null)
   const location = shallowRef<{ controller: AbortController; followedEnd: boolean; keepEndWhileReading: boolean; key?: string; lost?: () => void }>()
+  const resolvingLocation = computed(() => !!location.value && !location.value.key)
   const readingFromEnd = computed(() => !!location.value?.keepEndWhileReading && !location.value.key)
   type Anchor = { key: string; within: number }
   const preparation = shallowRef<{ from: Anchor; target: Anchor; start: number; end: number; follow: boolean; locate?: boolean; corrections?: number } | null>(null)
@@ -196,7 +198,9 @@ export function useConversationScroll(options: {
     const pending = preparation.value
     if (!pending && !measuredRows.value.length) return []
     const { start, end } = pending ?? rangeAt(presented.value ? scrollOffset.value : Math.max(0, scrollHeight.value - viewportHeight.value))
-    const padding = options.rowReady || pending?.locate ? overscan : 0
+    // The newest view needs its visible bodies, not the ones behind its
+    // opening boundary. Look ahead while browsing or preparing a destination.
+    const padding = pending || options.rowReady && (!options.viewportBudget || !resolvingLocation.value && (!following.value || earlierOpened.value)) ? overscan : 0
     return layouts.value.slice(Math.max(0, start - padding), end + padding + 1)
   })
   function anchorAt(offset: number): Anchor | undefined {
@@ -394,7 +398,19 @@ export function useConversationScroll(options: {
     for (let index = end - 1; index >= 0; index--) {
       const row = all[index]!
       const size = collapsedSizes.get(row.key)
-      if (!size || options.missing.value.has(row.key)) {
+      const missing = options.missing.value.has(row.key)
+      if (!size || missing) {
+        // A measured complete saved reply can be read before related trace
+        // rows are known. Older content remains reachable in the same order.
+        const tail = all[end - 1]
+        if (!presented.value && total > 0 && tail && options.readableSavedReply?.(tail)) {
+          fitted(all[index + 1]); return
+        }
+        // A cold body above the first readable screen must not hold that
+        // screen. It remains available at the native earlier edge.
+        if (!presented.value && missing && total >= Math.max(1, view.clientHeight - padding)) {
+          fitted(all[index + 1]); return
+        }
         // Keep the existing range while a mounted body is pending. Rows that
         // are already outside it can be measured on the next frame.
         if (index < start) bound(first, row)
@@ -622,6 +638,7 @@ export function useConversationScroll(options: {
   }
   const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
   let presenting: number | undefined
+  let refitWhenOpeningReady = false
   async function present() {
     if (!options.prepared.value || presented.value || presenting === generation) return
     const current = presenting = generation
@@ -637,14 +654,27 @@ export function useConversationScroll(options: {
     if (current !== generation) return
     follow('auto', true)
     presenting = undefined
-    if ((!windowReady.value && !location.value) || options.openingReady && (!options.openingReady.value || viewport.value.some(item => options.missing.value.has(String(item.key))))) return
+    const tail = rows.value.at(-1)
+    const readable = !location.value && tail && options.readableSavedReply?.(tail) && viewport.value.some(row => row.key === tail.key)
+    if ((!windowReady.value && !location.value) || !readable && options.openingReady &&
+      (!options.openingReady.value || viewport.value.some(item => options.missing.value.has(String(item.key))))) return
+    refitWhenOpeningReady = !!readable && options.openingReady?.value === false
     presented.value = true
     refit = false
     readingAnchor = anchorAt(element.value?.scrollTop || 0)
   }
   watch([options.prepared, () => options.openingReady?.value, options.missing, windowReady], () => { void present() }, { immediate: true, flush: 'post' })
+  watch(() => options.openingReady?.value, ready => {
+    if (!ready || !refitWhenOpeningReady) return
+    refitWhenOpeningReady = false
+    if (following.value && !earlierOpened.value && !location.value) {
+      refit = !!options.viewportBudget
+      queueMeasure()
+    }
+  })
   watch(options.session, () => {
     generation++
+    refitWhenOpeningReady = false
     cancelDestination()
     first.value = undefined; last.value = undefined; earlierOpened.value = false; olderWindow = undefined
     seekEarlierAtEdge = false; touchStartY = undefined
@@ -676,6 +706,6 @@ export function useConversationScroll(options: {
   function refitOnResize() { if (options.viewportBudget) { refit = true; queueMeasure() } }
   window.addEventListener('resize', refitOnResize)
   onScopeDispose(() => { generation++; cancelDestination(); clearTimeout(idleTimer); releaseTouchTarget(); window.removeEventListener('blur', onBlur); window.removeEventListener('resize', refitOnResize); viewportObserver?.disconnect(); rowObserver?.disconnect(); cancelAnimationFrame(measureFrame) })
-  return { rows, layouts, viewport, demand, presented, loading, following, atStart, showJumpToLatest, dragging,
+  return { rows, layouts, viewport, demand, presented, loading, following, resolvingLocation, atStart, showJumpToLatest, dragging,
     measure, follow, beginJump, showLatest, jump, inspect, beginLocation, revealLocation, restoreLocation, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onPointerDown, onKeyDown }
 }

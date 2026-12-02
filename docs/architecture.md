@@ -137,9 +137,10 @@ The regular WebUI Restart intentionally keeps the actual port; it does not promo
 
 `GET /api/sessions/<id>/snapshot` reads the core conversation view and its `throughSequence` boundary in one SQLite transaction.
 It includes current execution/pending state, the latest formal reply sequence, bounded recent messages/events, message result metadata, and the latest rollback sequence.
+Optional `limit` (1–100, default 100) bounds each message and event page independently of the checkpoint; WebUI requests 20 and loads older history through the existing cursor-based reads.
 Older root progress outside the recent event page is included separately from its pagination boundary.
 Snapshot and run-overview lookups seek by event kind or run and sequence; model results are read only for the saved reply and summary intervals on the message page.
-Full outputs, execution indexes, feedback, and context estimates load independently and cannot gate the SSE subscription.
+A direct conversation URL starts its snapshot independently of workspace preferences and sidebar synchronization, without a preceding checkpoint read. The returned session establishes the view. Full outputs, execution indexes, feedback, and context estimates load independently and cannot gate the SSE subscription.
 
 The same transaction supplies `queuedInputs`: every current queued/paused input, with only its ID, status, text and optional image count, not terminal history or delivery configuration.
 Queue HTTP confirmations and SSE records use one reducer; confirmations newer than stream coverage are projected in sequence over the canonical queue and retired when events or a snapshot cover them.

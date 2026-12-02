@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test'
+import type { ConversationSnapshot, Message } from '@vista/client'
+import { scrollToMessage } from './conversation-scroll'
 import { test, expect, type VistaFixture } from './fixtures'
 
 test.use({ replyWithPrompt: true })
@@ -94,6 +96,44 @@ test('four saved replies recover from a connected silent stream without reload o
   expect(audit.dropped).toBeGreaterThan(0)
 })
 
+test('a small opening snapshot keeps earlier saved history reachable', { tag: '@responsive' }, async ({ page, vista }) => {
+  test.setTimeout(60_000)
+  const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
+  const path = `/sessions/${session.id}`
+  for (let i = 1; i <= 11; i++) {
+    const content = i === 1 ? `First archived question. ${'Retained older text. '.repeat(200)}` : `Question ${i}`
+    await vista.api(`${path}/messages`, { method: 'POST', body: JSON.stringify({ content }) })
+    await expect.poll(async () => (await vista.api(`${path}/checkpoint`)).session.executing).toBe(false)
+  }
+  const messages: Message[] = await vista.api(`${path}/messages`)
+  expect(messages).toHaveLength(22)
+  const earlier = messages[0]!
+  const olderReads: string[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname === `/api${path}/messages` && url.searchParams.has('before')) olderReads.push(url.searchParams.get('before')!)
+  })
+  const response = page.waitForResponse(res => new URL(res.url()).pathname === `/api${path}/snapshot`)
+  await page.goto(vista.origin + path)
+  const snapshot = await response
+  expect(new URL(snapshot.url()).searchParams.get('limit')).toBe('20')
+  expect(snapshot.ok()).toBe(true)
+  const saved: ConversationSnapshot = await snapshot.json()
+  expect(saved.messages.map(message => message.id)).toEqual(messages.slice(-20).map(message => message.id))
+  expect(saved.hasOlder).toBe(true)
+  expect(saved.hasOlderEvents).toBe(true)
+  expect(saved.events.filter(event => event.sequence >= saved.eventsBefore!).length).toBe(20)
+  expect(saved.throughSequence).toBe((await vista.api(`${path}/checkpoint`)).throughSequence)
+  await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
+  await expect(page.getByText('Mock reply: Question 11', { exact: true })).toBeVisible()
+  expect(olderReads).toEqual([])
+  const full: ConversationSnapshot = await vista.api(`${path}/snapshot`)
+  expect(JSON.stringify(saved).length).toBeLessThan(JSON.stringify(full).length)
+  const row = await scrollToMessage(page, earlier.sequence)
+  await expect(row).toContainText('First archived question.')
+  expect(olderReads).toEqual([String(saved.messages[0]!.sequence)])
+})
+
 test('reopening a conversation closed by another client restores delivery and preserves its draft', async ({ page, vista }) => {
   const id = await start(page, vista)
   await page.locator('.sender-card textarea').fill('Keep this draft while closed')
@@ -112,15 +152,19 @@ test('reopening a conversation closed by another client restores delivery and pr
 })
 
 test('a valid checkpoint detects withheld records and replay failure falls back to a snapshot', async ({ page, vista }) => {
-  let snapshotReads = 0, failedReplay = 0
-  page.on('request', request => { if (new URL(request.url()).pathname.endsWith('/snapshot')) snapshotReads++ })
+  let failedReplay = 0
+  const snapshotSizes: (string | null)[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname.endsWith('/snapshot')) snapshotSizes.push(url.searchParams.get('limit'))
+  })
   await page.route('**/api/sessions/*/event-page?after=*', route => { failedReplay++; return route.fulfill({ status: 503, body: 'Injected replay failure' }) })
   const id = await start(page, vista)
   await page.evaluate(() => { (window as any).__conversationDelivery.drop = 'records' })
   await send(page, vista, id, 2)
   await expect(page.locator('.messages article.assistant .markdown')).toHaveText(['Mock reply: Recovery round 1', 'Mock reply: Recovery round 2'])
   await expect(page.locator('.conversation-sync-notice')).toHaveCount(0)
-  expect(snapshotReads).toBe(2)
+  expect(snapshotSizes).toEqual(['20', '20'])
   expect(failedReplay).toBe(1)
   expect(vista.modelRequests).toHaveLength(2)
 })
@@ -128,7 +172,7 @@ test('a valid checkpoint detects withheld records and replay failure falls back 
 for (const failing of ['snapshot', 'context']) {
   test(`one failed initial ${failing} request cannot leave the conversation without a subscription`, async ({ page, vista }) => {
     let failures = 0, streams = 0
-    await page.route(`**/api/sessions/*/${failing}`, async route => {
+    await page.route(url => /^\/api\/sessions\/[^/]+\//.test(url.pathname) && url.pathname.endsWith(`/${failing}`), async route => {
       if (!failures++) return route.fulfill({ status: 503, body: 'Injected initial failure' })
       return route.continue()
     })
@@ -145,7 +189,7 @@ test('an unrecoverable view read stays visible after a successful send and manua
   await page.clock.install()
   const id = await start(page, vista)
   let failing = true
-  await page.route('**/api/sessions/*/snapshot', route => failing ? route.fulfill({ status: 503, body: 'Injected unavailable snapshot' }) : route.continue())
+  await page.route(url => /^\/api\/sessions\/[^/]+\/snapshot$/.test(url.pathname), route => failing ? route.fulfill({ status: 503, body: 'Injected unavailable snapshot' }) : route.continue())
   await page.route('**/api/sessions/*/event-page?after=*', route => failing ? route.fulfill({ status: 503, body: 'Injected unavailable replay' }) : route.continue())
   await page.evaluate(() => { (window as any).__conversationDelivery.drop = 'silent' })
   await send(page, vista, id, 2)

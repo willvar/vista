@@ -113,6 +113,11 @@ test('a homepage with only closed conversations shows the retained-conversation 
   await page.goto(vista.origin + '/sessions')
   await expect(page.locator('.managed-session')).toHaveCount(1)
   await expect(page.locator('.session-manager-filters .session-filter-count')).toHaveText(['1', '0', '1'])
+  // Direct URLs must not silently reactivate or select closed conversations.
+  await page.goto(`${vista.origin}/sessions/${item.id}`)
+  await expect(page).toHaveURL(`${vista.origin}/sessions`)
+  await expect(page.locator('.managed-session')).toHaveCount(1)
+  expect((await vista.api(`/sessions/${item.id}/checkpoint`)).session.open).toBe(false)
 })
 
 test('external closing preserves the current draft and confirmed deletion returns home without loading archives', async ({ page, vista }) => {
@@ -146,7 +151,7 @@ test('disabling titles keeps the localized default name and preserves manual tit
   let firstSnapshot = true
   // Keep first-send initialization open across the created-session SSE push.
   // A data update on home must not cancel its in-flight conversation scope.
-  await page.route('**/api/sessions/*/snapshot', async route => {
+  await page.route(url => /^\/api\/sessions\/[^/]+\/snapshot$/.test(url.pathname), async route => {
     if (firstSnapshot) {
       firstSnapshot = false
       await new Promise(resolve => setTimeout(resolve, 300))

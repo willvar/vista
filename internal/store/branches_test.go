@@ -249,7 +249,7 @@ func TestNestedForkReferencesTheSameMessagesAndBoundsOutputs(t *testing.T) {
 	reader, err := OpenReadOnly(path)
 	check(err)
 	defer reader.Close()
-	point, err := reader.ConversationSnapshot(ctx, grandchild)
+	point, err := reader.ConversationSnapshot(ctx, grandchild, MaxConversationSnapshotLimit)
 	check(err)
 	if len(point.Messages) != 5 || point.Messages[0].ID != first.ID {
 		t.Fatalf("snapshot discarded inherited records: %+v", point)

@@ -112,6 +112,11 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
   const scopeActive = () => !disposed && routeProfileId(route.params) === profileId
   let stopActivity: (() => void) | undefined
   const conversation = useConversation({ client, sessions, modelCatalog, error, busy, refresh: refreshSessions, translate: t, profileId, interactionPreferences, serverDrafts: true,
+    acceptResolvedSession: session => {
+      if (session.open || route.name !== 'session' || route.params.id !== session.id) return true
+      void router.replace(pathInProfile('/sessions'))
+      return false
+    },
     onSessionStarted: async session => { if (scopeActive()) await router.push(pathInProfile(`/sessions/${session.id}`)) } })
   const stopProfileGuard = router.beforeEach(async to => {
     if (!scopeActive() || routeProfileId(to.params) === profileId) return
@@ -139,6 +144,8 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
         const activeID = selected.value?.id
         const routedID = route.name === 'session' ? String(route.params.id) : ''
         const target = activeID || routedID
+        // The direct route's snapshot already owns this lookup.
+        if (target && conversation.openingSessionId.value === target) return
         // Not having a row is normal in a paged list. Only the single-session
         // checkpoint can distinguish an off-page conversation from a deletion.
         const window = sidebar.snapshot.value
@@ -297,18 +304,18 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
     if (!scopeActive()) return
     const id = route.name === 'session' ? String(route.params.id || '')
       : typeof route.query.session === 'string' ? route.query.session : ''
-    let item = resolved?.id === id ? resolved : sessions.value.find(session => session.id === id && session.open)
-    if (id && !item && selected.value?.id !== id) {
-      const target = workspacePath.value
-      try {
-        const point = await client.request<SyncCheckpoint>(`/sessions/${id}/checkpoint`, { signal: routeRequests.signal })
-        if (!scopeActive() || workspacePath.value !== target) return
-        item = point.session
-      } catch (cause) { if (scopeActive() && workspacePath.value === target && !(cause instanceof VistaAPIError && cause.status === 404)) error.value = String(cause) }
-    }
-    if (item && selected.value?.id !== item.id) await conversation.selectSession(item)
-    else if (route.name === 'home') conversation.clearSession()
+    if (id && selected.value?.id !== id && conversation.openingSessionId.value !== id) {
+      const item = resolved?.id === id ? resolved : sessions.value.find(session => session.id === id && session.open)
+      await conversation.selectSession(item || id)
+    } else if (route.name === 'home') conversation.clearSession()
   }
+  watch(conversation.synchronization, state => {
+    const id = conversation.openingSessionId.value
+    if (state.httpStatus === 404 && id && scopeActive() && route.name === 'session' && id === route.params.id) {
+      conversation.clearSession()
+      void router.replace(pathInProfile('/'))
+    }
+  })
   let composing = false
   let compositionEndedAt = -Infinity
   function compositionStart() { composing = true }
@@ -341,6 +348,7 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
     window.addEventListener('online', resumeState)
     window.addEventListener('pageshow', restorePage)
     document.addEventListener('visibilitychange', resumeState)
+    if (route.name !== 'home') void syncRoute()
     void interactionPreferences.load(routeRequests.signal).then(() => {
       if (scopeActive()) stateSync.start(debugMode.value && !document.hidden)
     })

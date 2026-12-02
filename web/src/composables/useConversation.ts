@@ -21,6 +21,7 @@ export type ConversationOptions = {
   interactionPreferences?: InteractionPreferences
   serverDrafts?: boolean
   profileId?: string
+  acceptResolvedSession?: (session: Session) => boolean
   onSessionStarted?: (session: Session) => Promise<void>
 }
 type Scope = { id: string; generation: number; controller: AbortController; initialSelectionVersion?: number; sync?: ReturnType<typeof createConversationSync> }
@@ -33,7 +34,7 @@ function mergeOutputSnapshot<T extends { id: string }>(snapshot: T[], current: T
   return [...newer, ...snapshot.filter(item => !newerIDs.has(item.id))]
 }
 
-export function useConversation({ client, sessions, modelCatalog, error, busy, refresh, translate: t, profileId = 'default', interactionPreferences = useInteractionPreferences(undefined, undefined, profileId), serverDrafts = false, onSessionStarted }: ConversationOptions) {
+export function useConversation({ client, sessions, modelCatalog, error, busy, refresh, translate: t, profileId = 'default', interactionPreferences = useInteractionPreferences(undefined, undefined, profileId), serverDrafts = false, acceptResolvedSession, onSessionStarted }: ConversationOptions) {
   const { rememberedModel, reasoningByModelId: reasoningByModel } = interactionPreferences
   const draftPrefix = profileStorageKey(draftStoragePrefix, profileId)
   const welcomeKey = profileStorageKey(welcomeDraftStorageKey, profileId)
@@ -45,6 +46,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   const synchronization = ref<ConversationSyncStatus>({ phase: 'ready' })
   const syncDiagnostics = ref<ConversationSyncDiagnostics | null>(null)
   const snapshotReady = ref(false)
+  const openingSessionId = ref('')
   const viewRevision = ref(0)
   let acknowledgedReplySequence = 0
   let auxiliaryRevision = 0
@@ -232,8 +234,11 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   let olderActivityCursor = 0
   let readingSequence = 0
 
+  function ownsScope(scope: Scope): boolean {
+    return currentScope === scope && generation === scope.generation && !scope.controller.signal.aborted
+  }
   function current(scope: Scope): boolean {
-    return currentScope === scope && generation === scope.generation && selected.value?.id === scope.id && !scope.controller.signal.aborted
+    return ownsScope(scope) && selected.value?.id === scope.id
   }
   async function request<T>(scope: Scope, path: string, options: RequestInit = {}) {
     return client.request<T>(path, { ...options, signal: scope.controller.signal })
@@ -346,7 +351,14 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     return () => { if (followsLatest === reader) followsLatest = () => false }
   }
   function applySnapshot(scope: Scope, snapshot: ConversationSnapshot, preferLatest = false) {
-    if (!current(scope) || snapshot.throughSequence < state.lastEvent) return
+    if (!ownsScope(scope) || snapshot.throughSequence < state.lastEvent) return
+    if (openingSessionId.value === scope.id) {
+      if (acceptResolvedSession?.(snapshot.session) === false) {
+        clearSession(false)
+        return
+      }
+      adoptSession(snapshot.session)
+    }
     // Routing can start from a workspace list captured before the first send.
     // Restore the saved choice once, unless the user has since edited it.
     // Locally created first-send scopes keep their not-yet-persisted choice.
@@ -388,6 +400,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (scope.sync) return scope.sync.start()
     const sync = scope.sync = createConversationSync({
       client, sessionId: scope.id, scope: scope.generation, signal: scope.controller.signal,
+      snapshotLimit: 20,
       cursor: () => state.lastEvent, replySequence: () => acknowledgedReplySequence,
       inputQueue: () => ({ count: state.queuedInputs.length, paused: state.inputQueuePaused }),
       applyEvent: (event, live) => { if (current(scope)) handleEvent(event, live) },
@@ -411,8 +424,8 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
           ? { ...verified, waitingForBackground: item.waitingForBackground, branchGroup: item.branchGroup }
           : item)
       },
-      status: status => { if (current(scope)) synchronization.value = status },
-      diagnostics: value => { if (current(scope)) syncDiagnostics.value = value },
+      status: status => { if (ownsScope(scope)) synchronization.value = status },
+      diagnostics: value => { if (ownsScope(scope)) syncDiagnostics.value = value },
     })
     const { signal } = scope.controller
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
@@ -461,7 +474,10 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   }, { flush: 'sync' })
   watch(modelCatalog, catalog => {
     const primary = configuredConversationModel(catalog)
-    if (selectedModel.value !== primary) {
+    if (selectedModel.value === primary) return
+    // Direct history can arrive before the first usable model list.
+    if (!selectedModel.value && selected.value) restoreSelection(selected.value)
+    else {
       selectedModel.value = primary
       selectedProcessingTier.value = ''
     }
@@ -528,6 +544,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     firstSendController = null
     currentScope?.controller.abort()
     currentScope = null
+    openingSessionId.value = ''
     sessionAction.value = null
     synchronization.value = { phase: 'ready' }
     syncDiagnostics.value = null
@@ -579,13 +596,10 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     localReasoning.value = saved && session.manualReasoningEffort ? { modelKey: saved, effort: session.manualReasoningEffort } : undefined
     selectedProcessingTier.value = selectedModel.value === saved ? session.processingTier || '' : ''
   }
-  async function selectSession(session: Session) {
-    session = mergeSessionTitle(session, selected.value)
-    clearSession(false)
+  function adoptSession(session: Session) {
     if (persisted) restoringDraft = true
-    const scope: Scope = { id: session.id, generation, controller: new AbortController(), initialSelectionVersion: selectionVersion }
-    currentScope = scope
     selected.value = session
+    openingSessionId.value = ''
     attachedImages.value = analysisImageDrafts.get(session.id) || []
     analysisImageDrafts.delete(session.id)
     draft.value = readDraft(session.id)
@@ -593,6 +607,18 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     restoringDraft = false
     selectDraft()
     restoreSelection(session)
+  }
+  async function selectSession(target: Session | string) {
+    const id = typeof target === 'string' ? target : target.id
+    if (openingSessionId.value === id) return
+    const session = typeof target === 'string' ? null : mergeSessionTitle(target, selected.value)
+    clearSession(false)
+    const scope: Scope = { id, generation, controller: new AbortController(), initialSelectionVersion: selectionVersion }
+    currentScope = scope
+    // A direct URL has only an ID. The same snapshot that supplies the
+    // history establishes the session; no guessed editable state is exposed.
+    if (session) adoptSession(session)
+    else openingSessionId.value = id
     await connectStream(scope)
   }
   async function loadAuxiliary(scope: Scope) {
@@ -866,6 +892,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     try {
       // Reading older history must not recall an older question as the latest one.
       let page = state.hasNewer ? await request<Message[]>(scope, `/sessions/${scope.id}/messages`) : state.messages
+      let hasOlder = state.hasNewer ? page.length === 100 : state.hasOlder
       let before = Infinity
       while (canRestore()) {
         const message = page.filter(item => item.role === 'user').at(-1)
@@ -874,9 +901,10 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
           draft.value = message.content
           return true
         }
-        if (page.length < 100 || !page[0] || page[0].sequence >= before) return false
+        if (!hasOlder || !page[0] || page[0].sequence >= before) return false
         before = page[0].sequence
         page = await request<Message[]>(scope, `/sessions/${scope.id}/messages?before=${before}`)
+        hasOlder = page.length === 100
       }
     } catch (failure) { report(scope, failure) }
     finally { if (recallingScope === scope) recallingScope = null }
@@ -1287,7 +1315,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     selectedProcessingTier, processingTiers, chooseProcessingTier,
      pendingInputs, inputQueuePaused, pendingBusy, mutateInput, resumeInputs, compaction, compacting, compactionResult, contextUsage, canCompact, compactSession, manualCompacting, compactionRequestPending, continueAfterCompaction, fillContinueDraft,
     draft, quotedTexts, quoteSelection, removeQuote, agentWorking, agentStatus, hasTaskDetails, recallLastUserMessage,
-    synchronization, syncDiagnostics, snapshotReady, viewRevision, resynchronize, renderFailure, setFollowLatest,
+    synchronization, syncDiagnostics, snapshotReady, openingSessionId, viewRevision, resynchronize, renderFailure, setFollowLatest,
     selectSession, clearSession, refreshConversation, loadOlderActivity, showRecentActivity, loadOlder, loadNewer, loadLatest, markRead,
     send, submitMessage, analyzingFailure, canAnalyzeFailure, analyzeFailure, canRetryFailure, retryFailure, submitQuestion, cancelExecution, readModelOutput, modelOutputLoading, modelOutputFailure,
     fullMessageText, resultsForMessage, resultsForRun, resultsForTrace, traceSegment, trailingTrace, runStartedAt, runReplyTurns, runActivityAnchor, firstRunSequence, liveDrafts,

@@ -15,7 +15,7 @@ const responsiveFiles = [
 const responsiveTitles: Record<string, string> = {
   'agent-settings': 'full-screen instructions|General and Personalization remain usable|Personalization saves delegation|automatic titles toggle|desktop-only login startup',
   'compaction': 'short referenced summaries|an automatic summary appears|manual compaction preserves chat and draft|interrupted manual compaction',
-  'execution-flow': 'saved replies and default tool rows|execution messages appear|interleaved main and child|long chronological execution|new execution steps|expanded execution history|continuous history prepares|historical full text|earlier history shows a row-local loader|current action, timing|stopping a run|new runs clear|write_file diffs|truncated file and search|usage totals|multi-megabyte process logs|switching monitored processes|token usage uses',
+  'execution-flow': 'complete saved replies open before held|execution messages appear|interleaved main and child|long chronological execution|new execution steps|expanded execution history|continuous history prepares|historical full text|earlier history shows a row-local loader|current action, timing|stopping a run|new runs clear|write_file diffs|truncated file and search|usage totals|multi-megabyte process logs|switching monitored processes|token usage uses',
   'iteration': 'configured defaults, pending controls|processing tier follows the selected model',
   'mcp-settings': 'MCP dialogs and long tools stay readable',
   'model-catalog': 'OMP and models.dev updates live|catalog conflicts identify',
@@ -93,7 +93,7 @@ const consumers: [RegExp, string[]][] = [
   [/^internal\/store\/(?:restart|runtime_events|jobs|output_links|checklist)|^internal\/server\/(?:runtime_events|worker_lifecycle|memory_settings|execution)/, ['conversation', 'sessions', 'about']],
   [/^internal\/store\/compaction|^internal\/server\/(?:compaction|worker_results_context)/, ['conversation']],
   [/^internal\/store\/(?:branch_history|history_versions|branches)\.go$|^internal\/server\/revert\.go$|^web\/src\/ConversationHistoryVersions\.vue$/, ['conversation', 'sessions']],
-  [/^internal\/store\/(?:display_messages|message_results|conversation_snapshot|records)|^internal\/server\/(?:events|compaction_messages|message_results)/, ['conversation', 'sessions', 'statistics']],
+  [/^internal\/store\/(?:display_messages|message_results|conversation_snapshot|records)|^internal\/server\/(?:events|compaction_messages|message_results|snapshot_cache)/, ['conversation', 'sessions', 'statistics']],
   [/^internal\/provider\/(?:prompt_cache|cache_|bedrock_cache|codex_routing|request_state|catalog(?:_credentials|_resolve)?\.go$)|^internal\/modelcatalog\/|^internal\/server\/(?:model_settings|custom_models|local_models|model_directory|model_selection|model_credentials|provider_settings|provider_import|processing_tiers|connection_statistics)/, ['models', 'conversation']],
   [/^web\/src\/(?:Provider|Model|DefaultModel|Reasoning|ConversationResponseOptions|ConnectionUsage)|^web\/src\/(?:state\/model|composables\/useProvider)|^internal\/(?:model|models|selection)\//, ['models', 'conversation']],
   [/^web\/src\/(?:AgentSettings|Delegation|BranchingSettings)|^internal\/(?:agentconfig)\//, ['personalization', 'conversation']],

@@ -20,6 +20,35 @@ function message(id: string, runId: string, sequence: number, role: string, cont
   return { id, runId, sequence, role, content, createdAt: new Date().toISOString() }
 }
 
+test('a direct conversation opens while its workspace list is held', { tag: '@responsive' }, async ({ page, vista }) => {
+  const target = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Direct conversation' }) })
+  const path = `/sessions/${target.id}`
+  await vista.api(`${path}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Saved direct-route request' }) })
+  await expect.poll(async () => (await vista.api(`${path}/checkpoint`)).session.executing).toBe(false)
+  const held = gate()
+  const requested = gate()
+  await page.route(url => url.pathname === '/api/sessions' && url.searchParams.has('page'), async route => {
+    requested.release()
+    await held.wait
+    await route.continue()
+  })
+  const reads: string[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (request.method() === 'GET' && url.pathname.startsWith(`/api${path}/`)) reads.push(url.pathname)
+  })
+  try {
+    await page.goto(vista.origin + path)
+    await requested.wait
+    await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
+    const reply = page.locator('.messages article.assistant:not(.main-output) .markdown')
+    await expect(reply).toHaveText('Mock reply: Hi')
+    await expect(reply).toBeInViewport()
+    expect(reads.filter(value => value.endsWith('/snapshot'))).toHaveLength(1)
+    expect(reads.filter(value => value.endsWith('/checkpoint'))).toHaveLength(0)
+  } finally { held.release() }
+})
+
 test('switching sessions ignores a delayed history response and keeps the new draft', { tag: '@smoke' }, async ({ page, vista }) => {
   const first = await vista.api('/sessions', { method: 'POST', body: '{}' })
   const second = await vista.api('/sessions', { method: 'POST', body: '{}' })

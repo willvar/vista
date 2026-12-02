@@ -26,6 +26,7 @@ const props = defineProps<{
   layout: Record<string, TimelineLayout>
   paused: boolean
   detailed: boolean
+  recentOnly: boolean
 }>()
 const emit = defineEmits<{ inspect: [event?: Event]; entries: [value: TraceTimelineEntry[], ready: boolean]; measure: [element: Element | null] }>()
 const { t } = useI18n()
@@ -135,8 +136,8 @@ function expandNodes(keys: string[]) {
     if (node) hydrateNode(node)
   }
 }
-// The measured viewport starts the first read. Once started, let that range
-// finish: inserting its pages can briefly move every trace row off screen.
+// Reading this segment keeps its cursor when the visible rows change. A tail
+// view reads one page; deliberate history navigation can extend it.
 watch([hasDetails, () => props.detailed], ([details, visible]) => { if (details && visible) expanded.value = true }, { immediate: true })
 const orphanAgents = computed(() => agents.value.filter(entry => entry.task.id !== 'main' && !entry.task.nodes.length))
 const showStatus = computed(() => !!overviewFailure.value || debugMode.value || !!failure.value || emptyReply.value)

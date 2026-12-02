@@ -52,7 +52,7 @@ func TestDisplayMessagesProjectCompactionWithoutChangingCanonicalHistory(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, err := s.ConversationSnapshot(ctx, "s")
+	view, err := s.ConversationSnapshot(ctx, "s", MaxConversationSnapshotLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestDisplayMessagesKeepFinalChecklistInternalWithStableReplyPaging(t *testi
 						t.Fatal(err)
 					}
 				}
-				view, err := s.ConversationSnapshot(ctx, "s")
+				view, err := s.ConversationSnapshot(ctx, "s", MaxConversationSnapshotLimit)
 				if err != nil {
 					t.Fatal(err)
 				}
