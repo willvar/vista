@@ -111,9 +111,11 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
   let disposed = false
   const scopeActive = () => !disposed && routeProfileId(route.params) === profileId
   let stopActivity: (() => void) | undefined
+  // Schedule history is an explicit read-only entry, not a request to reopen a session.
+  const readingHistory = () => route.name === 'session' && route.query.history === '1'
   const conversation = useConversation({ client, sessions, modelCatalog, error, busy, refresh: refreshSessions, translate: t, profileId, interactionPreferences, serverDrafts: true,
     acceptResolvedSession: session => {
-      if (session.open || route.name !== 'session' || route.params.id !== session.id) return true
+      if (session.open || readingHistory() || route.name !== 'session' || route.params.id !== session.id) return true
       void router.replace(pathInProfile('/sessions'))
       return false
     },
@@ -171,7 +173,7 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
         }
         if (target && routedID === target) {
           if (!item) { await router.replace(pathInProfile('/')); return }
-          if (!item.open && selected.value?.id !== target) { await router.replace(pathInProfile('/sessions')); return }
+          if (!item.open && !readingHistory() && selected.value?.id !== target) { await router.replace(pathInProfile('/sessions')); return }
         }
         // A new session can receive an update before its first send leaves
         // home. Only actual route navigation may clear that in-flight scope.

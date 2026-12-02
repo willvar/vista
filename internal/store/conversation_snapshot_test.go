@@ -11,6 +11,46 @@ import (
 	"vista/internal/workerproto"
 )
 
+func TestConversationSnapshotRetainsMediaOutsideRecentEventTail(t *testing.T) {
+	s := revertStore(t)
+	ctx := context.Background()
+	if _, _, err := s.BeginRun(ctx, "s", "r", "u", "generate a clip"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.ConversationSnapshot(ctx, "s", 20)
+	if err != nil || len(first.Messages) != 1 {
+		t.Fatalf("seed visible input: %+v %v", first.Messages, err)
+	}
+	sequence := first.Messages[0].Sequence
+	latest := int64(0)
+	for _, status := range []string{"started", "succeeded"} {
+		entry, err := s.AppendRunEvent(ctx, "s", "r", "tool", map[string]any{"runId": "r", "status": status,
+			"tool": map[string]any{"name": "generate_video", "callId": "clip", "sourceSequence": sequence}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		latest = entry.Sequence
+	}
+	for i := 0; i < 25; i++ {
+		if _, err := s.AppendModelDelta(ctx, "s", "r", 1, 0, "later output"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view, err := s.ConversationSnapshot(ctx, "s", 20)
+	if err != nil || !view.HasOlderEvents || view.EventsBefore <= latest {
+		t.Fatalf("fixture did not move the media outside the recent event page: %+v %v", view.SyncCheckpoint, err)
+	}
+	var got []int64
+	for _, event := range view.Events {
+		if event.Kind == "tool" {
+			got = append(got, event.Sequence)
+		}
+	}
+	if !reflect.DeepEqual(got, []int64{latest}) {
+		t.Fatalf("media projection should keep only the latest event (want %d, got %v)", latest, got)
+	}
+}
+
 func TestConversationSnapshotRetainsBackgroundWaitAcrossLaterEvents(t *testing.T) {
 	s := revertStore(t)
 	ctx := context.Background()
