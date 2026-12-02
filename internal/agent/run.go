@@ -423,7 +423,6 @@ turnLoop:
 			requestMessages = append(requestMessages, provider.ChatMessage{Role: "system", Content: "The previous model response was interrupted. Continue the user's current task from the completed history. Do not repeat tools with recorded results or assume the interrupted response completed."})
 			resumeStream = false
 		}
-		streamed := false
 		requestCtx := withModelDiagnostics(ctx, modeltrace.Scope{Enabled: command.Debug, SessionID: command.SessionID, RunID: command.RunID, TaskID: command.TaskID, Turn: turnID, Purpose: "conversation"}, emit)
 		requestCtx = provider.WithModelRetryObserver(requestCtx, func(retry provider.ModelRetry) error {
 			if retry.Status == "requesting" {
@@ -436,19 +435,13 @@ turnLoop:
 			return emit(workerproto.Result{RunID: command.RunID, Kind: "model_retry", Turn: turnID, Depth: depth, Status: retry.Status, ModelRetry: state})
 		})
 		turn, err := provider.ModelTurnStreamWithReasoning(requestCtx, command.Model, requestMessages, offeredTools,
-			func(fragment string) error {
-				streamed = streamed || fragment != ""
-				return appendStream("model_delta", fragment)
-			},
-			func(fragment string) error {
-				streamed = streamed || fragment != ""
-				return appendStream("model_reasoning_delta", fragment)
-			})
+			func(fragment string) error { return appendStream("model_delta", fragment) },
+			func(fragment string) error { return appendStream("model_reasoning_delta", fragment) })
 		if flushErr := flushStream(); flushErr != nil {
 			return "", flushErr
 		}
 		if err != nil {
-			if depth == 0 && ctx.Err() == nil && streamed && provider.IsModelStreamDisconnect(err) && streamContinuations < maxStreamContinuations {
+			if depth == 0 && ctx.Err() == nil && provider.IsModelStreamDisconnect(err) && streamContinuations < maxStreamContinuations {
 				pendingTools, pendingJobs := scope.events.pendingKinds(command.RunID, command.TaskID)
 				unknown := pendingTools || pendingJobs || scope.delegations.hasUncollectedRequired(command.TaskID)
 				for _, message := range messages {
