@@ -24,4 +24,4 @@ const KimiCodeVersion = "2.8.1"
 const ClineVersion = "3.0.76"
 
 // CopilotVersion tracks @github/copilot@latest.
-const CopilotVersion = "1.0.118"
+const CopilotVersion = "1.0.119"
