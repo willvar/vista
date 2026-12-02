@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures'
-import { scrollToConversationEntry } from './conversation-scroll'
+import { scrollConversationTo, scrollToConversationEntry } from './conversation-scroll'
 import { test as historyTest } from './long-history-fixture'
 
 test.describe('interleaved reply text and reasoning', () => {
@@ -22,11 +22,13 @@ test.describe('interleaved reply text and reasoning', () => {
       await page.getByRole('button', { name: 'Send', exact: true }).click()
       for (const reload of [false, true]) {
         if (reload) await page.reload()
-        await expect(opening).toHaveText('Opening🙂.')
         await expect(reasoning).toHaveText('Checking one. Checking two. Checking three.')
+        await scrollToConversationEntry(page, '.main-output .markdown')
+        await expect(opening).toHaveText('Opening🙂.')
         await expect.poll(order).toEqual(['Opening🙂.', 'Checking one. Checking two. Checking three.'])
         await expect(page.locator('.message-row.assistant .reply-footer')).toHaveCount(0)
       }
+      await scrollConversationTo(page, 1)
       release()
       await expect(answer.locator('.markdown')).toHaveText('Final answer🙂.')
       const sessionPath = new URL(page.url()).pathname
@@ -43,6 +45,7 @@ test.describe('interleaved reply text and reasoning', () => {
           reads.length = 0
           await page.reload()
         }
+        await scrollToConversationEntry(page, '.main-output .markdown', outputs[0].sequence)
         await expect(opening).toHaveText('Opening🙂.')
         await expect(answer.locator('.markdown')).toHaveText('Final answer🙂.')
         await expect(reasoning).toHaveText('Checking one. Checking two. Checking three.')
@@ -116,12 +119,14 @@ test.describe('persistent main output', () => {
       await page.locator('.sender-card textarea').fill('Cancel progress')
       await page.locator('.sender-card textarea').press('Control+Enter')
       await expect(page.locator('.main-output')).toContainText('Progress 1.')
+      await scrollToConversationEntry(page, '[data-step-key="reasoning/main/1"]')
       await expect(page.locator('.trace-reasoning')).toContainText('Private progress reasoning.')
       const id = new URL(page.url()).pathname.split('/').at(-1)!
       await vista.api(`/sessions/${id}/cancel`, { method: 'POST' })
       await expect(page.locator('.live-response')).toHaveCount(0)
       await expect(page.locator('.main-output')).toContainText('Progress 1.')
       await page.reload()
+      await scrollToConversationEntry(page, '[data-step-key="reasoning/main/1"]')
       await expect(page.locator('.main-output')).toContainText('Progress 1.')
       await expect(page.locator('.trace-reasoning')).toContainText('Private progress reasoning.')
       await expect(page.locator('.main-output')).toHaveCount(1)
@@ -132,11 +137,13 @@ test.describe('persistent main output', () => {
     await page.reload()
     await page.locator('.sender-card textarea').fill('Fail progress')
     await page.locator('.sender-card textarea').press('Control+Enter')
-    await expect(page.locator('.main-output')).toContainText('Progress 1.')
+    await expect(page).toHaveURL(/\/sessions\/[^/?#]+$/)
     const id = new URL(page.url()).pathname.split('/').at(-1)!
     await expect.poll(async () => (await vista.api('/sessions')).find((s: any) => s.id === id)?.executing).toBe(false)
     for (const reload of [false, true]) {
       if (reload) await page.reload()
+      await scrollToConversationEntry(page, '[data-step-key="reasoning/main/1"]')
+      await scrollToConversationEntry(page, '.main-output .markdown')
       await expect(page.locator('.main-output')).toHaveCount(1)
       await expect(page.locator('.main-output')).toContainText('Progress 1.')
       await expect(page.locator('.live-response')).toHaveCount(0)

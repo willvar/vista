@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures'
+import { scrollToMessage, scrollToConversationEntry } from './conversation-scroll'
 
 test.use({ replyWithPrompt: true })
 
@@ -26,9 +27,10 @@ test('branching defaults off and same-session edits can be recovered', { tag: '@
   const session = await post('/sessions', { title: 'Recoverable timeline' })
   const path = `/sessions/${session.id}`
   const idle = () => expect.poll(async () => (await vista.api(`${path}/checkpoint`)).session.executing).toBe(false)
-  await post(`${path}/messages`, { content: 'Original message' })
+  const sent = await post(`${path}/messages`, { content: 'Original message' })
   await idle()
   await page.goto(vista.origin + path)
+  await scrollToMessage(page, sent.message.sequence)
   const original = page.locator('article.user').filter({ hasText: 'Original message' })
   await expect(original).toBeVisible()
   const sender = page.locator('.sender-card textarea')
@@ -62,10 +64,12 @@ test('branching defaults off and same-session edits can be recovered', { tag: '@
   await post(versionPath, { throughSequence: preview.throughSequence })
   const point = await vista.api(`${path}/snapshot`)
   expect(point.messages.filter((message: { role: string }) => message.role === 'user').map((message: { content: string }) => message.content)).toEqual(['Original message'])
+  await scrollToMessage(page, point.messages.find((message: { role: string }) => message.role === 'user').sequence)
   await expect(original).toBeVisible()
   await expect(title).toHaveText('Title after editing history')
   await expect(page).toHaveURL(vista.origin + path)
   await page.reload()
+  await scrollToConversationEntry(page, 'article.user')
   await expect(original).toBeVisible()
   await expect(title).toHaveText('Title after editing history')
   expect((await vista.api(`${path}/history-versions`)).items).toHaveLength(2)

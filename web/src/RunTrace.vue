@@ -143,7 +143,12 @@ const showStatus = computed(() => !!overviewFailure.value || debugMode.value || 
 const timelineReady = computed(() => segmentActive.value || (!overviewLoading.value && (!!overview.value || !!overviewFailure.value)
   && (!props.detailed || !hasDetails.value || ready.value)))
 const showLoading = computed(() => props.detailed && !timelineReady.value)
-const statusEntry = computed(() => ({ key: '!status', sequence: props.first, lastSequence: props.through ?? props.before }))
+const statusEntry = computed(() => ({
+  key: '!status',
+  // An empty reply is the final outcome, not an execution header.
+  sequence: emptyReply.value && !showLoading.value ? trace.value.finished!.sequence : props.first,
+  lastSequence: props.through ?? props.before,
+}))
 const entries = computed<TraceTimelineEntry[]>(() => showLoading.value ? [statusEntry.value] : [
   ...(showStatus.value ? [statusEntry.value] : []),
   ...items.value.map(node => ({ key: node.key, sequence: node.sequence, lastSequence: node.lastSequence })),

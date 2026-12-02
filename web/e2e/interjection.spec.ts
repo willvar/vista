@@ -1,4 +1,6 @@
 import { test, expect } from './fixtures'
+import { scrollToConversationEntry } from './conversation-scroll'
+import type { Message } from '@vista/client'
 
 test.use({ replyWithPrompt: true, followUpTool: true })
 
@@ -111,7 +113,14 @@ test('delivered input never returns to pending when its HTTP confirmation arrive
     await expect(page.locator('.pending-input')).toHaveCount(0)
     releaseHTTP()
     await expect(sender).toHaveValue('')
-    await expect(page.locator('article.assistant')).toHaveCount(2)
+    let replies: Message[] = []
+    await expect.poll(async () => {
+      const messages: Message[] = await vista.api(`/sessions/${session.id}/messages`)
+      replies = messages.filter(message => message.role === 'assistant')
+      return replies.length
+    }).toBe(2)
+    await scrollToConversationEntry(page, `article[data-reply-sequence="${replies[0]!.sequence}"]`, replies[0]!.sequence)
+    await expect(page.locator('article.assistant[data-reply-sequence]')).toHaveCount(2)
     await expect(page.locator('.composer-send')).not.toHaveAttribute('aria-busy', 'true')
     await expect(page.locator('.pending-input')).toHaveCount(0)
     await expect(page.locator('.conversation-sync-notice')).toHaveCount(0)

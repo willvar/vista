@@ -1,6 +1,7 @@
 import { test, expect } from './fixtures'
 import type { Message } from '@vista/client'
 import { coreSnapshot, installConversationStream } from './conversation-fixture'
+import { scrollToConversationEntry } from './conversation-scroll'
 
 for (const failedRead of [false, true]) {
   test(`short referenced summaries ${failedRead ? 'retain complete text when retry and copy overlap' : 'display and copy complete text after reload'}`, async ({ page, context, vista }) => {
@@ -81,6 +82,15 @@ test.describe('automatic recovery', () => {
       await expect(page.locator('.conversation-execution')).toContainText('The task will resume automatically.')
       await expect(page.getByRole('button', { name: 'Stop current execution', exact: true })).toBeVisible()
     } finally { release() }
+    await expect.poll(async () => (await vista.api('/sessions')).find((item: any) => item.id === session.id).executing).toBe(false)
+    const messages: Message[] = await vista.api(`/sessions/${session.id}/messages`)
+    const summaries = messages.filter(item => item.contextSummary)
+    expect(summaries).toHaveLength(1)
+    const sequence = summaries[0]!.sequence
+    // The continued answer can fill the recent window on a short viewport.
+    const reachSummary = () => scrollToConversationEntry(page, `.message-row[data-timeline-sequence="${sequence}"]`, sequence)
+    await reachSummary()
+
     const summary = page.locator('article[data-context-summary]')
     await expect(summary).toHaveCount(1)
     await expect(summary.locator('.markdown')).toHaveText('Saved verified findings and constraints.')
@@ -96,10 +106,7 @@ test.describe('automatic recovery', () => {
     await page.keyboard.press('Escape')
     await expect(page.locator('.context-status')).toHaveCount(0)
     await expect(page.locator('.context-notice')).toHaveCount(0)
-    await expect.poll(async () => (await vista.api('/sessions')).find((item: any) => item.id === session.id).executing).toBe(false)
-    const messages = await vista.api(`/sessions/${session.id}/messages`)
-    expect(messages.filter((item: any) => item.contextSummary)).toHaveLength(1)
-    expect(messages.slice(-3).map((item: any) => [item.role, !!item.contextSummary])).toEqual([
+    expect(messages.slice(-3).map(item => [item.role, !!item.contextSummary])).toEqual([
       ['user', false], ['assistant', true], ['assistant', false],
     ])
     expect(reads).not.toContain(`/api/sessions/${session.id}/messages`)
@@ -107,6 +114,7 @@ test.describe('automatic recovery', () => {
     expect(lastInput.filter(item => item.role === 'assistant' && String(item.content).startsWith('Summary of completed execution'))).toHaveLength(1)
     expect(lastInput.some(item => item.content === 'Saved verified findings and constraints.')).toBe(false)
     await page.reload()
+    await reachSummary()
     await expect(summary).toHaveCount(1)
     await expect(summary.locator('.markdown')).toHaveText('Saved verified findings and constraints.')
     await expect(summary.locator('.model-call-count')).toHaveText('· 1 model call')

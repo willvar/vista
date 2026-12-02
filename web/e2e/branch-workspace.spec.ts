@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import { scrollToMessage } from './conversation-scroll'
 import { test, expect } from './fixtures'
 import { selectSessions } from './session-manager-actions'
 
@@ -39,8 +40,10 @@ test('a saved branch preference follows the Profile while group activity opens i
   try {
     await page.goto(url(root.id))
     await other.goto(url(root.id))
+    await scrollToMessage(other, sent.message.sequence)
     await expect(other.locator('article.user')).toContainText('A message with alternatives')
     await expect.poll(entryId).toBe(root.id) // Forking didn't select a preference.
+    await scrollToMessage(page, sent.message.sequence)
     await page.locator('article.user').getByRole('button', { name: 'Next branch', exact: true }).click()
     await expect(page).toHaveURL(url(preferred.id))
     await expect.poll(entryId).toBe(preferred.id)
@@ -72,6 +75,7 @@ test('a saved branch preference follows the Profile while group activity opens i
     expect(await entryId()).toBe(preferred.id)
     await other.goto(url(root.id))
     await other.reload()
+    await scrollToMessage(other, sent.message.sequence)
     await expect(other.locator('article.user')).toContainText('A message with alternatives')
     expect(await entryId()).toBe(preferred.id) // Exact URLs and reloads don't write preferences.
 
@@ -153,6 +157,7 @@ test('closing and deleting a conversation apply once to every branch', { tag: '@
   await group.locator('.managed-session-entry').click()
   await expect(page).toHaveURL(`${vista.origin}/sessions/${root.id}`)
   expect((await checkpoint(active.id)).session.open).toBe(false)
+  await scrollToMessage(page, sent.message.sequence)
   const next = page.locator('article.user').getByRole('button', { name: 'Next branch', exact: true })
   if (isMobile) await next.tap()
   else await next.click()
@@ -210,6 +215,7 @@ test('all branches display and edit one title across clients and reconnects', { 
     await expect(title(page)).toHaveText('Renamed in the branch')
     await expect(title(other)).toHaveText('Renamed in the branch')
     await expect(other).toHaveURL(url(root.id))
+    await scrollToMessage(other, message.sequence)
     await expect(other.locator('article.user')).toContainText('A saved message to branch from')
 
     await otherContext.setOffline(true)

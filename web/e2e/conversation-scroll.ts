@@ -14,8 +14,9 @@ export async function scrollConversationTo(page: Page, fraction: number) {
 }
 
 // Seek through the same native scroll range a reader uses. Wait for earlier pages when the target has not been loaded.
-export async function scrollToConversationEntry(page: Page, selector: string, sequence: number, from: 'start' | 'end' = 'start') {
+export async function scrollToConversationEntry(page: Page, selector: string, sequence = -Infinity, from: 'start' | 'end' = 'start') {
   const scroller = page.locator('.messages'), target = scroller.locator(selector)
+  await expect(scroller).toHaveAttribute('aria-busy', 'false')
   // Read one consistent DOM snapshot instead of crossing the browser boundary
   // separately for presence, history bounds and the visible sequence range.
   const inspect = () => scroller.evaluate((element, selector) => {
@@ -35,7 +36,8 @@ export async function scrollToConversationEntry(page: Page, selector: string, se
   }, selector)
   let state = await inspect()
   let low = 0, high = 1, fraction = from === 'end' || sequence === Infinity ? 1 : 0, previousStart = -1
-  for (let attempt = 0; attempt < 80; attempt++) {
+  // Hundreds of compact trace steps span more pages in the shortest viewport.
+  for (let attempt = 0; attempt < 180; attempt++) {
     if (state.visible) break
     const { start, count } = state
     if (start !== previousStart) { low = 0; high = 1; previousStart = start }
@@ -74,4 +76,8 @@ export async function scrollToConversationEntry(page: Page, selector: string, se
   }
   await expect(target, `Conversation entry ${selector} remains reachable`).toBeInViewport()
   return target
+}
+
+export function scrollToMessage(page: Page, sequence: number) {
+  return scrollToConversationEntry(page, `.message-row[data-timeline-sequence="${sequence}"]`, sequence)
 }

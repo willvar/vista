@@ -1,6 +1,8 @@
 import { closeSettings, openSettingsSection } from './settings-navigation'
 import { createHash } from 'node:crypto'
 import { test, expect } from './fixtures'
+import { scrollToConversationEntry } from './conversation-scroll'
+import type { Message } from '@vista/client'
 
 test.use({ imageModel: true })
 
@@ -25,13 +27,17 @@ test('originals survive compaction and closing, and become cleanable only after 
   }
   await send(first.id, 'Inspect original details. ' + 'Keep verified details. '.repeat(180), 'first.png')
   await send(first.id, 'Keep working')
-  const messages = await vista.api(`/sessions/${first.id}/messages`)
+  const messages: Message[] = await vista.api(`/sessions/${first.id}/messages`)
+  const source = messages.find(message => message.role === 'user' && (message.imageCount || 0) > 0)
+  expect(source).toBeDefined()
   await page.goto(`${vista.origin}/sessions/${first.id}`)
   await page.getByRole('button', { name: 'Context', exact: true }).click()
   await page.getByRole('dialog', { name: 'Context', exact: true }).getByRole('button', { name: 'Compact context', exact: true }).click()
   await expect.poll(async () => (await vista.api(`/sessions/${first.id}/context`))?.phase).toBe('compacted')
   expect((await vista.api(`/sessions/${first.id}/messages`)).filter((item: any) => !item.contextSummary)).toEqual(messages)
   await page.reload()
+  const sequence = source!.sequence
+  await scrollToConversationEntry(page, `.message-row[data-timeline-sequence="${sequence}"]`, sequence)
   const thumbnail = page.locator('article.user .message-images img')
   await expect(thumbnail).toHaveCount(1)
   await thumbnail.scrollIntoViewIfNeeded()

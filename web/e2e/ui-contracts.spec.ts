@@ -1,4 +1,5 @@
 import { openAboutAdvanced } from './settings-navigation'
+import { scrollToConversationEntry } from './conversation-scroll'
 import { test, expect } from './fixtures'
 
 test.beforeEach(async ({ vista }) => {
@@ -200,6 +201,7 @@ test.describe('inline execution messages', () => {
       await input.press('Control+Enter')
       await expect(page.locator('article.assistant').last()).toContainText('Final progress answer.')
       await expect(page.getByRole('button', { name: 'Execution process', exact: true })).toHaveCount(0)
+      await scrollToConversationEntry(page, '[data-step-key^="tool/main/"]')
       const tool = page.locator('.ui-thought-chain-node').filter({ hasText: 'Run command' })
       await expect(tool.locator('.trace-step-content')).toHaveCount(0)
       const readFull = tool.locator('button.ui-thought-chain-node-header')
