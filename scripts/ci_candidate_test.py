@@ -45,6 +45,16 @@ class CandidateTests(unittest.TestCase):
             with self.subTest(removed=removed), self.assertRaisesRegex(ValueError, "incomplete"):
                 self.run_checks([[j for j in checks if j["name"] != removed]])
 
+    def test_browser_verdict_uses_report_not_stale_step_metadata(self):
+        checks = [self.result(job, steps) for job, steps in CANDIDATE_STEPS.items()]
+        browser = next(j for j in checks if j["name"] == "Linux browser mobile-landscape")
+        browser["steps"] = [{"name": "Run required viewport checks", "conclusion": None, "started_at": "time"}]
+        self.run_checks([checks])  # certify() still requires the separate matching report.
+        core = next(j for j in checks if j["name"] == "Go race checks")
+        core["steps"] = []
+        with self.assertRaisesRegex(ValueError, "Go race checks"):
+            self.run_checks([checks])
+
     def test_infrastructure_can_be_filled_once_without_replaying_other_jobs(self):
         missing = "Native linux/amd64"
         checks = [self.result(job, steps) for job, steps in CANDIDATE_STEPS.items() if job != missing]
