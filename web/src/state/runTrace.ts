@@ -4,6 +4,8 @@ import { inRunTraceRange, type RunTraceRange } from './runTraceRange.ts'
 
 export type TraceStatus = 'loading' | 'success' | 'error' | 'abort'
 export type TraceSearchOutput = { matches: { path: string; line?: number; text: string; context?: boolean }[]; paths?: string[]; count?: number; filesScanned?: number; truncated: boolean; warnings?: { path: string; error: string }[] }
+type TraceMessageSearchHit = { sessionId: string; title: string; sequence: number; role: string; snippet: string }
+type TraceMessageSearchOutput = { matches: TraceMessageSearchHit[]; hasMore: boolean }
 export type TraceInstructionOutput = { path: string; bytes?: number }[]
 export type TraceFileDiff = { path: string; created: boolean; deleted?: boolean; unified: string; omitted?: 'too_large' | 'unavailable' }
 export type RunTraceNode = {
@@ -15,7 +17,7 @@ export type RunTraceNode = {
   retryReasons?: { attempt: number; reason: string }[]
   input?: { command: string; directory: string; timeoutSeconds: number }
   error?: string; resultSummaryKey?: string; resultSummaryParams?: Record<string, string | number>
-  search?: TraceSearchOutput; instructions?: TraceInstructionOutput; diff?: TraceFileDiff; diffs?: TraceFileDiff[]
+  search?: TraceSearchOutput; messageSearch?: TraceMessageSearchOutput; instructions?: TraceInstructionOutput; diff?: TraceFileDiff; diffs?: TraceFileDiff[]
 }
 export type RunTraceTask = AgentTaskView & { sequence: number; lastSequence: number; background?: boolean; modelId?: string; modelKey?: string; modelProvider?: string; reasoningEffort?: string; failureReason?: string; nodes: RunTraceNode[] }
 export type TraceAgentHierarchyEntry = { task: RunTraceTask; number: number; depth: number; parentId?: string }
@@ -121,7 +123,7 @@ function searchResultPath(root: unknown, path: string): string {
   return root.replace(/[\\/]+$/, '') + separator + path.replaceAll('/', separator)
 }
 
-export function projectToolOutput(raw: string, toolName?: string): Pick<RunTraceNode, 'body' | 'rawBody' | 'markdown' | 'search' | 'instructions' | 'diff' | 'diffs' | 'error' | 'resultSummaryKey' | 'resultSummaryParams'> {
+export function projectToolOutput(raw: string, toolName?: string): Pick<RunTraceNode, 'body' | 'rawBody' | 'markdown' | 'search' | 'messageSearch' | 'instructions' | 'diff' | 'diffs' | 'error' | 'resultSummaryKey' | 'resultSummaryParams'> {
   try {
     const value: unknown = JSON.parse(raw)
     if (Array.isArray(value) && toolOperationLabelKey(toolName) === 'traceOpFindInstructions') {
@@ -170,6 +172,12 @@ export function projectToolOutput(raw: string, toolName?: string): Pick<RunTrace
     if (operation === 'traceOpStopBackground' && fields.status === 'stopping') return { body: '', rawBody: raw, resultSummaryKey: 'traceProcessStopRequested' }
     if (operation === 'traceOpDelegate' && typeof fields.taskId === 'string' && fields.status === 'running') return { body: '', rawBody: raw, resultSummaryKey: 'traceAgentStarted' }
     if (operation === 'traceOpAwaitAgent' && fields.status === 'running' && Array.isArray(fields.pendingTaskIds)) return { body: '', rawBody: raw, resultSummaryKey: 'traceAgentsRunning', resultSummaryParams: { count: fields.pendingTaskIds.length } }
+    if (operation === 'traceOpSearchMessages' && Array.isArray(fields.matches)) {
+      const matches = fields.matches.filter((item): item is TraceMessageSearchHit => item && typeof item.sessionId === 'string' && typeof item.title === 'string'
+        && Number.isInteger(item.sequence) && item.sequence > 0 && typeof item.role === 'string' && typeof item.snippet === 'string')
+      const row = (fields.nextCursor as { row?: unknown } | undefined | null)?.row
+      return { body: '', rawBody: raw, messageSearch: { matches, hasMore: typeof row === 'number' && Number.isInteger(row) && row > 0 } }
+    }
     const warnings = Array.isArray(fields.warnings) ? fields.warnings.filter(item => item && typeof item.path === 'string' && typeof item.error === 'string') : []
     const searchWarnings = warnings.length ? { warnings } : {}
     if (Array.isArray(fields.matches) || (operation === 'traceOpSearch' && Array.isArray(fields.files))) {

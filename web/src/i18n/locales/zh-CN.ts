@@ -826,6 +826,8 @@ export default {
   "traceOpFindFiles": "查找文件",
   "traceFileDeleted": "已删除文件",
   "traceSearchCount": "{count} 条匹配",
+  "traceMessageSearchCount": "本页 {count} 条匹配",
+  "traceMessageSearchMore": "还有后续搜索页。",
   "traceOpWrite": "写入文件",
   "traceOpList": "查看文件",
   "traceOpSearch": "搜索",

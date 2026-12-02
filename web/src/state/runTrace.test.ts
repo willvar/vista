@@ -32,6 +32,20 @@ test('path discovery, count-only searches and saved-output matches have distinct
   assert.equal(saved.search?.truncated,true)
 })
 
+test('conversation searches preserve message coordinates, excerpts and continuation', () => {
+  const matches = [{ sessionId: 'saved-session', title: 'Layout discussion', sequence: 42, role: 'user', snippet: '把上下结构换成左右结构' }]
+  const nextCursor = { row: 12 }
+  const raw = JSON.stringify({ matches, nextCursor })
+  const output = projectToolOutput(raw, 'search_messages')
+  assert.deepEqual(output.messageSearch, { matches, hasMore: true })
+  assert.equal(output.search, undefined)
+  assert.equal(output.rawBody, raw)
+  assert.deepEqual(projectToolOutput(JSON.stringify({ matches }), 'search_messages').messageSearch, { matches, hasMore: false })
+  assert.deepEqual(projectToolOutput(JSON.stringify({ matches: [], nextCursor }), 'search_messages').messageSearch, { matches: [], hasMore: true })
+  assert.deepEqual(projectToolOutput('{"matches":[]}', 'search_messages').messageSearch, { matches: [], hasMore: false })
+  assert.equal(projectToolOutput(raw.slice(0, -1), 'search_messages').messageSearch, undefined)
+})
+
 test('grouped search results restore full paths, context and incomplete-search warnings', () => {
   const warning = { path: '/project/locked', error: 'permission denied' }
   const result = projectToolOutput(JSON.stringify({ root: '/project', files: [

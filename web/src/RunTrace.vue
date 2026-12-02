@@ -121,7 +121,7 @@ function hydrateNode(node: RunTraceNode) {
   const hasArtifact = node.artifactIds.length > 0 || !!node.outputRef?.artifactId
   // An output file can contain only page bytes or logs, not the tool error.
   if (node.truncated && node.status === 'error' && !node.error
-    || !hasArtifact && (node.truncated || !node.body && !!node.rawBody && !node.search && !node.instructions)) void loadNode(node.lastSequence)
+    || !hasArtifact && (node.truncated || !node.body && !!node.rawBody && !node.search && !node.messageSearch && !node.instructions)) void loadNode(node.lastSequence)
 }
 watch(() => trace.value.nodes, nodes => {
   const opened = new Set(expandedNodes.value)

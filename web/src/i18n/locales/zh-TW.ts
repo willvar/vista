@@ -773,6 +773,8 @@ export default { ...base, ...{
   "traceOpFindFiles": "查詢檔案",
   "traceFileDeleted": "已刪除檔案",
   "traceSearchCount": "{count} 條匹配",
+  "traceMessageSearchCount": "本頁 {count} 條匹配",
+  "traceMessageSearchMore": "還有後續搜尋頁。",
   "traceOpWrite": "寫入檔案",
   "traceOpList": "檢視檔案",
   "traceOpSearch": "搜尋",

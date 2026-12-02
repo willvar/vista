@@ -2416,6 +2416,63 @@ test('grouped search results keep full paths and permission warnings after refre
   }
 })
 
+test('conversation message search renders inline and saved hits, and distinguishes an empty page @responsive', async ({ page, mockOrigin }) => {
+  const hit = { sessionId: 'layout-session', title: 'Layout discussion', sequence: 42, role: 'user', snippet: '把上下结构换成左右结构\n<layout>' }
+  const matches = Array.from({ length: 10 }, (_, index) => ({ ...hit, sequence: hit.sequence + index, snippet: `Saved excerpt ${index + 1}: ${hit.snippet}` }))
+  const nextCursor = { row: 27 }
+  const full = JSON.stringify({ matches, nextCursor })
+  const artifactId = 'artifact-message-search'
+  const outputPath = `/sessions/execution-session/artifacts/${artifactId}/output`
+  const fixture = await mockExecution(page, mockOrigin, hydrationEvents().slice(0, 2), { outputContents: { [outputPath]: full } })
+  for (const [callId, content, saved] of [
+    ['message-hit', JSON.stringify({ matches: [hit] })],
+    ['message-empty', JSON.stringify({ matches: [] })],
+    ['message-continue', JSON.stringify({ matches: [], nextCursor })],
+    ['message-saved', full.slice(0, 512), true],
+  ] as const) {
+    const tool = { callId, name: 'search_messages', summary: '左右结构' }
+    fixture.append('tool', { turn: 1, status: 'started', tool, content: '' })
+    const outputRef = saved ? { artifactId, bytes: Buffer.byteLength(full) } : undefined
+    if (outputRef) fixture.append('artifact', { id: artifactId, callId, status: 'succeeded', bytes: outputRef.bytes, complete: true })
+    fixture.append('tool', { turn: 1, status: 'succeeded', tool: { ...tool, outputRef, truncated: !!saved }, content })
+  }
+  const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
+  const open = async (callId: string) => {
+    const title = await scrollToTraceStep(page, trace, fixture.runId, `tool/main/${callId}`)
+    await readFull(title)
+    return stepNode(title)
+  }
+  const inline = await open('message-hit')
+  await expect(inline.locator('.trace-result-summary')).toHaveText('Matches on this page: 1')
+  await expect(inline.locator('.trace-message-search-results li')).toHaveCount(1)
+  await expect(inline.locator('.trace-search-path')).toHaveText('Layout discussion · #42')
+  await expect(inline.locator('.trace-output')).toHaveText(hit.snippet)
+
+  const empty = await open('message-empty')
+  await expect(empty.locator('.trace-result-summary')).toHaveText('Matches on this page: 0')
+  await expect(empty).toContainText('No matches found.')
+  const continued = await open('message-continue')
+  await expect(continued.locator('.trace-result-summary')).toHaveText('Matches on this page: 0')
+  await expect(continued).toContainText('More search pages are available.')
+  await expect(continued).not.toContainText('No matches found.')
+
+  expect(fixture.outputReads).toEqual([])
+  const saved = await open('message-saved')
+  await expect(saved.locator('.trace-result-summary')).toHaveText('Matches on this page: 10')
+  await expect(saved.locator('.trace-message-search-results li')).toHaveCount(10)
+  await expect(saved.locator('.trace-output').last()).toHaveText(matches[9].snippet)
+  await expect(saved).toContainText('More search pages are available.')
+  expect(fixture.outputReads).toEqual([`${outputPath}?full=1`])
+  await assertNoHorizontalOverflow(page)
+
+  await page.reload()
+  const replayed = await open('message-hit')
+  await expect(replayed.locator('.trace-result-summary')).toHaveText('Matches on this page: 1')
+  await expect(replayed.locator('.trace-output')).toHaveText(hit.snippet)
+  expect(fixture.nodeReads).toEqual([])
+  expect(fixture.unexpected).toEqual([])
+})
+
 test('truncated file and search steps hydrate on expansion, and jump to latest resumes following', async ({ page, mockOrigin }, testInfo) => {
   const fixture = await mockExecution(page, mockOrigin, hydrationEvents())
   const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)

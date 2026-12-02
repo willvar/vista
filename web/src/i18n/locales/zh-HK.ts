@@ -395,6 +395,7 @@ export default { ...base, ...{
   "traceOpRead": "讀取文件",
   "traceOpFindFiles": "查找文件",
   "traceFileDeleted": "已刪除文件",
+  "traceMessageSearchMore": "還有後續搜索頁。",
   "traceOpWrite": "寫入文件",
   "traceOpList": "查看文件",
   "traceOpSearch": "搜索",

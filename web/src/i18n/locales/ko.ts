@@ -826,6 +826,8 @@ export default {
   "traceOpFindFiles": "파일 찾기",
   "traceFileDeleted": "파일 삭제됨",
   "traceSearchCount": "일치 항목 {count}개",
+  "traceMessageSearchCount": "이 페이지의 일치 항목: {count}개",
+  "traceMessageSearchMore": "다음 검색 페이지가 있습니다.",
   "traceOpWrite": "파일 쓰기",
   "traceOpList": "파일 탐색",
   "traceOpSearch": "검색",

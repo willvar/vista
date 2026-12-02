@@ -826,6 +826,8 @@ export default {
   "traceOpFindFiles": "Buscar archivos",
   "traceFileDeleted": "Archivo eliminado",
   "traceSearchCount": "{count} coincidencias",
+  "traceMessageSearchCount": "Coincidencias en esta página: {count}",
+  "traceMessageSearchMore": "Hay más páginas de búsqueda.",
   "traceOpWrite": "Escribir archivo",
   "traceOpList": "Explorar archivos",
   "traceOpSearch": "Buscar",
