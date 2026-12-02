@@ -826,6 +826,8 @@ export default {
   "traceOpFindFiles": "ファイルを検索",
   "traceFileDeleted": "ファイルを削除しました",
   "traceSearchCount": "{count} 件の一致",
+  "traceMessageSearchCount": "このページの一致件数：{count} 件",
+  "traceMessageSearchMore": "検索を続けられます。",
   "traceOpWrite": "ファイルを書く",
   "traceOpList": "ファイルを一覧表示",
   "traceOpSearch": "検索",

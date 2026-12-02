@@ -823,6 +823,8 @@ export default {
   "traceOpFindFiles": "Find files",
   "traceFileDeleted": "File deleted",
   "traceSearchCount": "{count} matches",
+  "traceMessageSearchCount": "Matches on this page: {count}",
+  "traceMessageSearchMore": "More search pages are available.",
   "traceOpWrite": "Write file",
   "traceOpList": "Browse files",
   "traceOpSearch": "Search",

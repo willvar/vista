@@ -7,15 +7,16 @@ import PlainTextOutput from './PlainTextOutput.vue'
 import FileDiffOutput from './FileDiffOutput.vue'
 import TraceResultCard from './TraceResultCard.vue'
 
-type ToolResult = Pick<RunTraceNode, 'body' | 'markdown' | 'search' | 'instructions' | 'diff' | 'diffs' | 'truncated'> & {
+type ToolResult = Pick<RunTraceNode, 'body' | 'markdown' | 'search' | 'messageSearch' | 'instructions' | 'diff' | 'diffs' | 'truncated'> & {
   error?: string; resultSummaryKey?: string; resultSummaryParams?: Record<string, string | number>
 }
 const props = withDefaults(defineProps<{ node: ToolResult; showError?: boolean }>(), { showError: true })
 const { t } = useI18n()
-const kind = computed(() => props.node.search ? 'search' : props.node.instructions ? 'instructions' : props.node.markdown ? 'markdown' : 'text')
-const title = computed(() => t(props.node.search ? 'traceSearchResults' : props.node.instructions ? 'traceInstructionResults' : props.node.markdown ? 'traceResult' : 'traceOutput'))
+const kind = computed(() => props.node.search || props.node.messageSearch ? 'search' : props.node.instructions ? 'instructions' : props.node.markdown ? 'markdown' : 'text')
+const title = computed(() => t(kind.value === 'search' ? 'traceSearchResults' : props.node.instructions ? 'traceInstructionResults' : props.node.markdown ? 'traceResult' : 'traceOutput'))
 const summary = computed(() => {
-  const { search, instructions, resultSummaryKey, resultSummaryParams } = props.node
+  const { search, messageSearch, instructions, resultSummaryKey, resultSummaryParams } = props.node
+  if (messageSearch) return t('traceMessageSearchCount', { count: messageSearch.matches.length })
   if (search) {
     const count = search.count ?? search.paths?.length ?? search.matches.filter(match => !match.context).length
     return search.filesScanned === undefined ? t('traceSearchCount', { count }) : t('traceSearchSummary', { matches: count, files: search.filesScanned })
@@ -33,8 +34,15 @@ const searchGroups = computed(() => {
   }
   return [...groups].map(([path, matches]) => ({ path, matches }))
 })
+function messageSearchHeading(match: { title: string; sequence: number }) { return `${match.title} · #${match.sequence}` }
+const messageSearchHint = computed(() => {
+  const result = props.node.messageSearch
+  if (!result) return ''
+  return result.hasMore ? t('traceMessageSearchMore') : result.matches.length ? '' : t('traceNoMatches')
+})
 const copyText = computed(() => {
-  const { search, instructions, body } = props.node
+  const { search, messageSearch, instructions, body } = props.node
+  if (messageSearch) return [summary.value, ...messageSearch.matches.map(match => `${messageSearchHeading(match)}\n${match.snippet}`), messageSearchHint.value].filter(Boolean).join('\n\n')
   if (search) return [summary.value, ...searchGroups.value.map(group => [group.path, ...group.matches.map(match => `${match.line == null ? '' : `${match.line}: `}${match.text}`)].join('\n')),
     ...(search.truncated ? [t('traceSearchPartial')] : []), ...(search.warnings || []).map(warning => `${warning.path}: ${warning.error}`)].join('\n\n')
   if (instructions) return [summary.value, ...instructions.map(file => file.path + (file.bytes == null ? '' : ` · ${t('traceFileBytes', { bytes: file.bytes })}`))].join('\n')
@@ -45,8 +53,17 @@ const copyText = computed(() => {
 <template>
   <FileDiffOutput v-if="node.diff" :diff="node.diff" />
   <div v-else-if="node.diffs?.length" class="trace-file-diffs"><FileDiffOutput v-for="diff in node.diffs" :key="diff.path" :diff="diff" /></div>
-  <TraceResultCard v-else-if="node.search || node.instructions || node.body" :title="title" :summary="summary" :text="copyText" :kind="kind">
-    <template v-if="node.search">
+  <TraceResultCard v-else-if="node.search || node.messageSearch || node.instructions || node.body" :title="title" :summary="summary" :text="copyText" :kind="kind">
+    <template v-if="node.messageSearch">
+      <ul v-if="node.messageSearch.matches.length" class="trace-search-results trace-message-search-results">
+        <li v-for="match in node.messageSearch.matches" :key="`${match.sessionId}:${match.sequence}`">
+          <header class="trace-search-path">{{ messageSearchHeading(match) }}</header>
+          <pre class="trace-output">{{ match.snippet }}</pre>
+        </li>
+      </ul>
+      <small v-if="messageSearchHint" class="trace-search-warning">{{ messageSearchHint }}</small>
+    </template>
+    <template v-else-if="node.search">
       <small v-if="!(node.search.count ?? node.search.paths?.length ?? node.search.matches.length)">{{ t('traceNoMatches') }}</small>
       <div class="trace-search-results">
         <section v-for="group in searchGroups" :key="group.path" class="trace-search-file">
@@ -73,6 +90,9 @@ const copyText = computed(() => {
 .trace-file-diffs{display:grid;gap:.65rem}
 .trace-result-summary{font-size:15px;color:var(--text-secondary)}
 .trace-search-results{min-width:0}.trace-search-file+.trace-search-file{margin-top:.75rem}
+.trace-message-search-results{list-style:none;padding:0;margin:0}
+.trace-message-search-results li+li{margin-top:.75rem}
+.trace-message-search-results .trace-output{margin:.25rem 0 0;padding-inline:.5rem}
 .trace-search-path{padding:.4rem .5rem;border-bottom:1px solid var(--border);border-radius:4px 4px 0 0;background:var(--surface-subtle);font-size:13px;overflow-wrap:anywhere}
 .trace-search-path code{font-family:var(--font-mono,monospace)}
 .trace-search-file ul{list-style:none;padding:0;margin:.25rem 0 0}

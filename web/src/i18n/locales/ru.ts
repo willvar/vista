@@ -826,6 +826,8 @@ export default {
   "traceOpFindFiles": "Найти файлы",
   "traceFileDeleted": "Файл удалён",
   "traceSearchCount": "Совпадений: {count}",
+  "traceMessageSearchCount": "Совпадений на этой странице: {count}",
+  "traceMessageSearchMore": "Доступны следующие страницы поиска.",
   "traceOpWrite": "Записать файл",
   "traceOpList": "Просмотреть файлы",
   "traceOpSearch": "Поиск",
