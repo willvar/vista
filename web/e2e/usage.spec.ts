@@ -1,6 +1,6 @@
 import { settleLayout } from './layout-ready'
 import { coreSnapshot, installConversationStream } from './conversation-fixture'
-import { scrollToConversationEntry } from './conversation-scroll'
+import { scrollToConversationEntry, scrollToMessage } from './conversation-scroll'
 import { test, expect } from './fixtures'
 
 test.beforeEach(async ({ vista }) => {
@@ -46,7 +46,8 @@ test('cache usage distinguishes unavailable, measured zero and writes @responsiv
     return route.continue()
   })
   await page.goto(`${vista.origin}/sessions/${session.id}`)
-  for (const scenario of scenarios) {
+  for (const [index, scenario] of scenarios.entries()) {
+    await scrollToMessage(page, messages[index]!.sequence)
     const reply = page.locator('.messages article.assistant').filter({ hasText: scenario.title })
     await expect(reply.locator('.token-usage')).toContainText(`cached ${scenario.read}`)
     const trigger = reply.getByRole('button', { name: 'Model usage details', exact: true })
@@ -107,6 +108,7 @@ test('message actions and usage retain their footer alignment and spacing', asyn
     expect(geometry.usageTop).toBeGreaterThanOrEqual(geometry.actionsBottom)
     expect(geometry.left).toBeCloseTo(0, 0)
   }
+  await scrollToConversationEntry(page, 'article.user .message-actions')
   const user = page.locator('.messages article.user').last()
   const userActions = user.locator('.message-actions')
   const copy = userActions.getByRole('button', { name: 'Copy reply', exact: true })

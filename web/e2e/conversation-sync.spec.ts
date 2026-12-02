@@ -208,7 +208,9 @@ test('returning to a tab preserves a healthy stream and recovers a missed saved 
 
   await page.evaluate(() => { (window as any).__conversationDelivery.drop = 'silent' })
   await send(page, vista, id, 2, true)
-  await expect(page.locator('.messages article.assistant')).toHaveCount(1)
+  // A short viewport can already have unmounted the first reply. Recovery
+  // must be what makes the missing second reply appear, regardless of that.
+  await expect(page.locator('.messages article.assistant .markdown').filter({ hasText: 'Mock reply: Recovery round 2' })).toHaveCount(0)
   // Count recovery only; the normal execution view can independently read compact history.
   requests.length = 0
   const timing = await page.evaluate(() => performance.now())

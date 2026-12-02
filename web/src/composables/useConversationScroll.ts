@@ -24,6 +24,7 @@ export function useConversationScroll(options: {
   const earlierOpened = ref(false)
   const windowReady = ref(!options.viewportBudget)
   const collapsedSizes = new Map<string, number>()
+  let refit = !!options.viewportBudget
   let measuredWidth = 0, olderWindow: Promise<void> | undefined
   const knownOrder = computed(() => new Map(available.value.map((row, index) => [row.key, index])))
   function positionOf(mark: Boundary, edge: 'start' | 'end') {
@@ -362,17 +363,27 @@ export function useConversationScroll(options: {
     const all = available.value, { start, end } = range.value
     if (!all.length) { windowReady.value = true; return }
     if (!last.value) bound(last, all[end - 1])
+    // An empty conversation may already be presented when its first row
+    // arrives. Give it a real start so a small append extends that range.
+    if (!first.value) bound(first, all[start])
     if (presented.value && !following.value) { windowReady.value = true; return }
     if (end < all.length) {
-      // While reading, the tail is retained as data, not mounted Markdown.
-      // At the latest end, a large burst can start with its last complete row.
-      if (!earlierOpened.value && all.length - end > 1) {
+      // Trace pages can add many steps after the reply. Do not mistake that
+      // for a burst of Markdown bodies and replace the row just shown.
+      const burst = all.length - end >= 8 && all.slice(end).filter(row => row.message).length >= 8
+      if (!earlierOpened.value && (refit || burst)) {
+        refit = true
         bound(last, all.at(-1)); bound(first, all.at(-1))
-      } else bound(last, all[end])
+      } else bound(last, all[Math.min(end + 3, all.length - 1)])
       queueMeasure()
       return
     }
-    if (earlierOpened.value) { windowReady.value = true; return }
+    if (earlierOpened.value || !refit) { windowReady.value = true; return }
+    const fitted = (row: TimelineEntry | undefined) => {
+      bound(first, row)
+      windowReady.value = true
+      if (presented.value) refit = false
+    }
     // Probe at most one previously unmeasured row. Keep a complete oversized
     // newest row instead of truncating it or inventing a scrollbar spacer.
     const space = view.firstElementChild
@@ -387,18 +398,17 @@ export function useConversationScroll(options: {
         // Keep the existing range while a mounted body is pending. Rows that
         // are already outside it can be measured on the next frame.
         if (index < start) bound(first, row)
-        else if (!first.value) bound(first, all[start])
         return
       }
       if (total > 0 && total + size > budget) {
-        bound(first, all[index + 1]); windowReady.value = true; return
+        fitted(all[index + 1]); return
       }
       total += size
       if (total >= budget) {
-        bound(first, row); windowReady.value = true; return
+        fitted(row); return
       }
     }
-    bound(first, all[0]); windowReady.value = true
+    fitted(all[0])
   }
   watch(available, () => {
     if (options.viewportBudget && !last.value && available.value.length) bound(last, available.value.at(-1))
@@ -625,6 +635,7 @@ export function useConversationScroll(options: {
     presenting = undefined
     if ((!windowReady.value && !location.value) || options.openingReady && (!options.openingReady.value || viewport.value.some(item => options.missing.value.has(String(item.key))))) return
     presented.value = true
+    refit = false
     readingAnchor = anchorAt(element.value?.scrollTop || 0)
   }
   watch([options.prepared, () => options.openingReady?.value, options.missing, windowReady], () => { void present() }, { immediate: true, flush: 'post' })
@@ -633,6 +644,7 @@ export function useConversationScroll(options: {
     cancelDestination()
     first.value = undefined; last.value = undefined; earlierOpened.value = false; olderWindow = undefined
     seekEarlierAtEdge = false; touchStartY = undefined
+    refit = !!options.viewportBudget
     windowReady.value = !options.viewportBudget
     collapsedSizes.clear()
     presented.value = false
@@ -657,7 +669,9 @@ export function useConversationScroll(options: {
     viewportObserver.observe(viewport)
     measureVisible()
   }, { flush: 'post' })
-  onScopeDispose(() => { generation++; cancelDestination(); clearTimeout(idleTimer); releaseTouchTarget(); window.removeEventListener('blur', onBlur); viewportObserver?.disconnect(); rowObserver?.disconnect(); cancelAnimationFrame(measureFrame) })
+  function refitOnResize() { if (options.viewportBudget) { refit = true; queueMeasure() } }
+  window.addEventListener('resize', refitOnResize)
+  onScopeDispose(() => { generation++; cancelDestination(); clearTimeout(idleTimer); releaseTouchTarget(); window.removeEventListener('blur', onBlur); window.removeEventListener('resize', refitOnResize); viewportObserver?.disconnect(); rowObserver?.disconnect(); cancelAnimationFrame(measureFrame) })
   return { rows, layouts, viewport, demand, presented, loading, following, atStart, showJumpToLatest, dragging,
     measure, follow, beginJump, showLatest, jump, inspect, beginLocation, revealLocation, restoreLocation, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onPointerDown, onKeyDown }
 }

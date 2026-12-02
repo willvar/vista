@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { scrollToMessage } from './conversation-scroll'
 import { join } from 'node:path'
 import { test, expect } from './fixtures'
 
@@ -171,6 +172,7 @@ test('branch arrows stay in sent-message tools and never appear in a withdrawn d
   const sent = await vista.api(`/sessions/${session.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Timeline fixture' }) })
   await expect.poll(async () => (await vista.api(`/sessions/${session.id}/checkpoint`)).session.executing).toBe(false)
   await page.goto(`${vista.origin}/sessions/${session.id}`)
+  await scrollToMessage(page, sent.message.sequence)
   const original = page.locator('article.user').filter({ hasText: 'Timeline fixture' })
   const forward = original.getByRole('button', { name: 'Next branch', exact: true })
   const actions = original.locator('.message-actions:not(.branch-navigation)')
@@ -188,6 +190,7 @@ test('branch arrows stay in sent-message tools and never appear in a withdrawn d
   const result = await vista.api(`/sessions/${session.id}/messages/${sent.message.id}/revert`, { method: 'POST' })
   const navigation = page.getByRole('group', { name: 'Conversation branches', exact: true, includeHidden: true })
   await page.reload()
+  await scrollToMessage(page, sent.message.sequence)
   await expect(original).toBeVisible()
   await expect(navigation).toHaveCount(0)
   await page.goto(`${vista.origin}/sessions/${result.session.id}`)
@@ -195,7 +198,9 @@ test('branch arrows stay in sent-message tools and never appear in a withdrawn d
   await expect(page.locator('article.user')).toHaveCount(0)
   await expect(navigation).toHaveCount(0)
 
-  await vista.api(`/sessions/${result.session.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Replacement fixture' }) })
+  const sentReplacement = await vista.api(`/sessions/${result.session.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Replacement fixture' }) })
+  await expect.poll(async () => (await vista.api(`/sessions/${result.session.id}/checkpoint`)).session.executing).toBe(false)
+  await scrollToMessage(page, sentReplacement.message.sequence)
   const replacement = page.locator('article.user').filter({ hasText: 'Replacement fixture' })
   const back = replacement.locator('.reply-footer').getByRole('button', { name: 'Previous branch', exact: true })
   await expect(back).toBeVisible()
@@ -220,14 +225,15 @@ test('arrows on the replacement message navigate to the corresponding message, n
   async function send(id: string, content: string) {
     const result = await vista.api(`/sessions/${id}/messages`, { method: 'POST', body: JSON.stringify({ content }) })
     await expect.poll(async () => (await vista.api(`/sessions/${id}/checkpoint`)).session.executing).toBe(false)
-    return result.message.id
+    return result.message
   }
   await send(session.id, 'Unchanged message above both versions')
   const original = await send(session.id, 'Original question at the fork')
   await send(session.id, Array.from({ length: 28 }, (_, index) => `Later paragraph ${index}`).join('\n\n'))
-  const { session: fork } = await vista.api(`/sessions/${session.id}/messages/${original}/revert`, { method: 'POST' })
-  await send(fork.id, 'Changed question at the fork')
+  const { session: fork } = await vista.api(`/sessions/${session.id}/messages/${original.id}/revert`, { method: 'POST' })
+  const changed = await send(fork.id, 'Changed question at the fork')
   await page.goto(`${vista.origin}/sessions/${fork.id}`)
+  await scrollToMessage(page, changed.sequence)
   const revised = page.locator('article.user').filter({ hasText: 'Changed question at the fork' })
   await expect(page.locator('article.user').filter({ hasText: 'Unchanged message' }).getByRole('group', { name: 'Conversation branches' })).toHaveCount(0)
   await revised.getByRole('button', { name: 'Previous branch' }).click()

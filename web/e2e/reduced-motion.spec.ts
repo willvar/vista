@@ -1,4 +1,5 @@
 import { closeSettings, openSettingsSection } from './settings-navigation'
+import { scrollToConversationEntry } from './conversation-scroll'
 import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures'
 
@@ -64,12 +65,13 @@ test.describe('conversation motion', () => {
       await expectReducedMotion(page)
       release()
       await expect(page.locator('article.assistant').last()).toContainText('Final progress answer.')
+      await scrollToConversationEntry(page, '[data-step-key="reasoning/main/1"]')
       await expect(page.locator('.trace-reasoning').first()).toBeVisible()
       await expectReducedMotion(page)
       await expect(page.locator('.trace-reasoning')).toHaveCount(2)
 
       const source = page.locator('article.user [data-quote-role] p').first()
-      await page.locator('.messages').dispatchEvent('wheel', { deltaY: -100 })
+      await scrollToConversationEntry(page, 'article.user [data-quote-role]')
       await source.scrollIntoViewIfNeeded()
       await source.evaluate(element => {
         const range = document.createRange()

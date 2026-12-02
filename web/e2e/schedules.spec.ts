@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures'
+import { scrollToConversationEntry } from './conversation-scroll'
 
 test.use({ replyWithPrompt: true, timezoneId: 'Asia/Hong_Kong' })
 
@@ -48,6 +49,7 @@ test('scheduled task UI sends a plain message into a new session and updates the
   expect(snapshots).toBe(1)
   await row.getByRole('button', { name: 'Run history' }).click()
   await panel.getByRole('button', { name: 'Open', exact: true }).click()
+  await scrollToConversationEntry(page, 'article.user')
   await expect(page.locator('article.user')).toHaveCount(1)
   await expect(page.locator('article.user')).toContainText('Review the project release notes.')
   await expect(page.locator('article.assistant')).toContainText('Review the project release notes.')

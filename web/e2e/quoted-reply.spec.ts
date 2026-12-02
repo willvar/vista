@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
+import { scrollToConversationEntry, scrollToMessage } from './conversation-scroll'
 import { test, expect, type VistaFixture } from './fixtures'
 import { test as historyTest } from './long-history-fixture'
 import type { MainOutput, Message, QueuedInput } from '@vista/client'
@@ -258,6 +259,7 @@ test('selected text reaches the model with the question and remains quoted after
   await page.screenshot({ path: testInfo.outputPath('quoted-draft-light.png'), animations: 'disabled' })
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.screenshot({ path: testInfo.outputPath('quoted-draft-dark.png'), animations: 'disabled' })
+  await scrollToConversationEntry(page, 'article.user [data-quote-role]')
   const secondHeader = await quoteHeader(page.locator('article.user [data-quote-role]'), 2, 'Quoted message')
   await selectText(page.locator('article.user [data-quote-role]'), secondPassage)
   await quoteSelected(page, isMobile)
@@ -267,7 +269,10 @@ test('selected text reaches the model with the question and remains quoted after
   await expect(page.locator('.sender-quote')).toHaveCount(0)
   await expect(input).toHaveValue('')
   await expect.poll(async () => (await vista.api(`/sessions/${session.id}/messages`) as Message[]).filter(message => message.role === 'assistant').length).toBe(2)
+  const saved: Message[] = await vista.api(`/sessions/${session.id}/messages`)
+  const sent = saved.filter(item => item.role === 'user').at(-1)!
   await page.reload()
+  await scrollToMessage(page, sent.sequence)
   const message = page.locator('article.user').last()
   await expect(message.locator('blockquote')).toHaveText([passage, secondPassage])
   await expect(message).toContainText('Explain this passage.')
@@ -305,6 +310,7 @@ test('quotes append, persist with their own session draft, and can be removed in
   const source = page.locator('article.assistant [data-quote-role]')
   await selectText(source, passage)
   await quoteSelected(page, isMobile)
+  await scrollToConversationEntry(page, 'article.user [data-quote-role]')
   await selectText(page.locator('article.user [data-quote-role]'), secondPassage)
   await quoteSelected(page, isMobile)
   await selectText(source, secondPassage)
@@ -331,6 +337,7 @@ test('quotes append, persist with their own session draft, and can be removed in
   await expect(page.locator('.quote-source-target')).toContainText(passage)
   await expect(page.locator('.quote-source-target')).toBeInViewport()
   await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
+  await scrollToConversationEntry(page, 'article.user [data-quote-role]')
   await selectText(page.locator('article.user [data-quote-role]'), passage)
   await quoteSelected(page, isMobile)
   await expect(page.locator('.sender-quote-header strong')).toHaveText(['Quote 1', 'Quote 2', 'Quote 3'])
@@ -344,6 +351,7 @@ test('quotes append, persist with their own session draft, and can be removed in
   await page.reload()
   await expect(page.locator('.sender-quote')).toHaveCount(0)
   await input.fill('')
+  await scrollToConversationEntry(page, 'article.user [data-quote-role]')
   await selectText(page.locator('article.user [data-quote-role]'), passage)
   await quoteSelected(page, isMobile)
   await expect(page.locator('.sender-quote-header strong')).toHaveText('Quote 1')

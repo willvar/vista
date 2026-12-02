@@ -1,6 +1,7 @@
 import { test, expect } from './fixtures'
+import { scrollToConversationEntry } from './conversation-scroll'
 import type { Locator } from '@playwright/test'
-import type { ModelDiagnosticRecord, ModelDiagnosticSummary } from '@vista/client'
+import type { Message, ModelDiagnosticRecord, ModelDiagnosticSummary } from '@vista/client'
 
 async function searchConversationRequests(select: Locator) {
   await select.click()
@@ -33,7 +34,13 @@ test.describe('captured model HTTP', () => {
         if (request.method() === 'GET' && /\/diagnostics(?:\/[^/]+)?$/.test(path)) reads.push(path)
       })
       release()
-      await expect(page.locator('article.assistant').last()).toContainText('Final progress answer.')
+      const sessionPath = new URL(page.url()).pathname
+      // This dialog watches saved diagnostics; the conversation behind it
+      // can keep its reading position rather than mounting the latest reply.
+      await expect.poll(async () => {
+        const messages: Message[] = await vista.api(`${sessionPath}/messages`)
+        return messages.at(-1)?.content
+      }).toBe('Final progress answer.')
       const select = modal.getByRole('combobox', { name: 'Select model request' })
       await searchConversationRequests(select)
       await expect(page.locator('.ui-select-item-option-content').filter({ hasText: /conversation.*main \/ [12]/ })).toHaveCount(2)
@@ -43,7 +50,6 @@ test.describe('captured model HTTP', () => {
       await expect(modal.locator('.trace-model-record')).toContainText('Keep the diagnostic view live')
       expect(reads).toHaveLength(1)
       await expect(page.locator('.state-sync-error')).toHaveCount(0)
-      const sessionPath = new URL(page.url()).pathname
       const messages = await vista.api(`${sessionPath}/messages`)
       const index = `${sessionPath}/runs/${messages[0].runId}/diagnostics`
       const calls = await vista.api(index) as ModelDiagnosticSummary[]
@@ -124,6 +130,7 @@ test.describe('captured model HTTP', () => {
     // Saved HTTP diagnostics are independent of the conversation event stream.
     await page.route('**/api/sessions/*/events?*', route => route.abort())
     await page.reload()
+    await scrollToConversationEntry(page, '.trace-debug-trigger')
     await page.getByRole('button', { name: 'Debug details', exact: true }).click()
     const modal = page.getByRole('dialog', { name: 'Debug details', exact: true })
     await modal.getByRole('tab', { name: 'Model HTTP', exact: true }).click()

@@ -1,6 +1,9 @@
 import { createServer, type Server } from 'node:http'
 import { test, expect, type VistaFixture } from './fixtures'
 import { closeSettings } from './settings-navigation'
+import { scrollToConversationEntry } from './conversation-scroll'
+import type { Message } from '@vista/client'
+import type { Page } from '@playwright/test'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLW8AAAAASUVORK5CYII=', 'base64')
 const mp4 = Buffer.from('000000186674797069736f6d0000020069736f6d6d703431', 'hex')
@@ -35,6 +38,23 @@ async function connect(vista: VistaFixture, endpoint: string, name = 'Existing t
 async function bind(vista: VistaFixture, kind: string, connection: string, model: string) {
   const settings = await vista.api('/model-config')
   return vista.api('/model-config', { method: 'PATCH', body: JSON.stringify({ revision: settings.settingsRevision, generation: { kind, model, connection } }) })
+}
+
+async function mediaSourceSequence(page: Page, vista: VistaFixture, prompt: string) {
+  await expect(page).toHaveURL(/\/sessions\/[^/?#]+$/)
+  const sessionPath = new URL(page.url()).pathname
+  let sequence = 0
+  await expect.poll(async () => {
+    const messages: Message[] = await vista.api(`${sessionPath}/messages`)
+    sequence = messages.find(message => message.role === 'user' && message.content === prompt)?.sequence ?? 0
+    return sequence
+  }).toBeGreaterThan(0)
+  return sequence
+}
+
+function reachMediaSource(page: Page, sequence: number) {
+  // Generation cards belong to the sent row, not to the latest assistant reply.
+  return scrollToConversationEntry(page, `.message-row[data-timeline-sequence="${sequence}"]`, sequence)
 }
 
 test.use({ replyWithPrompt: true, imageModel: true })
@@ -99,6 +119,11 @@ test('chooses classified media and decision models by name from saved connection
     await expect(page.locator('.composer-model')).toHaveCount(0)
     await sender.fill('Fixture image')
     await sender.press('Control+Enter')
+    const imageSequence = await mediaSourceSequence(page, vista, 'Fixture image')
+    // Wait for the saved answer before leaving the tail. An early visit can
+    // still be following when the final row arrives and refits the window.
+    await expect(page.locator('article.assistant[data-reply-sequence]')).toHaveCount(1)
+    await reachMediaSource(page, imageSequence)
     const image = page.locator('[data-generation-kind="image"]')
     await expect(image).toHaveAttribute('data-generation-status', 'succeeded')
     const imageURL = await image.locator('img').getAttribute('src')
@@ -120,11 +145,14 @@ test('chooses classified media and decision models by name from saved connection
     await expect(preview).toBeHidden()
     await sender.fill(`Fixture video ${hash}`)
     await sender.press('Control+Enter')
+    const videoSequence = await mediaSourceSequence(page, vista, `Fixture video ${hash}`)
+    await reachMediaSource(page, videoSequence)
     const video = page.locator('[data-generation-kind="video"]')
     await expect(video).toHaveAttribute('data-generation-status', 'started')
     await sender.fill('Can we continue while the clip is queued?')
     await sender.press('Control+Enter')
     await expect(page.locator('article.assistant').filter({ hasText: 'Can we continue while the clip is queued?' })).toBeVisible()
+    await reachMediaSource(page, videoSequence)
     await expect(video).toHaveAttribute('data-generation-status', 'started')
     ready = true
     await expect(video).toHaveAttribute('data-generation-status', 'succeeded')
@@ -138,6 +166,7 @@ test('chooses classified media and decision models by name from saved connection
     await expect.poll(() => requests.some(r => r.path === '/gateway/systemone')).toBe(true)
     expect(requests.filter(r => ['/gateway/images/generations', '/gateway/videos/generations', '/gateway/systemone'].includes(r.path)).every(r => r.hasSavedAuth)).toBe(true)
     await page.reload()
+    await reachMediaSource(page, videoSequence)
     await expect(video).toHaveAttribute('data-generation-status', 'succeeded')
     const outsider = await vista.api('/sessions', { method: 'POST', body: '{}' })
     expect(outsider.id).not.toBe(sessionId)
@@ -171,6 +200,8 @@ for (const stop of ['media', 'execution'] as const) {
       const sender = page.locator('.sender-card textarea')
       await sender.fill('Fixture video')
       await sender.press('Control+Enter')
+      const sequence = await mediaSourceSequence(page, vista, 'Fixture video')
+      await reachMediaSource(page, sequence)
       const card = page.locator('[data-generation-kind="video"]')
       await expect(card).toHaveAttribute('data-generation-status', 'started')
       await expect.poll(() => posts).toBe(1)
@@ -179,6 +210,7 @@ for (const stop of ['media', 'execution'] as const) {
         await sender.press('Control+Enter')
         await expect(page.locator('article.assistant').filter({ hasText: 'Fixture stop processed.' })).toBeVisible()
       } else await page.getByRole('button', { name: 'Stop current execution', exact: true }).click()
+      await reachMediaSource(page, sequence)
       await expect(card).toHaveAttribute('data-generation-status', 'stopped')
       expect(posts).toBe(1)
       await expect(card.getByRole('link')).toHaveCount(0)

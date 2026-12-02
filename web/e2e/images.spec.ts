@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures'
+import { scrollToConversationEntry, scrollToMessage } from './conversation-scroll'
+import type { Message } from '@vista/client'
 
 test.use({ imageModel: true })
 
@@ -221,6 +223,10 @@ test('multiple images send once with the shortcut and no text and open previews 
   await expect(thumbnails).toHaveCount(4)
   await expect.poll(() => thumbnails.evaluateAll(items => items.every(item => (item as HTMLImageElement).complete && (item as HTMLImageElement).naturalWidth > 0))).toBe(true)
   const conversationURL = page.url()
+  const sessionPath = new URL(conversationURL).pathname
+  const imageSequence = Number(await thumbnails.first().evaluate(img => img.closest('.message-row')?.getAttribute('data-timeline-sequence')))
+  expect(imageSequence).toBeGreaterThan(0)
+  const reachImages = () => scrollToConversationEntry(page, `.message-row[data-timeline-sequence="${imageSequence}"] .message-images`, imageSequence)
   for (const [index, width, height] of [[0, 480, 320], [1, 320, 480]]) {
     const thumb = thumbnails.nth(index)
     if (hasTouch) await thumb.tap()
@@ -240,9 +246,24 @@ test('multiple images send once with the shortcut and no text and open previews 
   }
   await expect(page.getByRole('link', { name: 'Download original image' })).toHaveCount(4)
   expect(cancellationRequests).toBe(0)
+  const seeLatestReply = async (count: number) => {
+    let replies: Message[] = []
+    await expect.poll(async () => {
+      const messages: Message[] = await vista.api(`${sessionPath}/messages`)
+      replies = messages.filter(message => message.role === 'assistant')
+      return replies.length
+    }).toBe(count)
+    const reply = page.locator(`article.assistant[data-reply-sequence="${replies.at(-1)!.sequence}"]`)
+    const jump = page.getByRole('button', { name: 'Jump to latest', exact: true })
+    // Closing the image viewer keeps the reader's position in the image row.
+    await expect.poll(async () => await reply.isVisible() || await jump.isVisible()).toBe(true)
+    if (!await reply.isVisible()) await jump.click()
+    await expect(reply).toContainText('Mock reply: Hi')
+  }
   release()
-  await expect(page.locator('article.assistant')).toContainText('Mock reply: Hi')
+  await seeLatestReply(1)
   await page.reload()
+  await reachImages()
   await expect(thumbnails).toHaveCount(4)
   await expect.poll(() => thumbnails.evaluateAll(items => items.every(item => (item as HTMLImageElement).complete && (item as HTMLImageElement).naturalWidth > 0))).toBe(true)
   expect(vista.modelRequests).toHaveLength(1)
@@ -255,9 +276,9 @@ test('multiple images send once with the shortcut and no text and open previews 
   const history = vista.modelRequests[1]!.messages!
   expect(history.every(message => typeof message.content === 'string')).toBe(true)
   expect(JSON.stringify(history)).toContain('use read_resource')
+  await seeLatestReply(2)
+  await reachImages()
   await expect(thumbnails).toHaveCount(4)
-  await expect(page.locator('article.assistant')).toHaveCount(2)
-  await expect(page.locator('article.assistant').last()).toContainText('Mock reply: Hi')
 })
 
 test('a stale image preview link falls back to its own conversation without opening another image', async ({ page, vista }) => {
@@ -318,6 +339,7 @@ for (const branching of [true, false]) {
     expect(sentDraft.images).toHaveLength(1)
     const originalURL = `${vista.origin}/api/sessions/${sessionID}/resources/${sentDraft.images[0].hash}`
 
+    await scrollToMessage(page, sent[0].sequence)
     const original = page.locator('article.user')
     await original.hover()
     await original.getByRole('button', { name: 'Edit message', exact: true }).click()
@@ -343,6 +365,7 @@ for (const branching of [true, false]) {
     expect(Buffer.from(await (await fetch(imageURL)).arrayBuffer())).toEqual(files[1]!.buffer)
 
     await page.reload()
+    await scrollToMessage(page, replaced[0].sequence)
     const revised = page.locator('article.user')
     await revised.hover()
     await revised.getByRole('button', { name: 'Withdraw message', exact: true }).click()

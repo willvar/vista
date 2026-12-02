@@ -1,5 +1,7 @@
 import { closeSettings, openAboutAdvanced, saveAboutAdvanced, openSettingsSection } from './settings-navigation'
 import { test, expect } from './fixtures'
+import { scrollToConversationEntry } from './conversation-scroll'
+import type { Message } from '@vista/client'
 
 for (const locale of ['zh-CN', 'fr-FR']) {
   test.describe(`browser language ${locale}`, () => {
@@ -255,7 +257,6 @@ test.describe('first launch without a provider', () => {
     const sessionPath = new URL(page.url()).pathname
     await expect.poll(() => creationRequests).toBe(1)
     await expect.poll(async () => (await vista.api('/sessions')).length).toBe(1)
-    await expect(page.locator('.messages article.user .markdown')).toHaveText('Hi')
     const reply = page.locator('.messages article.assistant').filter({ hasText: 'Mock reply: Hi' })
     await expect(reply.locator('.markdown')).toHaveText('Mock reply: Hi')
     expect(vista.modelRequests.at(-1)?.reasoning_effort).toBe(reasoningEffort)
@@ -263,6 +264,12 @@ test.describe('first launch without a provider', () => {
     await expect(reply.locator('.message-model-results')).toBeVisible()
     await expect(sender.getByPlaceholder('Send a message')).toHaveValue('')
     expect(messageRequests).toBe(1)
+    // The sent row can leave the recent window once the answer appears.
+    const messages: Message[] = await vista.api(`${sessionPath}/messages`)
+    const sent = messages.find(message => message.role === 'user')
+    expect(sent).toBeDefined()
+    const sentRow = await scrollToConversationEntry(page, `.message-row[data-timeline-sequence="${sent!.sequence}"]`, sent!.sequence)
+    await expect(sentRow.locator('article.user .markdown')).toHaveText('Hi')
 
     await page.reload()
     await expect(page).toHaveURL(url => url.pathname === sessionPath)

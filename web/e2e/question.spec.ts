@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures'
+import { scrollToConversationEntry } from './conversation-scroll'
 
 test.use({ replyWithPrompt: true, questionTool: true })
 
@@ -64,6 +65,9 @@ test('question submission preserves the displayed choice across a delayed openin
     await form.getByRole('button', { name: 'Submit answers', exact: true }).click()
     expect((await posted).postDataJSON()).toMatchObject({ modelKey: catalog.default, questionReply: { callId: 'setup-question' } })
     releaseSnapshot()
+    const prompt = oldSnapshot.messages.find((message: { role: string; content: string }) => message.role === 'user' && message.content === 'Ask me about the setup')
+    expect(prompt).toBeDefined()
+    await scrollToConversationEntry(page, `.message-row[data-timeline-sequence="${prompt.sequence}"]`)
     await expect(page.locator('article.user .markdown').filter({ hasText: 'Ask me about the setup' })).toHaveCount(1)
     await expect(form).toHaveCount(0)
     await expect(page.locator('.composer-model')).toHaveCount(0)

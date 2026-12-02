@@ -1,4 +1,5 @@
 import { closeSettings } from './settings-navigation'
+import { scrollToConversationEntry } from './conversation-scroll'
 import { test, expect } from './fixtures'
 
 test('appearance follows the system, persists an override, and leaves the conversation draft intact', async ({ page, vista }, testInfo) => {
@@ -84,12 +85,14 @@ test.describe('appearance during execution', () => {
       const reply = page.locator('article.assistant:not(.main-output)')
       await expect(reply).toHaveCount(1)
       await expect(reply).toContainText('Final progress answer.')
+      await scrollToConversationEntry(page, '[data-step-key="reasoning/main/1"]')
       await expect(page.locator('.run-trace .trace-reasoning')).toHaveCount(2)
       await expect(page.locator('.run-trace .trace-reasoning').first()).toHaveText('Private progress reasoning.')
       await expect(page.locator('.trace-reasoning button')).toHaveCount(0)
       await page.screenshot({ path: testInfo.outputPath('conversation-dark.png'), animations: 'disabled' })
       await page.reload()
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+      await scrollToConversationEntry(page, '[data-step-key="reasoning/main/1"]')
       await expect(page.locator('.main-output')).toHaveCount(1)
       await expect(reply).toHaveCount(1)
       await expect(reply).toContainText('Final progress answer.')

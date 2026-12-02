@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Artifact, ImageRef, Job, Message, ModelResultView, RunOverview, Session, StreamEvent } from '@vista/client'
 import { coreSnapshot } from './conversation-fixture'
-import { scrollConversationTo, scrollToConversationEntry } from './conversation-scroll'
+import { scrollConversationTo, scrollToConversationEntry, scrollToMessage } from './conversation-scroll'
 import { buildRunTrace } from '../src/state/runTrace'
 import { controlAssets, startFrontend, startSourceFrontend } from './frontend-server'
 const replaySources = new WeakMap<Page, StreamEvent[]>()
@@ -575,6 +575,24 @@ for (const answered of [false, true]) test(`runtime continuation shows live exec
   expect(fixture.unexpected).toEqual([])
 })
 
+test('the first live turn extends the published empty history', { tag: '@responsive' }, async ({ page, mockOrigin }) => {
+  const runId = 'first-live-turn', createdAt = '2026-01-01T12:00:00Z'
+  const fixture = await mockExecution(page, mockOrigin, [{
+    sequence: 1, kind: 'run_started', createdAt, data: { runId, runtime: true },
+  }], { messages: [] })
+  const list = page.locator('.messages')
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect.poll(() => fixture.sseRequests).toBe(1)
+  for (const [index, role] of ['user', 'assistant'].entries()) {
+    const message: Message = { id: `first-turn-${role}`, runId, role, sequence: index + 2, createdAt, content: `First ${role} row.` }
+    fixture.messages.push(message)
+    fixture.append('message', message)
+    await expect(list.locator(`[data-display-key="${message.id}"]`)).toBeVisible()
+    await settleLayout(page)
+  }
+  await expect(list.locator('.message-row')).toHaveCount(2)
+})
+
 test('runtime-only completion stays below an older reply @responsive', async ({ page, mockOrigin }) => {
   const runId = 'without-reply', createdAt = '2026-01-01T12:00:00Z'
   const oldReply: Message = { id: 'older-reply', sequence: 4, runId: 'older-run', role: 'assistant', content: 'Older reply.', createdAt }
@@ -588,6 +606,7 @@ test('runtime-only completion stays below an older reply @responsive', async ({ 
   const status = page.locator('.trace-empty-reply'), previous = page.locator('.message-row.assistant')
   const assertOrder = async () => {
     await expect(status).toBeVisible()
+    await scrollToMessage(page, oldReply.sequence)
     await expect(previous).toHaveText(/Older reply\./)
     expect(await status.evaluate(element => element.getBoundingClientRect().top)).toBeGreaterThan(await previous.evaluate(element => element.getBoundingClientRect().top))
   }
@@ -652,6 +671,7 @@ test('consecutive lookups stay separate and an old failed step opens its origina
     // Trace rows can mount before the opening history index settles the
     // measured viewport. Do not click a row while that layout is pending.
     await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
+    await scrollToTraceStep(page, trace, runId, 'tool/main/read')
     const rows = trace.locator('.trace-step-row')
     await expect(rows).toHaveCount(2)
     await expect(rows.first()).toHaveAttribute('data-step-key', 'tool/main/read')
@@ -710,6 +730,7 @@ test('child failures and each retry reason remain readable without debug mode af
   fixture.append('run_finished', { status: 'succeeded', message: reply })
   for (const reload of [false, true]) {
     if (reload) await page.reload()
+    await scrollToConversationEntry(page, '[data-task-id="child"] .trace-agent-error')
     await expect(child.locator('.trace-agent-error')).toHaveText(reason)
     const recovery = trace.locator('[data-step-key="retry/main/1"]')
     await expect(recovery).toContainText('Request recovered after retry 2/3.')
@@ -1035,16 +1056,18 @@ test('saved replies and default tool rows appear together on opening @responsive
     expect(fixture.outputReads).toEqual([])
     release()
     await expect(answer.locator('.markdown')).toBeVisible()
+    await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
+    await scrollToTraceStep(page, page.locator('.run-trace'), runId, 'tool/main/read')
     await expect(page.locator('.trace-step-row')).toBeVisible()
     await expect(answer.locator('.markdown')).toHaveText(reply.content)
     await answer.getByRole('button', { name: 'Copy reply', exact: true }).click()
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(reply.content)
-    await expect.poll(() => page.locator('.messages').evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(3)
   } finally { release() }
 })
 
 test('long chronological execution uses native rows and loads full outputs only on request', async ({ page, mockOrigin }, testInfo) => {
-  test.setTimeout(90_000)
+  // Includes travelling from the tail to the beginning of a 500-step run.
+  test.setTimeout(180_000)
   const fixture = await mockExecution(page, mockOrigin, deterministicEvents(true))
   const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
   await expect.poll(() => fixture.historyPages.length).toBe(1 + Math.ceil(fixture.events.length / 100))
@@ -2018,6 +2041,7 @@ test('stopping a run keeps internal plans out of the UI before and after reload 
  for(let pass=0;pass<2;pass++) {
   await expect(trace).toHaveAttribute('data-run-status','canceled')
   await expect(page.locator('.checklist-trigger, .conversation-checklist, [data-checklist-summary]')).toHaveCount(0)
+  await scrollToTraceStep(page, trace, runId, 'tool/main/read-main')
   await expect(trace.locator('.trace-step-row')).toHaveCount(4)
   if(pass===0) await page.reload()
  }
@@ -2046,6 +2070,7 @@ test('new runs keep earlier and current internal plans out of chat and tool deta
 test('child messages retain their stable identities, full assignments and delegation @responsive', async ({ page, mockOrigin }, testInfo) => {
   const fixture = await mockExecution(page, mockOrigin, agentIdentityEvents())
   const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
+  await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/read-main')
   await expect(trace.locator('.trace-step-row')).toHaveCount(4)
   expect(await trace.locator('.trace-step-row').evaluateAll(rows => rows.map(row => row.getAttribute('data-task-id')))).toEqual(['main', 'child-a', 'child-b', 'grandchild-a'])
   const identities = [
@@ -2177,6 +2202,7 @@ test('execution tool results render once, keep useful summaries, and move metada
   const trace = page.locator(`.run-trace[data-run-id="${runId}"]`)
   const summary = trace
   const diagnosticsButton = summary.getByRole('button', { name: 'Debug details', exact: true })
+  await scrollToConversationEntry(page, '.trace-debug-trigger')
   await expect(diagnosticsButton).toHaveCount(1)
   await diagnosticsButton.click()
   const closedDiagnostics = page.getByRole('dialog', { name: 'Debug details', exact: true })
@@ -2280,7 +2306,7 @@ test('reasoning headings and long commands stay readable without hiding executio
   for (const event of source.events) if (event.kind === 'tool' && event.data.tool.callId === 'shell-full') event.data.tool.input.command = command
   const fixture = await mockExecution(page, mockOrigin, source.events)
   const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
-  const title = nodeTitle(trace, fixture.runId, 'tool/main/shell-full')
+  const title = await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/shell-full')
   const node = stepNode(title)
   const header = node.locator('button.ui-thought-chain-node-header')
   await title.scrollIntoViewIfNeeded()
@@ -2796,6 +2822,7 @@ test('debug mode defaults off and settings persist both diagnostic entrances acr
     await expect(manager).toHaveCount(0)
   }
   const checkEntrances = async (enabled: boolean) => {
+    if (enabled) await scrollToConversationEntry(page, '.trace-debug-trigger')
     await expect(debug).toHaveCount(enabled ? 1 : 0)
     await expect(worker).toHaveCount(enabled ? 1 : 0)
     await expect(context).toBeVisible()
@@ -2804,6 +2831,7 @@ test('debug mode defaults off and settings persist both diagnostic entrances acr
   await expect(trace).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBeNull()
   await checkEntrances(false)
+  await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/read-main')
   await main.locator('button.ui-thought-chain-node-header').click()
   await expect(main.locator('pre.trace-output')).toHaveText('Independent result from main.')
   await checkManager(false)
@@ -2860,6 +2888,7 @@ test('debug mode defaults off and settings persist both diagnostic entrances acr
   await page.reload()
   await expect(trace).toBeVisible()
   await checkEntrances(false)
+  await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/read-main')
   await expect(title).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('debug-mode-session-disabled.png'), animations: 'disabled' })
   await openAction('Settings')
@@ -2953,7 +2982,7 @@ test('tool failure status follows output at the same width before and after relo
       await settleLayout(page)
       const trace = page.locator(`.run-trace[data-run-id="${runId}"]`)
       for (const item of cases) {
-        const title = nodeTitle(trace, runId, `tool/main/${item.id}`)
+        const title = await scrollToTraceStep(page, trace, runId, `tool/main/${item.id}`)
         const node = stepNode(title)
         const header = node.locator('button.ui-thought-chain-node-header')
         await header.scrollIntoViewIfNeeded()
