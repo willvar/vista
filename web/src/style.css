@@ -1820,22 +1820,26 @@ body {
   margin-bottom: 14px;
 }
 .about-brand {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto minmax(0, max-content);
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  gap: 4px 16px;
   padding: 8px 0 24px;
   margin-bottom: 8px;
   border-bottom: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
 }
 .about-brand .vista-mark {
+  grid-row: span 2;
   width: 64px;
   height: 64px;
 }
 .about-brand h3 {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  flex-wrap: wrap;
+  column-gap: 8px;
   margin: 0;
   color: var(--text);
   font-size: 28px;
@@ -1850,12 +1854,11 @@ body {
   letter-spacing: 0;
 }
 .about-tagline {
-  max-width: 100%;
-  margin: 8px 0 0;
+  margin: 0;
   color: var(--text-secondary);
   font-size: var(--font-size-body);
   line-height: 1.6;
-  text-align: center;
+  text-align: start;
   text-wrap: balance;
 }
 .about-build-info {
