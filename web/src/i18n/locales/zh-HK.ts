@@ -476,7 +476,7 @@ export default { ...base, ...{
   "statusStarting": "啓動中",
   "reset": "重置",
   "followDefaultModel": "跟隨默認",
-  "processingTierHint": "切換檔位可能需要重建提示詞緩存並提高輸入費用。加速檔也可能收費更高。",
+  "responseOptionsCacheHint": "切換模型或處理檔位可能需要重建提示詞緩存，增加輸入費用。",
   "chooseModelBeforeSending": "請先選擇模型，再發送消息。",
   "processingTier_performance": "性能",
   "connectionUsageHint": "來自真實模型調用。TTFT 包含服務商處理時間，不只是網絡耗時。僅在建立新連接時採集建連和 TLS 握手耗時。",

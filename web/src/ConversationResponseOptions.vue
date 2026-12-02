@@ -55,7 +55,7 @@ watch([() => route.fullPath, mobileSessionsOpen, hasResponseOptions], () => { op
             <label :for="modelID">{{ t('model') }}</label>
             <v-select :id="modelID" :value="modelOverrideKey" :options="modelOptions" :show-search="modelCount > 6" wide-dropdown
               option-filter-prop="searchText" option-label-prop="fullLabel" :aria-label="t('model')"
-              :aria-describedby="modelHint ? modelHintID : undefined" :disabled="!canChooseModel"
+              :aria-describedby="modelHint ? `${modelHintID} ${hintID}` : hintID" :disabled="!canChooseModel"
               @update:value="chooseModelOverride(String($event ?? ''))" />
           </div>
           <p v-if="modelHint" :id="modelHintID">{{ modelHint }}</p>
@@ -73,8 +73,10 @@ watch([() => route.fullPath, mobileSessionsOpen, hasResponseOptions], () => { op
               :aria-label="t('processingTierLabel')" :aria-describedby="hintID"
               :disabled="senderDisabled || busy" @update:value="chooseProcessingTier(String($event ?? ''))" />
           </div>
-          <p :id="hintID">{{ t('processingTierHint') }}</p>
         </div>
+        <p v-if="showModelChoice || hasProcessingTier" :id="hintID" class="response-options-cost">
+          {{ t('responseOptionsCacheHint') }}{{ hasProcessingTier ? ' ' + t('processingTierHint') : '' }}
+        </p>
       </div>
     </template>
     <v-button variant="text" class="icon-button header-status-trigger response-options-trigger" :class="{ 'has-label': modelName || tierBadge }"
@@ -93,5 +95,5 @@ watch([() => route.fullPath, mobileSessionsOpen, hasResponseOptions], () => { op
 .response-options-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:.65rem}
 .response-options-row label{overflow-wrap:anywhere}
 .response-options-row .ui-select{width:100%}
-.response-options-tier p,.response-options-model p{margin:.35rem 0 0;color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
+.response-options-cost,.response-options-model p{margin:.35rem 0 0;color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
 </style>
