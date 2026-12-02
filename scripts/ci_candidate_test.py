@@ -61,3 +61,11 @@ class CandidateTests(unittest.TestCase):
         with patch("ci_release.github_entries", return_value=[failure]):
             with self.assertRaisesRegex(ValueError, "attempt 1"):
                 list(validation_attempts("actions", {"id": 75, "run_attempt": 1}, ASSERTION_STEPS))
+
+    def test_lost_status_after_browsers_start_cannot_be_treated_as_preflight(self):
+        name = "Linux browser desktop-1"
+        failed = self.result(name, ["Run required viewport checks"], "failure")
+        failed["steps"][0].update(conclusion=None, started_at="2026-12-02T19:25:16Z")
+        with patch("ci_release.github_entries", return_value=[failed]):
+            with self.assertRaisesRegex(ValueError, "lost results after starting"):
+                list(validation_attempts("actions", {"id": 75, "run_attempt": 1}, ASSERTION_STEPS))
