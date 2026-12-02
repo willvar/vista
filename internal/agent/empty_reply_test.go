@@ -243,6 +243,7 @@ func TestEmptyReplyLeavesFollowupProtocolHistoryUsable(t *testing.T) {
 func TestEmptyReplyStillJoinsRequiredChild(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	var parentTurns atomic.Int32
+	parentAtEmptyTurn := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Messages []provider.ChatMessage }
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -250,6 +251,13 @@ func TestEmptyReplyStillJoinsRequiredChild(t *testing.T) {
 			return
 		}
 		if body.Messages[1].Content == "child" {
+			// Exercise the join after the empty turn, not the equally valid
+			// case where the child report reaches the parent before that turn.
+			select {
+			case <-parentAtEmptyTurn:
+			case <-r.Context().Done():
+				return
+			}
 			continuationAnswer(w, "")
 			return
 		}
@@ -257,6 +265,7 @@ func TestEmptyReplyStillJoinsRequiredChild(t *testing.T) {
 		case 1:
 			continuationEvent(w, mcpToolEvent("child", "delegate", `{"task":"child"}`))
 		case 2:
+			close(parentAtEmptyTurn)
 			continuationAnswer(w, "")
 		case 3:
 			last := body.Messages[len(body.Messages)-1]
