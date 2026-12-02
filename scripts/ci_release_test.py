@@ -30,6 +30,8 @@ class ReleaseTests(unittest.TestCase):
                       "version": self.version, "status": "passed", "binary_sha256": "b" * 64, "cgo_enabled": False,
                       "tests": {"required_passed": ["vista/desktop/" + required, "vista/internal/launch/TestNativeApplication",
                                                     "vista/internal/launch/TestNativeResetPort"]}}
+            if system == "windows":
+                report["tests"]["required_passed"].append("vista/internal/instance/TestReplaceRecordWaitsForWindowsReader")
             if system == "darwin":
                 report["macos_distribution"] = "developer-id-notarized"
             name = f"vista_{self.version}_{system}_{arch}" + (".zip" if system == "windows" else ".tar.gz")
