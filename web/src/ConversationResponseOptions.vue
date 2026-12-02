@@ -28,7 +28,7 @@ const modelOptions = computed(() => [
   { value: '', label: t('followDefaultModel') }, ...modelChoices.value,
   ...(modelOverrideKey.value && !selectedModel.value ? [{ value: modelOverrideKey.value, label: t('modelUnavailable'), disabled: true }] : []),
 ])
-const modelName = computed(() => showModelChoice.value && selectedModelInfo.value ? displayModelName(selectedModelInfo.value) : '')
+const modelName = computed(() => modelOverrideKey.value && selectedModelInfo.value ? displayModelName(selectedModelInfo.value) : '')
 const modelHint = computed(() => pendingModelLocked.value ? t('modelSelectionPendingInputs') : agentWorking.value ? t('modelSelectionNextRun') : '')
 const tierIsAvailable = computed(() => processingTiers.value.includes(selectedProcessingTier.value))
 const effortOptions = computed(() => [
