@@ -2327,17 +2327,25 @@ test('reasoning headings and long commands stay readable without hiding executio
   const node = stepNode(title)
   const header = node.locator('button.ui-thought-chain-node-header')
   await title.scrollIntoViewIfNeeded()
+  await settleLayout(page)
   await expect(node.locator('.trace-input-full')).not.toBeVisible()
-  const preview = node.locator('.trace-input-preview')
-  const previewHeight = await node.locator('.ui-thought-chain-node-title').evaluate(element => ({ height: element.getBoundingClientRect().height, line: parseFloat(getComputedStyle(element).lineHeight) }))
-  expect(previewHeight.height).toBeLessThanOrEqual(previewHeight.line * 2 + 1)
-  const alignment = await header.evaluate(element => {
+  await expect(node.locator('.trace-input-preview'), 'Layout rather than character count limits the command preview').toHaveText(command)
+  const geometry = await header.evaluate(element => {
     const icon = element.querySelector('.ui-thought-chain-node-icon svg')!.getBoundingClientRect()
     const title = element.querySelector('.ui-thought-chain-node-title')!
-    const lineCenter = title.getBoundingClientRect().top + parseFloat(getComputedStyle(title).lineHeight) / 2
-    return Math.abs((icon.top + icon.bottom) / 2 - lineCenter)
+    const bounds = title.getBoundingClientRect()
+    const lineHeight = parseFloat(getComputedStyle(title).lineHeight)
+    const arrow = element.querySelector('.ui-thought-chain-node-collapse-icon')!.getBoundingClientRect()
+    return {
+      height: bounds.height, lineHeight, clipped: title.scrollHeight > title.clientHeight,
+      arrowGap: arrow.left - bounds.right, columnGap: parseFloat(getComputedStyle(element).columnGap),
+      iconOffset: Math.abs((icon.top + icon.bottom) / 2 - (bounds.top + lineHeight / 2)),
+    }
   })
-  expect(alignment, 'Status icons align with the first title line even when the target wraps').toBeLessThanOrEqual(2)
+  expect(geometry.height).toBeLessThanOrEqual(geometry.lineHeight * 2 + 1)
+  expect(geometry.clipped, 'The rendered preview is clipped at two lines').toBe(true)
+  expect(geometry.arrowGap, 'The clamped text box extends to the gap before the chevron').toBeCloseTo(geometry.columnGap, 0)
+  expect(geometry.iconOffset, 'Status icons align with the first title line even when the target wraps').toBeLessThanOrEqual(2)
   await expect(header).toHaveAttribute('aria-expanded', 'false')
   expect(fixture.outputReads).toEqual([])
   await header.click()

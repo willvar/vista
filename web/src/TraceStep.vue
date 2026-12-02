@@ -20,8 +20,11 @@ const ToolOutput = () => slots['tool-output']?.({ node: props.item, expanded: pr
 const disclosureKind = computed(() => props.item.kind === 'tool' || props.item.kind === 'source')
 const markdown = computed(() => renderMarkdown(props.item.kind === 'reasoning' ? reasoningDisplayText(props.item.body) : props.item.body))
 const inputText = computed(() => props.item.kind === 'tool' ? props.item.input?.command || props.item.summary || '' : props.item.kind === 'source' ? props.item.body : '')
-const inputPreview = computed(() => compactTraceText(toolSummaryText(props.item.toolName, inputText.value)))
-const longInput = computed(() => inputPreview.value !== inputText.value.replace(/\s+/g, ' ').trim() || inputText.value.includes('\n'))
+const inputLine = computed(() => inputText.value.replace(/\s+/g, ' ').trim())
+const compactPreview = computed(() => compactTraceText(toolSummaryText(props.item.toolName, inputText.value)))
+// Let the heading's line clamp use the space before the chevron without changing disclosure.
+const inputPreview = computed(() => props.item.input?.command ? inputLine.value : compactPreview.value)
+const longInput = computed(() => compactPreview.value !== inputLine.value || inputText.value.includes('\n'))
 const collapsible = computed(() => {
   const { item } = props
   return disclosureKind.value && (item.kind !== 'tool' || item.status !== 'loading' || !!(
