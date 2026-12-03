@@ -49,6 +49,7 @@ def build(output, test=False, version="dev"):
         patches = [DESKTOP / f"wails-{version_suffix}-host-js.patch"]
         if platform == "linux":
             patches.append(DESKTOP / f"wails-{version_suffix}-linux-native-drop.patch")
+            patches.append(DESKTOP / f"wails-{version_suffix}-linux-dialog-parent.patch")
         elif platform == "windows":
             patches.append(DESKTOP / f"wails-{version_suffix}-windows.patch")
         elif platform == "darwin":

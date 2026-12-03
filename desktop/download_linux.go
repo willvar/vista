@@ -320,10 +320,17 @@ func (d *desktop) linuxDownloadResult(saved string, err error) {
 			return
 		}
 		text := d.linuxDownloadText()
+		dialog := d.app.Dialog.Info().SetMessage(text.saved + "\n\n" + saved)
 		if err != nil {
-			d.app.Dialog.Error().SetTitle("Vista").SetMessage(text.failed + "\n\n" + err.Error()).Show()
-		} else {
-			d.app.Dialog.Info().SetTitle("Vista").SetMessage(text.saved + "\n\n" + saved).Show()
+			dialog = d.app.Dialog.Error().SetMessage(text.failed + "\n\n" + err.Error())
 		}
+		// The resource popup is closing and can still be GTK's active window.
+		// Keep the notification anchored to the main Vista window instead.
+		if d.home != nil {
+			if window, ok := d.app.Window.GetByID(d.home.ID()); ok && window == d.home {
+				dialog.AttachToWindow(d.home)
+			}
+		}
+		dialog.SetTitle("Vista").Show()
 	})
 }
