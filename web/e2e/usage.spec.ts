@@ -148,8 +148,10 @@ test('measured TPS and TTFT match persisted model timing and survive refresh @re
   await expect(reply.locator('.model-tps')).toHaveText(/TPS \d+\.\d/)
   await expect(reply.locator('.model-call-count')).toHaveText('· 1 model call')
   await expect(reply.locator('.model-call-count svg')).toHaveCount(0)
+  await expect(reply.locator('.model-ttft + .model-duration')).toHaveText(/Total time \d/)
   const messages = await vista.api(`/sessions/${session.id}/messages`)
-  const result = messages.find((message: { role: string }) => message.role === 'assistant')?.modelResults?.[0]
+  const saved = messages.find((message: { role: string }) => message.role === 'assistant')
+  const result = saved?.modelResults?.[0]
   expect(result?.durationMs, 'New model results must retain their measured request time').toBeGreaterThan(0)
   expect(result?.usage?.outputTokens).toBe(5)
   expect(result?.firstTokenMs).toBeGreaterThan(0)
@@ -160,9 +162,54 @@ test('measured TPS and TTFT match persisted model timing and survive refresh @re
   const expected = ` · TPS ${(result.usage.outputTokens * 1000 / result.durationMs).toFixed(1)}`
   await expect(reply.locator('.model-tps')).toHaveText(expected)
   await expect(reply.locator('.model-tps')).toHaveAttribute('title', /including time to first token and excluding tool execution/)
+  expect(saved.runDurationMs).toBeGreaterThanOrEqual(Math.floor(result.durationMs))
+  const duration = saved.runDurationMs < 1000 ? `${saved.runDurationMs}ms` : `${(saved.runDurationMs / 1000).toFixed(2)}s`
+  await expect(reply.locator('.model-duration')).toHaveText(`· Total time ${duration}`)
   await page.reload()
   await expect(reply.locator('.model-tps')).toHaveText(expected)
   await expect(reply.locator('.model-ttft')).toHaveText(expectedTTFT)
+  await expect(reply.locator('.model-duration')).toHaveText(`· Total time ${duration}`)
+})
+
+test('reply summary fields can be hidden without losing model details @responsive', async ({ page, context, vista }, testInfo) => {
+  const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
+  await vista.api(`/sessions/${session.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Customize this reply' }) })
+  await page.goto(`${vista.origin}/sessions/${session.id}`)
+  const reply = page.locator('.messages article.assistant').filter({ hasText: 'Mock reply: Hi' })
+  const summary = reply.locator('.message-model-results')
+  await expect(summary.locator('.token-usage')).toContainText('input')
+  await expect(summary.locator('.model-duration')).toBeVisible()
+  const settings = await context.newPage()
+  await settings.goto(`${vista.origin}/settings/general`)
+  const fields = settings.getByRole('region', { name: 'Model call summary', exact: true })
+  const hide = async (name: string) => {
+    const checkbox = fields.getByRole('checkbox', { name, exact: true })
+    await expect(checkbox).toBeChecked()
+    if (testInfo.project.use.hasTouch) await checkbox.tap()
+    else await checkbox.uncheck()
+    await expect(checkbox).not.toBeChecked()
+  }
+  await hide('Input')
+  await hide('Number of model calls')
+  await expect(summary.locator('.token-usage')).not.toContainText(/input/i)
+  await expect(summary.locator('.token-usage')).toContainText('Output 5')
+  await expect(summary.locator('.model-call-count')).toHaveCount(0)
+  const detailsButton = reply.locator('.reply-footer').getByRole('button', { name: 'Model usage details', exact: true })
+  await expect(detailsButton).toHaveClass(/usage-details-action/)
+  if (testInfo.project.use.hasTouch) await detailsButton.tap()
+  else await detailsButton.click()
+  const details = page.locator('.usage-popover:visible .usage-details')
+  await expect(details.getByRole('columnheader', { name: 'Input', exact: true })).toBeVisible()
+  await expect(details.locator('.usage-summary')).toContainText('Total time')
+  await page.keyboard.press('Escape')
+  await expect(details).toHaveCount(0)
+  for (const name of ['Connection and model', 'Output', 'Cache', 'Reasoning', 'TPS', 'TTFT', 'Total time']) await hide(name)
+  await page.reload()
+  await expect(detailsButton).toBeVisible()
+  await expect(summary).toHaveCount(0)
+  await detailsButton.click()
+  await expect(details.getByRole('columnheader', { name: 'TPS', exact: true })).toBeVisible()
+  await settings.close()
 })
 
 test('missing or partial timing remains visible without invented TPS or TTFT @responsive', async ({ page, vista }, testInfo) => {
@@ -207,6 +254,7 @@ test('missing or partial timing remains visible without invented TPS or TTFT @re
   for (const [index, scenario] of scenarios.entries()) {
     const reply = await scrollToConversationEntry(page, `[data-display-key="${scenario.id}"] article.assistant`, messages[index]!.sequence)
     await expect(reply.locator('.model-ttft')).toHaveText(` · TTFT ${scenario.ttft}`)
+    await expect(reply.locator('.model-duration')).toHaveCount(0)
     await expect(reply.locator('.model-tps')).toHaveText(scenario.id === 'measured' ? ' · TPS 25.0' : ' · TPS —')
     await expect(reply.locator('.model-tps')).toHaveAttribute('title', scenario.id === 'measured'
       ? /including time to first token and excluding tool execution/

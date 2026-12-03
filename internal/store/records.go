@@ -458,6 +458,13 @@ func (s *Store) FinishRunWithPending(ctx context.Context, sessionID, runID, mess
 	if status == "interrupted" {
 		resultData["reason"] = content
 	}
+	var clock replyClock
+	if err := tx.WithContext(ctx).Raw(replyClocksSQL+` WHERE r.id=? AND r.session_id=?`, runID, sessionID).Scan(&clock).Error; err != nil {
+		return nil, err
+	}
+	if timing := clock.timing(); timing != nil {
+		resultData["replyTiming"] = timing
+	}
 	e, err := appendEvent(ctx, tx, sessionID, "run_finished", resultData)
 	if err != nil {
 		return nil, err

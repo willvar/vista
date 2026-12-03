@@ -149,6 +149,14 @@ export function appendMessage(state: ConversationState, message: Message | null 
   return pruneConversationWindow({ ...next, messages })
 }
 
+function applyReplyTiming(messages: Message[], runId: string, timing?: { sequence: number; durationMs: number }): Message[] {
+  if (!timing || !Number.isSafeInteger(timing.sequence) || timing.sequence <= 0 || !Number.isSafeInteger(timing.durationMs) || timing.durationMs < 0) return messages
+  const index = messages.findIndex(message => message.runId === runId && message.sequence === timing.sequence
+    && message.role === 'assistant' && !message.contextSummary)
+  if (index === -1 || messages[index].runDurationMs === timing.durationMs) return messages
+  return messages.map((message, i) => i === index ? { ...message, runDurationMs: timing.durationMs } : message)
+}
+
 export function messageResults(message: Message, modelResults: readonly ModelResultView[]): ModelResultView[] {
   if (message.role !== 'assistant' || !message.runId) return []
   return runResults(message.runId, [message], modelResults)
@@ -218,6 +226,7 @@ export function reduceConversationEvent(state: ConversationState, event: StreamE
       if (next.selected) next.selected = { ...next.selected, pendingReply: data?.pendingReply || undefined, executing: false, latestRunStatus: data?.status }
     }
     next = appendMessage(next, data?.message as Message | null)
+    next.messages = applyReplyTiming(next.messages, runId, data.replyTiming)
     next.modelDrafts = next.modelDrafts.map(draft => draft.runId === runId ? { ...draft, finished: true } : draft)
   }
   if (event.kind === 'model_delta' && !data.purpose && runId && data?.turn > 0 && typeof data?.content === 'string' && !next.finishedRuns[runId]
@@ -291,7 +300,11 @@ export function restoreConversationSnapshot(old: ConversationState, snapshot: Co
   }
   const rollback = (snapshot.revertedSequence || 0) > old.lastEvent
   if (old.hasNewer && !rollback) {
-    next.messages = old.messages
+    const durations = new Map(next.messages.map(message => [message.id, message.runDurationMs]))
+    next.messages = old.messages.map(message => {
+      const runDurationMs = durations.get(message.id)
+      return runDurationMs === undefined || runDurationMs === message.runDurationMs ? message : { ...message, runDurationMs }
+    })
     next.hasOlder = old.hasOlder
     next.hasNewer = (next.messages.at(-1)?.sequence || 0) < next.latestMessageSequence
   } else if (!rollback && !(preferLatest && snapshot.hasOlder &&
@@ -300,6 +313,10 @@ export function restoreConversationSnapshot(old: ConversationState, snapshot: Co
     if (window.size) next.hasOlder = old.hasOlder
     for (const message of next.messages) window.set(message.id, message)
     next.messages = [...window.values()].sort((a, b) => a.sequence - b.sequence)
+  }
+  // A reply already saved before termination may still be in a retained window.
+  if (!rollback && old.messages.length) for (const event of snapshot.events) {
+    if (event.kind === 'run_finished' && event.data?.runId) next.messages = applyReplyTiming(next.messages, event.data.runId, event.data.replyTiming)
   }
   // A POST acknowledgement can finish after the snapshot's read boundary.
   for (const message of old.messages.filter(message => message.sequence > snapshot.throughSequence)) next = appendMessage(next, message)

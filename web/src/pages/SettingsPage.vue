@@ -6,7 +6,7 @@ import { useRoute } from 'vue-router'
 import { layerTokens, returnToParent, useLeaveConfirmation, useRouteLayer, withLayers } from '../composables/routeLayers'
 import { useI18n } from 'vue-i18n'
 import { IconChevronRight, IconSparkle2, IconUser, IconPlugConnected, IconInfoCircle, IconSearch, IconLink, IconBook2, IconSun, IconMoon, IconDeviceDesktop, IconDatabase, IconAlertCircle, IconMaximize, IconMinimize, IconPlus, IconFileImport, IconRefresh, IconRobot, IconRobotFace, IconUsers, IconCompass, IconTool, IconMessage, IconFolderOpen, IconFolder, IconFileText, IconPencil, IconAdjustments, IconClock } from '@tabler/icons-vue'
-import { Empty as VEmpty, Alert as VAlert, Button as VButton, Input as VInput, Modal as VModal, Select as VSelect, Switch as VSwitch, Tooltip as VTooltip } from '../ui'
+import { Empty as VEmpty, Alert as VAlert, Button as VButton, Checkbox as VCheckbox, Input as VInput, Modal as VModal, Select as VSelect, Switch as VSwitch, Tooltip as VTooltip } from '../ui'
 import WorkspaceModal from '../WorkspaceModal.vue'
 import ConfirmPopover from '../ConfirmPopover.vue'
 import SearchSettings from '../SearchSettings.vue'
@@ -31,6 +31,7 @@ import { IconChartBar, IconReload } from '@tabler/icons-vue'
 import { useWorkspace } from '../composables/useWorkspace'
 import { useProviderSettings } from '../composables/useProviderSettings'
 import { useAppearance } from '../ui/appearance'
+import { replyUsageFields, setReplyUsage, showsReplyUsage } from '../ui/replyUsagePreferences'
 import { readClientRuntime } from '../state/clientRuntime'
 
 const ScheduleSettings = defineAsyncComponent(() => import('../ScheduleSettings.vue'))
@@ -317,6 +318,13 @@ watch([() => route.name, () => route.query.session], () => {
             <div class="language-setting"><label for="interface-language">{{ t('language') }}</label><v-select id="interface-language" v-model:value="languageChoice" :options="languageOptions" show-search option-filter-prop="searchText" :aria-label="t('language')" /></div>
             <div v-if="regionOptions.length > 1" class="region-setting"><label for="interface-region">{{ t('countryRegion') }}</label><v-select id="interface-region" v-model:value="languagePreference" :options="regionOptions" show-search option-filter-prop="searchText" :aria-label="t('countryRegion')" /></div>
           </div>
+          <section class="general-setting" aria-labelledby="reply-usage-heading">
+            <h3 id="reply-usage-heading">{{ t('replyUsageSummary') }}</h3>
+            <p>{{ t('replyUsageHint') }}</p>
+            <div class="reply-usage-options">
+              <v-checkbox v-for="(label, field) in replyUsageFields" :key="field" :checked="showsReplyUsage(field)" @update:checked="setReplyUsage(field, $event)">{{ t(label) }}</v-checkbox>
+            </div>
+          </section>
           <section v-if="clientRuntime?.login" class="general-setting" aria-labelledby="desktop-startup">
             <h3 id="desktop-startup">{{ t('desktopStartup') }}</h3>
             <div class="desktop-login-row">
@@ -561,6 +569,21 @@ watch([() => route.name, () => route.query.session], () => {
   <v-modal :open="providerDiscardOpen" :title="t('networkDiscard')" :footer="null" :z-index="1400" @cancel="finishProviderDiscard(false)"><p>{{ t('configEditorDiscard') }}</p><div class="actions"><v-button @click="finishProviderDiscard(false)">{{ t('cancel') }}</v-button><v-button danger @click="finishProviderDiscard(true)">{{ t('networkDiscard') }}</v-button></div></v-modal>
 </template>
 <style scoped>
+.reply-usage-options {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1rem;
+}
+.reply-usage-options :deep(.ui-checkbox-wrapper) {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  min-height: 36px;
+}
+@media (pointer: coarse) {
+  .reply-usage-options :deep(.ui-checkbox-wrapper) { min-height: 44px; }
+}
+
 .settings-nav { overflow-y: auto; }
 .settings-nav > a { flex: none; }
 .chat-model-controls { display: grid; gap: 8px; min-width: 0; }

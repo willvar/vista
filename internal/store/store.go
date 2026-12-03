@@ -75,6 +75,7 @@ type Message struct {
 	OutputTurn     int32  `json:"outputTurn,omitempty"`
 	OutputBytes    int    `json:"outputBytes,omitempty"`
 	ResultsAfter   int64  `json:"resultsAfter,omitempty"`
+	RunDurationMS  *int64 `json:"runDurationMs,omitempty"`
 	Sequence       int64  `json:"sequence"`
 	Role           string `json:"role"`
 	Content        string `json:"content"`
