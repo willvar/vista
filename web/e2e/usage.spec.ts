@@ -6,18 +6,25 @@ import { test, expect } from './fixtures'
 test.beforeEach(async ({ vista }) => {
 })
 
-test('cache usage distinguishes unavailable, measured zero and writes @responsive', async ({ page, vista }) => {
+test('reply cache ratios and call statuses use measured usage and plain outcomes @responsive', async ({ page, context, vista }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('vista-language', 'zh-CN'))
   const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
   const usage = { inputTokens: 120, outputTokens: 10, cacheReadTokens: 0, reasoningTokens: 0 }
   const scenarios = [
     { id: 'unknown', title: 'Cache telemetry unavailable', usages: [usage], read: '—', write: undefined },
     { id: 'known', title: 'Cache telemetry measured', usages: [
       { ...usage, cacheReadKnown: true, cacheWriteTokens: 0 },
-      { ...usage, cacheReadTokens: 80, cacheReadKnown: true, cacheWriteTokens: 20 },
-    ], read: '80', write: '20' },
+      { ...usage, inputTokens: 150, cacheReadTokens: 90, cacheReadKnown: true, cacheWriteTokens: 30 },
+    ], read: '90', rate: '33.3%', write: '30' },
     { id: 'mixed', title: 'Cache telemetry partially available', usages: [
-      usage, { ...usage, cacheReadKnown: true, cacheWriteTokens: 0 },
+      usage, { ...usage, cacheReadTokens: 40, cacheReadKnown: true, cacheWriteTokens: 0 },
     ], read: '—', write: '—' },
+    { id: 'zero', title: 'No cache hits', usages: [
+      { ...usage, cacheReadKnown: true, cacheWriteTokens: 20 },
+    ], read: '0', rate: '0%', write: '20' },
+    { id: 'no-input', title: 'No input tokens', usages: [
+      { ...usage, inputTokens: 0, cacheReadKnown: true },
+    ], read: '0', write: undefined },
   ]
   const messages = scenarios.map((scenario, index) => ({
     id: scenario.id, sequence: 25 + index * 10, role: 'assistant', content: scenario.title,
@@ -25,6 +32,7 @@ test('cache usage distinguishes unavailable, measured zero and writes @responsiv
     provider: 'openai-chat', modelId: vista.modelId, modelKey: 'test',
     modelResults: scenario.usages.map((reported, turn) => ({
       provider: 'openai-chat', id: vista.modelId, depth: 0, runId: scenario.id,
+      actualProcessingTier: 'standard',
       sequence: 20 + index * 10 + turn, turn: turn + 1, finishReason: 'completed', usage: reported,
     })),
   }))
@@ -46,22 +54,30 @@ test('cache usage distinguishes unavailable, measured zero and writes @responsiv
     return route.continue()
   })
   await page.goto(`${vista.origin}/sessions/${session.id}`)
+  await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
   for (const [index, scenario] of scenarios.entries()) {
     await scrollToMessage(page, messages[index]!.sequence)
     const reply = page.locator('.messages article.assistant').filter({ hasText: scenario.title })
-    await expect(reply.locator('.token-usage')).toContainText(`cached ${scenario.read}`)
-    const trigger = reply.getByRole('button', { name: 'Model usage details', exact: true })
+    const rateText = scenario.rate ? `缓存命中率 ${scenario.rate} · ` : ''
+    await expect(reply.locator('.token-usage')).toContainText(`缓存 ${scenario.read} · ${rateText}推理`)
+    const trigger = reply.getByRole('button', { name: '模型用量详情', exact: true })
     await trigger.scrollIntoViewIfNeeded()
     await trigger.click()
     const details = page.locator('.usage-popover:visible .usage-details')
-    const header = details.getByRole('columnheader', { name: 'Cache writes', exact: true })
+    const totals = details.locator('.usage-summary dl > div')
+    await expect(totals.filter({ has: page.locator('dt', { hasText: /^缓存$/ }) }).locator('dd')).toHaveText(scenario.read)
+    const cacheHitRate = totals.filter({ has: page.locator('dt', { hasText: /^缓存命中率$/ }) })
+    if (scenario.rate) await expect(cacheHitRate.locator('dd')).toHaveText(scenario.rate)
+    else await expect(cacheHitRate).toHaveCount(0)
+    const header = details.getByRole('columnheader', { name: '缓存写入', exact: true })
     if (scenario.write === undefined) await expect(header).toHaveCount(0)
     else {
       await expect(header).toBeVisible()
-      await expect(details.locator('.usage-summary dl > div').filter({ has: page.locator('dt', { hasText: /^Cache writes$/ }) }).locator('dd')).toHaveText(scenario.write)
+      await expect(totals.filter({ has: page.locator('dt', { hasText: /^缓存写入$/ }) }).locator('dd')).toHaveText(scenario.write)
     }
     for (const [index, reported] of scenario.usages.entries()) {
       const cells = details.locator(`tbody tr[data-turn="${index + 1}"] td`)
+      await expect(cells.nth(1)).toHaveText('成功')
       await expect(cells.nth(4)).toHaveText('cacheReadKnown' in reported ? String(reported.cacheReadTokens) : '—')
       if (scenario.write !== undefined) await expect(cells.nth(5)).toHaveText('cacheWriteTokens' in reported ? String(reported.cacheWriteTokens) : '—')
     }
@@ -79,6 +95,29 @@ test('cache usage distinguishes unavailable, measured zero and writes @responsiv
     await page.keyboard.press('Escape')
     await expect(details).toHaveCount(0)
   }
+
+  await test.step('cache tokens and the hit rate can be shown independently', async () => {
+    const measured = messages.find(message => message.id === 'known')!
+    await scrollToMessage(page, measured.sequence)
+    const reply = page.locator('.messages article.assistant').filter({ hasText: measured.content })
+    const footer = reply.locator('.token-usage')
+    const settings = await context.newPage()
+    await settings.goto(`${vista.origin}/settings/general`)
+    const fields = settings.getByRole('region', { name: '模型调用摘要', exact: true })
+    const cache = fields.getByRole('checkbox', { name: '缓存', exact: true })
+    const rate = fields.getByRole('checkbox', { name: '缓存命中率', exact: true })
+    const toggle = testInfo.project.use.hasTouch ? 'tap' : 'click'
+    await expect(rate).toBeChecked()
+    await rate[toggle]()
+    await expect(footer).toContainText('缓存 90 · 推理')
+    await settings.reload()
+    await expect(rate).not.toBeChecked()
+    await expect(cache).toBeChecked()
+    await rate[toggle]()
+    await cache[toggle]()
+    await expect(footer).toContainText('输出 20 · 缓存命中率 33.3% · 推理')
+    await settings.close()
+  })
 })
 
 test('message actions and usage retain their footer alignment and spacing', async ({ page, vista }, testInfo) => {
@@ -203,7 +242,7 @@ test('reply summary fields can be hidden without losing model details @responsiv
   await expect(details.locator('.usage-summary')).toContainText('Total time')
   await page.keyboard.press('Escape')
   await expect(details).toHaveCount(0)
-  for (const name of ['Connection and model', 'Output', 'Cache', 'Reasoning', 'TPS', 'TTFT', 'Total time']) await hide(name)
+  for (const name of ['Connection and model', 'Output', 'Cache', 'Cache hit rate', 'Reasoning', 'TPS', 'TTFT', 'Total time']) await hide(name)
   await page.reload()
   await expect(detailsButton).toBeVisible()
   await expect(summary).toHaveCount(0)

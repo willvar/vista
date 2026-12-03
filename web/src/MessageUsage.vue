@@ -30,13 +30,6 @@ const runDuration = computed(() => {
   const hours = Math.floor(seconds / 3600)
   return `${hours ? `${hours}h ` : ''}${Math.floor(seconds / 60) % 60}m ${seconds % 60}s`
 })
-function processingResult(result: Result) {
-  const requested = result.requestedProcessingTier
-  const actual = result.actualProcessingTier
-  if (!requested && !actual || requested === actual) return ''
-  const label = (tier: string) => t(`processingTier_${tier}`)
-  return t('processingTierResult', { requested: requested ? label(requested) : t('providerTierDefault'), actual: actual ? label(actual) : t('processingTierUnconfirmed') })
-}
 function isChild(result: Result) { return result.taskId ? result.taskId !== 'main' : !!result.depth }
 function isFailure(result: Result) { return /failed|error|cancel|interrupted|blocked|content_filter/i.test(result.finishReason) }
 function finishLabel(result: Result) {
@@ -93,6 +86,12 @@ const total = computed(() => {
   for (const result of displayResults.value) if (result.usage) for (const key of Object.keys(usage) as (keyof typeof usage)[]) usage[key] += result.usage[key] || 0
   return { ...usage, cacheReadTokens: cache.value.read, cacheWriteTokens: cache.value.write }
 })
+const cachePercent = computed(() => {
+  const { inputTokens, cacheReadTokens } = total.value
+  return cacheReadTokens !== undefined && inputTokens > 0
+    ? (cacheReadTokens / inputTokens).toLocaleString(locale.value, { style: 'percent', maximumFractionDigits: 1 })
+    : ''
+})
 const averageTPS = computed(() => {
   const measured = displayResults.value.filter(result => tps(result) !== null)
   if (!measured.length || measured.length !== displayResults.value.length) return null
@@ -100,13 +99,19 @@ const averageTPS = computed(() => {
 })
 const tokenFields = [
   ['input', 'input', 'inputTokens'], ['output', 'output', 'outputTokens'],
-  ['cache', 'cached', 'cacheReadTokens'], ['reasoning', 'reasoning', 'reasoningTokens'],
+  ['cache', 'cached', 'cacheReadTokens'], ['cacheHitRate', 'cacheHitRate', null], ['reasoning', 'reasoning', 'reasoningTokens'],
 ] as const
-const visibleTokens = computed(() => tokenFields.filter(([field]) => showsReplyUsage(field)))
+const visibleTokens = computed(() => tokenFields.filter(([field, , metric]) =>
+  showsReplyUsage(field) && (metric !== null || cachePercent.value !== '')))
 function tokenText(format: (value: number | undefined) => string) {
   const fields = visibleTokens.value
-  if (fields.length === tokenFields.length) return t('tokenUsage', Object.fromEntries(fields.map(([, key, metric]) => [key, format(total.value[metric])])))
-  return fields.map(([field, , metric]) => `${t(replyUsageFields[field])} ${format(total.value[metric])}`).join(' · ')
+  const values = Object.fromEntries(fields.map(([, key, metric]) =>
+    [key, metric === null ? cachePercent.value : format(total.value[metric])]))
+  if (tokenFields.every(([, key, metric]) => metric === null || key in values)) {
+    const hitRate = values.cacheHitRate ? ` · ${t(replyUsageFields.cacheHitRate)} ${values.cacheHitRate}` : ''
+    return t('tokenUsage', { ...values, cacheHitRate: hitRate })
+  }
+  return fields.map(([field, key]) => `${t(replyUsageFields[field])} ${values[key]}`).join(' · ')
 }
 const tpsTitle = computed(() => t(averageTPS.value === null ? 'modelTPSUnavailableHelp' : 'modelTPSHelp'))
 const ttftTitle = computed(() => t(firstTTFT.value === null ? 'modelTTFTUnavailableHelp' : 'modelTTFTHelp'))
@@ -140,13 +145,20 @@ const stats = computed(() => {
           <section class="usage-details" :aria-label="t('usageDetails')" @wheel.stop @touchmove.stop>
             <div class="usage-summary">
               <div class="usage-summary-heading"><strong>{{ t('usageSummary') }}</strong><span>{{ t('usageCalls', { count: displayResults.length }) }}</span><small>{{ t('usageMainCalls', { count: mainCalls }) }}<template v-if="displayResults.length > mainCalls"> · {{ t('usageChildCalls', { count: displayResults.length - mainCalls }) }}</template></small></div>
-              <dl><div><dt>{{ t('usageInput') }}</dt><dd :title="exact(total.inputTokens)">{{ reported(total.inputTokens) }}</dd></div><div><dt>{{ t('usageOutput') }}</dt><dd :title="exact(total.outputTokens)">{{ reported(total.outputTokens) }}</dd></div><div><dt>{{ t('usageCache') }}</dt><dd :title="exact(total.cacheReadTokens)">{{ reported(total.cacheReadTokens) }}</dd></div><div v-if="showCacheWrites"><dt>{{ t('usageCacheWrite') }}</dt><dd :title="exact(total.cacheWriteTokens)">{{ reported(total.cacheWriteTokens) }}</dd></div><div><dt>{{ t('usageReasoning') }}</dt><dd :title="exact(total.reasoningTokens)">{{ reported(total.reasoningTokens) }}</dd></div></dl>
+              <dl>
+                <div><dt>{{ t('usageInput') }}</dt><dd :title="exact(total.inputTokens)">{{ reported(total.inputTokens) }}</dd></div>
+                <div><dt>{{ t('usageOutput') }}</dt><dd :title="exact(total.outputTokens)">{{ reported(total.outputTokens) }}</dd></div>
+                <div><dt>{{ t('usageCache') }}</dt><dd :title="exact(total.cacheReadTokens)">{{ reported(total.cacheReadTokens) }}</dd></div>
+                <div v-if="cachePercent"><dt>{{ t('usageCacheHitRate') }}</dt><dd>{{ cachePercent }}</dd></div>
+                <div v-if="showCacheWrites"><dt>{{ t('usageCacheWrite') }}</dt><dd :title="exact(total.cacheWriteTokens)">{{ reported(total.cacheWriteTokens) }}</dd></div>
+                <div><dt>{{ t('usageReasoning') }}</dt><dd :title="exact(total.reasoningTokens)">{{ reported(total.reasoningTokens) }}</dd></div>
+              </dl>
               <small>{{ t('usageReportedCalls', { count: reportedCalls, total: displayResults.length }) }}<span :title="tpsTitle"> · {{ t('modelTPS', { value: averageTPS ?? '—' }) }}</span><span :title="ttftTitle"> · {{ t('modelTTFT', { value: firstTTFT ?? '—' }) }}</span><span v-if="runDuration" :title="t('replyUsageDurationHelp')"> · {{ elapsedLabel }}</span></small>
             </div>
             <div class="usage-controls"><Select v-model:value="filter" :options="filterOptions" :aria-label="t('usageFilter')" /><Select v-model:value="sort" :options="sortOptions" :aria-label="t('usageSort')" /></div>
             <div v-if="visible.length" class="usage-table-scroll" tabindex="0">
               <table class="usage-table"><caption class="usage-visually-hidden">{{ t('usageDetails') }}</caption><thead><tr><th scope="col">{{ t('usageTime') }}</th><th scope="col">{{ t('usageStatus') }}</th><th scope="col">{{ t('usageInput') }}</th><th scope="col">{{ t('usageOutput') }}</th><th scope="col">{{ t('usageCache') }}</th><th v-if="showCacheWrites" scope="col">{{ t('usageCacheWrite') }}</th><th scope="col">{{ t('usageReasoning') }}</th><th scope="col" :title="t('modelTTFTHelp')">{{ t('usageTTFT') }}</th><th scope="col">{{ t('usageTPS') }}</th></tr></thead>
-                <tbody><tr v-for="result in visible" :key="result.sequence" :data-turn="result.turn"><td><time :datetime="result.createdAt" :title="result.createdAt || undefined">{{ timeLabel(result) }}</time></td><td :class="{ 'usage-failure': isFailure(result) }" :title="result.finishReason">{{ finishLabel(result) }}<small v-if="processingResult(result)" class="usage-tier-result">{{ processingResult(result) }}</small></td><td :title="exact(result.usage?.inputTokens)">{{ reported(result.usage?.inputTokens) }}</td><td :title="exact(result.usage?.outputTokens)">{{ reported(result.usage?.outputTokens) }}</td><td :title="exact(cacheReadCount(result.usage))">{{ reported(cacheReadCount(result.usage)) }}</td><td v-if="showCacheWrites" :title="exact(result.usage?.cacheWriteTokens)">{{ reported(result.usage?.cacheWriteTokens) }}</td><td :title="exact(result.usage?.reasoningTokens)">{{ reported(result.usage?.reasoningTokens) }}</td><td :title="t(ttft(result) === null ? 'modelTTFTUnavailableHelp' : 'modelTTFTHelp')">{{ ttft(result) ?? '—' }}</td><td :title="t(tps(result) === null ? 'modelTPSUnavailableHelp' : 'modelTPSHelp')">{{ tps(result) ?? '—' }}</td></tr></tbody>
+                <tbody><tr v-for="result in visible" :key="result.sequence" :data-turn="result.turn"><td><time :datetime="result.createdAt" :title="result.createdAt || undefined">{{ timeLabel(result) }}</time></td><td :class="{ 'usage-failure': isFailure(result) }" :title="result.finishReason">{{ finishLabel(result) }}</td><td :title="exact(result.usage?.inputTokens)">{{ reported(result.usage?.inputTokens) }}</td><td :title="exact(result.usage?.outputTokens)">{{ reported(result.usage?.outputTokens) }}</td><td :title="exact(cacheReadCount(result.usage))">{{ reported(cacheReadCount(result.usage)) }}</td><td v-if="showCacheWrites" :title="exact(result.usage?.cacheWriteTokens)">{{ reported(result.usage?.cacheWriteTokens) }}</td><td :title="exact(result.usage?.reasoningTokens)">{{ reported(result.usage?.reasoningTokens) }}</td><td :title="t(ttft(result) === null ? 'modelTTFTUnavailableHelp' : 'modelTTFTHelp')">{{ ttft(result) ?? '—' }}</td><td :title="t(tps(result) === null ? 'modelTPSUnavailableHelp' : 'modelTPSHelp')">{{ tps(result) ?? '—' }}</td></tr></tbody>
               </table>
             </div>
             <v-empty v-else class="vista-empty-state" :description="t('usageNoMatches')" role="status" />

@@ -1,7 +1,8 @@
 import { ref } from 'vue'
 
 export const replyUsageFields = {
-  model: 'replyUsageModel', input: 'usageInput', output: 'usageOutput', cache: 'usageCache', reasoning: 'usageReasoning',
+  model: 'replyUsageModel', input: 'usageInput', output: 'usageOutput', cache: 'usageCache',
+  cacheHitRate: 'usageCacheHitRate', reasoning: 'usageReasoning',
   tps: 'usageTPS', ttft: 'usageTTFT', duration: 'replyUsageDuration', calls: 'replyUsageCalls',
 } as const
 export type ReplyUsageField = keyof typeof replyUsageFields
