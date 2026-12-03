@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { Translation as I18nT, useI18n } from 'vue-i18n'
-import { IconLoader2, IconAlertCircle, IconPlayerStop, IconChevronUp } from '@tabler/icons-vue'
-import { Popover } from './ui'
+import { IconAlertCircle, IconPlayerStop, IconChevronUp } from '@tabler/icons-vue'
+import { LoadingIcon, Popover } from './ui'
 import MessageActions from './MessageActions.vue'
 import FailureHelp from './FailureHelp.vue'
 import { useEscapeDismiss } from './composables/useEscape'
@@ -37,7 +37,7 @@ const activityAge = computed(() => duration(props.clock?.lastActivityAt))
 <template>
   <section class="conversation-execution" :class="{ 'compaction-progress': compacting, 'compaction-terminal': terminal }" :aria-label="t('executionProcess')">
     <div class="conversation-execution-current">
-      <IconPlayerStop v-if="terminal && interrupted" aria-hidden="true" /><IconAlertCircle v-else-if="terminal" aria-hidden="true" /><IconLoader2 v-else class="ui-icon-spin" aria-hidden="true" />
+      <IconPlayerStop v-if="terminal && interrupted" aria-hidden="true" /><IconAlertCircle v-else-if="terminal" aria-hidden="true" /><LoadingIcon v-else />
       <strong role="status" :title="label">{{ label }}</strong>
       <Popover v-if="terminal && compaction" v-model:open="detailsOpen" trigger="click" placement="topLeft" root-class="compaction-details-popover" :styles="{ root: { maxWidth: 'calc(100vw - 2rem)' } }">
         <template #content><div class="compaction-error-detail">
@@ -71,7 +71,6 @@ const activityAge = computed(() => duration(props.clock?.lastActivityAt))
 .compaction-error-detail pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
 @media(pointer:coarse){.compaction-details{min-height:44px}}
 @media(max-height:520px){.conversation-execution-metadata{margin-top:0}.compaction-description{font-size:12px;margin-top:0}}
-@media(prefers-reduced-motion:reduce){.ui-icon-spin{animation:none!important}}
 </style>
 <style>
 .compaction-details-popover .ui-popover-inner{max-height:calc(100dvh - 2rem);overflow:auto;overscroll-behavior:contain}

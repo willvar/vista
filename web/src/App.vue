@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onErrorCaptured, ref, shallowRef, watch, watchEffect } from 'vue'
-import { Empty as VEmpty, Button as VButton, Modal as VModal, Dropdown as VDropdown } from './ui'
-import { IconLayoutGrid, IconSettings, IconX, IconPlus, IconDots, IconLoader2 } from '@tabler/icons-vue'
+import { Empty as VEmpty, Button as VButton, Modal as VModal, Dropdown as VDropdown, LoadingIcon } from './ui'
+import { IconLayoutGrid, IconSettings, IconX, IconPlus, IconDots } from '@tabler/icons-vue'
 import { useI18n } from 'vue-i18n'
 import AssetLoadNotice from './AssetLoadNotice.vue'
 import { captureAssetError } from './asset-recovery'
@@ -170,7 +170,7 @@ function isExecuting(item: Session) {
             <strong class="session-name" :class="{ unread: !!sessionListActivity(item).unreadId }">{{ displaySessionTitle(item) }}</strong>
           </InlineSessionTitle>
           <div class="session-card-actions" @click.stop @keydown.enter.stop @keydown.space.stop>
-            <span v-if="isExecuting(item)" class="session-execution-loading" aria-hidden="true"><IconLoader2 class="ui-icon-spin" /></span>
+            <span v-if="isExecuting(item)" class="session-execution-loading" aria-hidden="true"><LoadingIcon /></span>
             <v-dropdown :menu="sessionMenu(item)"><v-button variant="text" class="icon-button session-menu" :aria-label="t('sessionMenu')" :disabled="busy"><IconDots /></v-button></v-dropdown>
             <SessionPin :session="item" />
           </div>
@@ -182,7 +182,7 @@ function isExecuting(item: Session) {
             <v-button variant="text" @click="sidebar.retry">{{ t('retry') }}</v-button>
           </li>
           <li v-else-if="sidebarLoading && openSessions.length" class="sidebar-page-status" role="status">
-            <IconLoader2 class="ui-icon-spin" aria-hidden="true" />{{ t('loadingSessions') }}
+            <LoadingIcon />{{ t('loadingSessions') }}
           </li>
           <li v-if="sidebarHasMore" ref="sidebarSentinel" class="sidebar-page-sentinel" aria-hidden="true"></li>
         </ul>
