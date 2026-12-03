@@ -156,7 +156,7 @@ onUnmounted(() => controller.abort())
 </template>
 
 <style scoped>
-.skill-browser{display:grid;grid-template-columns:minmax(170px,240px) minmax(0,1fr);gap:1.2rem;height:min(65dvh,640px);min-height:160px}
+.skill-browser{display:grid;grid-template-columns:minmax(170px,240px) minmax(0,1fr);gap:1.2rem;height:min(calc(var(--viewport-height) * .65),640px);min-height:160px}
 .skill-file-tree{min-width:0;overflow:auto;overscroll-behavior:contain;padding-inline-end:.7rem;border-inline-end:1px solid var(--border-subtle)}
 .skill-file-content{display:flex;flex-direction:column;gap:.65rem;min-width:0;min-height:0;overflow:auto}
 .skill-file-heading{display:flex;align-items:center;gap:.5rem;min-width:0;flex-wrap:wrap}.skill-file-heading strong{font-size:var(--font-size-body);font-weight:500;overflow-wrap:anywhere}
@@ -166,6 +166,6 @@ onUnmounted(() => controller.abort())
 .skill-files-back{display:none}.skill-dirty-mark{color:var(--accent)}
 .skills-hint{color:var(--muted);font-size:var(--font-size-body);line-height:1.6;margin:0}
 .skill-form-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.8rem;margin-top:1rem}.skill-form-actions{display:flex;gap:.5rem;margin-inline-start:auto}
-@media(max-width:830px){.skill-browser{display:block;height:60dvh}.skill-file-tree{height:100%;padding:0;border:0}.skill-file-content{display:none;height:100%}.skill-file-open .skill-file-tree{display:none}.skill-file-open .skill-file-content{display:flex}.skill-files-back{display:inline-flex}.skill-form-footer{gap:.5rem}}
-@media(max-height:520px){.skill-browser{height:48dvh}.skill-form-footer{margin-top:.5rem}.skill-content-input{min-height:70px!important}}
+@media(max-width:830px){.skill-browser{display:block;height:calc(var(--viewport-height) * .6)}.skill-file-tree{height:100%;padding:0;border:0}.skill-file-content{display:none;height:100%}.skill-file-open .skill-file-tree{display:none}.skill-file-open .skill-file-content{display:flex}.skill-files-back{display:inline-flex}.skill-form-footer{gap:.5rem}}
+@media(max-height:520px){.skill-browser{height:calc(var(--viewport-height) * .48)}.skill-form-footer{margin-top:.5rem}.skill-content-input{min-height:70px!important}}
 </style>

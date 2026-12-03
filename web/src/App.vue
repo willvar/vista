@@ -23,9 +23,21 @@ const props = defineProps<{ profileId: string }>()
 const { t } = useI18n({ useScope: 'global' })
 onErrorCaptured(error => { if (captureAssetError(error)) return false })
 const { desktop, width: sidebarWidth, minimum, maximum, resize, finishResize, reset } = useSidebarWidth()
+const shell = ref<HTMLElement | null>(null)
+const compactHeight = ref(window.matchMedia('(max-height: 520px)').matches)
+// Observe usable height, after padding for the system bars has been removed.
+watchEffect(cleanup => {
+  const element = shell.value
+  if (!element) return
+  const observer = new ResizeObserver(([entry]) => {
+    if (entry) compactHeight.value = entry.contentRect.height <= 520
+  })
+  observer.observe(element)
+  cleanup(() => observer.disconnect())
+})
 const { route, conversation, error, busy, totalSessions, sidebar, sidebarSort, openTotal, openSessions, selected, serverStatus, mobileSessionsOpen, drawerEntryOpen, settingsOpen,
-  sessionsReady, modelsReady, stateConnection, stateSync, openSettings, closeSettings, openSessionManager, create, action, workerAvailable, displaySessionTitle,
-  closeConfirmation, cancelSessionClose, confirmSessionClose, pathInProfile, workspacePath, closeMobileSessions, navigateFromSidebar } = provideWorkspace(props.profileId, desktop)
+  sessionsReady, modelsReady, stateConnection, reconnectWorkspace, openSettings, closeSettings, openSessionManager, create, action, workerAvailable, displaySessionTitle,
+  closeConfirmation, cancelSessionClose, confirmSessionClose, pathInProfile, workspacePath, closeMobileSessions, navigateFromSidebar } = provideWorkspace(props.profileId, desktop, compactHeight)
 const initialLoading = computed(() => !sessionsReady.value || !modelsReady.value || !serverStatus.value)
 const initialLoadDelayed = ref(false)
 watch(initialLoading, (loading, _, cleanup) => {
@@ -144,11 +156,11 @@ function isExecuting(item: Session) {
 </script>
 
 <template>
-  <main class="app-shell">
+  <main ref="shell" class="app-shell" :class="{ 'compact-height': compactHeight }">
     <AssetLoadNotice />
     <Transition name="mobile-sessions-mask"><div v-if="mobileSessionsOpen" ref="sessionsBackdrop" class="mobile-sessions-backdrop" @click="closeMobileSessions"></div></Transition>
     <p v-if="error" class="error">{{ error }}</p>
-    <p v-if="stateConnection.phase === 'error'" class="error state-sync-error" role="alert" :title="stateConnection.error"><span>{{ t('stateSyncFailed') }}</span><v-button @click="stateSync.reconnect()">{{ t('retry') }}</v-button></p>
+    <p v-if="stateConnection.phase === 'error'" class="error state-sync-error" role="alert" :title="stateConnection.error"><span>{{ t('stateSyncFailed') }}</span><v-button @click="reconnectWorkspace">{{ t('retry') }}</v-button></p>
     <p v-else-if="initialLoading" class="state-sync-loading" role="status">
       <VistaStartupMark /><span>{{ t(initialLoadDelayed ? 'stateSyncSlow' : 'uiLoading') }}</span>
     </p>
@@ -222,7 +234,7 @@ function isExecuting(item: Session) {
 :global(.session-confirmation .ui-modal-container) {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 32px);
+  max-height: calc(var(--viewport-height) - 32px);
 }
 :global(.session-confirmation .ui-modal-body) {
   min-height: 0;

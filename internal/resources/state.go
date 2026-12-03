@@ -2,7 +2,6 @@ package resources
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/url"
 	"os"
@@ -12,7 +11,7 @@ import (
 	gormsqlite "gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-	_ "modernc.org/sqlite"
+	"vista/internal/sqliteconn"
 )
 
 var ErrStorageChanged = errors.New("resource storage changed before publication was committed")
@@ -69,13 +68,13 @@ func (l Library) Stamp(ctx context.Context) (Stamp, error) {
 		slash = "/" + slash
 	}
 	dsn := (&url.URL{Scheme: "file", Path: slash, RawQuery: query.Encode()}).String()
-	raw, err := sql.Open("sqlite", dsn)
+	raw, err := sqliteconn.Open(dsn)
 	if err != nil {
 		return Stamp{}, err
 	}
 	defer raw.Close()
 	raw.SetMaxOpenConns(1)
-	db, err := gorm.Open(gormsqlite.Dialector{DriverName: "sqlite", Conn: raw}, &gorm.Config{DisableAutomaticPing: true, SkipDefaultTransaction: true, Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(gormsqlite.Dialector{DriverName: sqliteconn.Name, Conn: raw}, &gorm.Config{DisableAutomaticPing: true, SkipDefaultTransaction: true, Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		return Stamp{}, err
 	}

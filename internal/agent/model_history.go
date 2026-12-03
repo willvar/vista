@@ -1,15 +1,16 @@
 package agent
 
 import (
+	"context"
 	"vista/internal/provider"
 	"vista/internal/workerproto"
 )
 
-func retainModelMessage(command workerproto.Command, turn int32, part string, index int, message provider.ChatMessage, depth int, emit func(workerproto.Result) error) error {
+func retainModelMessage(ctx context.Context, command workerproto.Command, turn int32, part string, index int, message provider.ChatMessage, depth int, emit func(workerproto.Result) error) error {
 	if depth != 0 || command.SessionID == "" || command.MessageSequence == 0 {
 		return nil
 	}
-	path, err := saveContextFile(command, []provider.ChatMessage{message}, "history-*.gob")
+	path, err := saveContextFile(ctx, command, []provider.ChatMessage{message}, "history-*.gob")
 	if err != nil {
 		return err
 	}

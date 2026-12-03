@@ -1,0 +1,76 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $(uname -s) == Darwin ]] || { echo 'A macOS host with Xcode is required.' >&2; exit 1; }
+export GOWORK=off
+version=${1:-dev}
+sdk=${IOS_SDK:-iphonesimulator}
+bundle=io.github.willvar.vista
+min=17.4
+case "$sdk" in
+  iphonesimulator)
+    platform=iPhoneSimulator
+    arch=$(uname -m)
+    target=$arch-apple-ios${min}-simulator ;;
+  iphoneos) platform=iPhoneOS; arch=arm64; target=arm64-apple-ios${min} ;;
+  *) echo 'IOS_SDK must be iphonesimulator or iphoneos.' >&2; exit 2 ;;
+esac
+goarch=$arch
+[[ "$arch" != x86_64 ]] || goarch=amd64
+[[ "$goarch" == arm64 || "$goarch" == amd64 ]] || { echo "Unsupported simulator architecture: $arch" >&2; exit 2; }
+[[ "$version" =~ ^(dev|v[0-9]+\.[0-9]+\.[0-9]+)$ ]]
+[[ -f internal/server/assets/index.html && -s licenses/NOTICE ]]
+output="$PWD/.vista/ios/$sdk"
+mkdir -p "$output"
+work=$(mktemp -d "$output/build.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+sdk_path=$(xcrun --sdk "$sdk" --show-sdk-path)
+clang=$(xcrun --sdk "$sdk" -f clang)
+flags="-isysroot $sdk_path -target $target"
+app="$work/Vista.app"
+mkdir "$app"
+extras=()
+if [[ ${IOS_SMOKE:-0} == 1 ]]; then
+    [[ "$sdk" == iphonesimulator ]]
+    cp ios/smoke.js "$app/smoke.js"
+    extras=(-DVISTA_IOS_SMOKE)
+fi
+env GOOS=ios GOARCH="$goarch" CGO_ENABLED=1 CC="$clang" CGO_CFLAGS="$flags" CGO_LDFLAGS="$flags" \
+  go build -mod=readonly -buildmode=c-archive -trimpath -tags=production \
+    -ldflags="-X vista/internal/buildinfo.Version=$version" -o "$work/vista.a" ./ios
+
+"$clang" -isysroot "$sdk_path" -target "$target" -fobjc-arc -I"$work" ${extras[@]+"${extras[@]}"} \
+  -framework UIKit -framework WebKit -framework Foundation -framework Security -framework CoreFoundation -framework CoreGraphics -lresolv \
+  -o "$app/Vista" ios/native/main.m -Wl,-force_load,"$work/vista.a"
+[[ $(xcrun lipo -archs "$app/Vista") == "$arch" ]]
+
+short=${version#v}
+[[ "$short" != dev ]] || short=0.0.1
+python3 - "$app/Info.plist" "$bundle" "$platform" "$min" "$short" <<'PY'
+import plistlib, sys
+path, bundle, platform, minimum, version = sys.argv[1:]
+with open(path, 'wb') as output:
+    plistlib.dump({
+        'CFBundleIdentifier': bundle, 'CFBundleExecutable': 'Vista', 'CFBundleName': 'Vista',
+        'CFBundleDisplayName': 'Vista', 'CFBundlePackageType': 'APPL', 'CFBundleVersion': '1',
+        'CFBundleShortVersionString': version, 'CFBundleSupportedPlatforms': [platform],
+        'MinimumOSVersion': minimum, 'LSRequiresIPhoneOS': True, 'UIDeviceFamily': [1, 2],
+        'UILaunchScreen': {},
+        'UIApplicationSceneManifest': {'UIApplicationSupportsMultipleScenes': False,
+                                      'UISceneConfigurations': {'UIWindowSceneSessionRoleApplication': [
+                                          {'UISceneConfigurationName': 'Vista', 'UISceneDelegateClassName': 'VistaScene'}]}},
+        'UISupportedInterfaceOrientations': ['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'],
+        'UISupportedInterfaceOrientations~ipad': ['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'],
+        'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
+    }, output)
+PY
+cp LICENSE "$app/LICENSE"
+cp licenses/NOTICE "$app/THIRD_PARTY_NOTICES"
+if [[ "$sdk" == iphonesimulator ]]; then
+    codesign --force --sign - "$app"
+    codesign --verify --strict "$app"
+fi
+# Replace only the generated bundle after the new one is complete.
+rm -rf -- "$output/Vista.app"
+mv "$app" "$output/Vista.app"
+printf '%s\n' "$output/Vista.app"

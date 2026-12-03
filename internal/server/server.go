@@ -40,6 +40,8 @@ type worker struct {
 	rpcMu           sync.Mutex
 	pendingRPC      map[string]chan workerproto.Result
 	cmd             *exec.Cmd
+	inlineStop      func()
+	inlineExit      <-chan error
 	owner           store.WorkerOwner
 	input           io.WriteCloser
 	writeMu         sync.Mutex
@@ -141,6 +143,14 @@ func Run(portOverride int, startRestart func(port int) (wait func() error, err e
 	if option.Listener != nil {
 		defer option.Listener.Close()
 	}
+	localAddress := ""
+	if option.LocalAppToken != nil {
+		addr, ok := localAppAddress(option.Listener)
+		if !ok || startRestart != nil || option.ReservePortRestart != nil {
+			return errors.New("the local app requires a fixed IPv4 loopback listener")
+		}
+		localAddress = addr
+	}
 	build, buildErr := buildinfo.Read()
 	if buildErr != nil {
 		log.Printf("binary hash unavailable: %v", buildErr)
@@ -184,7 +194,11 @@ func Run(portOverride int, startRestart func(port int) (wait func() error, err e
 	}
 	listener := &runtimeListener{listener: socket}
 	defer listener.Close()
-	ctx, cancel := context.WithCancel(context.Background())
+	parent := option.Parent
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	open := func() (*App, error) {
 		app, err := loadApp(ctx, cancel, configDir, dir, build)
@@ -220,8 +234,18 @@ func Run(portOverride int, startRestart func(port int) (wait func() error, err e
 			return startRestart(listener.Addr().(*net.TCPAddr).Port)
 		}
 	}
-	srv := &http.Server{Handler: cors(handler), ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 16 << 10}
+	var frontend http.Handler = cors(handler)
+	if localAddress != "" {
+		frontend = protectAppLoopback(localAddress, option.LocalAppToken, frontend)
+	}
+	srv := &http.Server{Handler: frontend, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 16 << 10}
 	handler.restart = func() (string, error) {
+		if localAddress != "" {
+			// Reset replaces data, not the app's private origin or its listener.
+			srv.SetKeepAlivesEnabled(false)
+			srv.SetKeepAlivesEnabled(true)
+			return "http://" + localAddress, nil
+		}
 		// The saved port was deleted. Resolve startup defaults and external
 		// environment again, rather than carrying the previous CLI launch port.
 		config, err := LoadRuntimeConfig(configDir, 0)
@@ -255,6 +279,9 @@ func Run(portOverride int, startRestart func(port int) (wait func() error, err e
 		_ = srv.Shutdown(shutdown)
 	}()
 	address := "http://" + config.ClientAddress()
+	if localAddress != "" {
+		address = "http://" + localAddress
+	}
 	if err := instance.Write(dir, instance.Info{PID: os.Getpid(), Address: address}); err != nil {
 		return err
 	}
@@ -273,7 +300,7 @@ func Run(portOverride int, startRestart func(port int) (wait func() error, err e
 // loadApp opens one generation of user data. The HTTP listener and instance lock
 // outlive it so a full reset can replace all configuration and state in place.
 func loadApp(parent context.Context, cancel context.CancelFunc, configDir, dir string, build buildinfo.Metadata, scoped ...*profiles) (_ *App, err error) {
-	parent = network.WithConfigDir(parent, configDir)
+	parent = network.WithConfigDir(appdirs.WithConfigDir(parent, configDir), configDir)
 	st, err := store.Open(filepath.Join(dir, "vista.db"))
 	if err != nil {
 		return nil, err
@@ -536,7 +563,11 @@ func (a *App) statusSnapshot(ctx context.Context, host string) (map[string]any, 
 	residentBytes := platform.RSS() + a.residentMemoryLocked()
 	workerMetrics := make([]map[string]any, 0, count)
 	for id, worker := range a.workers {
-		workerMetrics = append(workerMetrics, map[string]any{"sessionId": id, "pid": worker.cmd.Process.Pid, "memory": worker.metrics})
+		pid := 0 // In-process Workers have no independent PID or RSS sample.
+		if worker.cmd != nil && worker.cmd.Process != nil {
+			pid = worker.cmd.Process.Pid
+		}
+		workerMetrics = append(workerMetrics, map[string]any{"sessionId": id, "pid": pid, "memory": worker.metrics})
 	}
 	a.mu.Unlock()
 	unavailable := counts.Open - count

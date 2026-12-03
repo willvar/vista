@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 )
 
-var ErrUnsupported = errors.New("Vista supports Linux, Windows, and macOS")
+var ErrUnsupported = errors.New("not supported on this platform")
 var ErrIdentityMismatch = errors.New("process identity changed")
 
 // Windows exposes DOS attributes through FileMode, not POSIX access bits.
@@ -17,8 +17,14 @@ func PrivateMode(mode fs.FileMode) bool {
 }
 
 func ShellName() string {
+	if runtime.GOOS == "ios" {
+		return "unavailable"
+	}
 	if runtime.GOOS == "windows" {
 		return "Windows PowerShell"
+	}
+	if runtime.GOOS == "android" {
+		return "/system/bin/sh (Android)"
 	}
 	return "/bin/sh (POSIX)"
 }

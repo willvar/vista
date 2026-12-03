@@ -32,8 +32,8 @@ func (s *runScope) delegationLimit() int {
 	return s.delegationDepth
 }
 
-func newRunScope(delegations *delegationRegistry) (*runScope, error) {
-	configDir, err := appdirs.Config()
+func newRunScope(ctx context.Context, delegations *delegationRegistry) (*runScope, error) {
+	configDir, err := appdirs.ConfigFor(ctx)
 	if err != nil {
 		return nil, err
 	}

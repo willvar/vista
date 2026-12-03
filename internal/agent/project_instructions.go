@@ -59,7 +59,7 @@ func (s *projectInstructionState) prepare(ctx context.Context, call provider.Too
 	var targets []string
 	switch call.Function.Name {
 	case "edit_instructions":
-		_, path, err := instructionEditTarget(call)
+		_, path, err := instructionEditTarget(ctx, call)
 		if err != nil {
 			return "", err
 		}

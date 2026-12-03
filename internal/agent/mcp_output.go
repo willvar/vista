@@ -29,7 +29,7 @@ func recordToolOutputStream(ctx context.Context, runID, callID string, write fun
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	stateDir, err := instance.Dir()
+	stateDir, err := instance.DirFor(ctx)
 	if err != nil {
 		return nil, err
 	}

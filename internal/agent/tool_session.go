@@ -13,8 +13,8 @@ import (
 	"vista/internal/workerproto"
 )
 
-func openSessionStore() (*store.Store, error) {
-	dir, err := instance.Dir()
+func openSessionStore(ctx context.Context) (*store.Store, error) {
+	dir, err := instance.DirFor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (r *toolRuntime) listSessions(ctx context.Context, call provider.ToolCall) 
 			return "", errors.New("updatedBefore must be an RFC 3339 timestamp")
 		}
 	}
-	db, err := openSessionStore()
+	db, err := openSessionStore(ctx)
 	if err != nil {
 		return "", err
 	}

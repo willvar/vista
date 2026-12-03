@@ -2,6 +2,7 @@ package server
 
 import (
 	"os"
+	"runtime"
 	"time"
 
 	"vista/internal/mcphost"
@@ -10,6 +11,9 @@ import (
 )
 
 func (a *App) startMCPHost() {
+	if runtime.GOOS == "ios" {
+		return // iOS does not launch the desktop MCP helper process.
+	}
 	a.mcpHost = mcphost.NewProcess(mcphost.ProcessOptions{
 		ConfigDir: a.configDir, StateDir: a.dir,
 		Env: modelcatalog.WorkerEnvironment(os.Environ(), a.modelCredentialEnvironment()...),

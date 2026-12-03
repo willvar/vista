@@ -109,7 +109,7 @@ const metrics = computed(() => ([['usageTTFT','firstTokenMs','firstTokenSamples'
 .connection-usage-metrics dd { margin: 2px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 .connection-usage-metrics .connection-usage-samples { color: var(--muted); font-size: var(--font-size-small); font-weight: 400; }
 .connection-usage-outcomes { display: flex; flex-wrap: wrap; gap: 4px 12px; list-style: none; padding: 0; margin: 0; color: var(--text-secondary); font-size: var(--font-size-small); }
-.connection-usage-table { overflow: auto; max-height: min(18rem, 52dvh); border: 1px solid var(--border); border-radius: 8px; }
+.connection-usage-table { overflow: auto; max-height: min(18rem, calc(var(--viewport-height) * .52)); border: 1px solid var(--border); border-radius: 8px; }
 .connection-usage-table table { table-layout: fixed; border-spacing: 0; width: 100%; min-width: 37rem; font-size: var(--font-size-small); }
 .connection-usage-table th, .connection-usage-table td { text-align: start; padding: 6px 8px; vertical-align: top; overflow-wrap: anywhere; }
 .connection-usage-table th { position: sticky; top: 0; background: var(--surface-subtle); border-bottom: 1px solid var(--border); }

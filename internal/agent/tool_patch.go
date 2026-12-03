@@ -24,7 +24,7 @@ func (r *toolRuntime) applyPatch(ctx context.Context, call provider.ToolCall) (s
 	if err := decodeArguments(call.Function.Arguments, &input); err != nil {
 		return "", err
 	}
-	stateDir, err := instance.Dir()
+	stateDir, err := instance.DirFor(ctx)
 	if err != nil {
 		return "", err
 	}

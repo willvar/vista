@@ -569,6 +569,8 @@ export default {
   "runtimeEnvironment": "実行環境",
   "runtimeBrowser": "ブラウザー",
   "runtimeDesktopApp": "デスクトップアプリ",
+  "runtimeIOSApp": "iOSアプリ",
+  "runtimeAndroidApp": "Android アプリ",
   "userAgentHint": "通常の API リクエストとウェブページ取得に、保存後の次のリクエストから適用されます。接続ごとのヘッダーが優先されます。ログイン、トークン交換、特別な接続方式はそれぞれのクライアント識別情報を使います。",
   "userAgentCustom": "カスタム",
   "userAgentPreset": "プリセット",

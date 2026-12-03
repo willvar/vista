@@ -46,7 +46,7 @@ func (s *Session) Run(ctx context.Context, command workerproto.Command, emit fun
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer stop()
 	defer cancel()
-	scope, err := newRunScope(s.tasks.forRun(command.RunID))
+	scope, err := newRunScope(ctx, s.tasks.forRun(command.RunID))
 	if err != nil {
 		return "", err
 	}
@@ -85,7 +85,7 @@ func (s *Session) Run(ctx context.Context, command workerproto.Command, emit fun
 		}()
 	}()
 	if command.MCPHost.Managed || command.MCPHost.Endpoint != "" {
-		stateDir, err := instance.Dir()
+		stateDir, err := instance.DirFor(ctx)
 		if err != nil {
 			return "", err
 		}

@@ -21,7 +21,7 @@ func resourceTitle(ctx context.Context, command workerproto.Command, admit func(
 	ctx = modeltrace.WithScope(ctx, modeltrace.Scope{Enabled: command.Debug, SessionID: command.SessionID, RunID: command.RunID, Purpose: "title"}, func(summary modeltrace.Summary) {
 		_ = emit(workerproto.Result{Kind: "model_diagnostic", RunID: summary.RunID, DiagnosticID: summary.ID})
 	})
-	dir, err := instance.Dir()
+	dir, err := instance.DirFor(ctx)
 	if err != nil {
 		return "", err
 	}

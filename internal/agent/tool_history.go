@@ -50,7 +50,7 @@ func (r *toolRuntime) readSession(ctx context.Context, call provider.ToolCall) (
 			return "", errors.New("ref is outside the visible message range; browse or search again")
 		}
 	}
-	db, err := openSessionStore()
+	db, err := openSessionStore(ctx)
 	if err != nil {
 		return "", err
 	}

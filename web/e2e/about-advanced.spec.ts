@@ -75,6 +75,22 @@ test('About keeps Restart unless a native tray controls this origin @responsive'
   await expect(restart).toBeVisible()
 })
 
+for (const host of ['android', 'ios'] as const) {
+  test(`About identifies the ${host} preview and hides desktop service controls @responsive`, async ({ page, vista }) => {
+    await page.addInitScript(kind => Object.assign(window, kind === 'ios'
+      ? { _vistaIOSApp: true }
+      : { _vistaAndroidApp: true, _vistaAndroidWebViewLabel: 'Test WebView 14.0' }), host)
+    await page.goto(vista.origin + '/settings/about')
+    await expect(page.locator('.about-build-info dt:text-is("Runtime environment") + dd')).toHaveText(
+      host === 'ios' ? 'iOS app · WKWebView' : 'Android app · Test WebView 14.0',
+    )
+    await expect(page.locator('.restart-vista-setting')).toHaveCount(0)
+    const dialog = await openAboutAdvanced(page)
+    await expect(dialog.getByRole('tab', { name: 'Service configuration', exact: true })).toHaveCount(0)
+    await expect(dialog.getByRole('tab', { name: 'Debug mode', exact: true })).toBeVisible()
+  })
+}
+
 const footer = (page: import('@playwright/test').Page) => page.locator('.about-advanced-modal .ui-modal-footer')
 
 test('advanced tabs retain shared drafts and one save applies all tabs @responsive', async ({ page, vista }, testInfo) => {

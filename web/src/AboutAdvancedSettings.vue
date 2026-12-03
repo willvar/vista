@@ -8,7 +8,7 @@ import CapacitySettings from './CapacitySettings.vue'
 import ServerConfigSettings from './ServerConfigSettings.vue'
 import type { VistaClient, ServerStatus } from '@vista/client'
 
-const props = defineProps<{ open: boolean; client: VistaClient; status: ServerStatus | null; debugMode: boolean }>()
+const props = defineProps<{ open: boolean; client: VistaClient; status: ServerStatus | null; debugMode: boolean; fixedListener?: boolean }>()
 const emit = defineEmits<{ 'update:debugMode': [enabled: boolean] }>()
 const layer = useRouteLayer('advanced', to => to.name === 'settings-about')
 const { pending: discardOpen, ask: askDiscard, finish: finishDiscard } = useLeaveConfirmation()
@@ -21,7 +21,7 @@ const server = ref<InstanceType<typeof ServerConfigSettings>>()
 const editors = computed(() => [
   { key: 'user-agent', label: 'User-Agent', editor: userAgent.value },
   { key: 'capacity', label: t('memorySettings'), editor: capacity.value },
-  { key: 'server', label: t('serverConfig'), editor: server.value },
+  ...(!props.fixedListener ? [{ key: 'server', label: t('serverConfig'), editor: server.value }] : []),
 ])
 const locked = computed(() => editors.value.some(({ key, editor }) => key === tab.value && editor?.dirty && !editor.valid))
 const tabs = computed(() => [
@@ -69,7 +69,7 @@ async function save() {
     :cancel-button-props="{ disabled: busy }" @cancel="layer.close" @ok="save">
     <template #user-agent><UserAgentSettings v-if="open" ref="userAgent" :client="client" :disabled="saving" @submit="save" /></template>
     <template #capacity><CapacitySettings v-if="open" ref="capacity" :client="client" :status="status" :disabled="saving" @submit="save" /></template>
-    <template #server><ServerConfigSettings v-if="open" ref="server" :disabled="saving" @modal-open="childOpen = $event" @submit="save" /></template>
+    <template #server><ServerConfigSettings v-if="open && !fixedListener" ref="server" :disabled="saving" @modal-open="childOpen = $event" @submit="save" /></template>
     <template #debug>
       <div class="debug-mode-setting general-setting"><div><label for="debug-mode">{{ t('debugMode') }}</label><p id="debug-mode-hint">{{ t('debugModeHint') }}</p></div><Switch id="debug-mode" v-model:checked="debug" :disabled="saving" :aria-label="t('debugMode')" aria-describedby="debug-mode-hint" /></div>
     </template>

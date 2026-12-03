@@ -31,7 +31,7 @@ func (r *toolRuntime) shell(ctx context.Context, call provider.ToolCall) (string
 	if input.TimeoutSeconds == 0 {
 		input.TimeoutSeconds = 60
 	}
-	stateDir, err := instance.Dir()
+	stateDir, err := instance.DirFor(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -84,7 +84,7 @@ func (r *toolRuntime) startBackground(ctx context.Context, call provider.ToolCal
 	if err != nil {
 		return "", err
 	}
-	stateDir, err := instance.Dir()
+	stateDir, err := instance.DirFor(ctx)
 	if err != nil {
 		return "", err
 	}

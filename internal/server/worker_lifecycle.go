@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"vista/internal/modelcatalog"
@@ -150,6 +152,9 @@ func (a *App) startWorkerUsing(id string, launch func(context.Context, string) (
 }
 
 func (a *App) launchWorker(ctx context.Context, id string) (*worker, *bufio.Scanner, error) {
+	if runtime.GOOS == "ios" {
+		return a.launchInProcessWorker(ctx, id)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, nil, err
@@ -195,23 +200,9 @@ func (a *App) launchWorkerCommand(ctx context.Context, id string, cmd *exec.Cmd)
 			a.discardWorker(w)
 		}
 	}()
-	ready := make(chan bool, 1)
-	scanner := bufio.NewScanner(output)
-	scanner.Buffer(make([]byte, 4096), workerproto.MaxResultFrame)
-	go func() {
-		ready <- scanner.Scan() && scanner.Text() == "READY"
-	}()
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
-	select {
-	case ok := <-ready:
-		if !ok {
-			return nil, nil, errors.New("worker failed before ready")
-		}
-	case <-ctx.Done():
-		return nil, nil, ctx.Err()
-	case <-timer.C:
-		return nil, nil, errors.New("worker readiness timeout")
+	scanner, err := waitWorkerReady(ctx, output)
+	if err != nil {
+		return nil, nil, err
 	}
 	startTime, err := platform.WorkerSessionStart(cmd.Process.Pid)
 	if err == nil {
@@ -224,10 +215,35 @@ func (a *App) launchWorkerCommand(ctx context.Context, id string, cmd *exec.Cmd)
 	return w, scanner, nil
 }
 
+func waitWorkerReady(ctx context.Context, output io.Reader) (*bufio.Scanner, error) {
+	ready := make(chan bool, 1)
+	scanner := bufio.NewScanner(output)
+	scanner.Buffer(make([]byte, 4096), workerproto.MaxResultFrame)
+	go func() { ready <- scanner.Scan() && scanner.Text() == "READY" }()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case ok := <-ready:
+		if !ok {
+			return nil, errors.New("worker failed before ready")
+		}
+		return scanner, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return nil, errors.New("worker readiness timeout")
+	}
+}
+
 // No result reader owns an unsuccessful start; reap it here before releasing
 // the session transition, including its durable process ownership record.
 func (a *App) discardWorker(w *worker) {
 	_ = w.input.Close()
+	if w.inlineStop != nil {
+		w.inlineStop()
+		<-w.inlineExit
+		return
+	}
 	_ = w.cmd.Process.Kill()
 	if err := platform.KillSessionDescendants(w.cmd.Process.Pid); err != nil {
 		log.Printf("worker startup descendant cleanup: %v", err)
@@ -300,14 +316,19 @@ func (a *App) stopReservedWorker(id string) {
 		select {
 		case <-w.done:
 		case <-time.After(3 * time.Second):
-			if w.cmd.Process != nil {
-				_ = platform.Terminate(w.cmd.Process)
-			}
-			select {
-			case <-w.done:
-			case <-time.After(2 * time.Second):
-				_ = w.cmd.Process.Kill()
+			if w.inlineStop != nil {
+				w.inlineStop()
 				<-w.done
+			} else {
+				if w.cmd.Process != nil {
+					_ = platform.Terminate(w.cmd.Process)
+				}
+				select {
+				case <-w.done:
+				case <-time.After(2 * time.Second):
+					_ = w.cmd.Process.Kill()
+					<-w.done
+				}
 			}
 		}
 		events, err := a.store.InterruptRunning(context.Background(), id)

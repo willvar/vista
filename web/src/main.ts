@@ -1,3 +1,5 @@
+import './compat-abort-signal'
+import './android-host-state'
 import './reset-browser'
 import './ui/appearance'
 import { createApp, defineComponent, h } from 'vue'

@@ -569,6 +569,8 @@ export default {
   "runtimeEnvironment": "Среда выполнения",
   "runtimeBrowser": "Браузер",
   "runtimeDesktopApp": "Настольное приложение",
+  "runtimeIOSApp": "Приложение iOS",
+  "runtimeAndroidApp": "Приложение Android",
   "userAgentHint": "Применяется к обычным запросам API и чтению веб-страниц со следующего запроса. Заголовки конкретного подключения имеют приоритет. Вход, обмен токенов и специальные каналы сохраняют свои идентификаторы клиента.",
   "userAgentCustom": "Свой вариант",
   "userAgentPreset": "Шаблон",

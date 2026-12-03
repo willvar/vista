@@ -38,5 +38,5 @@ function decide(accept: boolean) {
 </template>
 
 <style scoped>
-.session-action-targets { display: grid; gap: .55rem; list-style: none; margin: 1rem 0 0; padding: .25rem; max-height: 35dvh; overflow: auto; overflow-wrap: anywhere; }
+.session-action-targets { display: grid; gap: .55rem; list-style: none; margin: 1rem 0 0; padding: .25rem; max-height: calc(var(--viewport-height) * .35); overflow: auto; overflow-wrap: anywhere; }
 </style>

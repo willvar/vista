@@ -29,6 +29,8 @@ func (e *PortReservationError) Error() string { return e.Err.Error() }
 func (e *PortReservationError) Unwrap() error { return e.Err }
 
 type RunOptions struct {
+	Parent             context.Context
+	LocalAppToken      func() string
 	Listener           net.Listener
 	OnListening        func()
 	WaitForInstance    bool

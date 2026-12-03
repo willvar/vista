@@ -86,7 +86,7 @@ function loaded(event: Event) {
 .message-image-viewer[open]{display:grid;place-items:center}
 .message-image-viewer{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0;background:transparent;overflow:hidden}
 .message-image-viewer::backdrop{background:rgba(7,12,21,.88)}
-.message-image-full{display:block;width:auto;height:auto;max-width:calc(100vw - 32px);max-height:calc(100dvh - 112px);object-fit:contain;cursor:zoom-out}
-.message-image-viewer-toolbar{position:absolute;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));display:flex;align-items:center;gap:8px}
+.message-image-full{display:block;width:auto;height:auto;max-width:calc(100vw - 32px);max-height:calc(var(--viewport-height) - 112px);object-fit:contain;cursor:zoom-out}
+.message-image-viewer-toolbar{position:absolute;top:max(12px,var(--vista-safe-top));right:max(12px,var(--vista-safe-right));display:flex;align-items:center;gap:8px}
 .message-image-viewer-toolbar :is(button,a){display:grid;place-items:center;min-height:44px;min-width:44px;padding:0 12px;border:0;border-radius:22px;background:var(--surface);color:var(--text);cursor:pointer}
 </style>

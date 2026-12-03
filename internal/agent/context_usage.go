@@ -11,7 +11,7 @@ import (
 )
 
 func prepareSessionContext(ctx context.Context, command workerproto.Command) (preparedContext, error) {
-	dir, err := appdirs.Config()
+	dir, err := appdirs.ConfigFor(ctx)
 	if err != nil {
 		return preparedContext{}, err
 	}

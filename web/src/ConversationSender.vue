@@ -16,7 +16,7 @@ import type { QuestionAnswer } from '@vista/client'
 const QuestionForm = defineAsyncComponent(() => import('./QuestionForm.vue'))
 const { t } = useI18n({ useScope: 'global' })
 const emit = defineEmits<{ send: []; locateQuote: [quote: QuotedExcerpt] }>()
-const { selected, busy, modelsReady, needsProvider, senderDisabled, conversation, route, mobileSessionsOpen, modalQuery, workspacePath } = useWorkspace()
+const { selected, busy, modelsReady, needsProvider, senderDisabled, conversation, route, mobileSessionsOpen, modalQuery, workspacePath, compactHeight } = useWorkspace()
 const { draft, quotedTexts, removeQuote, agentWorking, editingMessage, editingHistory, cancelEditMessage, selectedModel,
   addLocalAttachments, attachedImages, attachedPreviewURLs, chooseImages, pasteImages, dropImages, removeImage,
   submitMessage, submitQuestion, cancelExecution, recallLastUserMessage,
@@ -134,18 +134,15 @@ function chooseMessageImages(event: Event) {
   chooseImages(event)
   if (pendingQuestion.value && attachedImages.value.length > count) questionComposer.showText()
 }
-const shortViewport = window.matchMedia('(max-height: 520px)')
 const smallViewport = window.matchMedia('(max-width: 830px)')
 const touchPointer = window.matchMedia('(pointer: coarse)')
-const compactSender = ref(shortViewport.matches)
 const smallScreen = ref(smallViewport.matches)
 const touchFirst = ref(touchPointer.matches)
-const senderAutoSize = computed(() => compactSender.value
+const senderAutoSize = computed(() => compactHeight.value
   ? { minRows: 1, maxRows: draft.value.trim() ? 4 : 1 }
   : { minRows: 2, maxRows: 8 })
 const senderClass = 'composer sender-card'
 function updateSenderMedia() {
-  compactSender.value = shortViewport.matches
   smallScreen.value = smallViewport.matches
   touchFirst.value = touchPointer.matches
 }
@@ -203,14 +200,12 @@ function senderKeyDown(event: KeyboardEvent) {
   return false
 }
 onMounted(() => {
-  shortViewport.addEventListener('change', updateSenderMedia)
   smallViewport.addEventListener('change', updateSenderMedia)
   touchPointer.addEventListener('change', updateSenderMedia)
   window.addEventListener('vista:paths-dropped', receivePathDrop)
   for (const [type, listener] of Object.entries(fileDragListeners)) window.addEventListener(type, listener as EventListener, true)
 })
 onUnmounted(() => {
-  shortViewport.removeEventListener('change', updateSenderMedia)
   smallViewport.removeEventListener('change', updateSenderMedia)
   touchPointer.removeEventListener('change', updateSenderMedia)
   window.removeEventListener('vista:paths-dropped', receivePathDrop)
@@ -291,8 +286,8 @@ onUnmounted(() => {
 .sender-card .composer-submit{width:auto;margin-left:0}
 .draft-sync-notice{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .5rem;min-width:0;color:var(--muted);overflow-wrap:anywhere}
 @media(max-height:520px){
-  .sender-card :deep(.ui-sender-content){padding:4px 8px}
-  .sender-card :deep(.ui-sender-footer){padding:0 8px 6px}
+  :where(:root:not([data-vista-android-app])) .sender-card :deep(.ui-sender-content){padding:4px 8px}
+  :where(:root:not([data-vista-android-app])) .sender-card :deep(.ui-sender-footer){padding:0 8px 6px}
   .sender-card .sender-footer{flex-wrap:wrap;gap:.35rem;padding:0}
   .sender-actions{gap:.3rem}
   .sender-card .composer-submit{flex:0 1 auto;flex-wrap:nowrap;width:auto;gap:.3rem;min-width:0}
@@ -300,11 +295,11 @@ onUnmounted(() => {
 
 .sender-question-notice{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:8px 12px;border-bottom:1px solid var(--border-subtle);color:var(--muted);font-size:14px;line-height:1.5}
 .sender-question-notice>span{flex:1;min-width:0;overflow-wrap:anywhere}.sender-question-notice>.ui-btn{flex:none}
-.sender-card-answering{display:flex;flex-direction:column;flex:0 1 auto;min-height:0;max-height:min(60dvh,34rem)}
+.sender-card-answering{display:flex;flex-direction:column;flex:0 1 auto;min-height:0;max-height:min(calc(var(--viewport-height) * .6),34rem)}
 .sender-card-answering :deep(.ui-sender-header){flex:none}
 .sender-card-answering :deep(.ui-sender-footer){display:none}
 .sender-card-answering :deep(.ui-sender-alternate){display:flex;flex:1 1 auto;min-height:0;overflow:hidden;padding:12px 16px 8px}
 .sender-question-pane{display:flex;flex:1 1 auto;min-width:0;min-height:0;outline:none}
 @media(max-width:520px){.sender-card-answering :deep(.ui-sender-alternate){padding:8px 10px}.sender-question-notice{padding:6px 8px}}
-@media(max-height:520px){.sender-card-answering{max-height:calc(100dvh - 7rem)}.sender-card-answering :deep(.ui-sender-alternate){padding:4px 8px}.sender-question-notice{padding:4px 8px;font-size:13px}}
+@media(max-height:520px){.sender-card-answering{max-height:calc(var(--viewport-height) - 7rem)}.sender-card-answering :deep(.ui-sender-alternate){padding:4px 8px}.sender-question-notice{padding:4px 8px;font-size:13px}}
 </style>

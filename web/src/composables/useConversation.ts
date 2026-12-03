@@ -460,7 +460,10 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') void sync.foreground(() => followsLatest() && !state.hasNewer)
     }, { signal })
-    if (typeof window !== 'undefined') window.addEventListener('online', () => sync.reconnect('online'), { signal })
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', () => sync.reconnect('online'), { signal })
+      window.addEventListener('vista:ios-resume', () => sync.reconnect('conversation reopened'), { signal })
+    }
     return sync.start()
   }
   function resynchronize() { currentScope?.sync?.reconnect('manual recovery', true) }

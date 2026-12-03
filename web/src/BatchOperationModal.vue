@@ -30,7 +30,7 @@ function dismiss() {
 <template>
   <Modal :open="open" :title="title" centered :z-index="1200" :width="width"
     class="batch-operation-modal" :footer="running ? null : undefined"
-    :styles="{ container: { display: 'flex', flexDirection: 'column', maxHeight: 'calc(100dvh - 2rem)' }, body: { minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' } }"
+    :styles="{ container: { display: 'flex', flexDirection: 'column', maxHeight: 'calc(var(--viewport-height) - 2rem)' }, body: { minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' } }"
     :closable="!running" :keyboard="!running" :mask-closable="!running" @cancel="dismiss">
     <slot v-if="phase === 'confirm'" name="confirmation"><p class="batch-operation-confirmation">{{ confirmation }}</p></slot>
     <template v-else>

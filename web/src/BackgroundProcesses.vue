@@ -120,7 +120,7 @@ onUnmounted(() => { cancelRequests(); clearInterval(clock); for (const action of
 
 <template>
   <Modal v-model:open="visible" centered width="min(960px, calc(100vw - 2rem))" :footer="null" :title="t('backgroundProcesses')" root-class="background-process-modal" :destroy-on-hidden="true"
-    :styles="{ container: { display: 'flex', flexDirection: 'column', maxHeight: 'calc(100dvh - 2rem)' }, body: { display: 'flex', flexDirection: 'column', minHeight: 0, overflowY: 'auto' } }">
+    :styles="{ container: { display: 'flex', flexDirection: 'column', maxHeight: 'calc(var(--viewport-height) - 2rem)' }, body: { display: 'flex', flexDirection: 'column', minHeight: 0, overflowY: 'auto' } }">
     <div v-if="visible" class="background-process-monitor">
       <Select v-if="ordered.length > 1" v-model:value="selectedId" class="process-select" :options="options" :aria-label="t('selectProcess')" :show-search="true" option-filter-prop="label" />
       <p v-if="error" class="process-error" role="alert">{{ error }} <Button variant="link" @click="refresh">{{ t('retry') }}</Button></p>
@@ -149,7 +149,7 @@ onUnmounted(() => { cancelRequests(); clearInterval(clock); for (const action of
 </template>
 
 <style scoped>
-.background-process-monitor{display:flex;flex-direction:column;gap:.75rem;height:min(720px,calc(100dvh - 10rem));min-height:0;color:var(--text)}
+.background-process-monitor{display:flex;flex-direction:column;gap:.75rem;height:min(720px,calc(var(--viewport-height) - 10rem));min-height:0;color:var(--text)}
 .process-select{width:100%;flex:none}
 .process-heading{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex:none}
 .process-state{display:flex;align-items:center;gap:.45rem;font-size:13px;color:var(--muted)}
@@ -162,6 +162,6 @@ onUnmounted(() => { cancelRequests(); clearInterval(clock); for (const action of
 .process-details dt{color:var(--muted);flex:none}.process-details dd{margin:0;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .process-directory{grid-column:1/-1}
 .process-error{margin:0;color:var(--danger);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:4.5rem;overflow:auto;flex:none}
-@media(max-width:600px){.background-process-monitor{height:calc(100dvh - 8rem);gap:.5rem}.process-details{grid-template-columns:1fr;gap:.2rem;max-height:11rem}.process-command :deep(.trace-result-viewport:not(.trace-result-enlarged)){max-height:4rem}}
-@media(max-height:520px){:global(.background-process-modal .ui-modal-container){padding:8px}:global(.background-process-modal .ui-modal-header){margin-bottom:8px}.background-process-monitor{height:calc(100dvh - 6rem);gap:.35rem}.process-info{min-height:44px;max-height:5rem;gap:.35rem}.process-details{grid-template-columns:repeat(2,minmax(0,1fr));max-height:none;gap:0 .75rem}.process-command :deep(.trace-result-viewport:not(.trace-result-enlarged)){max-height:2.5rem}}
+@media(max-width:600px){.background-process-monitor{height:calc(var(--viewport-height) - 8rem);gap:.5rem}.process-details{grid-template-columns:1fr;gap:.2rem;max-height:11rem}.process-command :deep(.trace-result-viewport:not(.trace-result-enlarged)){max-height:4rem}}
+@media(max-height:520px){:global(.background-process-modal .ui-modal-container){padding:8px}:global(.background-process-modal .ui-modal-header){margin-bottom:8px}.background-process-monitor{height:calc(var(--viewport-height) - 6rem);gap:.35rem}.process-info{min-height:44px;max-height:5rem;gap:.35rem}.process-details{grid-template-columns:repeat(2,minmax(0,1fr));max-height:none;gap:0 .75rem}.process-command :deep(.trace-result-viewport:not(.trace-result-enlarged)){max-height:2.5rem}}
 </style>

@@ -32,7 +32,7 @@ func TestToolCompletionPublishesBeforeBatchAndSlowResultSettlesOnlyOnce(t *testi
 	}()
 	fast := make(chan struct{})
 	var fastOnce sync.Once
-	scope, err := newRunScope(nil)
+	scope, err := newRunScope(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

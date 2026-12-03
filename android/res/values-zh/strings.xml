@@ -1,0 +1,10 @@
+<resources>
+    <string name="channel">Vista 服务</string>
+    <string name="starting">正在启动 Vista…</string>
+    <string name="running">Vista 正在此设备上运行</string>
+    <string name="stopping">正在停止 Vista…</string>
+    <string name="stopped">Vista 已停止</string>
+    <string name="failed">无法启动或连接 Vista。</string>
+    <string name="start">启动 Vista</string>
+    <string name="stop">停止</string>
+</resources>

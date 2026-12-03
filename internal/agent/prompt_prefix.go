@@ -83,11 +83,11 @@ func pinPromptPrefix(messages []provider.ChatMessage, current, profile string, l
 	return retained, pending
 }
 
-func retainPromptPrefix(command workerproto.Command, turn int32, messages []provider.ChatMessage, emit func(workerproto.Result) error) error {
+func retainPromptPrefix(ctx context.Context, command workerproto.Command, turn int32, messages []provider.ChatMessage, emit func(workerproto.Result) error) error {
 	if len(messages) == 0 || command.SessionID == "" || command.MessageSequence == 0 {
 		return nil
 	}
-	path, err := saveContextFile(command, messages, "prefix-*.gob")
+	path, err := saveContextFile(ctx, command, messages, "prefix-*.gob")
 	if err != nil {
 		return err
 	}
@@ -121,7 +121,7 @@ func (prepared *preparedContext) updateLanguage(ctx context.Context, command wor
 		next = append(next, update)
 		pending = append(pending, update)
 	}
-	if err := retainPromptPrefix(command, turn, pending, emit); err != nil {
+	if err := retainPromptPrefix(ctx, command, turn, pending, emit); err != nil {
 		return messages, err
 	}
 	next[0].Prefix = &state

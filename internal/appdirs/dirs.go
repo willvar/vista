@@ -3,6 +3,7 @@
 package appdirs
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -32,9 +33,28 @@ func Config() (string, error) {
 	return configDir(root)
 }
 
+type configDirKey struct{}
+
+// WithConfigDir keeps an in-process Worker bound to its own Profile.
+func WithConfigDir(ctx context.Context, dir string) context.Context {
+	return context.WithValue(ctx, configDirKey{}, dir)
+}
+
+func ConfigFor(ctx context.Context) (string, error) {
+	if dir, ok := ctx.Value(configDirKey{}).(string); ok {
+		if !filepath.IsAbs(dir) {
+			return "", errors.New("invalid Worker configuration directory")
+		}
+		return filepath.Clean(dir), nil
+	}
+	return Config()
+}
+
 // State contains runtime data beneath the Vista configuration directory.
-func State() (string, error) {
-	config, err := Config()
+func State() (string, error) { return StateFor(context.Background()) }
+
+func StateFor(ctx context.Context) (string, error) {
+	config, err := ConfigFor(ctx)
 	if err != nil {
 		return "", err
 	}

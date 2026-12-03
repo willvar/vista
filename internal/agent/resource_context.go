@@ -52,7 +52,7 @@ func materializeResources(ctx context.Context, command workerproto.Command, mess
 				return nil, fmt.Errorf("resource %s exceeds the supported image input size", ref.Hash)
 			}
 			if unlock == nil {
-				dir, err := instance.Dir()
+				dir, err := instance.DirFor(ctx)
 				if err != nil {
 					return nil, err
 				}

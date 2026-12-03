@@ -1,0 +1,10 @@
+<resources>
+    <string name="channel">Vista service</string>
+    <string name="starting">Starting Vista…</string>
+    <string name="running">Vista is running on this device</string>
+    <string name="stopping">Stopping Vista…</string>
+    <string name="stopped">Vista is stopped</string>
+    <string name="failed">Could not start or connect to Vista.</string>
+    <string name="start">Start Vista</string>
+    <string name="stop">Stop</string>
+</resources>

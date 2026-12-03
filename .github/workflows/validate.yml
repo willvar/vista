@@ -49,6 +49,7 @@ jobs:
       affected: ${{ steps.scope.outputs.affected }}
       selection: ${{ steps.scope.outputs.selection }}
       native: ${{ steps.scope.outputs.native }}
+      mobile: ${{ steps.scope.outputs.mobile }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -410,9 +411,62 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
+  mobile:
+    name: ${{ matrix.target }} preview
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.mobile == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: iOS
+            runner: macos-15-intel
+          - target: Android
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ env.CI_GO_VERSION }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.CI_NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build and run Vista in iOS Simulator
+        if: matrix.target == 'iOS'
+        run: |
+          xcodebuild -version
+          make ios-app IOS_SMOKE=1
+          bash ios/smoke.sh
+      - name: Build unprovisioned ARM64 iOS app for signing
+        if: matrix.target == 'iOS'
+        run: |
+          IOS_SDK=iphoneos bash ios/build.sh dev
+          ditto -c -k --keepParent .vista/ios/iphoneos/Vista.app .vista/ios/Vista-iOS-unsigned.zip
+      - name: Retain unsigned iOS preview
+        if: matrix.target == 'iOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Vista-iOS-unsigned
+          path: .vista/ios/Vista-iOS-unsigned.zip
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Build both Android APK ABIs
+        if: matrix.target == 'Android'
+        run: |
+          sdkmanager --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" make android-apk
+
   merge:
     name: Merge gate
-    needs: [scope, quick, race, browser, native]
+    needs: [scope, quick, race, browser, native, mobile]
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -424,6 +478,8 @@ jobs:
           RACE: ${{ needs.race.result }}
           BROWSER: ${{ needs.browser.result }}
           NATIVE: ${{ needs.native.result }}
+          MOBILE: ${{ needs.mobile.result }}
+          PREVIEWS: ${{ needs.scope.outputs.mobile }}
           DEEP: ${{ needs.scope.outputs.deep }}
           AFFECTED: ${{ needs.scope.outputs.affected }}
           DOCS: ${{ needs.scope.outputs.docs_only }}
@@ -443,6 +499,8 @@ jobs:
           require "$RACE" "$race"
           require "$BROWSER" "$browser"
           require "$NATIVE" "$native"
+          [[ "$PREVIEWS" == true || "$PREVIEWS" == false ]]
+          require "$MOBILE" "$PREVIEWS"
 
   candidate:
     name: Certify the release candidate

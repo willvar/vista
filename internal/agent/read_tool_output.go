@@ -48,7 +48,7 @@ func readToolOutput(ctx context.Context, arguments string, parent workerproto.Co
 	if err != nil {
 		return "", err
 	}
-	stateDir, err := instance.Dir()
+	stateDir, err := instance.DirFor(ctx)
 	if err != nil {
 		return "", err
 	}

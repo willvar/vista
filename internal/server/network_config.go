@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"vista/internal/appdirs"
 	"vista/internal/configstore"
 	"vista/internal/network"
 	"vista/internal/workerproto"
@@ -229,6 +230,9 @@ func (a *App) networkConfigHTTP(w http.ResponseWriter, r *http.Request) {
 func (a *App) networkRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := network.WithOperation(network.WithConfigDir(r.Context(), a.configDir))
+		if a.configDir != "" {
+			ctx = appdirs.WithConfigDir(ctx, a.configDir)
+		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

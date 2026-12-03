@@ -1,0 +1,95 @@
+// Loaded only into the CI simulator build, on its authenticated main page.
+(async () => {
+  const report = text => window.webkit.messageHandlers.vistaSmoke.postMessage(text)
+  const require = (ok, reason) => { if (!ok) throw new Error(reason) }
+  async function api(path, init) {
+    const response = await fetch(`/api${path}`, init)
+    require(response.ok, `${path} returned HTTP ${response.status}`)
+    return response.json()
+  }
+  function element(selector) {
+    return new Promise((resolve, reject) => {
+      const read = () => document.querySelector(selector)
+      if (read()) return resolve(read())
+      const observer = new MutationObserver(() => {
+        const match = read()
+        if (match) { observer.disconnect(); clearTimeout(timer); resolve(match) }
+      })
+      const timer = setTimeout(() => { observer.disconnect(); reject(new Error('Control did not render: ' + selector)) }, 8_000)
+      observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true })
+    })
+  }
+  async function waitForSafeArea() {
+    const shell = await element('.app-shell')
+    const topInset = () => parseFloat(getComputedStyle(shell).paddingTop)
+    // WKWebView can mount the app before UIKit supplies its visible insets.
+    if (topInset() > 0) return
+    await new Promise((resolve, reject) => {
+      let frame = 0
+      const timeout = setTimeout(() => {
+        cancelAnimationFrame(frame)
+        const root = document.documentElement
+        reject(new Error(`no status bar safe area: top=${topInset()}, app=${root.hasAttribute('data-vista-ios-app')}, viewport=${innerWidth}x${innerHeight}`))
+      }, 8_000)
+      function check() {
+        if (topInset() > 0) { clearTimeout(timeout); resolve() }
+        else frame = requestAnimationFrame(check)
+      }
+      frame = requestAnimationFrame(check)
+    })
+  }
+  const stream = new EventSource('/api/events')
+  const state = new Promise(resolve => stream.addEventListener('state', e => resolve(JSON.parse(e.data)), { once: true }))
+  try {
+    await element('.welcome-intro .welcome-icon')
+    require(window._vistaIOSApp === true, 'native host marker missing')
+    await waitForSafeArea()
+    require(!document.cookie.includes('vista_app='), 'private cookie is visible to JS')
+    const denied = await fetch('/api/status', { credentials: 'omit' })
+    require(denied.status === 403, 'local API accepted missing cookie')
+    const checkpoint = await state
+    require(checkpoint.epoch && checkpoint.revisions, 'shared state stream missing checkpoint')
+    const title = 'Vista iOS CI fixture'
+    let session = (await api('/sessions')).find(item => item.title === title)
+    const phase = session ? 'restored' : 'created'
+    session ??= await api('/sessions', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }),
+    })
+    const status = await api('/status')
+    require(status.hostOS.startsWith('iOS · '), 'incorrect host OS')
+    require(status.workerMetrics.some(w => w.sessionId === session.id && w.pid === 0), 'in-process Worker not ready')
+    // Exercise the actual modal with the app's CSP, not a direct API shortcut.
+    ;(await element('.mobile-sessions-trigger')).click()
+    ;(await element('.sessions-panel.mobile-open .settings-trigger')).click()
+    ;(await element('.settings-page .settings-nav a[href="/settings/models"]')).click()
+    ;(await element('.settings-page button[aria-label="Connect provider"]:not(:disabled)')).click()
+    const form = await element('.provider-connection-modal .model-form .provider-kind-select input')
+    const resumed = new Promise(resolve => window.addEventListener('vista:ios-resume', resolve, { once: true }))
+    window.webkit.messageHandlers.vistaReconnect.postMessage('reconnect')
+    await resumed
+    require(form.isConnected && (await api('/status')).instanceId === status.instanceId, 'reconnect replaced the form or the live service')
+    const address = location.href
+    const disconnected = new Promise(resolve => stream.addEventListener('error', () => {
+      stream.close()
+      resolve()
+    }, { once: true }))
+    const foreground = new Promise(resolve => window.addEventListener('vista:ios-resume', resolve, { once: true }))
+    report(`READY ${phase}`)
+    await Promise.all([foreground, disconnected])
+    // A fresh authenticated HTTP response and checkpoint prove more than a
+    // native lifecycle notification alone. The current editor must survive.
+    require(form.isConnected && location.href === address, 'foreground recovery replaced the current page')
+    require((await api('/status')).instanceId === status.instanceId, 'foreground recovery replaced the service')
+    const resumedStream = new EventSource('/api/events')
+    try {
+      const refreshed = await new Promise((resolve, reject) => {
+        resumedStream.addEventListener('state', resolve, { once: true })
+        resumedStream.addEventListener('error', () => reject(new Error('foreground SSE failed')), { once: true })
+      })
+      require(JSON.parse(refreshed.data).epoch === checkpoint.epoch, 'foreground stream opened a different workspace')
+    } finally { resumedStream.close() }
+    report(`PASS ${phase}`)
+  } catch (error) {
+    report(`FAIL ${error.message}`)
+  } finally { stream.close() }
+})()

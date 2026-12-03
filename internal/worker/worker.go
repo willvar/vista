@@ -67,15 +67,26 @@ func Run() error {
 		case <-signalDone:
 		}
 	}()
-	if _, err := fmt.Fprintln(os.Stdout, "READY"); err != nil {
+	return runIO(context.Background(), configDir, os.Stdin, os.Stdout, true)
+}
+
+// RunInProcess uses the same IPC protocol without signals, environment or
+// process-wide memory limit changes inside the application process.
+func RunInProcess(ctx context.Context, configDir string, commands io.Reader, results io.Writer) error {
+	ctx = network.WithConfigDir(appdirs.WithConfigDir(ctx, configDir), configDir)
+	return runIO(ctx, configDir, commands, results, false)
+}
+
+func runIO(parent context.Context, configDir string, commands io.Reader, results io.Writer, process bool) (runErr error) {
+	if _, err := fmt.Fprintln(results, "READY"); err != nil {
 		return err
 	}
-	input := json.NewDecoder(os.Stdin)
+	input := json.NewDecoder(commands)
 	var outputMu sync.Mutex
 	emit := func(result workerproto.Result) error {
 		outputMu.Lock()
 		defer outputMu.Unlock()
-		return writeResult(os.Stdout, result)
+		return writeResult(results, result)
 	}
 	var ackMu sync.Mutex
 	pendingAcks := map[string]chan workerproto.Command{}
@@ -112,7 +123,7 @@ func Run() error {
 		_, err := awaitAck(ctx, result)
 		return err
 	}
-	sessionCtx, cancelSession := context.WithCancel(context.Background())
+	sessionCtx, cancelSession := context.WithCancel(parent)
 	defer cancelSession()
 	sessionCtx = provider.WithUsageRecorder(sessionCtx, func(id string, tokens *int64) {
 		// The IPC reader persists frames in order before processing run completion.
@@ -169,7 +180,7 @@ func Run() error {
 		}
 		return nil
 	})
-	if value := os.Getenv("VISTA_BACKGROUND_JOBS_LIMIT"); value != "" {
+	if value := os.Getenv("VISTA_BACKGROUND_JOBS_LIMIT"); process && value != "" {
 		limit, err := strconv.Atoi(value)
 		if err != nil {
 			return errors.New("invalid background job limit")
@@ -179,26 +190,28 @@ func Run() error {
 		}
 	}
 	defer jobs.Close()
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			if limit := workerMemoryLimit.Load(); limit > 0 && platform.RSS() > limit {
-				log.Printf("Worker memory limit exceeded")
-				os.Exit(1)
+	if process {
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				if limit := workerMemoryLimit.Load(); limit > 0 && platform.RSS() > limit {
+					log.Printf("Worker memory limit exceeded")
+					os.Exit(1)
+				}
+				var memory runtime.MemStats
+				runtime.ReadMemStats(&memory)
+				_ = emit(workerproto.Result{Kind: "metrics", Metrics: &workerproto.Metrics{HeapBytes: memory.HeapAlloc, HeapObjects: memory.HeapObjects, HeapInuseBytes: memory.HeapInuse, HeapIdleBytes: memory.HeapIdle, HeapReleasedBytes: memory.HeapReleased, StackInuseBytes: memory.StackInuse, OtherSysBytes: memory.OtherSys, SysBytes: memory.Sys, GCCount: memory.NumGC, RSSBytes: platform.RSS(), PeakRSSBytes: platform.PeakRSS(), TotalAllocBytes: memory.TotalAlloc, Goroutines: runtime.NumGoroutine(), SampledAt: time.Now().UTC().Format(time.RFC3339)}})
+				select {
+				case <-done:
+					return
+				case <-ticker.C:
+				}
 			}
-			var memory runtime.MemStats
-			runtime.ReadMemStats(&memory)
-			_ = emit(workerproto.Result{Kind: "metrics", Metrics: &workerproto.Metrics{HeapBytes: memory.HeapAlloc, HeapObjects: memory.HeapObjects, HeapInuseBytes: memory.HeapInuse, HeapIdleBytes: memory.HeapIdle, HeapReleasedBytes: memory.HeapReleased, StackInuseBytes: memory.StackInuse, OtherSysBytes: memory.OtherSys, SysBytes: memory.Sys, GCCount: memory.NumGC, RSSBytes: platform.RSS(), PeakRSSBytes: platform.PeakRSS(), TotalAllocBytes: memory.TotalAlloc, Goroutines: runtime.NumGoroutine(), SampledAt: time.Now().UTC().Format(time.RFC3339)}})
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-			}
-		}
-	}()
+		}()
+	}
 	var rpcMu sync.Mutex
 	rpcCancels := map[string]context.CancelFunc{}
 	var rpcJobs sync.WaitGroup
@@ -208,6 +221,35 @@ func Run() error {
 	var activeCancel context.CancelFunc
 	activeDone := make(chan struct{})
 	close(activeDone)
+	defer func() {
+		cancelSession()
+		activeMu.Lock()
+		if activeCancel != nil {
+			activeCancel()
+		}
+		finish := activeDone
+		activeMu.Unlock()
+		if !process {
+			// The server must not close the Profile's store while an in-process
+			// run still uses it. The pipe owner unblocks any pending writes.
+			<-finish
+			agents.Close()
+			return
+		}
+		closed := make(chan struct{})
+		go func() {
+			<-finish
+			agents.Close()
+			close(closed)
+		}()
+		select {
+		case <-closed:
+		case <-time.After(5 * time.Second):
+			if runErr == nil {
+				runErr = errors.New("worker execution did not stop within five seconds")
+			}
+		}
+	}()
 	for {
 		var command workerproto.Command
 		if err := input.Decode(&command); err != nil {
@@ -244,7 +286,9 @@ func Run() error {
 			continue
 		}
 		if command.Action == "limits" {
-			setMemoryLimit(command.MemoryLimit)
+			if process {
+				setMemoryLimit(command.MemoryLimit)
+			}
 			if command.BackgroundJobsLimit != 0 {
 				if err := jobs.SetLimit(command.BackgroundJobsLimit); err != nil {
 					return err
@@ -347,8 +391,10 @@ func Run() error {
 		go func(command workerproto.Command) {
 			defer close(runDone)
 			defer cancel()
-			if err := provider.LoadOMPCatalog(configDir); err != nil {
-				log.Printf("Worker retaining current OMP catalog: %v", err)
+			if process {
+				if err := provider.LoadOMPCatalog(configDir); err != nil {
+					log.Printf("Worker retaining current OMP catalog: %v", err)
+				}
 			}
 			var fullTurn int32
 			var fullBytes int
@@ -443,24 +489,6 @@ func Run() error {
 			activeCancel = nil
 			activeMu.Unlock()
 		}(command)
-	}
-	cancelSession()
-	activeMu.Lock()
-	if activeCancel != nil {
-		activeCancel()
-	}
-	finish := activeDone
-	activeMu.Unlock()
-	closed := make(chan struct{})
-	go func() {
-		<-finish
-		agents.Close()
-		close(closed)
-	}()
-	select {
-	case <-closed:
-	case <-time.After(5 * time.Second):
-		return errors.New("worker execution did not stop within five seconds")
 	}
 	return nil
 }

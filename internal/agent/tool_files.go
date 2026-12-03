@@ -66,7 +66,7 @@ func (r *toolRuntime) readFile(ctx context.Context, call provider.ToolCall) (str
 	if start < 1 || count < 1 {
 		return "", errors.New("startLine and lineCount must be positive integers; line numbers start at 1")
 	}
-	stateDir, err := instance.Dir()
+	stateDir, err := instance.DirFor(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -86,7 +86,7 @@ func (r *toolRuntime) readFile(ctx context.Context, call provider.ToolCall) (str
 	}
 	var file tools.LinePage
 	if input.Hash != "" {
-		db, openErr := r.resourceStore()
+		db, openErr := r.resourceStore(ctx)
 		if openErr != nil {
 			return "", openErr
 		}
@@ -215,7 +215,7 @@ func (r *toolRuntime) writeFile(ctx context.Context, call provider.ToolCall) (st
 	if err := decodeArguments(call.Function.Arguments, &input); err != nil {
 		return "", err
 	}
-	stateDir, err := instance.Dir()
+	stateDir, err := instance.DirFor(ctx)
 	if err != nil {
 		return "", err
 	}

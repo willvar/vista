@@ -50,7 +50,7 @@ function toggle(id: number) {
 </template>
 
 <style scoped>
-.sender-quotes{display:flex;flex-direction:column;gap:8px;max-height:min(30dvh,240px);margin:12px 12px 0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.sender-quotes{display:flex;flex-direction:column;gap:8px;max-height:min(calc(var(--viewport-height) * .3),240px);margin:12px 12px 0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .sender-quote{display:flex;flex:none;align-items:flex-start;gap:10px;padding:10px 10px 10px 12px;min-width:0;border-inline-start:3px solid var(--accent);border-radius:4px 9px 9px 4px;background:color-mix(in srgb,var(--accent) 7%,var(--surface));color:var(--text)}
 .sender-quote-mark{flex:none;height:26px;color:var(--accent);font-family:Georgia,serif;font-size:38px;line-height:1}
 .sender-quote-body{min-width:0;flex:1}
@@ -65,7 +65,7 @@ function toggle(id: number) {
 .sender-quote-body p.expanded{display:block;overflow:visible}
 .sender-quote-toggle{margin-top:4px;color:var(--accent)}
 @media(max-height:520px){
-  .sender-quotes{gap:6px;max-height:25dvh;margin:6px 8px 0}
+  .sender-quotes{gap:6px;max-height:calc(var(--viewport-height) * .25);margin:6px 8px 0}
   .sender-quote{gap:7px;padding:6px 8px}
   .sender-quote-body p:not(.expanded){-webkit-line-clamp:1}
 }

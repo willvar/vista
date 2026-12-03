@@ -91,7 +91,7 @@ func TestResumeRestoresCompletedAndUnknownToolsWithoutReplaying(t *testing.T) {
 		if i > 0 {
 			part = "tool"
 		}
-		if err := retainModelMessage(command, 1, part, i, message, 0, func(result workerproto.Result) error {
+		if err := retainModelMessage(context.Background(), command, 1, part, i, message, 0, func(result workerproto.Result) error {
 			_, err := db.RecordModelHistory(ctx, "session", result)
 			return err
 		}); err != nil {

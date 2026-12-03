@@ -124,7 +124,7 @@ func Start(ctx context.Context, provider, protocol, model string, secrets []stri
 	if !scope.Enabled || !validID(scope.SessionID) || !validID(scope.RunID) {
 		return ctx, nil
 	}
-	dir, err := appdirs.State()
+	dir, err := appdirs.StateFor(ctx)
 	if err != nil {
 		return ctx, nil
 	}

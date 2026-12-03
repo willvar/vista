@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -24,6 +25,8 @@ const maxInfoBytes = 4096
 func Dir() (string, error) {
 	return appdirs.State()
 }
+
+func DirFor(ctx context.Context) (string, error) { return appdirs.StateFor(ctx) }
 func Read(dir string) (Info, error) {
 	var x Info
 	file, err := os.Open(filepath.Join(dir, "instance.json"))

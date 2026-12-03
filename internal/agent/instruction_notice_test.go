@@ -136,7 +136,7 @@ func TestAsyncInstructionReadRestoresFullTextBeforeAcknowledging(t *testing.T) {
 			return "", ctx.Err()
 		}
 	}}}}
-	scope, err := newRunScope(nil)
+	scope, err := newRunScope(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestAsyncInstructionReadRestoresFullTextBeforeAcknowledging(t *testing.T) {
 	if len(events) != 1 || events[0].ContentOutput == nil {
 		t.Fatalf("large rule result lost its exact-output reference: %+v", events)
 	}
-	actual, err := runtimeMessage("", events[0])
+	actual, err := runtimeMessage(context.Background(), "", events[0])
 	if err != nil || !strings.Contains(actual.Content, page.Content) {
 		t.Fatalf("rule text was clipped in runtime transport: %v", err)
 	}

@@ -539,6 +539,8 @@ export default { ...base, ...{
   "runtimeEnvironment": "執行環境",
   "runtimeBrowser": "瀏覽器",
   "runtimeDesktopApp": "桌面應用",
+  "runtimeIOSApp": "iOS 應用",
+  "runtimeAndroidApp": "Android 應用",
   "userAgentHint": "用於普通 API 和網頁讀取，儲存後從下一次請求生效；連線中單獨設定的請求頭優先。登入、令牌交換及特殊接入渠道使用各自的客戶端標識。",
   "userAgentCustom": "自定義",
   "userAgentPreset": "預設",

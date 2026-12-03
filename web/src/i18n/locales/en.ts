@@ -566,6 +566,8 @@ export default {
   "runtimeEnvironment": "Runtime environment",
   "runtimeBrowser": "Browser",
   "runtimeDesktopApp": "Desktop app",
+  "runtimeIOSApp": "iOS app",
+  "runtimeAndroidApp": "Android app",
   "userAgentHint": "Used for general API and webpage requests. Changes apply to the next request; connection-specific headers take precedence. Login, token exchange, and special channels keep their own client identities.",
   "userAgentCustom": "Custom",
   "userAgentPreset": "Preset",

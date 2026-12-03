@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 )
 
@@ -17,6 +18,9 @@ func ShellScriptDirectory(stateDir string, pid int) string {
 // ShellCommand keeps command text out of the OS command line. The caller owns
 // cleanup until the command and its managed descendants have finished.
 func ShellCommand(ctx context.Context, stateDir, script string) (*exec.Cmd, func(), error) {
+	if runtime.GOOS == "ios" {
+		return nil, nil, ErrUnsupported
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}

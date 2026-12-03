@@ -66,7 +66,7 @@ function locate() { open.value = false; emit('locate', props.message) }
 .recent-sent-detail{width:min(40rem,calc(100vw - 3.5rem));min-width:0;font-size:14px;line-height:1.6}
 .recent-sent-detail-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin-bottom:8px}
 .recent-sent-detail-heading time{color:var(--muted);font-size:12px}
-.recent-sent-original{max-height:min(55dvh,28rem);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;padding:2px}
+.recent-sent-original{max-height:min(calc(var(--viewport-height) * .55),28rem);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;padding:2px}
 .recent-sent-original:focus-visible{outline:var(--focus-outline,2px solid var(--accent));outline-offset:-2px}
 .recent-sent-original :deep(.markdown){white-space:normal;overflow-wrap:anywhere;font-size:14px;line-height:1.65}
 .recent-sent-images{margin:8px 0 0;color:var(--muted);font-size:12px}
@@ -79,5 +79,5 @@ function locate() { open.value = false; emit('locate', props.message) }
 }
 </style>
 <style>
-.recent-sent-popover .ui-popover-inner{max-height:calc(100dvh - 2rem);overflow:auto;overscroll-behavior:contain}
+.recent-sent-popover .ui-popover-inner{max-height:calc(var(--viewport-height) - 2rem);overflow:auto;overscroll-behavior:contain}
 </style>
