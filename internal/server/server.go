@@ -32,6 +32,7 @@ import (
 	"vista/internal/platform"
 	"vista/internal/provider"
 	"vista/internal/store"
+	"vista/internal/tools"
 	"vista/internal/workerproto"
 	"vista/licenses"
 )
@@ -984,6 +985,10 @@ func (a *App) session(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			http.Error(w, err.Error(), 500)
+			return
+		}
+		if tools.IsStagedOutput(artifact.OutputPath) {
+			http.Error(w, "staged attachment has no text output", http.StatusUnsupportedMediaType)
 			return
 		}
 		a.outputPage(w, r, artifact.ID, artifact.OutputPath, artifact.Complete)

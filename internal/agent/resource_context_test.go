@@ -190,6 +190,43 @@ func resourceCall(name, arguments string) provider.ToolCall {
 	return call
 }
 
+func TestStageResourceRetainsOriginalOutsideTextOutput(t *testing.T) {
+	db, ctx := checkpointFixture(t)
+	original := resourcePNG(t)
+	message, _, err := db.BeginRunWithImages(ctx, "session", "stage-run", "input", "Inspect", []store.Image{{MediaType: "image/png", Name: "original.png", Data: original}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := db.MessageResources(ctx, "session", message.ID)
+	if err != nil || len(refs) != 1 {
+		t.Fatalf("attachment references = %v, %v", refs, err)
+	}
+	var artifact workerproto.Artifact
+	r := &toolRuntime{parent: workerproto.Command{SessionID: "session", RunID: "stage-run"}, emit: func(result workerproto.Result) error {
+		if result.Kind == "artifact" && result.Status == "succeeded" {
+			artifact = *result.Artifact
+		}
+		return nil
+	}}
+	raw, err := r.stageResource(ctx, resourceCall("stage_resource", `{"hash":"`+refs[0].Hash+`"}`))
+	var result struct {
+		Path, Name, MediaType, Hash string
+		Bytes                       int64
+	}
+	if err != nil || json.Unmarshal([]byte(raw), &result) != nil {
+		t.Fatalf("stage_resource: %s, %v", raw, err)
+	}
+	if result.Name != "original.png" || result.MediaType != "image/png" || result.Hash != refs[0].Hash || result.Bytes != int64(len(original)) || !strings.HasPrefix(filepath.Base(result.Path), "stage-") {
+		t.Fatalf("staged metadata = %+v", result)
+	}
+	if !artifact.Complete || artifact.OutputPath != result.Path || artifact.Bytes != result.Bytes {
+		t.Fatalf("managed artifact = %+v", artifact)
+	}
+	if contents, err := os.ReadFile(result.Path); err != nil || !bytes.Equal(contents, original) {
+		t.Fatalf("staged bytes differ from original: %v", err)
+	}
+}
+
 func TestReadResourceLocalOriginalIsRequestOnly(t *testing.T) {
 	db, ctx := checkpointFixture(t)
 	path := filepath.Join(t.TempDir(), "downloaded.png")

@@ -26,6 +26,10 @@ func recordToolOutput(ctx context.Context, runID, callID string, output []byte, 
 // recordToolOutputStream saves output without buffering the complete result in
 // memory. A failed producer leaves an explicitly incomplete, readable artifact.
 func recordToolOutputStream(ctx context.Context, runID, callID string, write func(io.Writer) error, emit func(workerproto.Result) error) (*workerproto.OutputRef, error) {
+	return recordArtifactStream(ctx, runID, callID, "tool-*.txt", write, emit)
+}
+
+func recordArtifactStream(ctx context.Context, runID, callID, pattern string, write func(io.Writer) error, emit func(workerproto.Result) error) (*workerproto.OutputRef, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -37,7 +41,7 @@ func recordToolOutputStream(ctx context.Context, runID, callID string, write fun
 	if err := os.MkdirAll(outputDir, 0700); err != nil {
 		return nil, err
 	}
-	file, err := os.CreateTemp(outputDir, "tool-*.txt")
+	file, err := os.CreateTemp(outputDir, pattern)
 	if err != nil {
 		return nil, err
 	}

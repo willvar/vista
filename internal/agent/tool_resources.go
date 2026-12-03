@@ -14,6 +14,7 @@ import (
 	"vista/internal/provider"
 	"vista/internal/resources"
 	"vista/internal/store"
+	"vista/internal/tools"
 )
 
 var listResourcesSchema = map[string]any{"type": "function", "function": map[string]any{"name": "list_resources", "description": "List retained outputs produced in this Session. User inputs and temporary reads are not outputs. Returns stable hashes, names, media types, sizes and browser URLs. To display an image in a reply, use ![description](url) with the returned url, never a filesystem path or file: URL. Use read_resource to see an image, and nextAfter to continue listing.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"after": map[string]any{"type": "string"}}}}}
@@ -241,9 +242,9 @@ func (r *toolRuntime) stageResource(ctx context.Context, call provider.ToolCall)
 		return "", err
 	}
 	defer original.Close()
-	out, err := recordToolOutputStream(ctx, r.parent.RunID, call.ID, func(w io.Writer) error { _, err := io.Copy(w, original); return err }, r.emit)
+	out, err := recordArtifactStream(ctx, r.parent.RunID, call.ID, tools.StagedOutputPrefix+"*", func(w io.Writer) error { _, err := io.Copy(w, original); return err }, r.emit)
 	if err != nil {
 		return "", err
 	}
-	return marshalResult(map[string]any{"path": out.OutputPath, "name": ref.Name, "mediaType": ref.MediaType, "hash": ref.Hash})
+	return marshalResult(map[string]any{"path": out.OutputPath, "name": ref.Name, "mediaType": ref.MediaType, "bytes": out.Bytes, "hash": ref.Hash})
 }
