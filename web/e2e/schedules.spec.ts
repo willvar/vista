@@ -14,7 +14,11 @@ test('scheduled task UI sends a plain message into a new session and updates the
   await expect(page).toHaveURL(/\/settings\/schedules$/)
   const panel = page.locator('.schedules-content')
   await expect(panel.getByText('No scheduled tasks yet.')).toBeVisible()
-  await panel.getByRole('button', { name: 'New scheduled task' }).click()
+  const create = page.locator('.settings-page .workspace-modal-header .ui-modal-header-actions').getByRole('button', { name: 'New scheduled task', exact: true })
+  await expect(create).toHaveAttribute('title', 'New scheduled task')
+  await expect(panel.getByRole('button', { name: 'New scheduled task', exact: true })).toHaveCount(0)
+  await create.click()
+  await expect(page).toHaveURL(url => url.searchParams.get('layer') === 'schedule-editor:')
   const editor = page.getByRole('dialog', { name: 'New scheduled task', exact: true })
   const warmPreview = editor.getByRole('status')
   await expect(editor).toHaveAttribute('data-scope', 'dialog')
@@ -37,6 +41,7 @@ test('scheduled task UI sends a plain message into a new session and updates the
   await expect(page).toHaveURL(/\/settings\/schedules$/)
   const row = panel.locator('.schedule-row').filter({ hasText: 'Daily report' })
   await expect(row).toBeVisible()
+  await expect(create).toBeInViewport({ ratio: 1 })
   expect(await vista.api('/sessions')).toEqual([])
   expect(vista.modelRequests).toHaveLength(0)
   const initial = (await vista.api('/schedules')).items[0]
@@ -53,6 +58,7 @@ test('scheduled task UI sends a plain message into a new session and updates the
   expect((await vista.api('/schedules')).items[0].nextAt).toBe(initial.nextAt)
   expect(snapshots).toBe(1)
   await row.getByRole('button', { name: 'Run history' }).click()
+  await expect(create).toHaveCount(0)
   await panel.getByRole('button', { name: 'Open', exact: true }).click()
   await expect(page).toHaveURL(/\/sessions\/[^/?]+\?history=1$/)
   const prompt = 'Review the project release notes.'

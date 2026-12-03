@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { FieldInput, FieldLabel, FieldRoot, FieldTextarea } from '@ark-ui/vue/field'
-import { IconPlus } from '@tabler/icons-vue'
 import type { RouteLocationNormalized } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { VistaAPIError, type ScheduleRule, type ScheduleRun, type ScheduleSnapshot, type ScheduleSummary } from '@vista/client'
@@ -193,6 +192,10 @@ watch(historyId, id => {
   history.value = []; before.value = 0; actionError.value = ''
   void readHistory()
 }, { immediate: true })
+
+defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
+  label: 'scheduleNew', run: () => editorLayer.open(), disabled: busy.value, loading: false,
+}) })
 </script>
 
 <template>
@@ -213,12 +216,7 @@ watch(historyId, id => {
       <Button v-if="before" :disabled="historyLoading" @click="readHistory(true)">{{ t('scheduleOlder') }}</Button>
     </template>
     <template v-else>
-      <div class="settings-toolbar">
-        <p>{{ t('scheduleServiceHint') }}</p>
-        <Button variant="primary" :disabled="busy" @click="editorLayer.open()">
-          <template #icon><IconPlus aria-hidden="true" /></template>{{ t('scheduleNew') }}
-        </Button>
-      </div>
+      <div class="settings-toolbar"><p>{{ t('scheduleServiceHint') }}</p></div>
       <Alert v-if="error || actionError" type="error" :message="error || actionError" />
       <Empty v-if="!loading && !items.length" :description="t('scheduleEmpty')" />
       <ul class="schedule-list">
@@ -320,7 +318,7 @@ watch(historyId, id => {
 :global(.schedule-editor-modal .ui-modal-body) { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 :global(.schedule-editor-modal .ui-modal-footer) { flex: none; }
 @media (pointer: coarse) {
-  .schedule-actions :deep(button), .schedule-heading :deep(button), .settings-toolbar :deep(button),
+  .schedule-actions :deep(button), .schedule-heading :deep(button),
   .schedule-field .ui-input, .schedule-field :deep(.ui-select-selector), .schedule-field :deep(.ui-input-number) { min-height: 44px; }
 }
 </style>
