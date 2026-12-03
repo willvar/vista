@@ -1,5 +1,6 @@
 import { installMockStateStream, notifyState } from './state-stream-fixture'
 import { openSettingsSection } from './settings-navigation'
+import { settleLayout } from './layout-ready'
 import { test, expect } from './fixtures'
 import type { OMPCatalogInfo } from '@vista/client'
 
@@ -32,11 +33,12 @@ test('OMP and models.dev updates live in About while Models manages connections'
     await expect(page).toHaveURL(/\/settings\/about$/)
     await expect(settings.getByRole('switch', { name: 'Debug mode', exact: true })).toHaveCount(0)
     await expect(settings.getByRole('button', { name: 'Advanced settings', exact: true })).toBeVisible()
-    await expect(catalog).toContainText('5,673 models')
-    await expect(catalog).toContainText('aaaaaaa')
+    await expect(catalog.locator('.omp-catalog-heading small')).toHaveText('5673 model metadata entries')
+    await expect(catalog).not.toContainText('aaaaaaa')
     await expect(catalog).toContainText('bundled with Vista')
     await catalog.getByRole('button', { name: 'Update history', exact: true }).click()
     const history = page.getByRole('dialog', { name: 'Update history', exact: true })
+    await expect(history.locator('.omp-catalog-current-versions')).toHaveText('OMP aaaaaaa')
     await expect(history).toContainText('No checks in the last 7 days.')
     await expect(history).toHaveAttribute('data-state', 'open')
     await page.screenshot({ path: testInfo.outputPath('model-catalog-history-empty.png'), animations: 'disabled' })
@@ -51,9 +53,8 @@ test('OMP and models.dev updates live in About while Models manages connections'
 
     release!()
     await expect(catalog.getByRole('status')).toHaveCount(0)
-    await expect(catalog).toContainText('9,000 models')
-    await expect(catalog).toContainText('bbbbbbb')
-    await expect(catalog).toContainText('models.dev ccccccc')
+    await expect(catalog.locator('.omp-catalog-heading small')).toHaveText('9000 model metadata entries')
+    await expect(catalog).not.toContainText(/bbbbbbb|ccccccc/)
     await expect(catalog).not.toContainText('Last checked')
     await expect(catalog).not.toContainText('Next check')
     await expect(catalog).not.toContainText('Update OMP and models.dev together')
@@ -72,15 +73,14 @@ test('OMP and models.dev updates live in About while Models manages connections'
     await expect(history.locator('.omp-catalog-history-record')).toHaveCount(1)
     await expect(history.locator('.omp-catalog-history-record')).toContainText('Manual check')
     await expect(history.locator('.omp-catalog-history-record')).toContainText('Updated')
-    await expect(history).toContainText('OMP bbbbbbb')
-    await expect(history).toContainText('models.dev ccccccc')
+    await expect(history.locator('.omp-catalog-current-versions')).toHaveText('OMP bbbbbbb · models.dev ccccccc')
+    await expect(history.locator('.omp-catalog-history-record')).toContainText('OMP bbbbbbb · models.dev ccccccc')
     await page.screenshot({ path: testInfo.outputPath('model-catalog-history-dark.png'), animations: 'disabled' })
     await page.keyboard.press('Escape')
     await expect(history).not.toBeVisible()
     await page.reload()
-    await expect(catalog).toContainText('bbbbbbb')
-    await expect(catalog).toContainText('9,000 models')
-    await expect(catalog).toContainText('models.dev ccccccc')
+    await expect(catalog.locator('.omp-catalog-heading small')).toHaveText('9000 model metadata entries')
+    await expect(catalog).not.toContainText(/bbbbbbb|ccccccc/)
     await expect(catalog.getByRole('status')).toHaveCount(0)
     await catalog.getByRole('button', { name: 'Update history', exact: true }).click()
     await expect(history.locator('.omp-catalog-history-record')).toHaveCount(1)
@@ -89,6 +89,16 @@ test('OMP and models.dev updates live in About while Models manages connections'
     await expect(catalog).toHaveCount(0)
     await expect(settings.getByRole('button', { name: 'Connect provider', exact: true })).toBeVisible()
   } finally { release?.() }
+})
+
+test('Simplified Chinese catalog summary shows an ungrouped metadata count', async ({ page, vista }) => {
+  await page.addInitScript(() => localStorage.setItem('vista-language', 'zh-CN'))
+  await page.route('**/api/model-catalog', route => route.fulfill({ json: {
+    modelCount: 13594, providerCount: 240, revision: 'a'.repeat(40), modelsDevRevision: 'c'.repeat(64),
+  } satisfies OMPCatalogInfo }))
+  await page.goto(vista.origin + '/settings/about')
+  const catalog = page.getByRole('region', { name: '模型目录', exact: true })
+  await expect(catalog.locator('.omp-catalog-heading small')).toHaveText('13594 个模型元数据')
 })
 
 test('catalog failure retains its version and allows another check', async ({ page, vista }, testInfo) => {
@@ -110,8 +120,8 @@ test('catalog failure retains its version and allows another check', async ({ pa
   const check = page.getByRole('button', { name: 'Check for updates', exact: true })
   await check.click()
   await expect(catalog.getByRole('alert')).toHaveText('models.dev catalog returned HTTP 503')
-  await expect(catalog).toContainText('aaaaaaa')
-  await expect(catalog).toContainText('models.dev ccccccc')
+  await expect(catalog.locator('.omp-catalog-heading small')).toHaveText('9000 model metadata entries')
+  await expect(catalog).not.toContainText(/aaaaaaa|ccccccc/)
   await expect(check).toBeEnabled()
   await page.screenshot({ path: testInfo.outputPath('model-catalog-failed.png'), animations: 'disabled' })
   await check.click()
@@ -119,6 +129,7 @@ test('catalog failure retains its version and allows another check', async ({ pa
   await expect(catalog.getByRole('status')).toHaveCount(0)
   await catalog.getByRole('button', { name: 'Update history', exact: true }).click()
   const history = page.getByRole('dialog', { name: 'Update history', exact: true })
+  await expect(history.locator('.omp-catalog-current-versions')).toHaveText('OMP aaaaaaa · models.dev ccccccc')
   const records = history.locator('.omp-catalog-history-record')
   await expect(records).toHaveCount(2)
   await expect(records.first()).toContainText('Unchanged')
@@ -147,7 +158,7 @@ test('automatic catalog checks show progress, persisted errors and recovery', as
   await expect(catalog.getByRole('alert')).toHaveText(info.checkError!)
   await expect(catalog).not.toContainText('Last checked')
   await expect(catalog).not.toContainText('Next check')
-  await expect(catalog).toContainText('aaaaaaa')
+  await expect(catalog).not.toContainText('aaaaaaa')
   expect(reads).toBe(1)
   await page.reload()
   await expect(catalog.getByRole('alert')).toHaveText(info.checkError!)
@@ -194,7 +205,7 @@ test('a delayed status read cannot overwrite a newer manual check', async ({ pag
   let release: (() => void) | undefined
   await page.route('**/api/model-catalog', async route => {
     if (route.request().method() === 'POST') {
-      info = { ...info, revision: 'b'.repeat(40), checkedAt: '2026-10-18T02:00:00Z', lastCheckChanged: true }
+      info = { ...info, revision: 'b'.repeat(40), modelCount: 9000, checkedAt: '2026-10-18T02:00:00Z', lastCheckChanged: true }
       await route.fulfill({ json: { ...info, changed: true } })
       return
     }
@@ -208,18 +219,20 @@ test('a delayed status read cannot overwrite a newer manual check', async ({ pag
   try {
     await page.goto(vista.origin + '/settings/about')
     const catalog = page.getByRole('region', { name: 'Model catalog', exact: true })
-    await expect(catalog).toContainText('aaaaaaa')
+    await expect(catalog.locator('.omp-catalog-heading small')).toHaveText('5673 model metadata entries')
     holdNext = true
     await notifyState(page, ['catalog'])
     await expect.poll(() => !!release).toBe(true)
     await page.getByRole('button', { name: 'Check for updates', exact: true }).click()
-    await expect(catalog).toContainText('bbbbbbb')
+    await expect(catalog.locator('.omp-catalog-heading small')).toHaveText('9000 model metadata entries')
     const delivered = page.waitForResponse(response => response.url().endsWith('/api/model-catalog') && response.request().method() === 'GET')
     release!()
-    // Let the old response reach the component before asserting the version.
-    await delivered
-    await page.waitForTimeout(100)
-    await expect(catalog).toContainText('bbbbbbb')
+    // Wait for the stale response body and let the page render any resulting update.
+    await (await delivered).finished()
+    await settleLayout(page)
+    await expect(catalog.locator('.omp-catalog-heading small')).toHaveText('9000 model metadata entries')
     await expect(catalog.getByRole('status')).toHaveCount(0)
+    await catalog.getByRole('button', { name: 'Update history', exact: true }).click()
+    await expect(page.getByRole('dialog', { name: 'Update history', exact: true }).locator('.omp-catalog-current-versions')).toHaveText('OMP bbbbbbb')
   } finally { release?.() }
 })

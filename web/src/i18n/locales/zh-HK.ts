@@ -291,6 +291,7 @@ export default { ...base, ...{
   "runtimeEnvironment": "運行環境",
   "userAgentHint": "用於普通 API 和網頁讀取，保存後從下一次請求生效；連接中單獨設置的請求頭優先。登錄、令牌交換及特殊接入渠道使用各自的客户端標識。",
   "userAgentLoading": "正在加載 UA 設置…",
+  "modelCatalogMetadataCount": "{count} 個模型元數據",
   "modelCatalogHint": "同時更新 OMP 和 models.dev 的模型名稱、能力及推理檔位，新執行自動使用，無需重啓 Vista。",
   "modelCatalogBundled": "當前使用 Vista 內置目錄",
   "skillsSettingsHint": "管理智能體可按需讀取和使用的技能。",

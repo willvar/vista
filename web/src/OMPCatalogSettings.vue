@@ -73,7 +73,7 @@ defineExpose({ headerAction: computed(() => ({ label: checking.value ? 'modelCat
     <div class="omp-catalog-heading">
       <div>
         <strong>{{ t('modelCatalog') }}</strong>
-        <small v-if="catalog">{{ t('modelCatalogCount', { count: catalog.modelCount.toLocaleString(locale) }) }} · OMP <span :title="catalog.revision">{{ catalog.revision.slice(0, 7) }}</span><template v-if="catalog.modelsDevRevision"> · models.dev <span :title="catalog.modelsDevRevision">{{ catalog.modelsDevRevision.slice(0, 7) }}</span></template></small>
+        <small v-if="catalog">{{ t('modelCatalogMetadataCount', { count: catalog.modelCount }) }}</small>
       </div>
       <div class="omp-catalog-actions">
         <v-button variant="text" :disabled="loading" @click="openHistory"><IconHistory aria-hidden="true" />{{ t('modelCatalogHistory') }}</v-button>
@@ -86,6 +86,7 @@ defineExpose({ headerAction: computed(() => ({ label: checking.value ? 'modelCat
     <div class="omp-catalog-history">
       <div class="omp-catalog-history-summary">
         <p>{{ t('modelCatalogHint') }}</p>
+        <small v-if="catalog" class="omp-catalog-current-versions">OMP <span :title="catalog.revision">{{ catalog.revision.slice(0, 7) }}</span><template v-if="catalog.modelsDevRevision"> · models.dev <span :title="catalog.modelsDevRevision">{{ catalog.modelsDevRevision.slice(0, 7) }}</span></template></small>
         <small v-if="catalog?.checkedAt">{{ t('modelCatalogCheckedAt', { time: updatedAt(catalog.checkedAt) }) }}</small>
         <small v-if="catalog?.nextCheckAt">{{ t('modelCatalogNextCheckAt', { time: updatedAt(catalog.nextCheckAt) }) }}</small>
         <p>{{ t('modelCatalogSchedule') }}</p>
