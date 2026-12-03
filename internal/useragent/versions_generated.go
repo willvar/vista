@@ -18,7 +18,7 @@ const ClaudeCodeVersion = "2.1.335"
 const GeminiCLIVersion = "0.72.0"
 
 // KimiCodeVersion tracks @moonshot-ai/kimi-code@latest.
-const KimiCodeVersion = "2.8.1"
+const KimiCodeVersion = "2.9.0"
 
 // ClineVersion tracks cline@latest.
 const ClineVersion = "3.0.76"
