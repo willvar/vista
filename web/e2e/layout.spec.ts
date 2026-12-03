@@ -268,6 +268,45 @@ for (const modal of [
   })
 }
 
+test('sent bubble width follows short and wrapped text, not surrounding controls', async ({ page, vista }) => {
+  const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
+  const send = async (content: string) => {
+    const { message } = await vista.api(`/sessions/${session.id}/messages`, { method: 'POST', body: JSON.stringify({ content }) })
+    await expect.poll(async () => (await vista.api(`/sessions/${session.id}/checkpoint`)).session.executing).toBe(false)
+    return message
+  }
+  const short = await send('好')
+  const long = await send('unbroken'.repeat(50))
+  await page.goto(`${vista.origin}/sessions/${session.id}`)
+  const open = (message: { id: string; sequence: number }) => scrollToConversationEntry(page, `[data-display-key="${message.id}"] article.user`, message.sequence)
+  const sent = await open(short)
+  await settleLayout(page)
+  const shortBox = await sent.evaluate(article => {
+    const fill = article.querySelector('.ui-bubble-content-filled')!
+    const range = document.createRange()
+    range.selectNodeContents(fill.querySelector('.markdown p')!)
+    const style = getComputedStyle(fill)
+    const bounds = fill.getBoundingClientRect()
+    const edges = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth].reduce((total, size) => total + parseFloat(size), 0)
+    return { width: bounds.width, naturalWidth: range.getBoundingClientRect().width + edges, right: bounds.right,
+      timestampRight: article.querySelector('.message-meta time')!.getBoundingClientRect().right,
+      actionsRight: article.querySelector('.message-actions')!.getBoundingClientRect().right }
+  })
+  expect(Math.abs(shortBox.width - shortBox.naturalWidth), 'Short bubble matches text plus padding and border').toBeLessThanOrEqual(1)
+  expect(Math.abs(shortBox.right - shortBox.timestampRight), 'Timestamp stays right aligned').toBeLessThanOrEqual(1)
+  expect(Math.abs(shortBox.right - shortBox.actionsRight), 'Message actions stay right aligned').toBeLessThanOrEqual(1)
+  const wrap = await open(long)
+  const longBox = await wrap.evaluate(article => {
+    const fill = article.querySelector<HTMLElement>('.ui-bubble-content-filled')!
+    return { width: fill.getBoundingClientRect().width, limit: article.getBoundingClientRect().width,
+      height: fill.querySelector('.markdown')!.getBoundingClientRect().height, lineHeight: parseFloat(getComputedStyle(fill).lineHeight),
+      overflow: fill.scrollWidth - fill.clientWidth }
+  })
+  expect(longBox.height).toBeGreaterThan(longBox.lineHeight)
+  expect(longBox.width).toBeLessThanOrEqual(longBox.limit + 1)
+  expect(longBox.overflow).toBeLessThanOrEqual(1)
+})
+
 test('empty and eight-line drafts keep Send and model selection reachable', async ({ page, vista }, testInfo) => {
   const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
   const forbidden: string[] = []

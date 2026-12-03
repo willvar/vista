@@ -1156,6 +1156,11 @@ body {
   border-radius: 16px;
   padding: 12px 18px;
 }
+.messages article.user .ui-bubble-content-filled {
+  align-self: flex-end;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+}
 .message-meta {
   display: flex;
   align-items: baseline;
