@@ -50,12 +50,14 @@ const groups: Record<string, string[]> = {
   controls: ['controls'],
   about: ['about-advanced', 'capacity-settings', 'environment-check', 'model-catalog', 'reset-settings', 'resource-destination', 'resource-storage', 'user-agent', 'ui-contracts', 'onboarding', 'execution-flow'],
   statistics: ['statistics'],
+  replyUsage: ['usage', 'appearance'],
   operationProgress: ['environment-check', 'resource-storage', 'session-batch', 'settings-batch'],
   contextHeader: ['resource-storage', 'settings-navigation'],
   schedules: ['schedules'],
   sidebar: ['schedules', 'profiles', 'drawer-swipe', 'sidebar-width', 'settings-navigation'],
 }
 const consumers: [RegExp, string[]][] = [
+  [/^web\/src\/(?:MessageUsage\.vue|ui\/replyUsagePreferences\.ts|pages\/SettingsPage\.vue)$|^internal\/store\/reply_timing\.go$/, ['replyUsage']],
   [/^web\/(?:index\.html|src\/(?:VistaMark\.vue|VistaStartupMark\.vue|brand\/))/, ['state-sync', 'appearance', 'about']],
   [/^web\/src\/(?:pages\/ConversationPage\.vue|composables\/useWorkspace\.ts)$/, ['conversation', 'sessions', 'sidebar']],
   [/^internal\/(?:provider\/(?:reasoning_controls|session_reasoning|omp_catalog_update)\.go|modelcatalog\/custom_model_metadata\.go)$/, ['models', 'about', 'conversation']],

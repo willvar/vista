@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { IconChartBar } from '@tabler/icons-vue'
 import { Empty as VEmpty, Popover, Button, Select } from './ui'
 import type { ModelResultView as Result } from '@vista/client'
 import { useEscapeDismiss } from './composables/useEscape'
 import { cacheReadCount, cacheTotals } from './state/cacheUsage.ts'
 import { formatTime } from './ui/datetime.ts'
-const props = defineProps<{ results: Result[]; modelName?: string }>()
+import { replyUsageFields, showsReplyUsage } from './ui/replyUsagePreferences'
+const props = defineProps<{ results: Result[]; modelName?: string; runDurationMs?: number }>()
 const { t, te, locale } = useI18n()
 const compactNumber = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 function statusLabel(status: string) { const key = 'status' + status.replace(/(^|_)([a-z])/g, (_, __: string, letter: string) => letter.toUpperCase()); return te(key) ? t(key) : status }
@@ -17,8 +19,17 @@ function tps(result: Result) { return rate(result)?.toFixed(1) ?? null }
 function ttft(result?: Result) {
   const ms = result?.firstTokenMs
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return null
-  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`
+  return shortDuration(ms)
 }
+function shortDuration(ms: number) { return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s` }
+const runDuration = computed(() => {
+  const ms = props.runDurationMs
+  if (ms === undefined || !Number.isSafeInteger(ms) || ms < 0) return ''
+  if (ms < 60_000) return shortDuration(ms)
+  const seconds = Math.floor(ms / 1000)
+  const hours = Math.floor(seconds / 3600)
+  return `${hours ? `${hours}h ` : ''}${Math.floor(seconds / 60) % 60}m ${seconds % 60}s`
+})
 function processingResult(result: Result) {
   const requested = result.requestedProcessingTier
   const actual = result.actualProcessingTier
@@ -87,22 +98,50 @@ const averageTPS = computed(() => {
   if (!measured.length || measured.length !== displayResults.value.length) return null
   return (total.value.outputTokens * 1000 / measured.reduce((sum, result) => sum + result.durationMs!, 0)).toFixed(1)
 })
+const tokenFields = [
+  ['input', 'input', 'inputTokens'], ['output', 'output', 'outputTokens'],
+  ['cache', 'cached', 'cacheReadTokens'], ['reasoning', 'reasoning', 'reasoningTokens'],
+] as const
+const visibleTokens = computed(() => tokenFields.filter(([field]) => showsReplyUsage(field)))
+function tokenText(format: (value: number | undefined) => string) {
+  const fields = visibleTokens.value
+  if (fields.length === tokenFields.length) return t('tokenUsage', Object.fromEntries(fields.map(([, key, metric]) => [key, format(total.value[metric])])))
+  return fields.map(([field, , metric]) => `${t(replyUsageFields[field])} ${format(total.value[metric])}`).join(' · ')
+}
+const tpsTitle = computed(() => t(averageTPS.value === null ? 'modelTPSUnavailableHelp' : 'modelTPSHelp'))
+const ttftTitle = computed(() => t(firstTTFT.value === null ? 'modelTTFTUnavailableHelp' : 'modelTTFTHelp'))
+const elapsedLabel = computed(() => `${t('replyUsageDuration')} ${runDuration.value}`)
+const showCalls = computed(() => displayResults.value.length > 0 && showsReplyUsage('calls'))
+const stats = computed(() => {
+  const items: { class: string; text: string; title?: string; noSeparator?: boolean }[] = []
+  if (props.modelName && showsReplyUsage('model')) items.push({ class: 'message-model-name', text: props.modelName })
+  if (displayResults.value.length) {
+    if (visibleTokens.value.length) items.push(displayResults.value.some(result => result.usage)
+      ? { class: 'token-usage', text: tokenText(reported), title: tokenText(exact) }
+      : { class: 'usage-unavailable', text: t('usageUnavailable'), noSeparator: true })
+    if (showsReplyUsage('tps')) items.push({ class: 'model-tps', text: t('modelTPS', { value: averageTPS.value ?? '—' }), title: tpsTitle.value })
+    if (showsReplyUsage('ttft')) items.push({ class: 'model-ttft', text: t('modelTTFT', { value: firstTTFT.value ?? '—' }), title: ttftTitle.value })
+  }
+  if (runDuration.value && showsReplyUsage('duration')) items.push({ class: 'model-duration', text: elapsedLabel.value, title: t('replyUsageDurationHelp') })
+  return items
+})
 </script>
 <template>
-  <div ref="usageRoot" class="message-model-results" :class="{ 'usage-open': open }">
-    <span v-if="props.modelName" class="message-model-name">{{ props.modelName }}</span>
+  <div v-if="stats.length || displayResults.length" ref="usageRoot" :class="showCalls ? 'message-model-results' : 'usage-contents'">
+    <template v-if="showCalls">
+      <span v-for="(item, index) in stats" :key="item.class" :class="item.class" :title="item.title">{{ (index && !item.noSeparator ? '· ' : '') + item.text }}</span>
+    </template>
+    <div v-else-if="stats.length" class="message-model-results usage-after-actions">
+      <span v-for="(item, index) in stats" :key="item.class" :class="item.class" :title="item.title">{{ (index && !item.noSeparator ? '· ' : '') + item.text }}</span>
+    </div>
     <template v-if="displayResults.length">
-      <span v-if="displayResults.some(result => result.usage)" class="token-usage" :title="t('tokenUsage', { input: exact(total.inputTokens), output: exact(total.outputTokens), cached: exact(total.cacheReadTokens), reasoning: exact(total.reasoningTokens) })">· {{ t('tokenUsage', { input: reported(total.inputTokens), output: reported(total.outputTokens), cached: reported(total.cacheReadTokens), reasoning: reported(total.reasoningTokens) }) }}</span>
-      <span v-else>{{ t('usageUnavailable') }}</span>
-      <span class="model-tps" :title="t(averageTPS === null ? 'modelTPSUnavailableHelp' : 'modelTPSHelp')">{{ t('modelTPS', { value: averageTPS ?? '—' }) }}</span>
-      <span class="model-ttft" :title="t(firstTTFT === null ? 'modelTTFTUnavailableHelp' : 'modelTTFTHelp')">{{ t('modelTTFT', { value: firstTTFT ?? '—' }) }}</span>
       <Popover v-model:open="open" placement="top" trigger="click" root-class="usage-popover" :styles="{ root: { maxWidth: 'calc(100vw - 2rem)' } }">
         <template #content>
           <section class="usage-details" :aria-label="t('usageDetails')" @wheel.stop @touchmove.stop>
             <div class="usage-summary">
               <div class="usage-summary-heading"><strong>{{ t('usageSummary') }}</strong><span>{{ t('usageCalls', { count: displayResults.length }) }}</span><small>{{ t('usageMainCalls', { count: mainCalls }) }}<template v-if="displayResults.length > mainCalls"> · {{ t('usageChildCalls', { count: displayResults.length - mainCalls }) }}</template></small></div>
               <dl><div><dt>{{ t('usageInput') }}</dt><dd :title="exact(total.inputTokens)">{{ reported(total.inputTokens) }}</dd></div><div><dt>{{ t('usageOutput') }}</dt><dd :title="exact(total.outputTokens)">{{ reported(total.outputTokens) }}</dd></div><div><dt>{{ t('usageCache') }}</dt><dd :title="exact(total.cacheReadTokens)">{{ reported(total.cacheReadTokens) }}</dd></div><div v-if="showCacheWrites"><dt>{{ t('usageCacheWrite') }}</dt><dd :title="exact(total.cacheWriteTokens)">{{ reported(total.cacheWriteTokens) }}</dd></div><div><dt>{{ t('usageReasoning') }}</dt><dd :title="exact(total.reasoningTokens)">{{ reported(total.reasoningTokens) }}</dd></div></dl>
-              <small>{{ t('usageReportedCalls', { count: reportedCalls, total: displayResults.length }) }}<span :title="t(averageTPS === null ? 'modelTPSUnavailableHelp' : 'modelTPSHelp')">{{ t('modelTPS', { value: averageTPS ?? '—' }) }}</span><span :title="t(firstTTFT === null ? 'modelTTFTUnavailableHelp' : 'modelTTFTHelp')">{{ t('modelTTFT', { value: firstTTFT ?? '—' }) }}</span></small>
+              <small>{{ t('usageReportedCalls', { count: reportedCalls, total: displayResults.length }) }}<span :title="tpsTitle"> · {{ t('modelTPS', { value: averageTPS ?? '—' }) }}</span><span :title="ttftTitle"> · {{ t('modelTTFT', { value: firstTTFT ?? '—' }) }}</span><span v-if="runDuration" :title="t('replyUsageDurationHelp')"> · {{ elapsedLabel }}</span></small>
             </div>
             <div class="usage-controls"><Select v-model:value="filter" :options="filterOptions" :aria-label="t('usageFilter')" /><Select v-model:value="sort" :options="sortOptions" :aria-label="t('usageSort')" /></div>
             <div v-if="visible.length" class="usage-table-scroll" tabindex="0">
@@ -114,7 +153,8 @@ const averageTPS = computed(() => {
             <div v-if="ordered.length" class="usage-pagination"><small>{{ t('usagePage', { start: ordered.length ? page * pageSize + 1 : 0, end: Math.min((page + 1) * pageSize, ordered.length), total: ordered.length }) }}</small><Button :disabled="page === 0" @click="page--">{{ t('usagePrevious') }}</Button><Button :disabled="page >= pages - 1" @click="page++">{{ t('usageNext') }}</Button></div>
           </section>
         </template>
-        <button type="button" class="model-call-count" :aria-label="t('usageDetails')" :aria-expanded="open">· {{ t('modelCalls', { count: displayResults.length }) }}</button>
+        <button v-if="showCalls" type="button" class="model-call-count" :aria-label="t('usageDetails')" :aria-expanded="open">{{ (stats.length ? '· ' : '') + t('modelCalls', { count: displayResults.length }) }}</button>
+        <Button v-else variant="text" class="usage-details-action" :aria-label="t('usageDetails')" :aria-expanded="open" :title="t('usageDetails')"><IconChartBar aria-hidden="true" /></Button>
       </Popover>
     </template>
   </div>
@@ -124,7 +164,11 @@ const averageTPS = computed(() => {
 .model-call-count{border:0;padding:0;background:transparent;font:inherit;line-height:inherit;cursor:pointer;text-align:start}
 .model-call-count:hover{color:var(--accent)}
 .model-call-count:focus-visible{outline:var(--focus-outline, 2px solid var(--accent));outline-offset:3px;border-radius:3px}
-.model-ttft{white-space:nowrap}
+.model-ttft,.model-duration{white-space:nowrap}
+.usage-contents{display:contents}
+.usage-after-actions{order:1}
+.usage-details-action{padding-inline:.4rem;color:var(--muted)}
+.usage-details-action svg{width:1rem;height:1rem}
 .usage-details{display:flex;flex-direction:column;gap:.55rem;width:min(880px,calc(100vw - 3rem));max-width:100%;max-height:min(600px,calc(var(--viewport-height) * .72));overflow:hidden;color:var(--text-secondary);font-size:calc(.75rem + 2px);min-width:0}
 .usage-summary{flex:none;padding:.5rem .6rem;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
 .usage-summary-heading{display:flex;align-items:baseline;gap:.35rem .7rem;flex-wrap:wrap}.usage-summary-heading strong{font-size:calc(.82rem + 2px)}.usage-summary-heading small{font-size:11.375px;color:var(--muted)}

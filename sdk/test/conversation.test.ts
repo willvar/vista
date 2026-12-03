@@ -225,6 +225,30 @@ test('stage assistant replies keep only the model results through their own sequ
   assert.equal(state.modelDrafts.some(draft => draft.turn === 1), false)
 })
 
+test('a run duration updates only its last persisted reply and survives window recovery', () => {
+  const input = message('input', 1, 'run')
+  const stage = message('stage', 2, 'run', 'assistant')
+  const reply = message('reply', 3, 'run', 'assistant')
+  const old = { ...createConversationState(session), lastEvent: 3, messages: [input, stage, reply] }
+  const finish = event(4, 'run_finished', { runId: 'run', status: 'succeeded', replyTiming: { sequence: 3, durationMs: 102_450 } })
+  const live = reduceConversationEvent(old, finish)
+  assert.deepEqual(live.messages.map(item => item.runDurationMs), [undefined, undefined, 102_450])
+  assert.equal(old.messages[2].runDurationMs, undefined)
+  const final = reduceConversationEvent({ ...old, messages: [input, stage] }, event(4, 'run_finished', {
+    runId: 'run', status: 'succeeded', message: { ...reply, sequence: 4 }, replyTiming: { sequence: 4, durationMs: 0 },
+  }))
+  assert.equal(final.messages.at(-1)?.runDurationMs, 0)
+  const view = { session: { ...session, executing: false }, throughSequence: 5,
+    messages: [message('later', 5, 'later')], events: [finish], queuedInputs: [], hasOlder: true, hasOlderEvents: true }
+  const browsing = restoreConversationSnapshot({ ...old, hasNewer: true }, view)
+  assert.deepEqual(browsing.messages.map(item => item.id), ['input', 'stage', 'reply'])
+  assert.equal(browsing.messages.at(-1)?.runDurationMs, 102_450)
+  assert.equal(restoreConversationSnapshot(createConversationState(), { ...view, events: [], messages: [{ ...reply, runDurationMs: 102_450 }] }).messages[0].runDurationMs, 102_450)
+  assert.equal(reduceConversationEvent(old, event(4, 'run_finished', {
+    runId: 'run', status: 'succeeded', replyTiming: { sequence: 3, durationMs: -1 },
+  })).messages[2].runDurationMs, undefined)
+})
+
 test('historical user messages cannot replace the current run while loading an event page', () => {
   const initial = createConversationState(session)
   initial.messages = [message('user-new', 200, 'run-new')]

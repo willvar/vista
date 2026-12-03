@@ -2,10 +2,14 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestDisplayMessagesProjectCompactionWithoutChangingCanonicalHistory(t *testing.T) {
@@ -275,5 +279,89 @@ func TestDisplayMessagesOmitClearedChecklists(t *testing.T) {
 	page, err := s.DisplayMessagesBefore(ctx, "s", 0, 100)
 	if err != nil || len(page) != 2 {
 		t.Fatalf("cleared checklist returned: %+v %v", page, err)
+	}
+}
+
+func TestDisplayMessagesProjectDurationOfCompletedRun(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "vista.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Create(ctx, "s", "Wall-clock duration"); err != nil {
+		t.Fatal(err)
+	}
+	input, _, err := s.BeginRun(ctx, "s", "r", "u", "task with multiple replies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC().Truncate(time.Millisecond).Add(-102 * time.Second)
+	if err := s.orm.Exec("UPDATE runs SET created_at=? WHERE id=?", start.Format(time.RFC3339Nano), "r").Error; err != nil {
+		t.Fatal(err)
+	}
+	var last *Event
+	for i, id := range []string{"stage", "last"} {
+		turn := int32(i + 1)
+		if _, err := s.AppendModelDelta(ctx, "s", "r", turn, 0, id); err != nil {
+			t.Fatal(err)
+		}
+		last, err = s.SaveCompletedReply(ctx, "s", "r", CompletedReply{ID: id, Content: id, Output: ModelOutputRef{Turn: turn, Bytes: len(id)}})
+		if err != nil || last == nil {
+			t.Fatalf("save %s: %v", id, err)
+		}
+	}
+	before, err := s.DisplayMessagesAfter(ctx, "s", input.Sequence, 2)
+	if err != nil || len(before) != 2 || before[0].RunDurationMS != nil || before[1].RunDurationMS != nil {
+		t.Fatalf("active run had a completed duration: %+v, %v", before, err)
+	}
+	finished, err := s.FinishRun(ctx, "s", "r", "", "succeeded", "")
+	if err != nil || finished == nil {
+		t.Fatalf("finish run: %v", err)
+	}
+	var end string
+	if err := s.orm.Raw("SELECT finished_at FROM runs WHERE id='r'").Row().Scan(&end); err != nil {
+		t.Fatal(err)
+	}
+	endTime, err := time.Parse(time.RFC3339Nano, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := endTime.UnixMilli() - start.UnixMilli()
+	var payload struct{ ReplyTiming *replyTiming }
+	if err := json.Unmarshal(finished.Data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.ReplyTiming == nil || payload.ReplyTiming.Sequence != last.Sequence || payload.ReplyTiming.DurationMS != want {
+		t.Fatalf("terminal event did not time the last saved reply: %s; want %d ms at %d", finished.Data, want, last.Sequence)
+	}
+	// Older runs have authoritative clocks but no duration in the event payload.
+	if err := s.orm.Exec("UPDATE events SET data=json_remove(data,'$.replyTiming') WHERE session_id='s' AND sequence=?", finished.Sequence).Error; err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.DisplayMessagesAfter(ctx, "s", input.Sequence, 2)
+	if err != nil || len(page) != 2 || page[0].RunDurationMS != nil || page[1].RunDurationMS == nil || *page[1].RunDurationMS != want {
+		t.Fatalf("incorrect history duration: %+v, %v", page, err)
+	}
+	if _, _, err := s.BeginRun(ctx, "s", "next", "fork-point", "later input"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishRun(ctx, "s", "next", "", "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	branchID := uuid.NewString()
+	if _, err := s.Fork(ctx, "s", branchID, "fork-point"); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := s.ConversationSnapshot(ctx, branchID, 2)
+	if err != nil || len(snapshot.Messages) != 2 || snapshot.Messages[1].ID != "last" || snapshot.Messages[1].RunDurationMS == nil || *snapshot.Messages[1].RunDurationMS != want {
+		t.Fatalf("inherited terminal run lost its duration: %+v, %v", snapshot, err)
+	}
+	if err := s.orm.Exec("UPDATE runs SET finished_at=NULL WHERE id='r'").Error; err != nil {
+		t.Fatal(err)
+	}
+	page, err = s.DisplayMessagesBefore(ctx, "s", finished.Sequence, 1)
+	if err != nil || len(page) != 1 || page[0].ID != "last" || page[0].RunDurationMS != nil {
+		t.Fatalf("history guessed a missing finish time: %+v, %v", page, err)
 	}
 }

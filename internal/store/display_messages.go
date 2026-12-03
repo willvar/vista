@@ -100,5 +100,8 @@ func (s *Store) displayMessages(ctx context.Context, sessionID string, cursor in
 			messages = messages[len(messages)-limit:]
 		}
 	}
+	if err := s.populateReplyDurations(ctx, sessionID, messages); err != nil {
+		return nil, err
+	}
 	return messages, nil
 }
