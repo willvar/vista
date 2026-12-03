@@ -243,7 +243,6 @@ func TestMainOutputsSplitOnlyAtVisibleContent(t *testing.T) {
 		{"model_delta", map[string]any{"runId": "run", "taskId": "child", "depth": 1, "turn": 2, "content": "Child output"}},
 		{"model_reasoning_delta", map[string]any{"runId": "earlier-run", "taskId": "child", "turn": 2, "content": "Detached reasoning"}},
 		{"tool", map[string]any{"runId": "run", "tool": map[string]any{"name": "shell"}}},
-		{"model_retry", map[string]any{"runId": "run", "modelRetry": map[string]any{"attempt": 1}}},
 		{"source", map[string]any{"runId": "run", "content": "https://example.com"}},
 		{"message", map[string]any{"runId": "run", "role": "user", "content": "Follow up"}},
 	} {
@@ -258,6 +257,14 @@ func TestMainOutputsSplitOnlyAtVisibleContent(t *testing.T) {
 				{"runId": "run", "turn": 1, "purpose": "summary", "content": "Auxiliary text"},
 			} {
 				if _, err := s.AppendRunEvent(ctx, "session", "run", "model_reasoning_delta", hidden); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Retry bookkeeping stays persisted but does not separate reply text.
+			for _, status := range []string{"waiting", "succeeded"} {
+				if _, err := s.AppendRunEvent(ctx, "session", "run", "model_retry", workerproto.Result{
+					RunID: "run", Turn: 1, Status: status, ModelRetry: &workerproto.ModelRetry{Attempt: 1, MaxRetries: 3},
+				}); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -65,6 +65,23 @@ test('repeated text, reasoning and child alternations match restored spans witho
   assert.equal(conversationItems([reply], restored).filter(row => !row.progress).length, 1)
 })
 
+test('retry bookkeeping stays in the trace without splitting continuous reply text', () => {
+  const first = '不足'
+  const last = '以证明修好了。'
+  const retry = { attempt: 1, maxRetries: 3 }
+  const events = [
+    event(1, 'message', message('user', 1)),
+    event(2, 'model_delta', { turn: 1, offset: 0, content: first }),
+    event(3, 'model_retry', { turn: 1, status: 'succeeded', modelRetry: retry }),
+    event(4, 'model_delta', { turn: 1, offset: Buffer.byteLength(first), content: last }),
+  ]
+  const state = events.reduce((state, item) => reduceConversationEvent(state, item), createConversationState())
+  const replyRows = conversationItems(state.messages, state.mainOutputs).filter(row => row.role === 'assistant')
+  assert.deepEqual(replyRows.map(row => [row.displaySequence, row.content]), [[2, first + last]])
+  assert.ok(state.processEvents.some(item => item.kind === 'model_retry'))
+  assert.ok(buildRunTrace(state.processEvents, { runId: 'run', active: true }).nodes.some(node => node.key.startsWith('retry/')))
+})
+
 test('a body snapshot ahead of SSE does not swallow later text boundaries or count its bytes twice', () => {
   let records = reduceMainOutputEvent([], event(2, 'model_delta', { turn: 1, offset: 0, content: 'A🙂' }))
   const full = 'A🙂BC'
