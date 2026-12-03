@@ -56,11 +56,13 @@ func verifyGTKDownloads(d *desktop) error {
 	var visible func(unsafe.Pointer) int32
 	var response func(unsafe.Pointer, int32)
 	var dialogType func() uintptr
+	var transientFor func(unsafe.Pointer) unsafe.Pointer
 	var filename func(unsafe.Pointer) unsafe.Pointer
 	var free func(unsafe.Pointer)
 	for name, fn := range map[string]any{
 		"gtk_window_list_toplevels":     &windows,
 		"gtk_window_get_title":          &title,
+		"gtk_window_get_transient_for":  &transientFor,
 		"gtk_widget_get_visible":        &visible,
 		"gtk_dialog_response":           &response,
 		"gtk_dialog_get_type":           &dialogType,
@@ -114,6 +116,10 @@ func verifyGTKDownloads(d *desktop) error {
 					continue
 				}
 				if windowCount() != 1 {
+					return false
+				}
+				// A notice must outlive the resource popup it describes.
+				if want == "Vista" && transientFor(w.data) != d.home.NativeWindow() {
 					return false
 				}
 				if verifyPath {

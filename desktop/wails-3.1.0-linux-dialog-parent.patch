@@ -1,0 +1,11 @@
+--- a/pkg/application/dialogs_linux.go
++++ b/pkg/application/dialogs_linux.go
+@@ -31,2 +31,6 @@
+-	windowId := getNativeApplication().getCurrentWindowID()
+-	window, _ := globalApplication.Window.GetByID(windowId)
++	// An explicit parent must take precedence over a transient active window.
++	window := m.dialog.window
++	if window == nil {
++		windowID := getNativeApplication().getCurrentWindowID()
++		window, _ = globalApplication.Window.GetByID(windowID)
++	}
