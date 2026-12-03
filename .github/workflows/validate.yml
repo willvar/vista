@@ -461,7 +461,7 @@ jobs:
       - name: Build both Android APK ABIs
         if: matrix.target == 'Android'
         run: |
-          sdkmanager --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" make android-apk
 
   merge:
