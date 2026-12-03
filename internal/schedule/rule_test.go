@@ -53,3 +53,39 @@ func TestLatestDueUsesGraceWithoutShiftingCadence(t *testing.T) {
 		t.Fatal("accepted nonexistent wall time")
 	}
 }
+
+func TestCalendarSecondsAndLegacyMinuteKeys(t *testing.T) {
+	before := stamp("2026-12-07T09:29:59Z") // Monday
+	for _, tc := range []struct{ kind, clock, next, key string }{
+		{"daily", "09:30", "2026-12-07T09:30:00Z", "calendar/2026-12-07T09:30"},
+		{"daily", "09:30:00", "2026-12-07T09:30:00Z", "calendar/2026-12-07T09:30"},
+		{"daily", "09:30:15", "2026-12-07T09:30:15Z", "calendar/2026-12-07T09:30:15"},
+		{"weekly", "09:30:59", "2026-12-07T09:30:59Z", "calendar/2026-12-07T09:30:59"},
+	} {
+		t.Run(tc.kind+"/"+tc.clock, func(t *testing.T) {
+			c, err := (Rule{Kind: tc.kind, Time: tc.clock, Weekday: 1, Timezone: "UTC"}).Parse()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, got := stamp(tc.next), c.Next(before, 0)
+			if got != want || c.Next(want-1, 0) != want || c.Slot(got) != tc.key {
+				t.Fatalf("next=%v slot=%s; want %s %s", time.UnixMilli(got), c.Slot(got), tc.next, tc.key)
+			}
+		})
+	}
+	for _, clock := range []string{"09:30:60", "09:30:5", "09:30:15.5", "24:00:00"} {
+		if _, err := (Rule{Kind: "daily", Time: clock, Timezone: "UTC"}).Parse(); err == nil {
+			t.Fatalf("accepted invalid time %q", clock)
+		}
+	}
+	c, err := (Rule{Kind: "weekly", Time: "01:00:21", Weekday: 0, Timezone: "America/New_York"}).Parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := stamp("2026-11-01T01:00:21-04:00")
+	second := stamp("2026-11-01T01:00:21-05:00")
+	slot, next, expired := c.Due(first, 0, first)
+	if expired || slot != first || next != stamp("2026-11-08T01:00:21-05:00") || c.Slot(first) != c.Slot(second) {
+		t.Fatalf("second-precision fallback scheduled a duplicate: %d %d %v", slot, next, expired)
+	}
+}

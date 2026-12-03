@@ -33,7 +33,7 @@ type Calendar struct {
 	plan cron.Schedule
 }
 
-var parser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
+var parser = cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 
 func (r Rule) Parse() (Calendar, error) {
 	c := Calendar{kind: r.Kind}
@@ -60,17 +60,22 @@ func (r Rule) Parse() (Calendar, error) {
 			return c, nil
 		}
 	case "daily", "weekly":
-		wall, err := time.Parse("15:04", r.Time)
-		if err != nil || wall.Format("15:04") != r.Time || r.Weekday < 0 || r.Weekday > 6 {
+		if r.Weekday < 0 || r.Weekday > 6 {
 			break
 		}
 		day := "*"
 		if r.Kind == "weekly" {
 			day = fmt.Sprint(r.Weekday)
 		}
-		c.plan, err = parser.Parse(fmt.Sprintf("%d %d * * %s", wall.Minute(), wall.Hour(), day))
-		if err == nil {
-			return c, nil
+		for _, layout := range []string{"15:04", "15:04:05"} {
+			wall, err := time.Parse(layout, r.Time)
+			if err != nil || wall.Format(layout) != r.Time {
+				continue
+			}
+			c.plan, err = parser.Parse(fmt.Sprintf("%d %d %d * * %s", wall.Second(), wall.Minute(), wall.Hour(), day))
+			if err == nil {
+				return c, nil
+			}
 		}
 	}
 	return c, ErrRule
@@ -102,7 +107,12 @@ func (c Calendar) Next(after, anchor int64) int64 {
 // local clock time have the same key, unlike a fixed elapsed-time interval.
 func (c Calendar) Slot(at int64) string {
 	if c.plan != nil {
-		return "calendar/" + time.UnixMilli(at).In(c.zone).Format("2006-01-02T15:04")
+		wall := time.UnixMilli(at).In(c.zone)
+		if wall.Second() != 0 {
+			return "calendar/" + wall.Format("2006-01-02T15:04:05")
+		}
+		// Keep existing durable keys for rules at the start of a minute.
+		return "calendar/" + wall.Format("2006-01-02T15:04")
 	}
 	return fmt.Sprintf("time/%d", at)
 }

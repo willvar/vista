@@ -211,3 +211,27 @@ func TestScheduledDeadlineClosesAndPausesWithoutRetry(t *testing.T) {
 		t.Fatalf("late result won after timeout %v %v", event, err)
 	}
 }
+
+func TestScheduledDailyStagesAtTheConfiguredSecond(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(filepath.Join(t.TempDir(), "vista.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	before := time.Date(2030, 1, 1, 9, 30, 0, 0, time.UTC).UnixMilli()
+	at := before + 15*time.Second.Milliseconds()
+	item, err := db.SaveSchedule(ctx, Schedule{Name: "Seconds", Prompt: "hello", Rule: schedule.Rule{Kind: "daily", Time: "09:30:15", Timezone: "UTC"}}, before)
+	if err != nil || item.NextAt != at {
+		t.Fatalf("saved next: %d, %v", item.NextAt, err)
+	}
+	if due, runs, wake, err := db.ScheduleWork(ctx, at-1); err != nil || len(due) != 0 || len(runs) != 0 || wake != at {
+		t.Fatalf("before second: %v %v %d %v", due, runs, wake, err)
+	}
+	if changed, err := db.StageSchedule(ctx, item.ID, at); err != nil || !changed {
+		t.Fatalf("stage at second: %v %v", changed, err)
+	}
+	if _, runs, _, err := db.ScheduleWork(ctx, at); err != nil || len(runs) != 1 || runs[0].DueAt != at || runs[0].Slot != "calendar/2030-01-01T09:30:15" {
+		t.Fatalf("incorrect scheduled occurrence: %+v %v", runs, err)
+	}
+}
