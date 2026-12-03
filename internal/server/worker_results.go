@@ -74,6 +74,9 @@ func (a *App) workerResultConsumer(id string, w *worker) *workerResultConsumer {
 }
 
 func (a *App) recordWorkerMetrics(id string, w *worker, metrics workerproto.Metrics) {
+	if w.inlineStop != nil {
+		return // This RSS belongs to the app, not an individual Worker.
+	}
 	var terminate bool
 	a.mu.Lock()
 	if a.workers[id] == w {

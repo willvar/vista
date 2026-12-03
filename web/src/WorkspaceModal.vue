@@ -69,14 +69,14 @@ const styles = {
 <style>
 .workspace-modal .modal-page {
   width: 100%;
-  height: min(82dvh, 960px, calc(100dvh - 2rem));
+  height: min(calc(var(--viewport-height) * .82), 960px, calc(var(--viewport-height) - 2rem));
   min-height: 0;
   overflow: hidden;
   background: var(--surface);
 }
 .workspace-modal .modal-page.settings-page {
-  height: min(720px, calc(100dvh - 2rem));
-  max-height: calc(100dvh - 2rem);
+  height: min(720px, calc(var(--viewport-height) - 2rem));
+  max-height: calc(var(--viewport-height) - 2rem);
 }
 .workspace-modal .settings-page .settings-content {
   /* Preserve the content width of the original 800px frame and 172px sidebar. */
@@ -99,11 +99,11 @@ const styles = {
   }
   .workspace-modal .ui-modal-container { border-radius: 0; box-shadow: none; }
   .workspace-modal .modal-page {
-    height: 100dvh;
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    height: var(--viewport-height);
+    padding: var(--vista-safe-top) var(--vista-safe-right) var(--vista-safe-bottom) var(--vista-safe-left);
   }
   .workspace-modal .modal-page.settings-page {
-    height: 100dvh;
+    height: var(--viewport-height);
     max-height: none;
   }
   .workspace-modal .workspace-modal-header { padding: .4rem .6rem; gap: .5rem; }

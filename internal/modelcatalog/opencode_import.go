@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -18,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"vista/internal/sqliteconn"
 
 	"vista/internal/codexauth"
 	"vista/internal/copilotauth"
@@ -211,7 +210,7 @@ func readOpenCodeCredentials(ctx context.Context, path string, explicit bool) (m
 		absolute = "/" + absolute
 	}
 	location := url.URL{Scheme: "file", Path: absolute, RawQuery: "mode=ro"}
-	db, err := sql.Open("sqlite", location.String())
+	db, err := sqliteconn.Open(location.String())
 	if err != nil {
 		return nil, errors.New("could not open OpenCode v2 credentials database")
 	}

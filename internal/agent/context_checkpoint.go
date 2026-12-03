@@ -28,20 +28,20 @@ func saveContextCheckpoint(ctx context.Context, command workerproto.Command, mes
 	if messages[0].Prefix != nil {
 		retained = append([]provider.ChatMessage{{Prefix: messages[0].Prefix}}, retained...)
 	}
-	path, err := saveContextFile(command, retained, "context-*.gob")
+	path, err := saveContextFile(ctx, command, retained, "context-*.gob")
 	if err != nil {
 		return nil, err
 	}
 	return &workerproto.ContextCheckpoint{Path: path, ThroughSequence: command.MessageSequence, InputTokens: provider.EstimateRequestTokens(ctx, messages, nil)}, nil
 }
 
-func saveContextFile(command workerproto.Command, messages []provider.ChatMessage, pattern string) (string, error) {
+func saveContextFile(ctx context.Context, command workerproto.Command, messages []provider.ChatMessage, pattern string) (string, error) {
 	for _, m := range messages {
 		if len(m.Images)+len(m.InlineMedia) > 0 {
 			return "", errors.New("model history requires resource references, not image bytes")
 		}
 	}
-	dir, err := instance.Dir()
+	dir, err := instance.DirFor(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -122,7 +122,7 @@ func loadConversationEntries(ctx context.Context, command workerproto.Command, d
 		}
 		return messages, nil
 	}
-	dir, err := instance.Dir()
+	dir, err := instance.DirFor(ctx)
 	if err != nil {
 		return nil, err
 	}

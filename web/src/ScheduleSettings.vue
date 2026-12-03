@@ -300,7 +300,7 @@ watch(historyId, id => {
 .schedule-field :deep(.ui-input-number), .schedule-field :deep(.ui-select) { width: 100%; }
 .schedule-preview { min-height: 1.4em; margin: 0; color: var(--muted); }
 .schedule-preview-error { color: var(--danger); }
-:global(.schedule-editor-modal .ui-modal-container) { display: flex; flex-direction: column; max-height: calc(100dvh - 32px); }
+:global(.schedule-editor-modal .ui-modal-container) { display: flex; flex-direction: column; max-height: calc(var(--viewport-height) - 32px); }
 :global(.schedule-editor-modal .ui-modal-body) { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 :global(.schedule-editor-modal .ui-modal-footer) { flex: none; }
 @media (pointer: coarse) {

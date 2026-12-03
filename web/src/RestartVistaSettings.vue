@@ -97,7 +97,7 @@ async function restart() {
   <v-modal :open="open" centered :z-index="1200" width="min(520px, calc(100vw - 2rem))"
     class="restart-vista-modal" :title="t('restartVistaTitle')" :footer="null"
     :closable="!busy" :keyboard="!busy" :mask-closable="!busy"
-    :styles="{ body: { maxHeight: 'calc(100dvh - 12rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }"
+    :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 12rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }"
     @cancel="cancel">
     <div class="restart-vista-confirmation" :aria-busy="busy">
       <p>{{ t('restartVistaWarning') }}</p>

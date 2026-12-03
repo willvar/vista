@@ -218,7 +218,7 @@ func TestCompactionRetainsActualCurrentRulesAndNativePairs(t *testing.T) {
 			}
 			// Persist and reload through the real checkpoint codec, then rebuild
 			// read coverage. A summary-only claim would not authorize this read.
-			checkpoint, err := saveContextFile(command, next, "rules-*.gob")
+			checkpoint, err := saveContextFile(context.Background(), command, next, "rules-*.gob")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -112,7 +112,7 @@ func (r *toolRuntime) generateMedia(ctx context.Context, call provider.ToolCall,
 	r.scope.mediaStops[id] = cancel
 	r.scope.mediaMu.Unlock()
 	defer func() { r.scope.mediaMu.Lock(); delete(r.scope.mediaStops, id); r.scope.mediaMu.Unlock() }()
-	dir, err := instance.Dir()
+	dir, err := instance.DirFor(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -122,7 +122,7 @@ func (r *toolRuntime) generateMedia(ctx context.Context, call provider.ToolCall,
 		if kind != model.VideoOutput || !resources.ValidHash(args.FirstFrameHash) {
 			return "", errors.New("provide a valid first-frame resource hash")
 		}
-		db, err := r.resourceStore()
+		db, err := r.resourceStore(ctx)
 		if err != nil {
 			return "", err
 		}

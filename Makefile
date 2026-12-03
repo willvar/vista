@@ -24,7 +24,7 @@ INTEGRATION_SCRIPTS := artifact background_job background_deadline catalog check
 IMAGE_PROTOCOLS := openai-chat mistral cohere bedrock vercel-gateway \
 	bedrock-mantle-responses sap-ai-core copilot
 
-.PHONY: build update-ua licenses check-licenses package test web benchmark $(BENCHMARK_GOALS) $(TEST_GOALS) all test-bin test-mcp-fixture \
+.PHONY: build ios-app android-apk update-ua licenses check-licenses package test web benchmark $(BENCHMARK_GOALS) $(TEST_GOALS) all test-bin test-mcp-fixture \
 	go-fast go-race test-frontend-unit test-frontend-types test-e2e-bin check-browser check-sqlite
 # Memory measurements and builds share resources, including with multiple goals.
 .NOTPARALLEL:
@@ -64,6 +64,12 @@ check-licenses: web
 
 build: $(if $(filter 1,$(UPDATE_UA)),update-ua) licenses
 	python3 desktop/build.py --output bin/vista$(BIN_SUFFIX) --version "$(VERSION)"
+
+ios-app: $(if $(filter 1,$(UPDATE_UA)),update-ua) licenses
+	bash ios/build.sh "$(VERSION)"
+
+android-apk: $(if $(filter 1,$(UPDATE_UA)),update-ua) licenses
+	python3 android/build.py --version "$(VERSION)"
 
 package: build
 	python3 scripts/package_release.py --binary bin/vista$(BIN_SUFFIX) --version "$(VERSION)" --output-dir .vista/dist

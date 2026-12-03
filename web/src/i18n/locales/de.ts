@@ -569,6 +569,8 @@ export default {
   "runtimeEnvironment": "Laufzeitumgebung",
   "runtimeBrowser": "Browser",
   "runtimeDesktopApp": "Desktop-App",
+  "runtimeIOSApp": "iOS-App",
+  "runtimeAndroidApp": "Android-App",
   "userAgentHint": "Gilt für allgemeine API- und Webseitenanfragen ab der nächsten Anfrage. Verbindungsspezifische Header haben Vorrang. Anmeldung, Tokenaustausch und spezielle Zugänge behalten ihre eigene Clientkennung.",
   "userAgentCustom": "Benutzerdefiniert",
   "userAgentPreset": "Voreinstellung",

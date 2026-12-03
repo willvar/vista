@@ -13,11 +13,13 @@ import { isPlainEscape } from './useEscape'
 import { quoteStoragePrefix } from '../state/quotedReply'
 import { trackActivity } from '../client/activity'
 
-function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
+function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, compactHeight: Readonly<Ref<boolean>>) {
   const route = useRoute()
   const router = useRouter()
   const { t } = useI18n({ useScope: 'global' })
   const client = createProfileClient(() => document.documentElement.lang, profileId)
+  const host = window as Window & { _vistaIOSApp?: boolean; webkit?: { messageHandlers?: { vistaReconnect?: { postMessage(value: string): void } } } }
+  const nativeReconnect = host._vistaIOSApp ? host.webkit?.messageHandlers?.vistaReconnect : undefined
   const pathInProfile = (path: string) => profilePath(profileId, path)
   const storageKey = (key: string) => profileStorageKey(key, profileId)
   const forgetLocalDraft = (id: string) => {
@@ -204,10 +206,20 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
     try { await refreshTopics(['sessions', 'status']) }
     catch (cause) { if (!disposed) error.value = String(cause) }
   }
+  function reconnectWorkspace() {
+    if (nativeReconnect) nativeReconnect.postMessage('reconnect')
+    else stateSync.reconnect()
+  }
+  function resumeFromHost() {
+    if (!stateSync.setMetrics(wantsMetrics.value && !document.hidden)) stateSync.reconnect()
+  }
   function resumeState() {
-    if (!document.hidden) {
-      if (!stateSync.setMetrics(wantsMetrics.value)) stateSync.reconnect()
-    } else stateSync.setMetrics(false)
+    if (!document.hidden) resumeFromHost()
+    else stateSync.setMetrics(false)
+  }
+  function restoreVisibility() {
+    // On iOS, native activation resumes SSE after restoring the app cookie.
+    if (!nativeReconnect || document.hidden) resumeState()
   }
 
   function restorePage(event: PageTransitionEvent) { if (event.persisted) resumeState() }
@@ -349,7 +361,8 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
     window.addEventListener('keydown', onEscape)
     window.addEventListener('online', resumeState)
     window.addEventListener('pageshow', restorePage)
-    document.addEventListener('visibilitychange', resumeState)
+    window.addEventListener('vista:ios-resume', resumeFromHost)
+    document.addEventListener('visibilitychange', restoreVisibility)
     if (route.name !== 'home') void syncRoute()
     void interactionPreferences.load(routeRequests.signal).then(() => {
       if (scopeActive()) stateSync.start(debugMode.value && !document.hidden)
@@ -366,13 +379,14 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
     stateSync.stop()
     window.removeEventListener('online', resumeState)
     window.removeEventListener('pageshow', restorePage)
-    document.removeEventListener('visibilitychange', resumeState)
+    window.removeEventListener('vista:ios-resume', resumeFromHost)
+    document.removeEventListener('visibilitychange', restoreVisibility)
   })
   function workerMemory(id: string) { return serverStatus.value?.workerMetrics?.find(item => item.sessionId === id)?.memory }
   function workerAvailable(id: string) { return !!serverStatus.value?.workerMetrics?.some(item => item.sessionId === id) }
   function mib(bytes: number) { return (bytes / 1048576).toFixed(1) }
   return {
-    client, stateSync, stateConnection, router, route, error, busy, debugMode, sidebar, sidebarSort, openSessions, openTotal, closedSessions, totalSessions, attentionCount, modelCatalog, serverStatus, mobileSessionsOpen, drawerEntryOpen,
+    compactHeight, client, stateSync, stateConnection, reconnectWorkspace, router, route, error, busy, debugMode, sidebar, sidebarSort, openSessions, openTotal, closedSessions, totalSessions, attentionCount, modelCatalog, serverStatus, mobileSessionsOpen, drawerEntryOpen,
     sessionsReady, modelsReady, profileId, pathInProfile, scopeActive, workspacePath, openMobileSessions, closeMobileSessions, navigateFromSidebar,
     changeSessionGroup, sessionGroupError, leaveChangedSessions,
     settingsOpen, sessionManagerOpen, needsProvider, senderDisabled, conversation, selected, modalQuery, backToWorkspace, openSessionManager,
@@ -384,8 +398,8 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
 
 export type Workspace = ReturnType<typeof createWorkspace>
 const workspaceKey: InjectionKey<Workspace> = Symbol('vista-workspace')
-export function provideWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>) {
-  const workspace = createWorkspace(profileId, desktop)
+export function provideWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, compactHeight: Readonly<Ref<boolean>>) {
+  const workspace = createWorkspace(profileId, desktop, compactHeight)
   provide(workspaceKey, workspace)
   return workspace
 }

@@ -15,6 +15,7 @@ import (
 
 	"vista/internal/question"
 	"vista/internal/resources"
+	"vista/internal/sqliteconn"
 
 	gosqlite "gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -171,7 +172,7 @@ func sessionRowsAffected(result *gorm.DB) error {
 }
 
 func openORM(db *sql.DB) (*gorm.DB, error) {
-	return gorm.Open(gosqlite.Dialector{DriverName: "sqlite", Conn: db}, &gorm.Config{
+	return gorm.Open(gosqlite.Dialector{DriverName: sqliteconn.Name, Conn: db}, &gorm.Config{
 		SkipDefaultTransaction: true, DisableAutomaticPing: true,
 		Logger: logger.New(log.New(os.Stderr, "", log.LstdFlags), logger.Config{
 			SlowThreshold: 200 * time.Millisecond, LogLevel: logger.Warn,
@@ -210,7 +211,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sqliteconn.Open(dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +259,7 @@ func OpenReadOnly(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sqliteconn.Open(dsn)
 	if err != nil {
 		return nil, err
 	}

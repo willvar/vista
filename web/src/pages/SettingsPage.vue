@@ -41,9 +41,12 @@ const StatisticsSettings = defineAsyncComponent({
 const route = useRoute()
 const { t } = useI18n({ useScope: 'global' })
 const clientRuntime = ref(readClientRuntime())
+const runtimeLabelKeys = { desktop: 'runtimeDesktopApp', ios: 'runtimeIOSApp', android: 'runtimeAndroidApp' } as const
+const fixedListener = computed(() => clientRuntime.value?.kind === 'ios' || clientRuntime.value?.kind === 'android')
 const clientRuntimeLabel = computed(() => clientRuntime.value
-  ? [t('runtimeDesktopApp'), ...clientRuntime.value.details].join(' · ')
+  ? [t(runtimeLabelKeys[clientRuntime.value.kind]), ...clientRuntime.value.details].join(' · ')
   : t('runtimeBrowser'))
+const runtimeEvents = ['wails:runtime-config-ready', 'vista:android-runtime-ready']
 function updateClientRuntime() { clientRuntime.value = readClientRuntime() }
 function toggleDesktopLogin(checked: boolean) {
   const login = clientRuntime.value?.login
@@ -52,10 +55,10 @@ function toggleDesktopLogin(checked: boolean) {
   window.location.assign(`/__vista_desktop_login/${login.token}/${action}`)
 }
 onMounted(() => {
-  window.addEventListener('wails:runtime-config-ready', updateClientRuntime)
+  for (const event of runtimeEvents) window.addEventListener(event, updateClientRuntime)
   updateClientRuntime()
 })
-onUnmounted(() => window.removeEventListener('wails:runtime-config-ready', updateClientRuntime))
+onUnmounted(() => { for (const event of runtimeEvents) window.removeEventListener(event, updateClientRuntime) })
 const { appearance, setAppearance } = useAppearance()
 const appearances = [{ value: 'light', icon: IconSun }, { value: 'dark', icon: IconMoon }, { value: 'system', icon: IconDeviceDesktop }] as const
 const delegationExamples = ['delegationDepthSolo', 'delegationDepthMain', 'delegationDepthNested'] as const
@@ -452,7 +455,7 @@ watch([() => route.name, () => route.query.session], () => {
           </div>
           <OMPCatalogSettings ref="sectionActions" :client="workspace.client" />
           <ResetVistaSettings v-if="debugMode" @modal-open="resetModalOpen = $event" />
-          <RestartVistaSettings v-if="!canRestartFromTray || restartModalOpen" @modal-open="restartModalOpen = $event" />
+          <RestartVistaSettings v-if="(!fixedListener && !canRestartFromTray) || restartModalOpen" @modal-open="restartModalOpen = $event" />
           <dl class="about-build-info">
             <template v-if="serverStatus?.binaryHash">
               <dt>{{ t('binaryHash') }}</dt>
@@ -472,7 +475,7 @@ watch([() => route.name, () => route.query.session], () => {
         </div>
         </div>
       </WorkspaceModal>
-  <AboutAdvancedSettings :open="aboutAdvancedOpen" :client="workspace.client" :status="serverStatus" v-model:debug-mode="debugMode" />
+  <AboutAdvancedSettings :fixed-listener="fixedListener" :open="aboutAdvancedOpen" :client="workspace.client" :status="serverStatus" v-model:debug-mode="debugMode" />
   <v-modal :open="instructionsEditorOpen" :title="t('globalInstructions')" :closable="false" :close-disabled="agentSettingsBusy" :keyboard="!agentSettingsBusy && !instructionsReloadOpen" :mask-closable="!agentSettingsBusy && !instructionsReloadOpen" :z-index="1200" width="100%"
     class="instructions-editor-modal" wrap-class-name="instructions-editor-wrap" destroy-on-hidden :initial-focus-el="instructionsFocus"
     @cancel="instructionsLayer.close()">
@@ -497,7 +500,7 @@ watch([() => route.name, () => route.query.session], () => {
   <v-modal :open="modelFormOpen" centered :z-index="1200" width="min(640px, calc(100vw - 2rem))"
     class="provider-connection-modal" :title="editingProvider ? t('editProviderConnection') : t('connectProvider')"
     :footer="null" :close-disabled="settingsBusy" :keyboard="!settingsBusy && !providerDiscardOpen" :mask-closable="!settingsBusy && !providerDiscardOpen" destroy-on-hidden
-    :styles="{ body: { maxHeight: 'calc(100dvh - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }"
+    :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }"
     @cancel="providerLayer.close">
     <form v-if="modelFormOpen" class="model-form" @submit.prevent="!loginBusy && saveProviderAndClose()">
       <v-alert v-if="settingsError" type="error" role="alert" :message="settingsError" />
@@ -572,7 +575,7 @@ watch([() => route.name, () => route.query.session], () => {
 :global(.connection-usage-modal .ui-modal-container) {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 32px);
+  max-height: calc(var(--viewport-height) - 32px);
   padding: 16px clamp(12px, 3vw, 24px);
 }
 :global(.connection-usage-modal .ui-modal-body) { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px; }

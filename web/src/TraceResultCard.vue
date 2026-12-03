@@ -46,7 +46,7 @@ watch(enlarged, async open => {
     </div>
   </section>
   <Modal v-model:open="enlarged" :title="title" :footer="null" width="min(1100px, calc(100vw - 2rem))" root-class="trace-result-modal" destroy-on-hidden :initial-focus-el="() => enlargedViewport"
-    :styles="{ container: { display: 'flex', flexDirection: 'column', height: 'min(80dvh, 52rem)', maxHeight: 'calc(100dvh - 2rem)' }, body: { display: 'flex', flexDirection: 'column', minHeight: 0, padding: 0, overflow: 'hidden' } }">
+    :styles="{ container: { display: 'flex', flexDirection: 'column', height: 'min(calc(var(--viewport-height) * .8), 52rem)', maxHeight: 'calc(var(--viewport-height) - 2rem)' }, body: { display: 'flex', flexDirection: 'column', minHeight: 0, padding: 0, overflow: 'hidden' } }">
     <template #header-actions><div class="trace-result-actions"><CopyAction :text="text" :label="t('traceCopyResult')" /></div></template>
     <div v-if="enlarged" ref="enlargedViewport" class="trace-result-viewport trace-result-enlarged" :class="{ 'trace-result-text': kind === 'text' }" tabindex="0" :aria-label="title"><slot /></div>
   </Modal>

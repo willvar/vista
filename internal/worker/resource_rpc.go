@@ -21,7 +21,7 @@ func importResource(ctx context.Context, command workerproto.Command, emit func(
 	if err := emit(ctx, workerproto.Result{Kind: "media_admission", RunID: command.RunID, Metrics: &workerproto.Metrics{RSSBytes: platform.RSS()}}); err != nil {
 		return nil, err
 	}
-	dir, err := instance.Dir()
+	dir, err := instance.DirFor(ctx)
 	if err != nil {
 		return nil, err
 	}

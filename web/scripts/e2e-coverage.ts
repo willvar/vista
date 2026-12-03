@@ -75,8 +75,9 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/(?:App\.vue$|SessionActionDialog\.vue$)|^internal\/(?:server|store)\/(?:session|conversation)_actions\.go$|^internal\/agent\/tool_(?:session|history)\.go$/, ['sessions', 'conversation']],
   [/^web\/src\/(?:RunTrace\.vue|composables\/useConversation(?:Scroll)?\.ts)$/, ['conversation']],
   [/^sdk\/src\/(?:sse\.ts|conversationSync\.ts|state\/workspace\.ts)$/, ['sessions', 'conversation']],
+  [/^web\/src\/compat-abort-signal\.ts$/, ['navigation', 'sessions', 'conversation', 'models', 'network', 'skills', 'about', 'statistics']],
   [/^sdk\/src\/state\/(?:conversation|events|inputQueue|mainOutputs)\.ts$/, ['conversation']],
-  [/^web\/src\/ui\/TabbedModal\.vue$/, ['about']],
+  [/^web\/src\/(?:ui\/TabbedModal\.vue|state\/clientRuntime\.ts)$/, ['about']],
   [/^web\/src\/ui\/Tabs\.vue$/, ['controls', 'about', 'models', 'conversation']],
   [/^internal\/provider\/(?:reasoning_controls|session_reasoning)\.go$/, ['models', 'conversation']],
   [/^web\/src\/ConversationSender\.vue$/, ['navigation', 'conversation', 'sidebar']],
@@ -121,7 +122,8 @@ export function validationScope(paths: readonly string[] | undefined, available:
     const os = path.match(/_(linux|windows|darwin)(?:_(amd64|arm64))?(?:_test)?\.go$/)
     return !os || (os[2] ? target === `${os[1]}/${os[2]}` : target.startsWith(`${os[1]}/`))
   }))
-  return { docsOnly, deep: highRisk || browser.full, browser, native }
+  const mobile = !docsOnly && (highRisk || paths!.some(path => /^(?:ios\/|android\/|(?:web|sdk)\/src\/|internal\/(?:agent|appdirs|instance|launch|platform|server|sqliteconn|store|worker)\/)/.test(path)))
+  return { docsOnly, deep: highRisk || browser.full, browser, native, mobile }
 }
 
 // These files orchestrate verification and publication, but are not inputs to

@@ -23,7 +23,7 @@ const modalProps = computed(() => {
 </template>
 
 <style>
-.ui-tabbed-modal .ui-modal-container { display: flex; flex-direction: column; height: min(600px, calc(100dvh - 2rem)); overflow: hidden; }
+.ui-tabbed-modal .ui-modal-container { display: flex; flex-direction: column; height: min(600px, calc(var(--viewport-height) - 2rem)); overflow: hidden; }
 .ui-tabbed-modal .ui-modal-body, .ui-tabbed-modal .ui-tabs { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .ui-tabbed-modal .ui-tabs { gap: 20px; }
 .ui-tabbed-modal .ui-tabs-nav { flex: 0 0 160px; flex-direction: column; align-items: stretch; gap: 4px; margin: 0; padding: 4px 12px 4px 0; border-bottom: 0; border-right: 1px solid var(--border-subtle); overflow-y: auto; overscroll-behavior: contain; }

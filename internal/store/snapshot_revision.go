@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/url"
 	"sync"
+
+	"vista/internal/sqliteconn"
 )
 
 // SQLite data_version compares commits on one fixed connection, not different
@@ -42,7 +44,7 @@ func (s *Store) SnapshotRevision(ctx context.Context) (SnapshotRevision, bool) {
 	if o.conn == nil {
 		if o.db == nil {
 			var err error
-			o.db, err = sql.Open("sqlite", o.dsn)
+			o.db, err = sqliteconn.Open(o.dsn)
 			if err != nil {
 				return SnapshotRevision{}, false
 			}

@@ -44,14 +44,14 @@ func RunWithInputSource(ctx context.Context, command workerproto.Command, emit f
 }
 
 func runWithInputSource(ctx context.Context, command workerproto.Command, emit func(workerproto.Result) error, inputs <-chan workerproto.Command, nextInput func(*workerproto.CompletedReply) (*workerproto.Command, error), jobs *tools.BackgroundManager) (string, error) {
-	scope, err := newRunScope(nil)
+	scope, err := newRunScope(ctx, nil)
 	if err != nil {
 		return "", err
 	}
 	// Standalone callers have no session lifetime beyond this call.
 	scope.delegations.sessionCtx = ctx
 	if command.MCPHost.Managed || command.MCPHost.Endpoint != "" {
-		stateDir, err := instance.Dir()
+		stateDir, err := instance.DirFor(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -161,7 +161,7 @@ func run(ctx context.Context, command workerproto.Command, emit func(workerproto
 	messages := prepared.messages
 	if depth == 0 {
 		completion.replace(prepared.checklist)
-		if err := retainPromptPrefix(command, scope.modelTurns.Load()+1, prepared.prefix, emit); err != nil {
+		if err := retainPromptPrefix(ctx, command, scope.modelTurns.Load()+1, prepared.prefix, emit); err != nil {
 			return "", err
 		}
 	}
@@ -256,11 +256,11 @@ func run(ctx context.Context, command workerproto.Command, emit func(workerproto
 			}
 		}
 		for _, event := range events {
-			notice, err := runtimeMessage(command.SessionID, event)
+			notice, err := runtimeMessage(ctx, command.SessionID, event)
 			if err != nil {
 				return 0, err
 			}
-			if err := retainRuntimeEvent(command, event, scope.modelTurns.Load(), notice, depth, emit); err != nil {
+			if err := retainRuntimeEvent(ctx, command, event, scope.modelTurns.Load(), notice, depth, emit); err != nil {
 				return 0, err
 			}
 			messages = append(messages, notice)
@@ -546,7 +546,7 @@ turnLoop:
 					continue
 				}
 				questionMessage := turn.AssistantMessage(turn.Text)
-				if err := retainModelMessage(command, turnID, "question", 0, questionMessage, depth, emit); err != nil {
+				if err := retainModelMessage(ctx, command, turnID, "question", 0, questionMessage, depth, emit); err != nil {
 					return "", err
 				}
 				messages = append(messages, questionMessage)
@@ -566,7 +566,7 @@ turnLoop:
 				assistantText = modelToolPreview(assistantText, &workerproto.OutputRef{RunID: command.RunID, Turn: turnID, Bytes: int64(len(turn.Text))})
 			}
 			assistantMessage := turn.AssistantMessage(assistantText)
-			if err := retainModelMessage(command, turnID, "assistant", 0, assistantMessage, depth, emit); err != nil {
+			if err := retainModelMessage(ctx, command, turnID, "assistant", 0, assistantMessage, depth, emit); err != nil {
 				return "", err
 			}
 			messages = append(messages, assistantMessage)
@@ -627,7 +627,7 @@ turnLoop:
 			hasText := strings.TrimSpace(turn.Text) != ""
 			if !hasText {
 				if continuation, ok := turn.HostedContinuation(); ok {
-					if err := retainModelMessage(command, turnID, "assistant", 0, continuation, depth, emit); err != nil {
+					if err := retainModelMessage(ctx, command, turnID, "assistant", 0, continuation, depth, emit); err != nil {
 						return "", err
 					}
 					messages = append(messages, continuation)
@@ -650,7 +650,7 @@ turnLoop:
 					}
 					retained := message
 					retained.Content = turn.Text // The next run also retains long formal answers in full.
-					if err := retainModelMessage(command, turnID, "assistant", 0, retained, depth, emit); err != nil {
+					if err := retainModelMessage(ctx, command, turnID, "assistant", 0, retained, depth, emit); err != nil {
 						return "", err
 					}
 					messages = append(messages, retained)
@@ -674,7 +674,7 @@ turnLoop:
 					return "", err
 				}
 				if notice.Content != "" {
-					if err := retainModelMessage(command, turnID, "join", 0, notice, depth, emit); err != nil {
+					if err := retainModelMessage(ctx, command, turnID, "join", 0, notice, depth, emit); err != nil {
 						return "", err
 					}
 					messages = append(messages, notice)

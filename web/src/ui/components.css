@@ -89,8 +89,8 @@ a.ui-btn { text-decoration: none; }
 .ui-select-multiple .ui-select-input { position: static; flex: 1 1 6rem; width: 6rem; padding: 0; line-height: 24px; }
 .ui-select-tag { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 0 6px; border: 1px solid var(--border-subtle); border-radius: 4px; background: var(--surface-subtle); font-size: 14px; line-height: 24px; overflow-wrap: anywhere; }
 .ui-select-tag button { flex: none; padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
-.ui-select-dropdown, .ui-menu { max-height: min(320px, var(--available-height, calc(100dvh - 96px))); min-width: 100px; max-width: calc(100vw - 24px); padding: 4px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--surface); color: var(--text); box-shadow: var(--modal-shadow); outline: none; font-size: var(--font-size-body); }
-.ui-select-dropdown-wide { inline-size: min(26rem, calc(100dvw - 24px)); }
+.ui-select-dropdown, .ui-menu { max-height: min(320px, var(--available-height, calc(var(--viewport-height) - 96px))); min-width: 100px; max-width: calc(100vw - 24px); padding: 4px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--surface); color: var(--text); box-shadow: var(--modal-shadow); outline: none; font-size: var(--font-size-body); }
+.ui-select-dropdown-wide { inline-size: min(26rem, calc(100vw - 24px)); inline-size: min(26rem, calc(100dvw - 24px)); }
 .ui-menu:focus-visible { outline: none; }
 .ui-select-item-option, .ui-menu-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 6px 10px; border-radius: 5px; cursor: pointer; line-height: 1.5; }
 .ui-select-item-option-content { min-width: 0; overflow-wrap: anywhere; }
@@ -104,7 +104,15 @@ a.ui-btn { text-decoration: none; }
 
 .ui-modal-mask { position: fixed; inset: 0; background: var(--scrim); }
 .ui-modal-wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; }
+/* Fixed dialog wrappers do not inherit the app shell's padding. Full-window
+   layouts below keep their own content insets so their surface can bleed. */
+:where(:root[data-vista-android-app], :root[data-vista-ios-app]) .ui-modal-wrap {
+  padding: calc(16px + var(--vista-safe-top)) calc(16px + var(--vista-safe-right))
+           calc(16px + var(--vista-safe-bottom)) calc(16px + var(--vista-safe-left));
+}
+:where(:root[data-vista-android-app], :root[data-vista-ios-app]) .instructions-editor-wrap { padding: 0; }
 .ui-modal { position: relative; flex: none; max-width: calc(100vw - 32px); margin: auto; }
+:where(:root[data-vista-android-app], :root[data-vista-ios-app]) .ui-modal { max-width: 100%; }
 .ui-modal-container { position: relative; width: 100%; padding: 20px 24px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: var(--modal-shadow); outline: none; font-size: var(--font-size-body); }
 .ui-modal-container:focus-visible { outline: none; }
 .ui-modal-header { display: flex; flex: none; align-items: center; gap: 12px; margin-bottom: 16px; }

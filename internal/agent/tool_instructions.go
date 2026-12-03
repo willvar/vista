@@ -22,7 +22,7 @@ func (r *toolRuntime) listSkills(ctx context.Context, call provider.ToolCall) (s
 	var err error
 	if input.Directory == "" {
 		var config string
-		config, err = appdirs.Config()
+		config, err = appdirs.ConfigFor(ctx)
 		if err == nil {
 			list, err = tools.AvailableSkills(filepath.Join(config, "skills"))
 		}

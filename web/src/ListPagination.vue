@@ -16,7 +16,7 @@ const sizes = [10, 20, 50, 100].map(value => ({ label: String(value), value }))
     <Pagination :current="page" :page-size="pageSize" :total="total" :show-less-items="true"
       :show-size-changer="false" :disabled="disabled" @change="emit('change', $event, props.pageSize)" />
     <div class="list-page-size"><label :for="sizeID">{{ t('itemsPerPage') }}</label><Select :id="sizeID" :value="pageSize" :options="sizes"
-      :disabled="disabled" :show-search="false" placement="topRight" @change="emit('change', 1, Number($event))" /></div>
+      :disabled="disabled" :show-search="false" :same-width="false" placement="topRight" @change="emit('change', 1, Number($event))" /></div>
   </div>
 </template>
 

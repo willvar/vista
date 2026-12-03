@@ -50,11 +50,11 @@ func prepareContext(ctx context.Context, command workerproto.Command, emit func(
 	messages := make([]provider.ChatMessage, 0, len(command.History)+3)
 	messages = append(messages, provider.ChatMessage{Role: "system", Content: systemPrompt})
 	messages[0].Content += "\nRuntime OS: " + runtime.GOOS + "; shell: " + platform.ShellName() + "."
-	stateDir, err := instance.Dir()
+	stateDir, err := instance.DirFor(ctx)
 	if err != nil {
 		return preparedContext{}, err
 	}
-	configDir, err := appdirs.Config()
+	configDir, err := appdirs.ConfigFor(ctx)
 	if err != nil {
 		return preparedContext{}, err
 	}

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -154,7 +155,7 @@ func TestPromptPrefixLedgerRestoresAcrossRunsAndCheckpoint(t *testing.T) {
 		_, err := db.RecordModelHistory(ctx, "session", result)
 		return err
 	}
-	if err := retainPromptPrefix(command, 1, prepared.prefix, persist); err != nil {
+	if err := retainPromptPrefix(context.Background(), command, 1, prepared.prefix, persist); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.FinishRun(ctx, "session", command.RunID, "reply-a", "succeeded", "done"); err != nil {
@@ -178,7 +179,7 @@ func TestPromptPrefixLedgerRestoresAcrossRunsAndCheckpoint(t *testing.T) {
 	if err != nil || prepared.messages[0].Content != base || len(prepared.prefix) != 2 {
 		t.Fatalf("rule update replay: %v", err)
 	}
-	if err := retainPromptPrefix(command, 1, prepared.prefix, persist); err != nil {
+	if err := retainPromptPrefix(context.Background(), command, 1, prepared.prefix, persist); err != nil {
 		t.Fatal(err)
 	}
 	checkpoint, err := saveContextCheckpoint(ctx, command, prepared.messages)

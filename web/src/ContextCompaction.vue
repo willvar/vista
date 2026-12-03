@@ -23,7 +23,7 @@ function compact() {
 
 <template>
   <v-popover v-model:open="open" placement="bottomRight" :aria-label="t('contextPanelTitle')"
-    :styles="{ root: { width: 'min(22rem, calc(100vw - 24px))', maxHeight: 'var(--available-height, calc(100dvh - 2rem))', overflowY: 'auto', overscrollBehavior: 'contain' } }">
+    :styles="{ root: { width: 'min(22rem, calc(100vw - 24px))', maxHeight: 'var(--available-height, calc(var(--viewport-height) - 2rem))', overflowY: 'auto', overscrollBehavior: 'contain' } }">
     <template #content>
       <div class="context-popover-panel">
         <strong>{{ t('contextPanelTitle') }}</strong>

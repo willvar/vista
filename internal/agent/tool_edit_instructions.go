@@ -41,7 +41,7 @@ type instructionEdit struct {
 	LineCount      *int    `json:"lineCount"`
 }
 
-func instructionEditTarget(call provider.ToolCall) (instructionEdit, string, error) {
+func instructionEditTarget(ctx context.Context, call provider.ToolCall) (instructionEdit, string, error) {
 	var input instructionEdit
 	if err := decodeArguments(call.Function.Arguments, &input); err != nil {
 		return input, "", err
@@ -53,7 +53,7 @@ func instructionEditTarget(call provider.ToolCall) (instructionEdit, string, err
 			return input, "", errors.New("global scope does not accept a project directory")
 		}
 		var err error
-		directory, err = appdirs.Config()
+		directory, err = appdirs.ConfigFor(ctx)
 		if err != nil {
 			return input, "", err
 		}
@@ -102,7 +102,7 @@ func (r *toolRuntime) editInstructions(ctx context.Context, call provider.ToolCa
 	if r.depth != 0 {
 		return "", errors.New("edit_instructions is only available to the main Agent")
 	}
-	input, path, err := instructionEditTarget(call)
+	input, path, err := instructionEditTarget(ctx, call)
 	if err != nil {
 		return "", err
 	}
@@ -139,7 +139,7 @@ func (r *toolRuntime) editInstructions(ctx context.Context, call provider.ToolCa
 		}
 		content = strings.Replace(content, input.OldText, *input.Text, 1)
 	}
-	stateDir, err := instance.Dir()
+	stateDir, err := instance.DirFor(ctx)
 	if err != nil {
 		return "", err
 	}

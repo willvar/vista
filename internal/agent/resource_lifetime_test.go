@@ -173,7 +173,7 @@ func TestDelegationLeavesParentImagesAvailableForExplicitReads(t *testing.T) {
 	if err != nil || len(refs) != 1 {
 		t.Fatalf("resource references: %+v %v", refs, err)
 	}
-	scope, err := newRunScope(nil)
+	scope, err := newRunScope(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

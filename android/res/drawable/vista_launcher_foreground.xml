@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Center the original 128-unit artwork at 44:58 of Android's 72dp visible icon. -->
+    <group android:scaleX="0.42672414" android:scaleY="0.42672414"
+        android:translateX="26.689655" android:translateY="26.689655">
+        <path android:pathData="M31 20c12 0 20 10 33 10s21-10 33-10c12 0 22 10 22 22 0 16-13 20-23 30-11 11-11 25-18 33-7 9-21 9-28 0-7-8-7-22-18-33C22 62 9 58 9 42c0-12 10-22 22-22Z">
+            <aapt:attr name="android:fillColor">
+                <!-- mark-light.svg bounding-box gradient converted to path coordinates. -->
+                <gradient android:type="linear" android:startX="17.14" android:startY="25.22975" android:endX="87.991728" android:endY="120.461305">
+                    <item android:offset="0" android:color="#448AFF" />
+                    <item android:offset="0.54" android:color="#536FE7" />
+                    <item android:offset="1" android:color="#7355DB" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

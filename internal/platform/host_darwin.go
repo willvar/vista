@@ -1,3 +1,5 @@
+//go:build darwin && !ios
+
 package platform
 
 import "golang.org/x/sys/unix"

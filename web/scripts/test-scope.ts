@@ -26,10 +26,10 @@ if (import.meta.main) {
   const plan = validationPlan(base || '', source)
   console.log(JSON.stringify(plan, null, 2))
   if (process.env.GITHUB_OUTPUT) {
-    const { docsOnly, deep, browser, native } = plan
+    const { docsOnly, deep, browser, native, mobile } = plan
     const affected = browser.files.length > 0 && !deep
     const selection = affected ? browserSelection(browser.files) : ''
     if (selection?.includes('\n') || selection?.includes('\r')) throw new Error('Invalid browser selection')
-    appendFileSync(process.env.GITHUB_OUTPUT, `docs_only=${docsOnly}\ndeep=${deep}\naffected=${affected}\nselection=${selection}\nnative=${JSON.stringify(native)}\n`)
+    appendFileSync(process.env.GITHUB_OUTPUT, `docs_only=${docsOnly}\ndeep=${deep}\naffected=${affected}\nselection=${selection}\nnative=${JSON.stringify(native)}\nmobile=${mobile}\n`)
   }
 }

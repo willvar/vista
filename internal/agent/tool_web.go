@@ -31,7 +31,7 @@ func (r *toolRuntime) webfetch(ctx context.Context, call provider.ToolCall) (str
 	if err := decodeArguments(call.Function.Arguments, &input); err != nil {
 		return "", err
 	}
-	stateDir, err := instance.Dir()
+	stateDir, err := instance.DirFor(ctx)
 	if err != nil {
 		return "", err
 	}

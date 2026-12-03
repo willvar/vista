@@ -36,7 +36,7 @@ func (r *toolRuntime) searchMessages(ctx context.Context, call provider.ToolCall
 	if strings.TrimSpace(input.Query) == "" {
 		return "", errors.New("query is required")
 	}
-	db, err := openSessionStore()
+	db, err := openSessionStore(ctx)
 	if err != nil {
 		return "", err
 	}

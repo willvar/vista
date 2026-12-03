@@ -569,6 +569,8 @@ export default {
   "runtimeEnvironment": "Environnement d’exécution",
   "runtimeBrowser": "Navigateur",
   "runtimeDesktopApp": "Application de bureau",
+  "runtimeIOSApp": "Application iOS",
+  "runtimeAndroidApp": "Application Android",
   "userAgentHint": "Utilisé pour les requêtes API générales et la lecture de pages web dès la prochaine requête. Les en-têtes propres à la connexion sont prioritaires. La connexion, les échanges de jetons et les canaux particuliers conservent leur identité.",
   "userAgentCustom": "Personnalisé",
   "userAgentPreset": "Préréglage",

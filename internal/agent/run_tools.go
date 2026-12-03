@@ -89,7 +89,7 @@ func executeToolBatch(ctx context.Context, command workerproto.Command, turn int
 			detached := future.detached
 			if !detached {
 				retained := outcome.message.WithVisualInput(false)
-				outcome.err = errors.Join(outcome.err, retainModelMessage(command, turn, "tool", index, retained, depth, toolEmit))
+				outcome.err = errors.Join(outcome.err, retainModelMessage(ctx, command, turn, "tool", index, retained, depth, toolEmit))
 				outcome.retained = true
 			}
 			future.result = outcome
@@ -173,7 +173,7 @@ func executeToolBatch(ctx context.Context, command workerproto.Command, turn int
 			return nil, outcome.err
 		}
 		if !outcome.retained {
-			if err := retainModelMessage(command, turn, "tool", index, outcome.message.WithVisualInput(false), depth, emit); err != nil {
+			if err := retainModelMessage(ctx, command, turn, "tool", index, outcome.message.WithVisualInput(false), depth, emit); err != nil {
 				return nil, err
 			}
 		}

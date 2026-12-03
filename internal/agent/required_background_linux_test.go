@@ -54,7 +54,7 @@ func TestRequiredBackgroundScheduling(t *testing.T) {
 				args["timeoutSeconds"] = 2
 			}
 			arguments, _ := json.Marshal(args)
-			scope, err := newRunScope(nil)
+			scope, err := newRunScope(context.Background(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}

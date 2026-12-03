@@ -73,5 +73,5 @@ const activityAge = computed(() => duration(props.clock?.lastActivityAt))
 @media(max-height:520px){.conversation-execution-metadata{margin-top:0}.compaction-description{font-size:12px;margin-top:0}}
 </style>
 <style>
-.compaction-details-popover .ui-popover-inner{max-height:calc(100dvh - 2rem);overflow:auto;overscroll-behavior:contain}
+.compaction-details-popover .ui-popover-inner{max-height:calc(var(--viewport-height) - 2rem);overflow:auto;overscroll-behavior:contain}
 </style>

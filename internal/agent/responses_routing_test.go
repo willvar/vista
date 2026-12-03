@@ -112,7 +112,7 @@ func TestResponsesSessionPreservesCacheBaselineAcrossUserTurns(t *testing.T) {
 	defer upstream.Close()
 	session := NewSession(ctx)
 	defer session.Close()
-	stateDir, err := appdirs.State()
+	stateDir, err := appdirs.StateFor(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

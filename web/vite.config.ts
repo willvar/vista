@@ -47,6 +47,8 @@ export default defineConfig(({ command }) => {
     build: {
       emptyOutDir: true,
       outDir: '../internal/server/assets',
+      // Keep responsive CSS usable in older Chromium-based Android WebViews.
+      cssTarget: ['chrome99', 'edge111', 'firefox114', 'safari16.4', 'ios16.4'],
       reportCompressedSize: false,
     },
     server: {

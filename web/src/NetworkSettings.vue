@@ -115,7 +115,7 @@ defineExpose({ headerAction: computed(() => ({ label: 'networkAdd', run: () => o
       <v-button v-if="globalConflict" @click="reload">{{ t('networkReload') }}</v-button>
     </template>
   </div>
-  <v-modal :open="editor !== undefined" :title="editor ? t('networkProfileEdit') : t('networkAdd')" width="min(720px, calc(100vw - 2rem))" centered :footer="null" :close-disabled="saving" :keyboard="!saving && !discardOpen" :mask-closable="!saving && !discardOpen" :z-index="1200" destroy-on-hidden :styles="{ body: { maxHeight: 'calc(100dvh - 10rem)', overflowY: 'auto' } }" @cancel="layer.close">
+  <v-modal :open="editor !== undefined" :title="editor ? t('networkProfileEdit') : t('networkAdd')" width="min(720px, calc(100vw - 2rem))" centered :footer="null" :close-disabled="saving" :keyboard="!saving && !discardOpen" :mask-closable="!saving && !discardOpen" :z-index="1200" destroy-on-hidden :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto' } }" @cancel="layer.close">
     <template v-if="editor !== undefined">
       <v-alert v-if="editorConflict" type="warning" role="alert" :message="t('networkConflict')" />
       <v-button v-if="editorConflict" @click="reload">{{ t('networkReload') }}</v-button>

@@ -433,10 +433,10 @@ func TestInterruptedHistoryPreservesCompletedResultsAndOpaqueState(t *testing.T)
 	group[0].ToolCalls = append(group[0].ToolCalls, missing)
 	group[1].Resources = []workerproto.Image{putResourceFixture(t, []byte("retained image"), "image/png")}
 	sink := historyTestSink(db, command, new(store.ModelOutputRef))
-	if err := retainModelMessage(command, 1, "assistant", 0, group[0], 0, sink); err != nil {
+	if err := retainModelMessage(context.Background(), command, 1, "assistant", 0, group[0], 0, sink); err != nil {
 		t.Fatal(err)
 	}
-	if err := retainModelMessage(command, 1, "tool", 0, group[1], 0, sink); err != nil {
+	if err := retainModelMessage(context.Background(), command, 1, "tool", 0, group[1], 0, sink); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.InterruptRunning(ctx, "session", "Worker exited"); err != nil {

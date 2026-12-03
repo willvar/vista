@@ -486,7 +486,7 @@ defineExpose({ imported: () => { saved.value = true }, headerAction: computed(()
     <p v-if="servers.length >= maxServers" class="mcp-hint">{{ t('mcpServerLimit', { count: maxServers }) }}</p>
   </div>
 
-  <v-modal :open="editorOpen" centered :z-index="1200" width="min(560px, calc(100vw - 2rem))" :title="t(editing ? 'mcpEdit' : 'mcpAdd')" :footer="null" :closable="!busy" :keyboard="!busy && !discardOpen" :mask-closable="!busy && !discardOpen" destroy-on-hidden :styles="{ body: { maxHeight: 'calc(100dvh - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }" @cancel="editorLayer.close">
+  <v-modal :open="editorOpen" centered :z-index="1200" width="min(560px, calc(100vw - 2rem))" :title="t(editing ? 'mcpEdit' : 'mcpAdd')" :footer="null" :closable="!busy" :keyboard="!busy && !discardOpen" :mask-closable="!busy && !discardOpen" destroy-on-hidden :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }" @cancel="editorLayer.close">
     <form v-if="editorOpen" class="mcp-form" @submit.prevent="save">
       <v-alert v-if="formError" type="error" role="alert" :message="formError" />
       <p id="mcp-public-config-hint" class="mcp-hint">{{ t('configEditorPrivateHint') }}</p>
@@ -502,7 +502,7 @@ defineExpose({ imported: () => { saved.value = true }, headerAction: computed(()
   </v-modal>
   <v-modal :open="discardOpen" :title="t('networkDiscard')" :ok-text="t('networkDiscard')" :z-index="1400" destroy-on-hidden @cancel="discard.finish(false)" @ok="discard.finish(true)"><p>{{ t('configEditorDiscard') }}</p></v-modal>
 
-  <v-modal :open="!!toolsServer" centered :z-index="1200" width="min(640px, calc(100vw - 2rem))" :title="t('mcpToolsTitle', { name: toolsServer?.name })" :footer="null" destroy-on-hidden :styles="{ body: { maxHeight: 'calc(100dvh - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }" @cancel="closeTools">
+  <v-modal :open="!!toolsServer" centered :z-index="1200" width="min(640px, calc(100vw - 2rem))" :title="t('mcpToolsTitle', { name: toolsServer?.name })" :footer="null" destroy-on-hidden :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }" @cancel="closeTools">
     <section v-if="toolsServer" class="mcp-tools" :aria-busy="toolsLoading">
       <p class="mcp-hint">{{ t('mcpCheckHint') }}</p>
       <p v-if="toolsLoading" role="status">{{ t('mcpChecking') }}</p>
@@ -517,7 +517,7 @@ defineExpose({ imported: () => { saved.value = true }, headerAction: computed(()
     </section>
   </v-modal>
 
-  <v-modal :open="!!loginServer" centered :z-index="1200" width="min(480px, calc(100vw - 2rem))" :title="t('mcpLoginTitle', { name: loginServer?.name })" :footer="null" destroy-on-hidden :styles="{ body: { maxHeight: 'calc(100dvh - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }" @cancel="closeLogin">
+  <v-modal :open="!!loginServer" centered :z-index="1200" width="min(480px, calc(100vw - 2rem))" :title="t('mcpLoginTitle', { name: loginServer?.name })" :footer="null" destroy-on-hidden :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }" @cancel="closeLogin">
     <div v-if="loginServer" class="mcp-login">
       <v-alert v-if="loginError" type="error" role="alert" :message="loginError" />
       <p v-if="loginActive" role="status">{{ t(login?.status === 'exchanging' || loginSubmitting ? 'mcpLoginExchanging' : login?.status === 'pending' ? 'mcpLoginPending' : 'mcpLoginPreparing') }}</p>

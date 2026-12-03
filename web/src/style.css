@@ -31,8 +31,11 @@ a {
 .app-shell {
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  height: var(--viewport-height);
   min-height: 0;
+}
+:where(:root[data-vista-android-app], :root[data-vista-ios-app]) .app-shell {
+  padding: var(--vista-safe-top) var(--vista-safe-right) var(--vista-safe-bottom) var(--vista-safe-left);
 }
 .error {
   color: var(--danger);
@@ -166,7 +169,7 @@ a {
 }
 .vista-empty-state.ui-empty {
   margin: 0;
-  padding: clamp(1rem, 4dvh, 2rem) 1rem;
+  padding: clamp(1rem, calc(var(--viewport-height) * .04), 2rem) 1rem;
   min-width: 0;
   color: var(--muted);
   font-size: var(--font-size-body);
@@ -458,7 +461,7 @@ a {
   top: 0;
   width: 100% !important;
   max-width: 100%;
-  height: 100dvh;
+  height: var(--viewport-height);
   margin: 0;
   padding: 0;
 }
@@ -466,7 +469,7 @@ a {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: max(1.25rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right)) max(1.25rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
+  padding: max(1.25rem, var(--vista-safe-top)) max(1.5rem, var(--vista-safe-right)) max(1.25rem, var(--vista-safe-bottom)) max(1.5rem, var(--vista-safe-left));
   border: 0;
   border-radius: 0;
   background: var(--surface);
@@ -491,12 +494,12 @@ a {
 }
 @media (max-width: 600px), (max-height: 520px) {
   .instructions-editor-modal .ui-modal-container {
-    padding: max(.75rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(.75rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+    padding: max(.75rem, var(--vista-safe-top)) max(1rem, var(--vista-safe-right)) max(.75rem, var(--vista-safe-bottom)) max(1rem, var(--vista-safe-left));
   }
   .instructions-editor-input textarea.ui-input { padding: .75rem; }
 }
 .confirmation-content {
-  max-height: min(360px,calc(50dvh - 8rem));
+  max-height: min(360px,calc(var(--viewport-height) * .5 - 8rem));
   overflow: auto;
   overflow-wrap: anywhere;
 }
@@ -641,7 +644,7 @@ a {
   color: var(--muted);
 }
 .pending-input-list {
-  max-height: min(24dvh,220px);
+  max-height: min(calc(var(--viewport-height) * .24),220px);
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -902,7 +905,7 @@ a {
   margin: .4rem 0 0;
 }
 .header-status-popover .ui-popover-inner {
-  max-height: calc(100dvh - 2rem);
+  max-height: calc(var(--viewport-height) - 2rem);
   overflow: auto;
 }
 .message-output-loading,.message-output-error {
@@ -1547,7 +1550,7 @@ body {
 .trace-result-actions .reply-action:focus-visible{outline:var(--focus-outline,2px solid var(--accent));outline-offset:2px}
 .trace-result-actions .reply-action:disabled{opacity:.45;cursor:not-allowed}
 .trace-result-actions .tabler-icon{width:17px;height:17px}
-.trace-result-viewport{box-sizing:border-box;min-width:0;max-width:100%;max-height:min(24rem,40dvh);padding:.75rem;overflow:auto;scrollbar-gutter:stable;overscroll-behavior:auto;overflow-wrap:anywhere;font-size:14px;line-height:1.7}
+.trace-result-viewport{box-sizing:border-box;min-width:0;max-width:100%;max-height:min(24rem,calc(var(--viewport-height) * .4));padding:.75rem;overflow:auto;scrollbar-gutter:stable;overscroll-behavior:auto;overflow-wrap:anywhere;font-size:14px;line-height:1.7}
 .trace-result-viewport:focus-visible{outline:var(--focus-outline,2px solid var(--accent));outline-offset:-2px}
 .trace-result-text{background:var(--code-bg)}
 .trace-result-viewport.trace-result-text .trace-output{font-family:var(--font-mono,monospace);font-size:14px;line-height:1.7;color:var(--text-secondary)}
@@ -1556,7 +1559,7 @@ body {
 .trace-result-viewport .markdown pre{max-height:none}
 .trace-result-enlarged{flex:1;max-height:none;min-height:0}
 @media(max-width:600px){.trace-result-heading{gap:.5rem;padding:.35rem .4rem .35rem .6rem}.trace-result-actions .reply-action{width:34px;height:34px;min-width:34px}.trace-result-viewport{padding:.6rem}}
-@media(max-height:520px){.trace-result-heading{min-height:38px;padding-block:.25rem}.trace-result-viewport{max-height:40dvh}.trace-result-enlarged{max-height:none}}
+@media(max-height:520px){.trace-result-heading{min-height:38px;padding-block:.25rem}.trace-result-viewport{max-height:calc(var(--viewport-height) * .4)}.trace-result-enlarged{max-height:none}}
 
 /* Workspace navigation */
 .vista-mark {
@@ -2049,12 +2052,18 @@ body {
     z-index: 31;
     inset: 0 auto 0 0;
     width: min(330px,86vw);
-    height: 100dvh;
+    height: var(--viewport-height);
     max-height: none;
     box-shadow: 18px 0 55px var(--shadow-color);
     transform: translateX(-105%);
     transition: transform .2s cubic-bezier(.2,0,0,1);
     touch-action: pan-y pinch-zoom;
+  }
+  /* A fixed drawer is outside the app shell's inset area. Its surface still bleeds. */
+  :where(:root[data-vista-android-app], :root[data-vista-ios-app]) .sessions-panel {
+    border-top: var(--vista-safe-top) solid transparent;
+    border-left: var(--vista-safe-left) solid transparent;
+    border-bottom: var(--vista-safe-bottom) solid transparent;
   }
   .sessions-panel ul {
     touch-action: pan-y pinch-zoom;
@@ -2156,12 +2165,12 @@ body {
     justify-content: flex-end;
   }
   .pending-input-list {
-    max-height: 20dvh;
+    max-height: calc(var(--viewport-height) * .2);
   }
 }
 @media(max-height:520px) {
   .pending-input-list {
-    max-height: 19dvh;
+    max-height: calc(var(--viewport-height) * .19);
   }
   .pending-inputs-heading {
     padding: .15rem .5rem;
@@ -2185,11 +2194,12 @@ body {
   .sender-card {
     margin-top: .35rem;
   }
-  .sender-card .ui-sender-content {
+  /* Keep width-based padding when Android's keyboard shortens the viewport. */
+  :where(:root:not([data-vista-android-app])) .sender-card .ui-sender-content {
     padding-top: 8px;
     padding-bottom: 6px;
   }
-  .sender-card .ui-sender-footer {
+  :where(:root:not([data-vista-android-app])) .sender-card .ui-sender-footer {
     padding-top: 0;
     padding-bottom: 8px;
   }
@@ -2255,23 +2265,6 @@ body {
   .sessions-panel > ul {
     margin-block: 0 4px;
   }
-  .welcome {
-    padding: 2.5rem 1rem .8rem;
-  }
-  .welcome-icon {
-    width: 32px;
-    height: 32px;
-    border-radius: 10px;
-    font-size: calc(1.1rem + 2px);
-    margin-bottom: .35rem;
-  }
-  .welcome h2 {
-    font-size: calc(1.15rem + 2px);
-    margin: .2rem 0;
-  }
-  .welcome .sender-card {
-    margin-top: 0;
-  }
 }
 @media(prefers-reduced-motion:reduce) {
   .sessions-panel,.mobile-sessions-backdrop {
@@ -2281,6 +2274,9 @@ body {
 @media(max-width:830px) {
   .sessions-panel {
     padding: 16px 12px max(14px,env(safe-area-inset-bottom));
+  }
+  :where(:root[data-vista-android-app], :root[data-vista-ios-app]) .sessions-panel {
+    padding-bottom: 14px;
   }
   .sidebar-brand {
     margin-bottom: 12px;
@@ -2342,6 +2338,9 @@ body {
   .conversation-column {
     padding: 0 12px max(12px,env(safe-area-inset-bottom));
   }
+  :where(:root[data-vista-android-app], :root[data-vista-ios-app]) .conversation-column {
+    padding-bottom: 12px;
+  }
   .welcome {
     padding: 60px 16px 20px;
   }
@@ -2375,33 +2374,39 @@ body {
     height: 60px;
   }
 }
+:where(.app-shell.compact-height) .welcome {
+  padding: 52px 16px 12px;
+}
+:where(.app-shell.compact-height) .welcome-content {
+  transform: none;
+}
+:where(.app-shell.compact-height) :is(.welcome-icon,.composer-hint) {
+  display: none;
+}
+:where(.app-shell.compact-height) .welcome h2 {
+  font-size: 22px;
+  margin: .2rem 0;
+}
+:where(.app-shell.compact-height) .welcome-intro {
+  margin-bottom: 16px;
+}
+:where(.app-shell.compact-height) .welcome .sender-card {
+  margin-top: 0;
+}
 @media(max-height:520px) {
-  .welcome {
-    padding: 52px 16px 12px;
-  }
-  .welcome-content {
-    transform: none;
-  }
-  .welcome-icon,.composer-hint {
-    display: none;
-  }
-  .welcome h2 {
-    font-size: 22px;
-  }
-  .welcome-intro {
-    margin-bottom: 16px;
-  }
   .conversation-column {
     padding-bottom: 8px;
   }
-  .sender-card .ui-sender-content {
+  :where(:root:not([data-vista-android-app])) .sender-card .ui-sender-content {
     padding: 4px 10px;
   }
   .sender-card .ui-sender-input {
     line-height: 1.5;
+  }
+  :where(:root:not([data-vista-android-app])) .sender-card .ui-sender-input {
     padding-block: 0;
   }
-  .sender-card .ui-sender-footer {
+  :where(:root:not([data-vista-android-app])) .sender-card .ui-sender-footer {
     padding: 0 8px 6px;
   }
   .sidebar-brand {
@@ -2455,7 +2460,7 @@ body {
 .state-sync-error,.state-sync-loading{display:flex;align-items:center;justify-content:center;gap:.75rem;flex-wrap:wrap}
 .state-sync-loading {
   position: fixed;
-  inset: max(.5rem, env(safe-area-inset-top)) 1rem auto;
+  inset: max(.5rem, var(--vista-safe-top)) max(1rem, var(--vista-safe-right)) auto max(1rem, var(--vista-safe-left));
   z-index: 5;
   inline-size: max-content;
   max-inline-size: calc(100% - 2rem);

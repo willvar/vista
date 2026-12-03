@@ -209,7 +209,7 @@ async function save() {
   display: flex;
   flex-direction: column;
   width: min(20rem, calc(100vw - 28px));
-  max-height: min(28rem, calc(var(--available-height, 100dvh) - 2px));
+  max-height: min(28rem, calc(var(--available-height, var(--viewport-height)) - 2px));
   overflow: hidden;
   border-radius: inherit;
 }

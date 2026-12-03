@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
+	"slices"
 	"strings"
 
 	"vista/internal/provider"
@@ -40,6 +42,7 @@ const (
 	toolMain
 	toolMCP
 	toolDelegation
+	toolProcess
 )
 
 type toolDefinition struct {
@@ -52,7 +55,7 @@ type toolSet []toolDefinition
 // Declarations and handlers share one ordered list, used both to advertise and
 // dispatch tools. question is a control-flow operation handled by the run loop.
 func builtinTools() toolSet {
-	return toolSet{
+	set := toolSet{
 		{readFileSchema, (*toolRuntime).readFile, toolAlways},
 		{readToolOutputSchema, (*toolRuntime).readToolOutput, toolAlways},
 		{searchSchema, (*toolRuntime).search, toolAlways},
@@ -61,10 +64,10 @@ func builtinTools() toolSet {
 		{websearchSchema, (*toolRuntime).websearch, toolAlways},
 		{writeFileSchema, (*toolRuntime).writeFile, toolAlways},
 		{applyPatchSchema, (*toolRuntime).applyPatch, toolAlways},
-		{shellSchema, (*toolRuntime).shell, toolAlways},
-		{startBackgroundSchema, (*toolRuntime).startBackground, toolAlways},
-		{stopBackgroundSchema, (*toolRuntime).stopBackground, toolAlways},
-		{updateBackgroundTimeoutSchema, (*toolRuntime).updateBackgroundTimeout, toolAlways},
+		{shellSchema, (*toolRuntime).shell, toolProcess},
+		{startBackgroundSchema, (*toolRuntime).startBackground, toolProcess},
+		{stopBackgroundSchema, (*toolRuntime).stopBackground, toolProcess},
+		{updateBackgroundTimeoutSchema, (*toolRuntime).updateBackgroundTimeout, toolProcess},
 		{listSkillsSchema, (*toolRuntime).listSkills, toolAlways},
 		{readSkillSchema, (*toolRuntime).readSkill, toolAlways},
 		{projectInstructionsSchema, (*toolRuntime).projectInstructions, toolAlways},
@@ -86,6 +89,10 @@ func builtinTools() toolSet {
 		{delegateSchema, (*toolRuntime).delegate, toolDelegation},
 		{cancelAgentSchema, (*toolRuntime).cancelAgent, toolDelegation},
 	}
+	if runtime.GOOS == "ios" {
+		set = slices.DeleteFunc(set, func(tool toolDefinition) bool { return tool.group == toolProcess || tool.group == toolMCP })
+	}
+	return set
 }
 
 func (set toolSet) schemas(depth, delegationLimit int, hasMCP bool) []map[string]any {

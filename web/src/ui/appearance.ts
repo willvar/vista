@@ -21,6 +21,12 @@ window.addEventListener('storage', event => {
 watch(resolvedAppearance, value => {
   document.documentElement.dataset.theme = value
   document.documentElement.style.colorScheme = value
+  if ((window as Window & { _vistaIOSApp?: unknown })._vistaIOSApp === true) {
+    const theme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]') ?? document.createElement('meta')
+    theme.name = 'theme-color'
+    theme.content = value === 'dark' ? '#151517' : '#ffffff'
+    if (!theme.isConnected) document.head.append(theme)
+  }
 }, { immediate: true, flush: 'sync' })
 
 export function useAppearance() {

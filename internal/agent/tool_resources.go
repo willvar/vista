@@ -33,11 +33,11 @@ func (r *toolRuntime) resourceLink(ref resources.Ref) resourceLink {
 	return resourceLink{Ref: ref, URL: "/api/sessions/" + url.PathEscape(r.parent.SessionID) + "/resources/" + ref.Hash}
 }
 
-func (r *toolRuntime) resourceStore() (*store.Store, error) {
+func (r *toolRuntime) resourceStore(ctx context.Context) (*store.Store, error) {
 	if r.parent.SessionID == "" {
 		return nil, errors.New("Session resources are unavailable")
 	}
-	dir, err := instance.Dir()
+	dir, err := instance.DirFor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +54,7 @@ func (r *toolRuntime) listResources(ctx context.Context, call provider.ToolCall)
 	if input.After != "" && !resources.ValidHash(input.After) {
 		return "", errors.New("invalid resource cursor")
 	}
-	db, err := r.resourceStore()
+	db, err := r.resourceStore(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -113,7 +113,7 @@ func (r *toolRuntime) readResource(ctx context.Context, call provider.ToolCall) 
 		inputBytes, err = io.ReadAll(io.LimitReader(f, resources.MaxImageBytes+1))
 		ref = resources.Ref{Name: filepath.Base(input.Path), Bytes: int64(len(inputBytes)), MediaType: provider.DetectResourceMedia(inputBytes)}
 	} else {
-		db, openErr := r.resourceStore()
+		db, openErr := r.resourceStore(ctx)
 		if openErr != nil {
 			return "", openErr
 		}
@@ -136,7 +136,7 @@ func (r *toolRuntime) readResource(ctx context.Context, call provider.ToolCall) 
 		if ref.Bytes < 1 || ref.Bytes > limit {
 			return "", fmt.Errorf("original exceeds %d-byte input limit", limit)
 		}
-		dir, dirErr := instance.Dir()
+		dir, dirErr := instance.DirFor(ctx)
 		if dirErr != nil {
 			return "", dirErr
 		}
@@ -183,7 +183,7 @@ func (r *toolRuntime) publishResource(ctx context.Context, call provider.ToolCal
 	if !info.Mode().IsRegular() || info.Size() > resources.MaxAttachmentBytes {
 		return "", errors.New("output must be a regular file of at most 50 MiB")
 	}
-	dir, err := instance.Dir()
+	dir, err := instance.DirFor(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -217,7 +217,7 @@ func (r *toolRuntime) stageResource(ctx context.Context, call provider.ToolCall)
 	if !resources.ValidHash(input.Hash) || r.emit == nil {
 		return "", errors.New("provide an exact Session resource hash")
 	}
-	db, err := r.resourceStore()
+	db, err := r.resourceStore(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -226,7 +226,7 @@ func (r *toolRuntime) stageResource(ctx context.Context, call provider.ToolCall)
 	if err != nil {
 		return "", err
 	}
-	dir, err := instance.Dir()
+	dir, err := instance.DirFor(ctx)
 	if err != nil {
 		return "", err
 	}

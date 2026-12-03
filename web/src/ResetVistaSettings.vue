@@ -47,7 +47,7 @@ async function reset() {
     class="reset-vista-modal" :title="t('resetVistaTitle')" :ok-text="t('resetVistaConfirm')" :cancel-text="t('cancel')"
     :confirm-loading="busy" :ok-button-props="{ danger: true }" :cancel-button-props="{ disabled: busy }"
     :closable="!busy" :keyboard="!busy" :mask-closable="!busy"
-    :styles="{ body: { maxHeight: 'calc(100dvh - 12rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }"
+    :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 12rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }"
     @ok="reset" @cancel="cancel">
     <div class="reset-vista-confirmation" :aria-busy="busy">
       <p>{{ t('resetVistaWarning') }}</p>

@@ -1,4 +1,9 @@
 :root {
+  --viewport-height: 100vh;
+  --vista-safe-top: env(safe-area-inset-top, 0px);
+  --vista-safe-right: env(safe-area-inset-right, 0px);
+  --vista-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --vista-safe-left: env(safe-area-inset-left, 0px);
   --font-size-body: 16px;
   --font-size-small: 14px;
   --button-icon-size: 32px;
@@ -36,6 +41,12 @@
   --tooltip-text: #ffffff;
   --modal-shadow: 0 12px 40px #143e7814, 0 2px 6px #143e7808;
   color-scheme: light;
+}
+
+@supports (height: 100dvh) {
+  :root {
+    --viewport-height: 100dvh;
+  }
 }
 
 :root[data-theme='dark'] {

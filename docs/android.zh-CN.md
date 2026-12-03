@@ -1,0 +1,24 @@
+# Android 上的 Vista（预览）
+
+[English](./android.md)
+
+打开应用即在本机启动 Vista，并显示既有的 WebUI。允许通知后，可从通知栏返回 Vista 或停止服务。离开界面不会停止服务；Android 仍可能结束应用，重新打开即可启动服务。会话与设置保存在应用私有目录。预览版不导入其他实例的数据，也不内置模型。
+
+## 构建
+
+在 Linux x86-64 构建主机上安装[常规 Vista 构建依赖](../README.zh-CN.md#从源码构建)、Python 3、JDK（17 或以上）、Android SDK Platform 36、Build Tools 36.0.0 和 NDK 28.2.13676358。将 `ANDROID_HOME` 指向 SDK 根目录。
+
+```sh
+make android-apk
+```
+
+可安装的预览包位于 `.vista/android/Vista-Android-preview.apk`（Android 11 或以上，ARM64 或 x86-64）。安装包用同目录下的本地预览密钥签名；请私下保存 `preview.p12`，供本地更新时复用。此构建目标不改变桌面构建，也不发布正式版本。
+
+## 运行边界
+
+- 原生 Android Activity 使用系统 WebView 显示界面。WebView 将当前页面绘制到透明系统栏下方。原生宿主避让键盘，把尚未避让的系统栏和屏幕缺口安全区交给 WebUI，避免控件重复留白。
+- 前台服务启动从 APK 安装的、使用 NDK 构建的 Go 可执行文件。它用私有 stdin 管道通知退出，从 stdout 读取监听端口与会话令牌。
+- Android 构建通过 Bionic 使用项目已有的 C SQLite 依赖，保留 FTS5 和同一套数据库结构；桌面仍用纯 Go 驱动。
+- 服务只在 IPv4 回环接口监听，每次启动生成新令牌。WebView 沿用现有的 HTTP/SSE 接口，并通过 HttpOnly Cookie 认证。它仅加载该地址的资源；用户主动打开的外部链接交给其他应用。
+- Android 管理服务生命周期。暂不支持在「关于 Vista」中修改监听端口或重启进程；请从通知栏停止后，再打开应用启动。
+- WebUI 的文件输入使用 Android 系统选择器，仅能读取用户选中的文件。暂不支持原生文件导出。Shell 和本地扩展受 Android 应用权限与可执行文件的限制。

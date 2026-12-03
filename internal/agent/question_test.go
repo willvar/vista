@@ -265,7 +265,7 @@ func TestQuestionHistorySupersededOrInterruptedRemainsPaired(t *testing.T) {
 			const args = `{"questions":[{"question":"Which path?","options":[{"label":"src"}]}]}`
 			call := scriptedToolCall("ask", "question", args)
 			command := workerproto.Command{SessionID: "session", RunID: "ask-run", MessageSequence: user.Sequence}
-			if err := retainModelMessage(command, 1, "question", 0, provider.ChatMessage{Role: "assistant", ToolCalls: []provider.ToolCall{call}}, 0, historyTestSink(db, command, new(store.ModelOutputRef))); err != nil {
+			if err := retainModelMessage(context.Background(), command, 1, "question", 0, provider.ChatMessage{Role: "assistant", ToolCalls: []provider.ToolCall{call}}, 0, historyTestSink(db, command, new(store.ModelOutputRef))); err != nil {
 				t.Fatal(err)
 			}
 			var pending *store.PendingReply

@@ -510,20 +510,26 @@ func (a *App) readWorkerOutput(id string, w *worker, scanner *bufio.Scanner) {
 	w.exiting = true
 	a.mu.Unlock()
 	a.withdrawSessionAction(id, w, "")
-	if w.cmd.Process != nil {
-		_ = w.cmd.Process.Kill()
-		if err := platform.KillSessionDescendants(w.cmd.Process.Pid); err != nil {
-			log.Printf("worker %s descendant cleanup: %v", id, err)
-		} else if err := a.store.ClearWorkerOwner(context.Background(), w.owner); err != nil {
-			log.Printf("worker %s ownership record cleanup: %v", id, err)
+	var err error
+	if w.inlineStop != nil {
+		w.inlineStop()
+		err = <-w.inlineExit
+	} else {
+		if w.cmd.Process != nil {
+			_ = w.cmd.Process.Kill()
+			if err := platform.KillSessionDescendants(w.cmd.Process.Pid); err != nil {
+				log.Printf("worker %s descendant cleanup: %v", id, err)
+			} else if err := a.store.ClearWorkerOwner(context.Background(), w.owner); err != nil {
+				log.Printf("worker %s ownership record cleanup: %v", id, err)
+			}
 		}
-	}
-	if w.cmd.Process != nil {
-		if cleanupErr := os.RemoveAll(platform.ShellScriptDirectory(a.dir, w.cmd.Process.Pid)); cleanupErr != nil {
-			log.Printf("worker %s script cleanup: %v", id, cleanupErr)
+		if w.cmd.Process != nil {
+			if cleanupErr := os.RemoveAll(platform.ShellScriptDirectory(a.dir, w.cmd.Process.Pid)); cleanupErr != nil {
+				log.Printf("worker %s script cleanup: %v", id, cleanupErr)
+			}
 		}
+		err = w.cmd.Wait()
 	}
-	err := w.cmd.Wait()
 	a.mu.Lock()
 	stopping := w.stopping
 	overBudget := w.overBudget

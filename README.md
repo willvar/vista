@@ -46,6 +46,7 @@ make build
 `make build` builds and embeds the frontend with version `dev`; use `make build VERSION=v0.1.0` for a release version. Development rules are in [AGENTS.md](./AGENTS.md); build checks and test commands are in [verification](./docs/testing.md).
 
 For a desktop window that uses the same interface, see the [Wails desktop build](./docs/desktop.md).
+Mobile previews have separate [Android](./docs/android.md) and [iOS](./docs/ios.md) build and installation instructions.
 
 ## Configuration and state directories
 

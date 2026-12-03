@@ -180,7 +180,7 @@ function migrationAction(action: 'cancel' | 'retry') {
 
   <v-modal :open="editor !== undefined" :title="t(editor ? 'storageEdit' : 'storageAdd')" :footer="null" centered width="min(720px, calc(100vw - 2rem))" :z-index="1200"
     :close-disabled="!!working" :keyboard="!working && !discardOpen" :mask-closable="!working && !discardOpen" destroy-on-hidden
-    :styles="{ body: { maxHeight: 'calc(100dvh - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }" @cancel="layer.close">
+    :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }" @cancel="layer.close">
     <form v-if="editor !== undefined" class="storage-editor" @submit.prevent="edit('save')">
       <v-alert v-if="stale" type="warning" role="alert" :message="t('configEditorChanged')" />
       <v-button v-if="stale" type="button" :disabled="!!working" @click="reload">{{ t('configEditorReload') }}</v-button>

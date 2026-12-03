@@ -108,6 +108,15 @@ test('only known reading material bypasses product checks', () => {
   assert.equal(validationScope(['docs/data.go'], files).docsOnly, false)
 })
 
+test('mobile hosts and their shared application inputs retain native preview checks', () => {
+  for (const path of ['ios/native/main.m', 'android/host/main_android.go', 'web/src/App.vue', 'sdk/src/sse.ts', 'internal/server/app_listener.go']) {
+    assert.equal(validationScope([path], files).mobile, true, path)
+  }
+  assert.equal(validationScope(undefined, files).mobile, true)
+  assert.equal(validationScope(['docs/ios.md'], files).mobile, false)
+  assert.equal(validationScope(['desktop/service_tray.go'], files).mobile, false)
+})
+
 test('high-risk, native and unknown differences keep conservative coverage', () => {
   assert.equal(validationScope(['web/package-lock.json'], files).deep, true)
   assert.equal(validationScope(['.github/workflows/validate.yml'], files).deep, true)

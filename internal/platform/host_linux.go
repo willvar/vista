@@ -2,12 +2,19 @@ package platform
 
 import (
 	"os"
+	"runtime"
 	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
 func HostOS() string {
+	if runtime.GOOS == "android" {
+		if release := strings.TrimSpace(os.Getenv("VISTA_ANDROID_RELEASE")); release != "" && release != "unknown" {
+			return "Android · " + release
+		}
+		return "Android"
+	}
 	name := "Linux"
 	version := ""
 	var info unix.Utsname

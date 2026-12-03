@@ -569,6 +569,8 @@ export default {
   "runtimeEnvironment": "运行环境",
   "runtimeBrowser": "浏览器",
   "runtimeDesktopApp": "桌面应用",
+  "runtimeIOSApp": "iOS 应用",
+  "runtimeAndroidApp": "Android 应用",
   "userAgentHint": "用于普通 API 和网页读取，保存后从下一次请求生效；连接中单独设置的请求头优先。登录、令牌交换及特殊接入渠道使用各自的客户端标识。",
   "userAgentCustom": "自定义",
   "userAgentPreset": "预设",
