@@ -43,6 +43,12 @@ func (d *desktop) open(address string) *application.WebviewWindow {
 	options.URL, options.Hidden = "about:blank", true
 	options.EnableFileDrop = true
 	w := d.app.Window.NewWithOptions(options)
+	owner := &linuxView{desktop: d}
+	if d.linuxResource(address) {
+		// One URL serves both previews and attachments. Let WebKit make that
+		// distinction with the real response, without showing a blank window.
+		owner.pending = w
+	}
 	d.recordWindowEvents(w)
 	w.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
 		paths := make([]string, 0, len(event.Context().DroppedFiles()))
@@ -70,7 +76,7 @@ func (d *desktop) open(address string) *application.WebviewWindow {
 		once.Do(func() {
 			application.InvokeSync(func() {
 				// Attach before loading the service, not after any site can run.
-				if !attachNavigation(w.NativeWindow(), d) {
+				if !attachNavigation(w.NativeWindow(), owner) {
 					d.err = errors.New("could not attach the WebView navigation policy")
 					d.app.Quit()
 					return
@@ -79,7 +85,7 @@ func (d *desktop) open(address string) *application.WebviewWindow {
 					d.syncSystemAppearance()
 				}
 				w.SetURL(address)
-				if w != d.home || !d.startInTray {
+				if owner.pending == nil && (w != d.home || !d.startInTray) {
 					w.Show()
 				}
 			})

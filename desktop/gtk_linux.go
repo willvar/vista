@@ -8,8 +8,8 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-// Wails exposes the GTK window and theme changes, but not WebKitGTK's
-// navigation decisions or GTK's theme property. Bind only those native calls.
+// Wails exposes the GTK window, but not WebKitGTK's navigation policies or
+// download destinations. Bind those native calls in the desktop shell only.
 // This is used on the GTK thread, never by the service or CLI dispatch.
 var linuxGTK = sync.OnceValues(loadLinuxGTK)
 
@@ -38,7 +38,8 @@ type linuxGTKAPI struct {
 
 	callbacks       sync.Once
 	decide, release uintptr
-	views           sync.Map // native WebKit view -> *desktop; removed by the signal closure's destroy callback
+	views           sync.Map // native WebKit view -> *linuxView; removed by the signal closure's destroy callback
+	linuxDownloads
 }
 
 // GLib's GList and GValue layouts. The value is used only for a gboolean, and
@@ -89,6 +90,10 @@ func loadLinuxGTK() (*linuxGTKAPI, error) {
 		}
 		purego.RegisterFunc(fn, symbol)
 	}
+	if err := g.bindDownloads(lib); err != nil {
+		_ = purego.Dlclose(lib)
+		return nil, err
+	}
 	return g, nil
 }
 
@@ -112,7 +117,7 @@ func (g *linuxGTKAPI) findWebView(widget unsafe.Pointer) unsafe.Pointer {
 	return nil
 }
 
-func attachNavigation(window unsafe.Pointer, d *desktop) bool {
+func attachNavigation(window unsafe.Pointer, owner *linuxView) bool {
 	g, err := linuxGTK()
 	if err != nil {
 		return false
@@ -125,18 +130,18 @@ func attachNavigation(window unsafe.Pointer, d *desktop) bool {
 	if manager == nil {
 		return false
 	}
-	if _, exists := g.views.LoadOrStore(view, d); exists {
+	if _, exists := g.views.LoadOrStore(view, owner); exists {
 		return false
 	}
-	// Callbacks cannot be freed by purego. Use one pair for the process, not
-	// one per view, and use native pointers rather than Go pointers as data.
+	// Purego callbacks live for the process. Use native pointers as signal data.
 	g.callbacks.Do(func() {
 		g.decide = purego.NewCallback(g.decidePolicy)
 		g.release = purego.NewCallback(func(view, _ unsafe.Pointer) { g.views.Delete(view) })
+		g.initDownloadCallbacks()
 	})
 	// The WebUI uses HTTP/SSE, not the framework's native message channel.
 	g.unregister(manager, "external")
-	if g.connect(view, "decide-policy", g.decide, view, g.release, 0) != 0 {
+	if g.attachDownloads(view, owner) && g.connect(view, "decide-policy", g.decide, view, g.release, 0) != 0 {
 		return true
 	}
 	g.views.Delete(view)
@@ -150,7 +155,7 @@ func (g *linuxGTKAPI) decidePolicy(_, decision unsafe.Pointer, kind int32, view 
 	if owner, ok := g.views.Load(view); ok {
 		if action := g.policyAction(decision); action != nil {
 			if request := g.request(action); request != nil {
-				if uri := g.uri(request); uri != "" && owner.(*desktop).navigate(uri, kind == webkitNewWindowAction, g.userGesture(action) != 0) {
+				if uri := g.uri(request); uri != "" && owner.(*linuxView).desktop.navigate(uri, kind == webkitNewWindowAction, g.userGesture(action) != 0) {
 					g.use(decision)
 					return 1
 				}

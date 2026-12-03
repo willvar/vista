@@ -47,11 +47,15 @@ func TestNativeLinuxWindowRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	if err := os.WriteFile(filepath.Join(root, "user-dirs.dirs"), []byte("XDG_DOWNLOAD_DIR=\"$HOME\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 28*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe)
-	cmd.Env = append(os.Environ(), windowRecoveryChild+"=1")
+	cmd.Env = append(os.Environ(), windowRecoveryChild+"=1", "HOME="+os.Getenv("XDG_CONFIG_HOME"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("GTK window recovery: %v\n%s", err, out)
 	}
@@ -120,6 +124,9 @@ func checkGTKWindowRecovery() error {
 	loaded := make(chan string, 1)
 	loginFeedback := make(chan string, 1)
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if nativeDownloadFixture(w, r) {
+			return
+		}
 		if r.URL.Path == "/login-feedback" {
 			select {
 			case loginFeedback <- r.URL.RawQuery:
@@ -172,6 +179,9 @@ update();
 			err := verifyGTKNavigation(d, loaded, loginFeedback, foreign.URL, intruded)
 			if err == nil {
 				err = exerciseGTKWindow(d)
+			}
+			if err == nil {
+				err = verifyGTKDownloads(d)
 			}
 			done <- err
 			d.app.Quit()
