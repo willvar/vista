@@ -64,6 +64,7 @@ with open(path, 'wb') as output:
         'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
     }, output)
 PY
+python3 ios/app_icon.py "$app"
 cp LICENSE "$app/LICENSE"
 cp licenses/NOTICE "$app/THIRD_PARTY_NOTICES"
 if [[ "$sdk" == iphonesimulator ]]; then
