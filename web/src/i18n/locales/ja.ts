@@ -579,6 +579,7 @@ export default {
   "userAgentLoading": "UA 設定を読み込み中…",
   "modelCatalog": "モデルカタログ",
   "modelCatalogCount": "{count} モデル",
+  "modelCatalogMetadataCount": "モデルメタデータ {count} 件",
   "modelCatalogHint": "OMP と models.dev のモデル名、能力、推論レベルを一括更新します。再起動せずに次の実行から利用できます。",
   "modelCatalogBundled": "Vista 同梱のカタログを使用中",
   "modelCatalogUpdatedAt": "更新日時 {time}",

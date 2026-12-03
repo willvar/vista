@@ -579,6 +579,7 @@ export default {
   "userAgentLoading": "Chargement des paramètres UA…",
   "modelCatalog": "Catalogue des modèles",
   "modelCatalogCount": "{count} modèles",
+  "modelCatalogMetadataCount": "Entrées de métadonnées de modèles : {count}",
   "modelCatalogHint": "Actualise OMP et models.dev : noms, capacités et niveaux de raisonnement. Les nouvelles exécutions l’utilisent sans redémarrage.",
   "modelCatalogBundled": "Catalogue fourni avec Vista en cours d’utilisation",
   "modelCatalogUpdatedAt": "Mis à jour le {time}",

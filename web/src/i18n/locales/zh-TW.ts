@@ -549,6 +549,7 @@ export default { ...base, ...{
   "userAgentLoading": "正在載入 UA 設定…",
   "modelCatalog": "模型目錄",
   "modelCatalogCount": "{count} 個模型",
+  "modelCatalogMetadataCount": "{count} 個模型後設資料",
   "modelCatalogHint": "同時更新 OMP 和 models.dev 的模型名稱、能力及推理檔位，新執行自動使用，無需重啟 Vista。",
   "modelCatalogBundled": "當前使用 Vista 內建目錄",
   "modelCatalogUpdatedAt": "更新於 {time}",
