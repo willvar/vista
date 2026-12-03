@@ -61,14 +61,21 @@ func (d *desktop) monitorLinuxTray(ctx context.Context) {
 	}
 }
 
-func linuxTrayItems(ctx context.Context, bus *dbus.Conn, pid uint32) []string {
+const dbusGetProperty = "org.freedesktop.DBus.Properties.Get"
+
+func linuxTrayHostReady(ctx context.Context, bus *dbus.Conn) bool {
 	panel := bus.Object(watcher, "/StatusNotifierWatcher")
-	var host, items dbus.Variant
-	const get = "org.freedesktop.DBus.Properties.Get"
-	if panel.CallWithContext(ctx, get, 0, watcher, "IsStatusNotifierHostRegistered").Store(&host) != nil || host.Value() != true {
+	var host dbus.Variant
+	return panel.CallWithContext(ctx, dbusGetProperty, dbus.FlagNoAutoStart, watcher, "IsStatusNotifierHostRegistered").Store(&host) == nil && host.Value() == true
+}
+
+func linuxTrayItems(ctx context.Context, bus *dbus.Conn, pid uint32) []string {
+	if !linuxTrayHostReady(ctx, bus) {
 		return nil
 	}
-	if panel.CallWithContext(ctx, get, 0, watcher, "RegisteredStatusNotifierItems").Store(&items) != nil {
+	panel := bus.Object(watcher, "/StatusNotifierWatcher")
+	var items dbus.Variant
+	if panel.CallWithContext(ctx, dbusGetProperty, dbus.FlagNoAutoStart, watcher, "RegisteredStatusNotifierItems").Store(&items) != nil {
 		return nil
 	}
 	list, _ := items.Value().([]string)

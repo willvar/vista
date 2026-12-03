@@ -7,13 +7,16 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -42,6 +45,7 @@ func TestNativeLinuxTray(t *testing.T) {
 	for _, mode := range []string{"desktop-first", "web-first", "tray-at-launch"} {
 		t.Run(mode, func(t *testing.T) { testNativeLinuxTray(t, binary, mode) })
 	}
+	t.Run("binary-replacement", func(t *testing.T) { testNativeTrayReplacement(t, binary) })
 }
 
 func testNativeLinuxTray(t *testing.T, binary, mode string) {
@@ -158,6 +162,13 @@ printf '%s\n' "$1" > "$VISTA_TEST_BROWSER_URL"
 	waitDesktop(t, "the packaged desktop registers one item", func() bool { return len(itemList()) == 1 })
 	first := itemList()
 	service, path, _ := strings.Cut(first[0], "/")
+	ownerCtx, cancelOwner := context.WithTimeout(context.Background(), time.Second)
+	var firstOwner uint32
+	err = bus.BusObject().CallWithContext(ownerCtx, "org.freedesktop.DBus.GetConnectionUnixProcessID", 0, service).Store(&firstOwner)
+	cancelOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
 	assertLinuxTrayArtwork(t, bus, bus.Object(service, dbus.ObjectPath("/"+path)))
 	menu := bus.Object(service, "/StatusNotifierMenu")
 	type menuEntry struct {
@@ -264,6 +275,11 @@ printf '%s\n' "$1" > "$VISTA_TEST_BROWSER_URL"
 		restarted = s
 		return true
 	})
+	waitDesktop(t, "same-image restart retains one tray in the original companion", func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		return len(linuxTrayItems(ctx, bus, firstOwner)) == 1 && len(itemList()) == 1
+	})
 	if mode == "tray-at-launch" {
 		process, err := os.FindProcess(restarted.PID)
 		if err != nil {
@@ -279,6 +295,212 @@ printf '%s\n' "$1" > "$VISTA_TEST_BROWSER_URL"
 	if _, err := readStatus(base); err == nil {
 		t.Fatal("service was restarted by the tray")
 	}
+}
+
+// Supply only the user-manager property on the private KDE session bus. The
+// service, old and new companions, compositor, and tray registrations are real.
+type trayTestLoginEnvironment struct {
+	entries []string
+	read    chan struct{}
+}
+
+func (v *trayTestLoginEnvironment) Get(iface, property string) (dbus.Variant, *dbus.Error) {
+	if iface != "org.freedesktop.systemd1.Manager" || property != "Environment" {
+		return dbus.Variant{}, dbus.MakeFailedError(fmt.Errorf("unexpected property request"))
+	}
+	select {
+	case v.read <- struct{}{}:
+	default:
+	}
+	return dbus.MakeVariant(v.entries), nil
+}
+
+func testNativeTrayReplacement(t *testing.T, binary string) {
+	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
+	if os.Getenv("WAYLAND_DISPLAY") != "vista-test" || !strings.HasPrefix(filepath.Base(runtimeDir), "vista-wl.") {
+		t.Fatal("replacement test must use the private CI desktop session")
+	}
+	bus, err := dbus.ConnectSessionBus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bus.Close()
+	items := func() []string {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		return linuxTrayItems(ctx, bus, 0)
+	}
+	waitDesktop(t, "private tray is empty before the upgrade", func() bool { return len(items()) == 0 })
+	// These two executable images belong on disk, not in the Go test tmpfs.
+	if err := os.MkdirAll(".vista/ci", 0700); err != nil {
+		t.Fatal(err)
+	}
+	binaries, err := os.MkdirTemp(".vista/ci", "tray-upgrade-")
+	if err == nil {
+		binaries, err = filepath.Abs(binaries)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(binaries) })
+	makeImage := func(name, marker string) string {
+		t.Helper()
+		path := filepath.Join(binaries, name)
+		in, err := os.Open(binary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, copyErr := io.Copy(out, in)
+		_, markErr := io.WriteString(out, marker)
+		closeErr := out.Close()
+		if copyErr != nil || markErr != nil || closeErr != nil {
+			t.Fatalf("prepare executable: %v %v %v", copyErr, markErr, closeErr)
+		}
+		return path
+	}
+	installed := makeImage("vista", "")
+	// An ignored ELF suffix changes the binary hash without changing its code.
+	upgrade := makeImage("vista-next", "test replacement image")
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	t.Setenv("VISTA_HOST", "127.0.0.1")
+	t.Setenv("VISTA_NO_BROWSER", "1")
+	config := filepath.Join(root, "vista")
+	if err := os.Mkdir(config, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "model-catalog-status.json"), []byte(`{"nextCheckAt":"2099-01-01T00:00:00Z"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	listener.Close()
+	t.Setenv("VISTA_PORT", port)
+	base, _ := url.Parse("http://127.0.0.1:" + port + "/")
+	dir, err := instance.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := instance.Read(dir); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			if out, err := exec.CommandContext(ctx, installed, "stop").CombinedOutput(); err != nil {
+				t.Errorf("cleanup upgrade fixture: %s: %v", out, err)
+			}
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	start := exec.CommandContext(ctx, installed, "start")
+	start.Env = append(os.Environ(), "DISPLAY=", "WAYLAND_DISPLAY=", "WAYLAND_SOCKET=")
+	out, err := start.CombinedOutput()
+	cancel()
+	if err != nil {
+		t.Fatalf("start service without display: %s: %v", out, err)
+	}
+	before, err := readStatus(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := exec.Command(installed, "--service-companion")
+	old.Env = append(os.Environ(), companionEnv+"=1")
+	if err := old.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = old.Wait(); close(done) }()
+	t.Cleanup(func() {
+		select {
+		case <-done:
+		default:
+			_ = old.Process.Kill()
+			<-done
+		}
+	})
+	waitDesktop(t, "the previous companion owns the tray", func() bool {
+		return len(items()) == 1 && len(linuxTrayItems(context.Background(), bus, uint32(old.Process.Pid))) == 1
+	})
+	manager := &trayTestLoginEnvironment{entries: []string{"WAYLAND_DISPLAY=" + os.Getenv("WAYLAND_DISPLAY"), "XDG_RUNTIME_DIR=" + runtimeDir}, read: make(chan struct{}, 1)}
+	if err := bus.Export(manager, "/org/freedesktop/systemd1", "org.freedesktop.DBus.Properties"); err != nil {
+		t.Fatal(err)
+	}
+	name, err := bus.RequestName("org.freedesktop.systemd1", dbus.NameFlagDoNotQueue)
+	if err != nil || name != dbus.RequestNameReplyPrimaryOwner {
+		t.Fatalf("cannot provide the login-manager fixture on the private bus: %v %v", name, err)
+	}
+	// Deliberately keep the old image's single-instance name held while the
+	// replacement starts. This is our own fixture child, not a running desktop.
+	if err := old.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	defer old.Process.Signal(syscall.SIGCONT)
+	if err := os.Rename(upgrade, installed); err != nil {
+		t.Fatal(err)
+	}
+	// Upgrade through the service API: the ordinary tray restart control
+	// intentionally waits only for a service with its own binary hash.
+	req, err := http.NewRequest(http.MethodPost, base.JoinPath("api/restart").String(), strings.NewReader(`{"confirm":"restart"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := serviceHTTP.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("cross-binary restart rejected: %s", resp.Status)
+	}
+	var after serviceStatus
+	waitDesktop(t, "the updated service is ready despite the held old tray name", func() bool {
+		var err error
+		after, err = readStatus(base)
+		return err == nil && after.PID != before.PID && after.BinaryHash != before.BinaryHash && matchesExecutable(installed, after.BinaryHash)
+	})
+	select {
+	case <-manager.read:
+	case <-time.After(7 * time.Second):
+		t.Fatal("replacement service did not recover the login display")
+	}
+	if oldItems := linuxTrayItems(context.Background(), bus, uint32(old.Process.Pid)); len(oldItems) != 1 {
+		t.Fatal("the old tray did not still hold its registration during handoff")
+	}
+	if err := old.Process.Signal(syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("the old tray retained ownership of the updated service")
+	}
+	waitDesktop(t, "the new binary registers exactly one tray without a menu launch", func() bool {
+		list := items()
+		if len(list) != 1 {
+			return false
+		}
+		owner, _, _ := strings.Cut(list[0], "/")
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		var pid uint32
+		return bus.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetConnectionUnixProcessID", 0, owner).Store(&pid) == nil &&
+			pid != uint32(old.Process.Pid) && matchesExecutable("/proc/"+strconv.FormatUint(uint64(pid), 10)+"/exe", after.BinaryHash)
+	})
+	if s, err := readStatus(base); err != nil || s.PID != after.PID || s.EventStreams != 0 {
+		t.Fatalf("tray handoff replaced the service or opened a window: %+v %v", s, err)
+	}
+	if err := lifecycle(base, dir, after.BinaryHash, "stop"); err != nil {
+		t.Fatal(err)
+	}
+	waitDesktop(t, "upgraded tray goes away when the service stops", func() bool { return len(items()) == 0 })
 }
 
 func assertLinuxTrayArtwork(t *testing.T, bus *dbus.Conn, item dbus.BusObject) {

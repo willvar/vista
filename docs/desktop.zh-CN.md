@@ -15,6 +15,8 @@
 | macOS | 系统自带的 WKWebView |
 
 Linux 桌面模式使用 Wails Purego。构建不需要 GTK/WebKitGTK 开发头文件，服务和 CLI 模式也不依赖图形库。Linux 可执行文件仍需要系统 C 运行库。托盘使用桌面环境的 StatusNotifierItem 面板；没有可用托盘时显示窗口。
+Linux 服务继承了用户消息总线但没有继承显示变量时，如果该桌面的托盘可用，托盘进程可以复用该登录会话的显示信息。
+更换可执行文件后，新托盘等旧桌面实例释放占用，再接管。
 
 ## macOS 上的首次启动
 
