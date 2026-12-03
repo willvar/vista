@@ -16,6 +16,33 @@ const liveRunVisible = `l.from_sequence IS NULL
 const frozenRunVisible = `EXISTS(SELECT 1 FROM messages m WHERE m.session_id=r.session_id AND m.run_id=r.id AND m.sequence>=b.from_sequence AND m.sequence<b.before_sequence)
     OR EXISTS(SELECT 1 FROM events e WHERE e.session_id=r.session_id AND json_extract(e.data,'$.runId')=+r.id AND e.sequence>=b.from_sequence AND e.sequence<b.before_sequence)`
 
+const frozenEventRange = `e.session_id=b.source_id AND e.sequence>=b.from_sequence AND e.sequence<b.before_sequence`
+
+const frozenEventVisible = `e.kind NOT GLOB 'input_*'
+ AND e.kind NOT IN ('conversation_reverted','runtime_event','runtime_delivered','run_cancel_requested','run_restart_pending','session_renamed','session_title','session_selection')
+ AND (e.kind NOT IN ('job','job_output','artifact') OR EXISTS(SELECT 1 FROM history_terminal_outputs o
+   WHERE o.session_id=b.branch_id AND o.source_id=e.session_id AND o.kind=CASE WHEN e.kind='job_output' THEN 'job' ELSE e.kind END
+   AND o.id=json_extract(e.data,'$.id')))
+ AND (e.kind<>'context_notice' OR COALESCE(json_extract(e.data,'$.checkpoint.throughSequence'),0)<b.before_sequence)`
+
+// Seek the last visible event in each range by (session_id, sequence).
+// Sorting just those candidates avoids building a transient index over history_events.
+const latestVisibleEventTime = `(SELECT created_at FROM (
+ SELECT sequence, created_at FROM (
+   SELECT e.sequence,e.created_at FROM events e WHERE e.session_id=sessions.id
+    AND e.sequence>=COALESCE((SELECT l.from_sequence FROM live_history_starts l WHERE l.session_id=sessions.id),1)
+   ORDER BY e.sequence DESC LIMIT 1
+ )
+ UNION ALL
+ SELECT picked.sequence,picked.created_at
+ FROM frozen_history_ranges b CROSS JOIN events picked
+ WHERE b.branch_id=sessions.id AND picked.session_id=b.source_id AND picked.sequence=(
+   SELECT e.sequence FROM events e
+   WHERE ` + frozenEventRange + ` AND (` + frozenEventVisible + `)
+   ORDER BY e.sequence DESC LIMIT 1
+ )
+) ORDER BY sequence DESC LIMIT 1)`
+
 var branchHistorySchema = []string{
 	`CREATE TABLE IF NOT EXISTS branch_history_spans (
   branch_id TEXT NOT NULL REFERENCES conversation_branches(branch_id) ON DELETE CASCADE,
@@ -63,13 +90,8 @@ var branchHistorySchema = []string{
  WHERE e.sequence>=COALESCE((SELECT l.from_sequence FROM live_history_starts l WHERE l.session_id=e.session_id),1)
  UNION ALL
  SELECT b.branch_id,e.sequence,e.kind,e.data,e.created_at
- FROM frozen_history_ranges b JOIN events e ON e.session_id=b.source_id AND e.sequence>=b.from_sequence AND e.sequence<b.before_sequence
- WHERE e.kind NOT GLOB 'input_*'
- AND e.kind NOT IN ('conversation_reverted','runtime_event','runtime_delivered','run_cancel_requested','run_restart_pending','session_renamed','session_title','session_selection')
- AND (e.kind NOT IN ('job','job_output','artifact') OR EXISTS(SELECT 1 FROM history_terminal_outputs o
-   WHERE o.session_id=b.branch_id AND o.source_id=e.session_id AND o.kind=CASE WHEN e.kind='job_output' THEN 'job' ELSE e.kind END
-   AND o.id=json_extract(e.data,'$.id')))
- AND (e.kind<>'context_notice' OR COALESCE(json_extract(e.data,'$.checkpoint.throughSequence'),0)<b.before_sequence)`,
+ FROM frozen_history_ranges b JOIN events e ON ` + frozenEventRange + `
+ WHERE ` + frozenEventVisible,
 	`CREATE VIEW IF NOT EXISTS history_output_chunks AS
  SELECT c.session_id,c.run_id,c.turn,c.offset,c.length,c.event_sequence FROM model_output_chunks c
  WHERE c.event_sequence>=COALESCE((SELECT l.from_sequence FROM live_history_starts l WHERE l.session_id=c.session_id),1)
