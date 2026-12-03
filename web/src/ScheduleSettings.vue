@@ -6,6 +6,9 @@ import type { RouteLocationNormalized } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { VistaAPIError, type ScheduleRule, type ScheduleRun, type ScheduleSnapshot, type ScheduleSummary } from '@vista/client'
 import { Alert, Button, Empty, InputNumber, Modal, Select } from './ui'
+import ScheduleClockInput from './ScheduleClockInput.vue'
+import ScheduleDateTimeInput from './ScheduleDateTimeInput.vue'
+import { scheduleClock, scheduleDateTime } from './state/scheduleTiming'
 import { useWorkspace } from './composables/useWorkspace'
 import { useStateQuery } from './composables/useStateQuery'
 import { useRouteLayer } from './composables/routeLayers'
@@ -28,9 +31,9 @@ onScopeDispose(() => lifetime.abort())
 const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 function format(at: number, timing?: ScheduleRule) {
   const timeZone = timing?.kind === 'interval' ? undefined : timing?.timezone
-  const options: Intl.DateTimeFormatOptions = timeZone && timeZone !== deviceZone()
-    ? { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone }
-    : { dateStyle: 'medium', timeStyle: 'short', timeZone }
+  const options: Intl.DateTimeFormatOptions = timeZone
+    ? { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'short', timeZone }
+    : { dateStyle: 'medium', timeStyle: 'short' }
   return new Intl.DateTimeFormat(locale.value, options).format(at)
 }
 const kindOptions = computed(() => [
@@ -72,11 +75,18 @@ const rule = computed<ScheduleRule | undefined>(() => {
   if (!timing) return
   const { kind, timezone } = timing
   switch (kind) {
-    case 'once': return { kind, timezone, at: timing.at || '' }
+    case 'once': return { kind, timezone, at: scheduleDateTime(timing.at) }
     case 'interval': return { kind, timezone, minutes: timing.minutes }
-    case 'daily': return { kind, timezone, time: timing.time || '' }
-    case 'weekly': return { kind, timezone, time: timing.time || '', weekday: timing.weekday ?? 1 }
+    case 'daily': return { kind, timezone, time: scheduleClock(timing.time) }
+    case 'weekly': return { kind, timezone, time: scheduleClock(timing.time), weekday: timing.weekday ?? 1 }
   }
+})
+const inputError = computed(() => {
+  const draft = editor.value?.rule, current = rule.value
+  if (!draft || !current) return ''
+  if (current.kind === 'once') return draft.at && !current.at ? t('scheduleDateTimeFormat') : ''
+  if (current.kind === 'daily' || current.kind === 'weekly') return draft.time && !current.time ? t('scheduleInvalidClock') : ''
+  return ''
 })
 const editorStale = computed(() => !!editor.value?.id && items.value.some(item => item.id === editor.value?.id && item.revision !== editor.value?.revision))
 const canSave = computed(() => !saving.value && !editorStale.value && !!editor.value?.name.trim() && !!editor.value.prompt.trim() && preview.value !== undefined)
@@ -260,21 +270,26 @@ watch(historyId, id => {
             <Select id="schedule-day" :value="editor.rule.weekday" :options="days" :disabled="saving"
               @update:value="value => { if (editor && value !== undefined) editor.rule.weekday = Number(value) }" />
           </FieldRoot>
-          <FieldRoot id="schedule-time" class="schedule-field" required :disabled="saving">
-            <FieldLabel>{{ t('scheduleTime') }}</FieldLabel>
-            <FieldInput v-if="editor.rule.kind === 'once'" v-model="editor.rule.at" type="datetime-local" class="ui-input" />
-            <FieldInput v-else v-model="editor.rule.time" type="time" class="ui-input" />
-          </FieldRoot>
+          <div class="schedule-field schedule-time-field">
+            <template v-if="editor.rule.kind === 'once'">
+              <label for="schedule-at">{{ t('scheduleTime') }}</label>
+              <ScheduleDateTimeInput id="schedule-at" v-model:value="editor.rule.at" :time-zone="editor.rule.timezone" :disabled="saving" :invalid="!!inputError" />
+            </template>
+            <template v-else>
+              <span id="schedule-clock-label">{{ t('scheduleTime') }}</span>
+              <ScheduleClockInput v-model:value="editor.rule.time" aria-labelledby="schedule-clock-label" :disabled="saving" :invalid="!!inputError" />
+            </template>
+          </div>
         </template>
       </div>
+      <p role="status" class="schedule-preview" :class="{ 'schedule-preview-error': inputError || previewError }">
+        {{ inputError || previewError || (preview ? t('scheduleNext', { time: format(preview, editor.rule) }) : preview === 0 ? t('scheduleNoNext') : '') }}
+      </p>
       <FieldRoot id="schedule-model" class="schedule-field" :disabled="saving">
         <FieldLabel>{{ t('model') }}</FieldLabel>
         <Select id="schedule-model" :value="editor.modelKey" :options="modelOptions" show-search option-filter-prop="searchText" option-label-prop="fullLabel"
           :disabled="saving" @update:value="value => { if (editor) editor.modelKey = typeof value === 'string' ? value : '' }" />
       </FieldRoot>
-      <p role="status" class="schedule-preview" :class="{ 'schedule-preview-error': previewError }">
-        {{ previewError || (preview ? t('scheduleNext', { time: format(preview, editor.rule) }) : preview === 0 ? t('scheduleNoNext') : '') }}
-      </p>
     </form>
     <template #footer>
       <Button :disabled="saving" @click="editorLayer.close">{{ t('cancel') }}</Button>
@@ -297,6 +312,7 @@ watch(historyId, id => {
 .schedule-editor { display: grid; gap: .85rem; }
 .schedule-field { display: grid; gap: .35rem; min-width: 0; }
 .schedule-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .65rem; }
+.schedule-time-field { grid-column: 1 / -1; }
 .schedule-field :deep(.ui-input-number), .schedule-field :deep(.ui-select) { width: 100%; }
 .schedule-preview { min-height: 1.4em; margin: 0; color: var(--muted); }
 .schedule-preview-error { color: var(--danger); }

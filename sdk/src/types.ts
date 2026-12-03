@@ -197,6 +197,7 @@ export type ScheduleRule = {
   timezone: string
   at?: string
   minutes?: number
+  /** Local daily or weekly time in HH:mm or HH:mm:ss. */
   time?: string
   weekday?: number
 }

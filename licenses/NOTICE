@@ -423,6 +423,11 @@ modernc.org/sqlite@v1.59.0
   Declared license: MIT
   LICENSE: 0e4c9a9b6c71019cbbea3bdc20b01223110a9035700f9c960c8fcbf78c2325ce
 
+@internationalized/date@3.12.4
+  Use: Frontend dependency
+  Declared license: Apache-2.0
+  LICENSE: 7dfe6526888bac51759c99f9a51262ba2711a8c12a067f2181609dd9a4066b84
+
 @internationalized/number@3.6.9
   Use: Frontend dependency
   Declared license: Apache-2.0
@@ -539,6 +544,16 @@ modernc.org/sqlite@v1.59.0
   LICENSE: 2e9d3d03c7f5bd727f8e53dda3795edc0873e6479d0cb32225b9390c1db72433
 
 @zag-js/core@1.47.0
+  Use: Frontend dependency
+  Declared license: MIT
+  LICENSE: 2e9d3d03c7f5bd727f8e53dda3795edc0873e6479d0cb32225b9390c1db72433
+
+@zag-js/date-picker@1.47.0
+  Use: Frontend dependency
+  Declared license: MIT
+  LICENSE: 2e9d3d03c7f5bd727f8e53dda3795edc0873e6479d0cb32225b9390c1db72433
+
+@zag-js/date-utils@1.47.0
   Use: Frontend dependency
   Declared license: MIT
   LICENSE: 2e9d3d03c7f5bd727f8e53dda3795edc0873e6479d0cb32225b9390c1db72433
