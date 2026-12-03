@@ -267,7 +267,7 @@ function fullOutputText(label: string) {
   return text
 }
 
-type MockOptions = { imageContents?: Record<string, Buffer>; attachmentRefs?: Record<string, ImageRef[]>; messages?: Message[]; jobs?: Job[]; outputContents?: Record<string, string>; outputFailures?: Record<string, number>; outputDelayMs?: number; outputGates?: Record<string, Promise<void>>; historyDelayMs?: number; indexDelayMs?: number; holdDetails?: Promise<void>; holdEarlierPages?: Promise<void> }
+type MockOptions = { openingRuns?: { runId: string; events: StreamEvent[] }[]; imageContents?: Record<string, Buffer>; attachmentRefs?: Record<string, ImageRef[]>; messages?: Message[]; jobs?: Job[]; outputContents?: Record<string, string>; outputFailures?: Record<string, number>; outputDelayMs?: number; outputGates?: Record<string, Promise<void>>; historyDelayMs?: number; indexDelayMs?: number; holdDetails?: Promise<void>; holdEarlierPages?: Promise<void> }
 async function mockExecution(page: Page, origin: string, source = replayEvents(), options: MockOptions = {}) {
   const events = source
   replaySources.set(page, events)
@@ -391,7 +391,7 @@ async function mockExecution(page: Page, origin: string, source = replayEvents()
       if (checklist && !recent.some(event => event.sequence === checklist.sequence)) recent.push(checklist)
       recent.sort((a, b) => a.sequence - b.sequence)
       const runtimeStart = [...events].reverse().find(event => event.kind === 'run_started')
-      return reply({ ...checkpoint(), ...(runtimeStart ? { currentRun: { id: runtimeStart.data.runId, startedAt: runtimeStart.createdAt } } : {}), messages: displayMessages(), events: recent, queuedInputs: [], hasOlder: false, hasOlderEvents: events.length >= 100 })
+      return reply({ ...checkpoint(), ...(url.searchParams.get('opening') === '1' ? { openingRuns: options.openingRuns } : {}), ...(runtimeStart ? { currentRun: { id: runtimeStart.data.runId, startedAt: runtimeStart.createdAt } } : {}), messages: displayMessages(), events: recent, queuedInputs: [], hasOlder: false, hasOlderEvents: events.length >= 100 })
     }
     if (path.endsWith('/messages')) return reply(displayMessages())
     if (path.endsWith('/artifacts')) return reply(artifacts.slice(-200))
@@ -1068,6 +1068,41 @@ test('complete saved replies open before held execution details @responsive', as
     await answer.getByRole('button', { name: 'Copy reply', exact: true }).click()
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(reply.content)
   } finally { release() }
+})
+
+test('a complete opening seed lays out saved text and tool rows without per-run reads', { tag: '@responsive' }, async ({ page, mockOrigin }) => {
+  const runId = 'seed-tail', createdAt = '2026-01-01T12:00:00Z'
+  const user: Message = { id: 'seed-user', runId, sequence: 1, role: 'user', content: 'Review this.', createdAt }
+  const reply: Message = { id: 'seed-reply', runId, sequence: 6, role: 'assistant', content: 'Review complete.', createdAt }
+  const source: StreamEvent[] = [{ sequence: 1, kind: 'message', data: user, createdAt }]
+  for (let seq = 2; seq < 6; seq++) source.push({ sequence: seq, kind: 'tool', data: { runId, status: 'succeeded', tool: { callId: `seed-${seq}`, name: 'read_file', summary: 'Read source' }, content: '{}' }, createdAt })
+  source.push({ sequence: 6, kind: 'run_finished', data: { runId, status: 'succeeded', message: reply }, createdAt })
+  const reads: string[] = []
+  page.on('request', request => {
+    if (/\/runs\/[^/]+\/(main-outputs|overview)(?:\?|$)/.test(request.url())) reads.push(request.url())
+  })
+  await page.addInitScript(() => {
+    function first() {
+      const list = document.querySelector<HTMLElement>('.messages:not([inert])')
+      if (!list) { requestAnimationFrame(first); return }
+      const reply = list.querySelector<HTMLElement>('.message-row.assistant')
+      const row = list.querySelector('.trace-step-row')
+      const pad = getComputedStyle(list.querySelector('.message-space')!)
+      document.documentElement.dataset.seedFirst = String(!!reply && (row !== null || reply.offsetHeight >= list.clientHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom) - 1))
+    }
+    requestAnimationFrame(first)
+  })
+  const fixture = await mockExecution(page, mockOrigin, source, { messages: [user, reply], openingRuns: [{ runId, events: source }] })
+  await expect(page.locator('html')).toHaveAttribute('data-seed-first', 'true')
+  const answer = page.locator('article.assistant:not(.main-output)')
+  await expect(answer.locator('.markdown')).toHaveText(reply.content)
+  // The native bottom can show the reply's footer while its opening line is
+  // clipped by the shortest landscape viewport. Measure the row and anchor.
+  await expect(answer).toBeInViewport()
+  await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
+  expect(fixture.historyPages).toEqual([''])
+  expect(reads).toEqual([])
+  expect(fixture.unexpected).toEqual([])
 })
 
 test('long chronological execution uses native rows and loads full outputs only on request', async ({ page, mockOrigin }, testInfo) => {

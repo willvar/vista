@@ -12,6 +12,7 @@ export function useConversationScroll(options: {
   session: WatchSource<string | undefined>
   prepared: Ref<boolean>
   openingReady?: Ref<boolean>
+  seedRow?: (row: TimelineEntry) => boolean
   readableSavedReply?: (row: TimelineEntry) => boolean
   rowReady?: (row: TimelineEntry) => boolean
   missing: Ref<Set<string>>
@@ -24,6 +25,11 @@ export function useConversationScroll(options: {
   const first = shallowRef<Boundary>(), last = shallowRef<Boundary>()
   const earlierOpened = ref(false)
   const windowReady = ref(!options.viewportBudget)
+  const seedExhausted = ref(false)
+  const fittingSeed = computed(() => {
+    const tail = available.value.at(-1)
+    return !seedExhausted.value && !!tail && !!options.seedRow?.(tail)
+  })
   const collapsedSizes = new Map<string, number>()
   let refit = !!options.viewportBudget
   let measuredWidth = 0, olderWindow: Promise<void> | undefined
@@ -393,17 +399,25 @@ export function useConversationScroll(options: {
     const space = view.firstElementChild
     const style = space && getComputedStyle(space)
     const padding = (parseFloat(style?.paddingTop || '0') || 0) + (parseFloat(style?.paddingBottom || '0') || 0)
+    const screen = Math.max(1, view.clientHeight - padding)
     const budget = Math.max(0, view.clientHeight * 2 - padding)
     let total = 0
     for (let index = end - 1; index >= 0; index--) {
       const row = all[index]!
       const size = collapsedSizes.get(row.key)
       const missing = options.missing.value.has(row.key)
+      if (!presented.value && fittingSeed.value && !options.seedRow?.(row)) {
+        if (total >= screen) { fitted(all[index + 1]); return }
+        // A taller viewport may outgrow the bounded seed. Keep the regular
+        // opening path instead of blocking on multiple older executions.
+        seedExhausted.value = true
+      }
       if (!size || missing) {
+        if (!presented.value && fittingSeed.value && total >= screen) { fitted(all[index + 1]); return }
         // A measured complete saved reply can be read before related trace
         // rows are known. Older content remains reachable in the same order.
         const tail = all[end - 1]
-        if (!presented.value && total > 0 && tail && options.readableSavedReply?.(tail)) {
+        if (!presented.value && !fittingSeed.value && total > 0 && tail && options.readableSavedReply?.(tail)) {
           fitted(all[index + 1]); return
         }
         // A cold body above the first readable screen must not hold that
@@ -413,7 +427,7 @@ export function useConversationScroll(options: {
         }
         // Keep the existing range while a mounted body is pending. Rows that
         // are already outside it can be measured on the next frame.
-        if (index < start) bound(first, row)
+        if (index < start) bound(first, all[Math.max(0, index - (!presented.value && fittingSeed.value ? 4 : 0))])
         return
       }
       if (total > 0 && total + size > budget) {
@@ -655,7 +669,7 @@ export function useConversationScroll(options: {
     follow('auto', true)
     presenting = undefined
     const tail = rows.value.at(-1)
-    const readable = !location.value && tail && options.readableSavedReply?.(tail) && viewport.value.some(row => row.key === tail.key)
+    const readable = !fittingSeed.value && !location.value && tail && options.readableSavedReply?.(tail) && viewport.value.some(row => row.key === tail.key)
     if ((!windowReady.value && !location.value) || !readable && options.openingReady &&
       (!options.openingReady.value || viewport.value.some(item => options.missing.value.has(String(item.key))))) return
     refitWhenOpeningReady = !!readable && options.openingReady?.value === false
@@ -663,7 +677,7 @@ export function useConversationScroll(options: {
     refit = false
     readingAnchor = anchorAt(element.value?.scrollTop || 0)
   }
-  watch([options.prepared, () => options.openingReady?.value, options.missing, windowReady], () => { void present() }, { immediate: true, flush: 'post' })
+  watch([options.prepared, () => options.openingReady?.value, options.missing, windowReady, fittingSeed], () => { void present() }, { immediate: true, flush: 'post' })
   watch(() => options.openingReady?.value, ready => {
     if (!ready || !refitWhenOpeningReady) return
     refitWhenOpeningReady = false
@@ -675,6 +689,7 @@ export function useConversationScroll(options: {
   watch(options.session, () => {
     generation++
     refitWhenOpeningReady = false
+    seedExhausted.value = false
     cancelDestination()
     first.value = undefined; last.value = undefined; earlierOpened.value = false; olderWindow = undefined
     seekEarlierAtEdge = false; touchStartY = undefined
@@ -706,6 +721,6 @@ export function useConversationScroll(options: {
   function refitOnResize() { if (options.viewportBudget) { refit = true; queueMeasure() } }
   window.addEventListener('resize', refitOnResize)
   onScopeDispose(() => { generation++; cancelDestination(); clearTimeout(idleTimer); releaseTouchTarget(); window.removeEventListener('blur', onBlur); window.removeEventListener('resize', refitOnResize); viewportObserver?.disconnect(); rowObserver?.disconnect(); cancelAnimationFrame(measureFrame) })
-  return { rows, layouts, viewport, demand, presented, loading, following, resolvingLocation, atStart, showJumpToLatest, dragging,
+  return { rows, layouts, viewport, demand, presented, fittingSeed, loading, following, resolvingLocation, atStart, showJumpToLatest, dragging,
     measure, follow, beginJump, showLatest, jump, inspect, beginLocation, revealLocation, restoreLocation, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onPointerDown, onKeyDown }
 }

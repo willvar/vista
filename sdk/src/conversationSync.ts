@@ -14,6 +14,7 @@ type Options = {
   client: Pick<VistaClient, 'request' | 'streamEvents'>; sessionId: string; scope?: number; signal: AbortSignal
   /** Recent message and event page size for initial reads and recovery (1–100). */
   snapshotLimit?: number
+  seedOpening?: boolean
   cursor: () => number; replySequence: () => number
   inputQueue: () => { count: number; paused: boolean }
   applyEvent: (event: StreamEvent, live: boolean) => void
@@ -63,6 +64,12 @@ export function createConversationSync(options: Options) {
       || snapshot.events.some(event => !Number.isSafeInteger(event.sequence) || event.sequence <= 0 || event.sequence > snapshot.throughSequence || typeof event.kind !== 'string' || !event.data || typeof event.data !== 'object')) {
       throw new Error('Invalid conversation snapshot')
     }
+    const runs = snapshot.openingRuns
+    if (runs !== undefined && (!Array.isArray(runs) || runs.length > 2 || new Set(runs.map(run => run?.runId)).size !== runs.length
+      || runs.some(run => typeof run?.runId !== 'string' || !run.runId || !Array.isArray(run.events) || !run.events.length || run.events.some((event, index) =>
+        !Number.isSafeInteger(event?.sequence) || event.sequence <= (run.events[index - 1]?.sequence ?? 0) || event.sequence > snapshot.throughSequence
+        || typeof event.kind !== 'string' || event.data?.runId !== run.runId))
+      || runs.reduce((size, run) => size + run.events.length, 0) > 100)) throw new Error('Invalid opening history seed')
   }
   function queueMismatch(point: SyncCheckpoint) {
     if (point.throughSequence !== options.cursor()) return false
@@ -70,8 +77,10 @@ export function createConversationSync(options: Options) {
     return queue.count !== (point.session.pendingInputCount || 0) || queue.paused !== !!point.session.inputQueuePaused
   }
   async function rebuild() {
-    const query = options.snapshotLimit === undefined ? '' : `?limit=${encodeURIComponent(options.snapshotLimit)}`
-    const snapshot = await read<ConversationSnapshot>(`${base}/snapshot${query}`)
+    const params = new URLSearchParams()
+    if (options.snapshotLimit !== undefined) params.set('limit', String(options.snapshotLimit))
+    if (!initialized && options.seedOpening) params.set('opening', '1')
+    const snapshot = await read<ConversationSnapshot>(`${base}/snapshot${params.size ? `?${params}` : ''}`)
     validate(snapshot)
     if (!active()) return
     options.applySnapshot(snapshot, preferLatest)

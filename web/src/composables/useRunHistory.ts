@@ -9,6 +9,7 @@ type RunHistoryOptions = RunTraceRange & {
   first: number
   events: StreamEvent[]
   recentOnly?: boolean
+  openingEvents?: StreamEvent[]
 }
 
 export type RunHistoryCache = {
@@ -215,7 +216,7 @@ export function useRunHistory(client: VistaClient, options: RunHistoryOptions, e
     return request
   }
 
-  watch(() => [options.sessionId, options.runId, options.after, options.through], () => {
+  watch(() => [options.sessionId, options.runId, options.after, options.through, options.openingEvents], () => {
     controller.abort()
     controller = new AbortController()
     before = 0
@@ -248,10 +249,15 @@ export function useRunHistory(client: VistaClient, options: RunHistoryOptions, e
       throughSequence = currentCache.throughSequence || 0
       catchupTarget = rangeLast(Math.max(lastLiveSequence(), overview.value?.throughSequence || 0))
       hasMore.value = currentCache.hasMore ?? true
+    } else if (options.openingEvents) {
+      // Complete presentation data for this run. Individual tool bodies
+      // still go through loadNode when opened.
+      history.value = new Map(options.openingEvents.filter(inRange).map(event => [event.sequence, event]))
+      hasMore.value = false
     }
     const finished = options.through !== undefined || !!overview.value?.finishedAt || [...history.value.values()].some(event => event.kind === 'run_finished')
     const liveBackground = [...overview.value?.events || [], ...history.value.values()].some(event => event.kind === 'agent_task' && event.data?.task?.join === 'detached')
-    if (!overview.value || resumed && (!finished || liveBackground)) void loadOverview()
+    if (!options.openingEvents && (!overview.value || resumed && (!finished || liveBackground))) void loadOverview()
     if (expanded.value) void load()
   }, { immediate: true })
   watch(expanded, value => { if (value && (hasMore.value || catchupTarget > throughSequence)) void load() }, { immediate: true })

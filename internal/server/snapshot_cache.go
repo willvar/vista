@@ -18,6 +18,7 @@ type snapshotCacheKey struct {
 	ID       string
 	Revision store.SnapshotRevision
 	Limit    int
+	Opening  bool
 }
 
 type idleSnapshotCache struct {
@@ -44,10 +45,18 @@ func (a *App) conversationSnapshot(w http.ResponseWriter, r *http.Request, id st
 		}
 		limit = n
 	}
+	var opening bool
+	if values := r.URL.Query()["opening"]; len(values) != 0 {
+		if len(values) != 1 || values[0] != "1" {
+			http.Error(w, "invalid snapshot opening flag", http.StatusBadRequest)
+			return
+		}
+		opening = true
+	}
 	ctx := r.Context()
 	w.Header().Set("Cache-Control", "no-store")
 	rev, versioned := a.store.SnapshotRevision(ctx)
-	key := snapshotCacheKey{id, rev, limit}
+	key := snapshotCacheKey{id, rev, limit, opening}
 	if versioned {
 		if body, ok := a.idleSnapshots.get().GetIfPresent(key); ok {
 			w.Header().Set("Content-Type", "application/json")
@@ -55,7 +64,11 @@ func (a *App) conversationSnapshot(w http.ResponseWriter, r *http.Request, id st
 			return
 		}
 	}
-	snapshot, err := a.store.ConversationSnapshot(ctx, id, limit)
+	load := a.store.ConversationSnapshot
+	if opening {
+		load = a.store.ConversationOpeningSnapshot
+	}
+	snapshot, err := load(ctx, id, limit)
 	if err != nil {
 		http.Error(w, "could not load conversation snapshot", 500)
 		return
