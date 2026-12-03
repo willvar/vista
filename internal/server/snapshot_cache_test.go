@@ -46,7 +46,7 @@ func TestIdleSnapshotCacheNeverReusesUnversionedMetadata(t *testing.T) {
 	if !ok {
 		t.Fatal("missing revision")
 	}
-	entry, ok := a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, store.MaxConversationSnapshotLimit})
+	entry, ok := a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, store.MaxConversationSnapshotLimit, false})
 	if !ok || !bytes.Equal(x, entry) || !bytes.Equal(x, read("")) {
 		t.Fatal("idle snapshot was not reused")
 	}
@@ -73,9 +73,21 @@ func TestIdleSnapshotCacheNeverReusesUnversionedMetadata(t *testing.T) {
 		exact.HasOlder || exact.HasOlderEvents || len(exact.Messages) != 50 || len(exact.Events) != 50 {
 		t.Fatal("changing the page size changed committed state or returned the wrong history window")
 	}
-	entry, ok = a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, 3})
+	entry, ok = a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, 3, false})
 	if !ok || !bytes.Equal(compact, entry) || !bytes.Equal(compact, read("?limit=3")) || !bytes.Equal(x, read("")) || len(compact) >= len(x) {
 		t.Fatal("snapshot sizes did not remain separate in the cache")
+	}
+	seeded := read("?limit=3&opening=1")
+	var opening store.ConversationSnapshot
+	if err = json.Unmarshal(seeded, &opening); err != nil {
+		t.Fatal(err)
+	}
+	if len(opening.OpeningRuns) != 2 || opening.OpeningRuns[0].RunID != "run-24" || opening.OpeningRuns[1].RunID != "run-23" ||
+		opening.ThroughSequence != small.ThroughSequence || len(opening.Events) != len(small.Events) || len(opening.Messages) != len(small.Messages) {
+		t.Fatalf("opening changed the durable snapshot or missed the complete tail: %#v", opening.OpeningRuns)
+	}
+	if !bytes.Equal(seeded, read("?limit=3&opening=1")) || !bytes.Equal(compact, read("?limit=3")) || bytes.Contains(compact, []byte(`"openingRuns"`)) {
+		t.Fatal("opening cache entry replaced the ordinary snapshot")
 	}
 	if err = s.SetPinned(ctx, id, true); err != nil {
 		t.Fatal(err)
@@ -87,12 +99,15 @@ func TestIdleSnapshotCacheNeverReusesUnversionedMetadata(t *testing.T) {
 	if _, _, err = s.BeginRun(ctx, id, "working", "current", "new input"); err != nil {
 		t.Fatal(err)
 	}
+	if bytes.Contains(read("?limit=3&opening=1"), []byte(`"openingRuns"`)) {
+		t.Fatal("active conversation advertised a complete opening seed")
+	}
 	_ = read("")
 	version, ok = s.SnapshotRevision(ctx)
 	if !ok {
 		t.Fatal("missing active revision")
 	}
-	if _, ok = a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, store.MaxConversationSnapshotLimit}); ok {
+	if _, ok = a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, store.MaxConversationSnapshotLimit, false}); ok {
 		t.Fatal("active snapshot was cached")
 	}
 }

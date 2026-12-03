@@ -1,6 +1,6 @@
 import { profileStorageKey } from '../client/profileScope.ts'
 import { attachmentPaths, nativeAttachment, nativeAttachmentPath, serviceDrafts, type DraftInput } from './serviceDrafts.ts'
-import { computed, onScopeDispose, reactive, ref, toRefs, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, reactive, ref, shallowRef, toRefs, watch, type Ref } from 'vue'
 import { VistaAPIError, mergeSessionMetadata, restoreConversationSnapshot, createConversationSync, appendMessage, createConversationState, messageResults, runResults, pruneConversationWindow, reduceConversationEvent, replyTraceSegments, trailingTraceSegment, conversationItems, displayBodyVersion, displayOutputKey, hydrateMainOutput, mainOutputKey, mainOutputText, mergeMainOutputs, confirmInputEvent, projectInputQueue, jobActive } from '@vista/client'
 import type { VistaClient, MessageDraft, HistoryChange, ImageRef, ConversationSyncStatus, ConversationSyncDiagnostics, Artifact, ConversationSnapshot, CompactionStatus, ContextUsage, Job, MainOutput, Message, ModelCatalog, OutputView, QuestionAnswer, QueuedInput, SendMessageResult, Session, SessionActionPreview, StreamEvent, ReplyTraceSegment, ConversationItem, MainOutputRecord } from '@vista/client'
 import { toolOperationLabelKey, compactTraceText, toolSummaryText } from '../state/runTrace.ts'
@@ -46,6 +46,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   const synchronization = ref<ConversationSyncStatus>({ phase: 'ready' })
   const syncDiagnostics = ref<ConversationSyncDiagnostics | null>(null)
   const snapshotReady = ref(false)
+  const openingRuns = shallowRef<NonNullable<ConversationSnapshot['openingRuns']>>([])
   const openingSessionId = ref('')
   const viewRevision = ref(0)
   let acknowledgedReplySequence = 0
@@ -408,6 +409,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       contextUsageRequest++
     }
     Object.assign(state, next)
+    openingRuns.value = snapshot.openingRuns || []
     // The synchronous history watcher must anchor against the restored rows.
     viewRevision.value++
     snapshotReady.value = true
@@ -427,7 +429,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (scope.sync) return scope.sync.start()
     const sync = scope.sync = createConversationSync({
       client, sessionId: scope.id, scope: scope.generation, signal: scope.controller.signal,
-      snapshotLimit: 20,
+      snapshotLimit: 20, seedOpening: true,
       cursor: () => state.lastEvent, replySequence: () => acknowledgedReplySequence,
       inputQueue: () => ({ count: state.queuedInputs.length, paused: state.inputQueuePaused }),
       applyEvent: (event, live) => { if (current(scope)) handleEvent(event, live) },
@@ -525,6 +527,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   })
   function loadMainOutputIndex(scope: Scope, runId: string): Promise<boolean> {
     if (!hasVisibleRun(runId)) return Promise.resolve(false)
+    if (openingRuns.value.some(run => run.runId === runId)) return Promise.resolve(true)
     const pending = indexedRuns.get(runId)
     if (pending) return pending.request
     const token = { request: Promise.resolve(false) }
@@ -576,6 +579,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     synchronization.value = { phase: 'ready' }
     syncDiagnostics.value = null
     snapshotReady.value = false
+    openingRuns.value = []
     acknowledgedReplySequence = 0
     auxiliaryRevision++
     readingSequence = 0
@@ -1337,7 +1341,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   return {
     editingMessage, editingHistory, beginEditMessage, cancelEditMessage, previewWithdrawal, withdrawMessage, rollbackFailure, sessionAction, decideSessionAction,
     draftPhase: persisted?.phase, refreshDraft, retryDraft, flushDrafts: () => persisted?.flush(),
-    ...refs, displayMessages, readOutputIndexes, readDisplayOutput, releaseDisplayOutput, olderActivity, hasOlderActivity, activityPaging, paging, selectedModel, selectedModelInfo,
+    ...refs, openingRuns, displayMessages, readOutputIndexes, readDisplayOutput, releaseDisplayOutput, olderActivity, hasOlderActivity, activityPaging, paging, selectedModel, selectedModelInfo,
     selectedReasoning, reasoningChoices, canAttachImage, attachedImages, attachedPreviewURLs,
     selectedProcessingTier, processingTiers, chooseProcessingTier, modelOverrideKey, chooseModelOverride, canChooseModel, pendingModelLocked,
      pendingInputs, inputQueuePaused, pendingBusy, mutateInput, resumeInputs, compaction, compacting, compactionResult, contextUsage, canCompact, compactSession, manualCompacting, compactionRequestPending, continueAfterCompaction, fillContinueDraft,

@@ -137,6 +137,7 @@ The regular WebUI Restart intentionally keeps the actual port; it does not promo
 
 `GET /api/sessions/<id>/snapshot` reads the core conversation view and its `throughSequence` boundary in one SQLite transaction.
 It includes current execution/pending state, the latest formal reply sequence, bounded recent messages/events, message result metadata, and the latest rollback sequence.
+`opening=1` opts into a bounded display seed for up to two complete, contiguous, idle runs in the live history range. It carries compact tool previews and text span boundaries at the same snapshot revision; it neither replaces the ordinary snapshot page nor advances replay. Ineligible or oversize runs use the existing history reads.
 Optional `limit` (1–100, default 100) bounds each message and event page independently of the checkpoint; WebUI requests 20 and loads older history through the existing cursor-based reads.
 Older root progress outside the recent event page is included separately from its pagination boundary.
 Snapshot and run-overview lookups seek by event kind or run and sequence; model results are read only for the saved reply and summary intervals on the message page.

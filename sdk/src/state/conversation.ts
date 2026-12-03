@@ -284,6 +284,12 @@ export function restoreConversationSnapshot(old: ConversationState, snapshot: Co
   next.hasOlder = snapshot.hasOlder
   next.jobs = old.jobs; next.artifacts = old.artifacts
   for (const event of snapshot.events) next = reduceConversationEvent(next, event)
+  // A complete opening run can prepare its visible output spans without
+  // replaying display records as durable events or fetching the run index.
+  for (const run of snapshot.openingRuns || []) {
+    const outputs = run.events.reduce<MainOutputRecord[]>((records, event) => reduceMainOutputEvent(records, event), [])
+    next.mainOutputs = [...next.mainOutputs.filter(output => output.runId !== run.runId), ...outputs]
+  }
   next.lastEvent = snapshot.throughSequence
   // The transaction owns the queue at this boundary, including inputs whose
   // lifecycle records are outside the recent event window. Retain only HTTP

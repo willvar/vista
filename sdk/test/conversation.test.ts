@@ -495,3 +495,21 @@ test('a latest-window recovery does not join two disjoint message ranges', () =>
   assert.deepEqual(browsing.messages.map(item => item.id), ['old'])
   assert.equal(browsing.hasNewer, true)
 })
+
+test('opening-only run events restore text spans without replaying its old events', () => {
+  const runId = 'tail'
+  const reply = { id: 'answer', runId, sequence: 5, role: 'assistant', content: 'headtail', createdAt: '', outputTurn: 1, outputBytes: 8 }
+  const session = { id: 's', title: '', modelKey: '', open: true, running: false, executing: false, createdAt: '' }
+  const restored = restoreConversationSnapshot(createConversationState(), {
+    session, throughSequence: 5, messages: [reply], events: [], queuedInputs: [], hasOlder: true, hasOlderEvents: true,
+    openingRuns: [{ runId, events: [
+      { sequence: 2, kind: 'model_delta', data: { runId, turn: 1, content: 'head' } },
+      { sequence: 3, kind: 'tool', data: { runId, tool: { name: 'read_file' } } },
+      { sequence: 4, kind: 'model_delta', data: { runId, turn: 1, content: 'tail' } },
+      { sequence: 5, kind: 'run_finished', data: { runId } },
+    ] }],
+  })
+  assert.equal(restored.lastEvent, 5)
+  assert.deepEqual(restored.processEvents, [])
+  assert.deepEqual(restored.mainOutputs[0]?.spans.map(x => [x.sequence, x.offset, x.endOffset]), [[2, 0, 4], [4, 4, 8]])
+})

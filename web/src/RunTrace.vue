@@ -27,6 +27,7 @@ const props = defineProps<{
   paused: boolean
   detailed: boolean
   recentOnly: boolean
+  openingEvents?: StreamEvent[]
 }>()
 const emit = defineEmits<{ inspect: [event?: Event]; entries: [value: TraceTimelineEntry[], ready: boolean]; measure: [element: Element | null] }>()
 const { t } = useI18n()
@@ -141,7 +142,7 @@ function expandNodes(keys: string[]) {
 watch([hasDetails, () => props.detailed], ([details, visible]) => { if (details && visible) expanded.value = true }, { immediate: true })
 const orphanAgents = computed(() => agents.value.filter(entry => entry.task.id !== 'main' && !entry.task.nodes.length))
 const showStatus = computed(() => !!overviewFailure.value || debugMode.value || !!failure.value || emptyReply.value)
-const timelineReady = computed(() => segmentActive.value || (!overviewLoading.value && (!!overview.value || !!overviewFailure.value)
+const timelineReady = computed(() => !!props.openingEvents || segmentActive.value || (!overviewLoading.value && (!!overview.value || !!overviewFailure.value)
   && (!props.detailed || !hasDetails.value || ready.value)))
 const showLoading = computed(() => props.detailed && !timelineReady.value)
 const statusEntry = computed(() => ({

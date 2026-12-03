@@ -16,7 +16,7 @@ function snapshot(sequence = 1): ConversationSnapshot {
   return { session: { id: 's', title: '', modelKey: '', open: true, running: false, executing: false, createdAt: '', latestReplySequence: sequence },
     throughSequence: sequence, messages: [{ id: `m${sequence}`, sequence, runId: 'r', role: 'assistant', content: 'reply', createdAt: '' }], events: [], hasOlder: false, queuedInputs: [], hasOlderEvents: false }
 }
-function fixture(t: TestContext, read?: (path: string) => Promise<unknown> | undefined, snapshotLimit?: number) {
+function fixture(t: TestContext, read?: (path: string) => Promise<unknown> | undefined, snapshotLimit?: number, seedOpening?: boolean) {
   const controller = new AbortController()
   t.after(() => controller.abort())
   const requests: string[] = [], streams: EventStreamOptions[] = [], applied: number[] = [], rebuilt: number[] = []
@@ -31,7 +31,7 @@ function fixture(t: TestContext, read?: (path: string) => Promise<unknown> | und
     },
     async streamEvents(_id, options) { streams.push(options); await options.beforeConnect?.() },
   }
-  const sync = createConversationSync({ client, sessionId: 's', signal: controller.signal, snapshotLimit,
+  const sync = createConversationSync({ client, sessionId: 's', signal: controller.signal, snapshotLimit, seedOpening,
     cursor: () => cursor, replySequence: () => reply, inputQueue: () => ({ count: queueCount, paused: queuePaused }),
     applyEvent(item) { if (failEvent) throw new Error('apply failed'); applied.push(item.sequence); cursor = item.sequence; reply = item.sequence },
     applySnapshot(view) { queueCount = view.queuedInputs.length; queuePaused = !!view.session.inputQueuePaused; rebuilt.push(view.throughSequence); cursor = view.throughSequence; reply = view.session.latestReplySequence || 0 },
@@ -222,5 +222,20 @@ test('a foreground follower restores a committed reply without paging through in
   await f.streams[1]!.beforeConnect!()
   assert.deepEqual(f.requests, ['/sessions/s/snapshot?limit=20', '/sessions/s/checkpoint', '/sessions/s/snapshot?limit=20'])
   assert.deepEqual(f.rebuilt, [1, 5000])
+  assert.deepEqual(f.applied, [])
+})
+
+test('the optional display seed is only requested on opening and cannot advance recovery', async t => {
+  let view: ConversationSnapshot = { ...snapshot(5), openingRuns: [{ runId: 'r', events: [{ sequence: 3, kind: 'tool', data: { runId: 'r' } }] }] }
+  const f = fixture(t, path => path.includes('/snapshot') || path.endsWith('/checkpoint') ? Promise.resolve(view) : undefined, 20, true)
+  await f.sync.start()
+  await f.streams[0]!.onCheckpoint!(view)
+  assert.equal(f.cursor, 5)
+  assert.deepEqual(f.applied, [])
+  view = snapshot(2000)
+  await f.sync.foreground(() => true)
+  await f.streams[1]!.beforeConnect!()
+  assert.deepEqual(f.requests, ['/sessions/s/snapshot?limit=20&opening=1', '/sessions/s/checkpoint', '/sessions/s/snapshot?limit=20'])
+  assert.deepEqual(f.rebuilt, [5, 2000])
   assert.deepEqual(f.applied, [])
 })

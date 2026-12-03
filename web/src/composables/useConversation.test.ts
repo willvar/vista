@@ -176,7 +176,7 @@ function fixture(t: TestContext, response?: (path: string, options?: RequestInit
     ...createVistaClient({ fetch: async () => { throw new Error('Unexpected request') } }),
     async request<T>(path: string, options?: RequestInit): Promise<T> {
       // Match snapshots by endpoint; contract tests check the actual URL.
-      if (path.endsWith('/snapshot?limit=20')) path = path.slice(0, -'?limit=20'.length)
+      if (path.includes('/snapshot?')) path = path.split('?')[0]!
       const custom = response?.(path, options)
       if (custom) return await custom as T
       if (path === '/sessions') return sessions.value as T

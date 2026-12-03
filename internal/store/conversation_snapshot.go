@@ -20,16 +20,17 @@ type SyncCheckpoint struct {
 
 type ConversationSnapshot struct {
 	SyncCheckpoint
-	Messages       []Message         `json:"messages"`
-	Events         []Event           `json:"events"`
-	QueuedInputs   []PendingInput    `json:"queuedInputs"`
-	HasOlder       bool              `json:"hasOlder"`
-	HasOlderEvents bool              `json:"hasOlderEvents"`
-	EventsBefore   int64             `json:"eventsBefore"`
-	Results        []Event           `json:"-"`
-	Boundaries     map[string]int64  `json:"-"`
-	Efforts        map[string]string `json:"-"`
-	CurrentRun     *RunClock         `json:"currentRun,omitempty"`
+	Messages       []Message                `json:"messages"`
+	Events         []Event                  `json:"events"`
+	QueuedInputs   []PendingInput           `json:"queuedInputs"`
+	HasOlder       bool                     `json:"hasOlder"`
+	HasOlderEvents bool                     `json:"hasOlderEvents"`
+	EventsBefore   int64                    `json:"eventsBefore"`
+	Results        []Event                  `json:"-"`
+	Boundaries     map[string]int64         `json:"-"`
+	Efforts        map[string]string        `json:"-"`
+	CurrentRun     *RunClock                `json:"currentRun,omitempty"`
+	OpeningRuns    []ConversationOpeningRun `json:"openingRuns,omitempty"`
 }
 
 // RunClock is bounded state for the composer, independent of history paging.
@@ -121,6 +122,16 @@ const MaxConversationSnapshotLimit = 100
 // ConversationSnapshot keeps the core view and its replay boundary in the same
 // SQLite read transaction. Auxiliary UI reads cannot block its establishment.
 func (s *Store) ConversationSnapshot(ctx context.Context, id string, limit int) (ConversationSnapshot, error) {
+	return s.conversationSnapshot(ctx, id, limit, false)
+}
+
+// ConversationOpeningSnapshot includes a compact display seed when the recent
+// saved history can supply it within the opening budget.
+func (s *Store) ConversationOpeningSnapshot(ctx context.Context, id string, limit int) (ConversationSnapshot, error) {
+	return s.conversationSnapshot(ctx, id, limit, true)
+}
+
+func (s *Store) conversationSnapshot(ctx context.Context, id string, limit int, opening bool) (ConversationSnapshot, error) {
 	var snapshot ConversationSnapshot
 	if limit < 1 || limit > MaxConversationSnapshotLimit {
 		return snapshot, errors.New("invalid conversation snapshot limit")
@@ -162,6 +173,11 @@ func (s *Store) ConversationSnapshot(ctx context.Context, id string, limit int) 
 		}
 		if latest.ID != "" {
 			activeRun = latest.ID
+		}
+		if opening && !snapshot.Session.Running && !snapshot.Session.Executing && snapshot.Session.Pending == nil && len(snapshot.QueuedInputs) == 0 {
+			if snapshot.OpeningRuns, err = view.openingRuns(ctx, id, snapshot.Messages); err != nil {
+				return err
+			}
 		}
 		if snapshot.Results, snapshot.Boundaries, snapshot.Efforts, err = view.MessagePageResults(ctx, id, snapshot.Messages); err != nil {
 			return err
