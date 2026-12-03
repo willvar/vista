@@ -2970,17 +2970,17 @@ test('token usage uses compact K and M values with exact hover counts in English
     const usage = page.locator('article.assistant .message-model-results')
     const footer = usage.locator('.token-usage')
     await expect(footer).toHaveText(language === 'en'
-      ? '· input 7.9M · output 25.5K · cached 6.5M · reasoning 16.9K tokens'
-      : '· 输入 7.9M · 输出 25.5K · 缓存 6.5M · 推理 16.9K')
+      ? '· input 7.9M · output 25.5K · cached 6.5M · Cache hit rate 81.6% · reasoning 16.9K tokens'
+      : '· 输入 7.9M · 输出 25.5K · 缓存 6.5M · 缓存命中率 81.6% · 推理 16.9K')
     await footer.hover()
     await expect(footer).toHaveAttribute('title', language === 'en'
-      ? 'input 7,934,540 · output 25,485 · cached 6,478,336 · reasoning 16,935 tokens'
-      : '输入 7,934,540 · 输出 25,485 · 缓存 6,478,336 · 推理 16,935')
+      ? 'input 7,934,540 · output 25,485 · cached 6,478,336 · Cache hit rate 81.6% · reasoning 16,935 tokens'
+      : '输入 7,934,540 · 输出 25,485 · 缓存 6,478,336 · 缓存命中率 81.6% · 推理 16,935')
     await usage.getByRole('button', { name: language === 'en' ? 'Model usage details' : '模型用量详情', exact: true }).click()
     const details = page.locator('.usage-details')
-    await expect(details.locator('.usage-summary dd')).toHaveText(compact)
+    await expect(details.locator('.usage-summary dd')).toHaveText([...compact.slice(0, 3), '81.6%', compact[3]])
     for (let index = 0; index < exact.length; index++) {
-      await expect(details.locator('.usage-summary dd').nth(index)).toHaveAttribute('title', exact[index])
+      await expect(details.locator('.usage-summary dd[title]').nth(index)).toHaveAttribute('title', exact[index])
       const cell = details.locator('tbody td').nth(index + 2)
       await expect(cell).toHaveText(compact[index])
       await expect(cell).toHaveAttribute('title', exact[index])
