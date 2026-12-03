@@ -267,7 +267,7 @@ function fullOutputText(label: string) {
   return text
 }
 
-type MockOptions = { openingRuns?: { runId: string; events: StreamEvent[] }[]; imageContents?: Record<string, Buffer>; attachmentRefs?: Record<string, ImageRef[]>; messages?: Message[]; jobs?: Job[]; outputContents?: Record<string, string>; outputFailures?: Record<string, number>; outputDelayMs?: number; outputGates?: Record<string, Promise<void>>; historyDelayMs?: number; indexDelayMs?: number; holdDetails?: Promise<void>; holdEarlierPages?: Promise<void> }
+type MockOptions = { compactSnapshot?: boolean; openingRuns?: { runId: string; events: StreamEvent[] }[]; imageContents?: Record<string, Buffer>; attachmentRefs?: Record<string, ImageRef[]>; messages?: Message[]; jobs?: Job[]; outputContents?: Record<string, string>; outputFailures?: Record<string, number>; outputDelayMs?: number; outputGates?: Record<string, Promise<void>>; historyDelayMs?: number; indexDelayMs?: number; holdDetails?: Promise<void>; holdEarlierPages?: Promise<void> }
 async function mockExecution(page: Page, origin: string, source = replayEvents(), options: MockOptions = {}) {
   const events = source
   replaySources.set(page, events)
@@ -391,7 +391,7 @@ async function mockExecution(page: Page, origin: string, source = replayEvents()
       if (checklist && !recent.some(event => event.sequence === checklist.sequence)) recent.push(checklist)
       recent.sort((a, b) => a.sequence - b.sequence)
       const runtimeStart = [...events].reverse().find(event => event.kind === 'run_started')
-      return reply({ ...checkpoint(), ...(url.searchParams.get('opening') === '1' ? { openingRuns: options.openingRuns } : {}), ...(runtimeStart ? { currentRun: { id: runtimeStart.data.runId, startedAt: runtimeStart.createdAt } } : {}), messages: displayMessages(), events: recent, queuedInputs: [], hasOlder: false, hasOlderEvents: events.length >= 100 })
+      return reply({ ...checkpoint(), ...(url.searchParams.get('opening') === '1' ? { openingRuns: options.openingRuns } : {}), ...(runtimeStart ? { currentRun: { id: runtimeStart.data.runId, startedAt: runtimeStart.createdAt } } : {}), messages: displayMessages(), events: options.compactSnapshot ? recent.map(compactToolEvent) : recent, queuedInputs: [], hasOlder: false, hasOlderEvents: events.length >= 100 })
     }
     if (path.endsWith('/messages')) return reply(displayMessages())
     if (path.endsWith('/artifacts')) return reply(artifacts.slice(-200))
@@ -463,8 +463,13 @@ async function mockExecution(page: Page, origin: string, source = replayEvents()
       const mainDeltas = events.filter(event => event.kind === 'model_delta' && !event.data.depth && (!event.data.taskId || event.data.taskId === 'main') && event.data.turn === Number(url.searchParams.get('turn')))
       const progressRead = mainDeltas.length > 0 && !messages.some(message => message.role === 'assistant' && message.outputTurn === Number(url.searchParams.get('turn')))
       ;(progressRead ? mainOutputReads : outputReads).push(path + url.search)
-      const rangedJob = path.includes('/jobs/') && url.searchParams.has('limit')
-      if (!rangedJob && (url.searchParams.get('full') !== '1' || url.searchParams.has('offset'))) {
+      const artifactPage = path.includes('/artifacts/')
+      const ranged = artifactPage || path.includes('/jobs/') && url.searchParams.has('limit')
+      if (artifactPage && (url.searchParams.has('full') || !url.searchParams.has('offset') || url.searchParams.get('limit') !== '65536')) {
+        unexpected.push(`Unbounded artifact read ${path}${url.search}`)
+        return route.fulfill({ status: 400, body: 'Expected one bounded artifact page' })
+      }
+      if (!ranged && (url.searchParams.get('full') !== '1' || url.searchParams.has('offset'))) {
         unexpected.push(`Paged output ${path}${url.search}`)
         return route.fulfill({ status: 400, body: 'Full output snapshots require full=1 and no offset' })
       }
@@ -481,14 +486,14 @@ async function mockExecution(page: Page, origin: string, source = replayEvents()
       }
       const content = outputContents.get(key) || (mainDeltas.length ? mainDeltas.map(event => event.data.content).join('') : fullOutputText(turn ? `Child report ${turn}` : `Tool output ${artifact?.id || job?.id}`))
       const total = Buffer.byteLength(content)
-      if (rangedJob) {
+      if (ranged) {
         const offset = Number(url.searchParams.get('offset'))
         const limit = Number(url.searchParams.get('limit'))
         const data = Buffer.from(content)
         let start = Math.min(offset, total), end = Math.min(offset + limit, total)
         while (start < total && (data[start] & 0xc0) === 0x80) start++
         while (end < total && (data[end] & 0xc0) === 0x80) end++
-        return reply({ content: data.subarray(start, end).toString(), offset: start, nextOffset: end, availableBytes: total, complete: !['starting', 'running'].includes(job?.status || '') })
+        return reply({ content: data.subarray(start, end).toString(), offset: start, nextOffset: end, availableBytes: total, complete: artifact?.complete ?? !['starting', 'running'].includes(job?.status || '') })
       }
       return reply({ content, offset: 0, nextOffset: total, availableBytes: total, lastSequence: mainDeltas.at(-1)?.sequence || events.at(-1)!.sequence, complete: job?.complete ?? true })
     }
@@ -697,7 +702,7 @@ test('consecutive lookups stay separate and an old failed step opens its origina
     await assertNoHorizontalOverflow(page)
   }
   expect(fixture.nodeReads).toEqual([failedSequence, failedSequence])
-  expect(fixture.outputReads).toEqual([`${path}?full=1`, `${path}?full=1`])
+  expect(fixture.outputReads).toEqual([`${path}?offset=0&limit=65536`, `${path}?offset=0&limit=65536`])
   expect(fixture.unexpected).toEqual([])
 })
 
@@ -2162,7 +2167,36 @@ test('child messages retain their stable identities, full assignments and delega
   await page.screenshot({ path: testInfo.outputPath('inline-agent-identities.png'), animations: 'disabled' })
 })
 
-test('webfetch artifacts preserve large page text including JSON fields after refresh', async ({ page, mockOrigin }) => {
+test('expanding a legacy staged attachment never requests its bytes @responsive', async ({ page, mockOrigin }) => {
+  const runId = 'run-staged-attachment'
+  const events: StreamEvent[] = []
+  const add = (kind: string, data: object) => {
+    const sequence = events.length + 1
+    events.push({ sequence, kind, createdAt: new Date(Date.UTC(2026, 0, 1, 12) + sequence * 1000).toISOString(), data: { runId, taskId: 'main', ...data } })
+  }
+  const tool = { callId: 'stage', name: 'stage_resource', summary: 'Prepare attachment' }
+  add('message', { id: 'stage-user', role: 'user', sequence: 1, content: 'Inspect attachment', createdAt: '2026-01-01T12:00:00Z' })
+  add('model_request', { turn: 1, provider: 'openai-chat', key: 'replay-model', id: 'gpt-6-astra' })
+  add('tool', { turn: 1, status: 'started', tool, content: '' })
+  add('artifact', { id: 'staged-original', callId: tool.callId, status: 'succeeded', bytes: 14_554_708, complete: true })
+  add('tool', { turn: 1, status: 'succeeded', tool, content: JSON.stringify({ name: 'archive.zip', mediaType: 'application/zip', path: '/synthetic/' + 'long-dir/'.repeat(60) + 'tool-legacy.txt' }) })
+  add('model_result', { turn: 1, modelResult: { provider: 'openai-chat', id: 'gpt-6-astra', finishReason: 'tool_calls' } })
+  const fixture = await mockExecution(page, mockOrigin, events, { compactSnapshot: true })
+  const trace = page.locator(`.run-trace[data-run-id="${runId}"]`)
+  const title = nodeTitle(trace, runId, 'tool/main/stage')
+  await readFull(title)
+  const details = stepNode(title).locator('.tool-staged-file')
+  await expect(details).toContainText('archive.zip · application/zip')
+  await expect(details).toContainText('14,554,708 bytes')
+  expect(fixture.nodeReads).toEqual([events.find(event => event.kind === 'tool' && event.data.status === 'succeeded')!.sequence])
+  await expect(stepNode(title).locator('pre.trace-output')).toHaveCount(0)
+  await readFull(title)
+  await expect(details).toBeHidden()
+  expect(fixture.outputReads).toEqual([])
+  expect(fixture.unexpected).toEqual([])
+})
+
+test('webfetch artifacts preserve every byte across bounded pages after refresh @responsive', async ({ page, mockOrigin }) => {
   const runId = 'run-webfetch-output'
   const full = JSON.stringify({ content: '网页正文 中文 🙂.\n'.repeat(12000), artifactId: 'this field belongs to the fetched page', ending: 'FINAL WEB PAGE EVIDENCE' })
   expect(Buffer.byteLength(full)).toBeGreaterThan(128 * 1024)
@@ -2183,11 +2217,30 @@ test('webfetch artifacts preserve large page text including JSON fields after re
   for (let pass = 0; pass < 2; pass++) {
     if (pass) await page.reload()
     const trace = page.locator(`.run-trace[data-run-id="${runId}"]`)
+    const reads = fixture.outputReads.length
     await readFull(nodeTitle(trace, runId, 'tool/main/fetch-page'))
-    const output = trace.locator('[data-output-id="webfetch-artifact"] pre.trace-output')
-    await expect(output).toHaveCount(1)
-    await expect.poll(() => output.textContent()).toBe(full)
-    expect(fixture.outputReads.filter(path => path === fullPath + '?full=1')).toHaveLength(pass + 1)
+    const card = trace.locator('[data-output-id="webfetch-artifact"]')
+    const output = card.locator('pre.trace-output')
+    const next = card.getByRole('button', { name: 'Next page', exact: true })
+    const previous = card.getByRole('button', { name: 'Previous page', exact: true })
+    const count = Math.ceil(Buffer.byteLength(full) / 65536)
+    const pages: string[] = []
+    await expect(previous).toBeDisabled()
+    for (let index = 0; index < count; index++) {
+      await expect(card.getByText(`Page ${index + 1}`, { exact: true })).toBeVisible()
+      await expect(output).toBeVisible()
+      const part = await output.textContent() || ''
+      expect(Buffer.byteLength(part)).toBeLessThanOrEqual(65539)
+      pages.push(part)
+      if (index + 1 < count) await next.click()
+    }
+    expect(pages.join('')).toBe(full)
+    const expected = Array.from({ length: count }, (_, index) => `${fullPath}?offset=${index * 65536}&limit=65536`)
+    expect(fixture.outputReads.slice(reads)).toEqual(expected)
+    await expect(next).toBeDisabled()
+    await previous.click()
+    await expect(card.getByText(`Page ${count - 1}`, { exact: true })).toBeVisible()
+    await expect.poll(() => output.textContent()).toBe(pages[count - 2])
     expect(await output.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(2)
   }
   expect(fixture.unexpected).toEqual([])
@@ -2224,7 +2277,7 @@ for (const theme of ['light', 'dark']) test(`write_file diffs load on expansion,
     await expect(diff.locator('.file-diff-add').first()).toContainText('<script>window.diffExecuted = true</script>')
     expect(await page.evaluate(() => (window as any).diffExecuted)).toBeUndefined()
     expect(await diff.locator('.file-diff-line').count()).toBeLessThan(50)
-    expect(fixture.outputReads.filter(path => path === fullPath + '?full=1')).toHaveLength(pass + 1)
+    expect(fixture.outputReads.filter(path => path === fullPath + '?offset=0&limit=65536')).toHaveLength(pass + 1)
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(2)
     await diff.locator('.file-diff-viewport').evaluate(element => { element.scrollTop = element.scrollHeight })
     await expect(diff.locator('.file-diff-line').last()).toContainText('new line 4000')
@@ -2277,7 +2330,7 @@ test('execution tool results render once, keep useful summaries, and move metada
   const fullOutput = stepNode(fullTitle).locator('.tool-outputs pre.trace-output')
   await expect(fullOutput).toHaveCount(1)
   await expect(fullOutput).toHaveText(source.full)
-  expect(fixture.outputReads.filter(path => path.includes('artifact-full'))).toEqual([fullPath + '?full=1'])
+  expect(fixture.outputReads.filter(path => path.includes('artifact-full'))).toEqual([fullPath + '?offset=0&limit=65536'])
   const card = stepNode(fullTitle).locator('.tool-outputs .trace-result-card')
   const viewport = card.locator('.trace-result-viewport')
   await expect(card).toHaveAttribute('data-result-kind', 'text')
@@ -2299,7 +2352,7 @@ test('execution tool results render once, keep useful summaries, and move metada
   await expect(resultDialog).not.toBeVisible()
   await expect(card.getByRole('button', { name: 'Enlarge result', exact: true })).toBeFocused()
   await expect.poll(() => viewport.evaluate(element => element.scrollTop)).toBe(savedScroll)
-  expect(fixture.outputReads.filter(path => path.includes('artifact-full'))).toEqual([fullPath + '?full=1'])
+  expect(fixture.outputReads.filter(path => path.includes('artifact-full'))).toEqual([fullPath + '?offset=0&limit=65536'])
   await expect(trace).toHaveAttribute('data-run-status', 'active')
 
   const failedTitle = nodeTitle(trace, runId, 'tool/main/shell-error')
@@ -2465,7 +2518,7 @@ test('tool output failure falls back to one inline preview and Retry replaces it
   await expect(node.locator('.trace-output-load-error')).toHaveCount(0)
   await expect(result.locator('pre.trace-output')).toHaveCount(1)
   await expect(result.locator('pre.trace-output')).toHaveText(source.full)
-  expect(fixture.outputReads).toEqual([fullPath + '?full=1', fullPath + '?full=1'])
+  expect(fixture.outputReads).toEqual([fullPath + '?offset=0&limit=65536', fullPath + '?offset=0&limit=65536'])
   await readFull(title)
   await expect(node.locator('.trace-step-details')).toHaveCount(0)
   await readFull(title)
@@ -2545,7 +2598,7 @@ test('conversation message search renders inline and saved hits, and distinguish
   await expect(saved.locator('.trace-message-search-results li')).toHaveCount(10)
   await expect(saved.locator('.trace-output').last()).toHaveText(matches[9].snippet)
   await expect(saved).toContainText('More search pages are available.')
-  expect(fixture.outputReads).toEqual([`${outputPath}?full=1`])
+  expect(fixture.outputReads).toEqual([`${outputPath}?offset=0&limit=65536`])
   await assertNoHorizontalOverflow(page)
 
   await page.reload()

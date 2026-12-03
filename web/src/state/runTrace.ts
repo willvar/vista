@@ -14,6 +14,7 @@ export type RunTraceNode = {
   turn?: number; modelId?: string; reasoningEffort?: string; truncated?: boolean
   callId?: string; toolName?: string; outputRef?: ToolOutputRef; artifactIds: string[]; jobIds: string[]; eventData: any
   rawBody?: string; markdown?: boolean
+  stagedFile?: { name: string; mediaType: string; bytes?: number }
   retryReasons?: { attempt: number; reason: string }[]
   input?: { command: string; directory: string; timeoutSeconds: number }
   error?: string; resultSummaryKey?: string; resultSummaryParams?: Record<string, string | number>
@@ -123,7 +124,7 @@ function searchResultPath(root: unknown, path: string): string {
   return root.replace(/[\\/]+$/, '') + separator + path.replaceAll('/', separator)
 }
 
-export function projectToolOutput(raw: string, toolName?: string): Pick<RunTraceNode, 'body' | 'rawBody' | 'markdown' | 'search' | 'messageSearch' | 'instructions' | 'diff' | 'diffs' | 'error' | 'resultSummaryKey' | 'resultSummaryParams'> {
+export function projectToolOutput(raw: string, toolName?: string): Pick<RunTraceNode, 'body' | 'rawBody' | 'markdown' | 'stagedFile' | 'search' | 'messageSearch' | 'instructions' | 'diff' | 'diffs' | 'error' | 'resultSummaryKey' | 'resultSummaryParams'> {
   try {
     const value: unknown = JSON.parse(raw)
     if (Array.isArray(value) && toolOperationLabelKey(toolName) === 'traceOpFindInstructions') {
@@ -137,6 +138,10 @@ export function projectToolOutput(raw: string, toolName?: string): Pick<RunTrace
     if (toolName && typeof value === 'string') return { body: value, rawBody: raw }
     if (!value || typeof value !== 'object' || Array.isArray(value)) return { body: '', rawBody: raw }
     const fields = value as Record<string, unknown>
+    if (toolName === 'stage_resource' && typeof fields.name === 'string' && typeof fields.mediaType === 'string') {
+      const bytes = typeof fields.bytes === 'number' && fields.bytes >= 0 ? fields.bytes : undefined
+      return { body: '', rawBody: raw, stagedFile: { name: fields.name, mediaType: fields.mediaType, bytes } }
+    }
     const error = typeof fields.error === 'string' ? fields.error : fields.error && typeof fields.error === 'object' && typeof (fields.error as any).message === 'string' ? (fields.error as any).message : ''
     const operation = toolOperationLabelKey(toolName)
     const head = typeof fields.preview === 'string' ? fields.preview : ''

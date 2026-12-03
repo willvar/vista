@@ -120,8 +120,8 @@ function nodeId(key: string) { return `trace-${props.runId}-${props.after ?? 0}-
 function hydrateNode(node: RunTraceNode) {
   if (node.kind !== 'tool' || loadedSequences.value.has(node.lastSequence)) return
   const hasArtifact = node.artifactIds.length > 0 || !!node.outputRef?.artifactId
-  // An output file can contain only page bytes or logs, not the tool error.
-  if (node.truncated && node.status === 'error' && !node.error
+  // The artifact body need not contain the tool error or staged-file details.
+  if (node.truncated && (node.toolName === 'stage_resource' || node.status === 'error' && !node.error)
     || !hasArtifact && (node.truncated || !node.body && !!node.rawBody && !node.search && !node.messageSearch && !node.instructions)) void loadNode(node.lastSequence)
 }
 watch(() => trace.value.nodes, nodes => {

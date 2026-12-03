@@ -76,6 +76,25 @@ func TestFullOutputRoutesReadSavedUnicodeSnapshotsWithoutToken(t *testing.T) {
 		handler.ServeHTTP(response, input)
 		return response
 	}
+	// Staged resources are local processor inputs, not downloadable as text.
+	staged := store.Artifact{ID: "00000000-0000-4000-8000-000000000056", SessionID: session, RunID: run, OutputPath: filepath.Join(root, "outputs", "stage-56"), Status: "started"}
+	const private = "fixture attachment contents"
+	if err := os.WriteFile(staged.OutputPath, []byte(private), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecordArtifact(ctx, staged); err != nil {
+		t.Fatal(err)
+	}
+	staged.Status, staged.Complete, staged.Bytes = "succeeded", true, int64(len(private))
+	if _, err := st.RecordArtifact(ctx, staged); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"", "?full=1", "?offset=0&limit=65536"} {
+		response := request("/api/sessions/" + session + "/artifacts/" + staged.ID + "/output" + query)
+		if response.Code != http.StatusUnsupportedMediaType || strings.Contains(response.Body.String(), private) {
+			t.Fatalf("staged text read %s: HTTP %d", query, response.Code)
+		}
+	}
 	// List and single-job reads report the growing file size, including jobs
 	// with no byte-count event yet, and preserve ownership and lifetime data.
 	response := request("/api/sessions/" + session + "/jobs/" + jobID)

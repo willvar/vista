@@ -45,6 +45,14 @@ func ExceedsToolBudget(output string) bool {
 const DefaultOutputPageBytes = 8 << 10
 const MaxOutputPageBytes = 32 << 10
 
+// StagedOutputPrefix identifies managed copies for file processors, not text
+// results. Keep them in the artifact directory for the existing lifecycle.
+const StagedOutputPrefix = "stage-"
+
+func IsStagedOutput(path string) bool {
+	return strings.HasPrefix(filepath.Base(path), StagedOutputPrefix)
+}
+
 type OutputPage struct {
 	Offset         int64  `json:"offset"`
 	NextOffset     int64  `json:"nextOffset"`

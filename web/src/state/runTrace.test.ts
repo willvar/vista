@@ -3,6 +3,16 @@ import test from 'node:test'
 import type { StreamEvent } from '@vista/client'
 import { buildRunTrace, buildTraceAgentHierarchy, projectToolOutput, reasoningDisplayText, toolOperationLabelKey, toolSummaryText, type RunTraceTask } from './runTrace.ts'
 
+test('staged attachment tool results project metadata instead of a text body', () => {
+  const legacy = { path: '/private/stage', hash: 'attachment', name: 'archive.zip', mediaType: 'application/zip' }
+  for (const bytes of [undefined, 14_554_708]) {
+    const result = projectToolOutput(JSON.stringify({ ...legacy, bytes }), 'stage_resource')
+    assert.deepEqual(result.stagedFile, { name: 'archive.zip', mediaType: 'application/zip', bytes })
+    assert.equal(result.body, '')
+  }
+  assert.equal(projectToolOutput('{"error":"file unavailable"}', 'stage_resource').error, 'file unavailable')
+})
+
 test('patch results retain committed file diffs even when later writes failed', () => {
   const files = [
     { diff: { path: '/project/created.txt', created: true, unified: '--- /dev/null\n+++ created.txt\n@@ -0,0 +1 @@\n+created\n' } },
