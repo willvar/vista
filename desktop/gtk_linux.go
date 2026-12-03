@@ -16,6 +16,7 @@ var linuxGTK = sync.OnceValues(loadLinuxGTK)
 const (
 	webkitNavigationAction = iota
 	webkitNewWindowAction
+	webkitResponse
 )
 
 type linuxGTKAPI struct {
@@ -27,6 +28,7 @@ type linuxGTKAPI struct {
 	unregister                 func(unsafe.Pointer, string)
 	connect                    func(unsafe.Pointer, string, uintptr, unsafe.Pointer, uintptr, uint32) uintptr
 	policyAction, request      func(unsafe.Pointer) unsafe.Pointer
+	policyResponse             func(unsafe.Pointer) unsafe.Pointer
 	uri                        func(unsafe.Pointer) string
 	userGesture                func(unsafe.Pointer) int32
 	use, ignore                func(unsafe.Pointer)
@@ -72,6 +74,7 @@ func loadLinuxGTK() (*linuxGTKAPI, error) {
 		"webkit_user_content_manager_unregister_script_message_handler": &g.unregister,
 		"g_signal_connect_data":                                         &g.connect,
 		"webkit_navigation_policy_decision_get_navigation_action":       &g.policyAction,
+		"webkit_response_policy_decision_get_response":                  &g.policyResponse,
 		"webkit_navigation_action_get_request":                          &g.request,
 		"webkit_uri_request_get_uri":                                    &g.uri,
 		"webkit_navigation_action_is_user_gesture":                      &g.userGesture,
@@ -149,8 +152,25 @@ func attachNavigation(window unsafe.Pointer, owner *linuxView) bool {
 }
 
 func (g *linuxGTKAPI) decidePolicy(_, decision unsafe.Pointer, kind int32, view unsafe.Pointer) int32 {
+	if kind == webkitResponse {
+		if owner, ok := g.views.Load(view); ok {
+			v := owner.(*linuxView)
+			// Older WebKitGTK can treat an HTTP error as a page rather than
+			// emit the download signals. Handle it before a hidden resource
+			// window commits, leaving successful downloads and previews alone.
+			if v.pending != nil {
+				if response := g.policyResponse(decision); response != nil && g.responseStatus(response) >= 400 && v.desktop.linuxResource(g.responseURI(response)) {
+					v.closePending()
+					g.ignore(decision)
+					v.desktop.linuxDownloadResult("", errLinuxAttachmentUnavailable)
+					return 1
+				}
+			}
+		}
+		return 0
+	}
 	if kind != webkitNavigationAction && kind != webkitNewWindowAction {
-		return 0 // Leave response decisions to WebKit and Wails.
+		return 0
 	}
 	if owner, ok := g.views.Load(view); ok {
 		if action := g.policyAction(decision); action != nil {

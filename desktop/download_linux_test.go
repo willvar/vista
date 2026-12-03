@@ -18,6 +18,7 @@ const (
 	testGTKAttachment       = "/api/sessions/native-test/resources/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	testGTKInline           = "/api/sessions/native-test/resources/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	testGTKUnavailable      = "/api/sessions/native-test/resources/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	testGTKMissingPage      = "/api/sessions/native-test/resources/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 	nativeAttachmentName    = "preview.ipa"
 	nativeAttachmentPayload = "Vista native download fixture"
 )
@@ -31,6 +32,8 @@ func nativeDownloadFixture(w http.ResponseWriter, r *http.Request) bool {
 			w.WriteHeader(http.StatusNotFound)
 		}
 		fmt.Fprint(w, nativeAttachmentPayload)
+	case testGTKMissingPage:
+		http.Error(w, "resource not found", http.StatusNotFound)
 	case testGTKInline:
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(w, "<p>Inline resource</p>")
@@ -130,6 +133,19 @@ func verifyGTKDownloads(d *desktop) error {
 			return false
 		}
 	}
+	settled := func() bool {
+		if len(d.app.Window.GetAll()) != 1 || len(g.transfers) != 0 {
+			return false
+		}
+		all := windows()
+		defer g.freeList(all)
+		for w := all; w != nil; w = w.next {
+			if visible(w.data) != 0 && g.isA(w.data, dialogType()) != 0 && title(w.data) == "Vista" {
+				return false
+			}
+		}
+		return true
+	}
 	open := func(path string) {
 		application.InvokeSync(func() { d.navigate(d.base.String()+path, true, true) })
 	}
@@ -138,6 +154,9 @@ func verifyGTKDownloads(d *desktop) error {
 		return err
 	}
 	if err := wait("no download completion notice", respond("Vista", closeDialog, false)); err != nil {
+		return err
+	}
+	if err := wait("completed download did not dispose of the dialog and pending window", settled); err != nil {
 		return err
 	}
 	for file, expected := range map[string]string{dest: "pre-existing file", alternate: nativeAttachmentPayload} {
@@ -160,9 +179,16 @@ func verifyGTKDownloads(d *desktop) error {
 			return fmt.Errorf("download left %v", paths)
 		}
 	}
-	open(testGTKUnavailable)
-	if err := wait("no download error notice", respond("Vista", closeDialog, false)); err != nil {
-		return err
+	for _, unavailable := range []string{testGTKUnavailable, testGTKMissingPage} {
+		open(unavailable)
+		if err := wait("no download error notice for "+unavailable, respond("Vista", closeDialog, false)); err != nil {
+			return err
+		}
+		// The next request must not match or respond to this dialog while
+		// GTK is still unwinding its modal loop.
+		if err := wait("download error did not dispose of the dialog and pending window", settled); err != nil {
+			return err
+		}
 	}
 	open(testGTKInline)
 	return wait("inline resource did not open as a page", func() bool { return windowCount() == 2 })

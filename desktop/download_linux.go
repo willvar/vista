@@ -21,6 +21,8 @@ const (
 	glibDownloadDirectory      = 2
 )
 
+var errLinuxAttachmentUnavailable = errors.New("the session attachment is unavailable")
+
 type linuxView struct {
 	desktop *desktop
 	pending *application.WebviewWindow // hidden until a resource commits as a page or downloads
@@ -189,7 +191,7 @@ func (g *linuxGTKAPI) onDownloadChoice(download unsafe.Pointer, filename *byte, 
 	d := t.owner.desktop
 	response := g.downloadResponse(download)
 	if response == nil || g.responseStatus(response) != http.StatusOK || !d.linuxResource(g.responseURI(response)) {
-		t.err = errors.New("the session attachment is unavailable")
+		t.err = errLinuxAttachmentUnavailable
 		g.cancelDownload(download)
 		return 1
 	}
