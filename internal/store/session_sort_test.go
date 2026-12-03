@@ -103,3 +103,57 @@ func TestSessionSortAppliesBeforePaginationAndKeepsPinsFirst(t *testing.T) {
 		t.Fatalf("manager sorting changed the sidebar list: %+v %v", items, err)
 	}
 }
+
+func TestSessionUpdateSortUsesVisibleHistory(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "vista.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	for _, id := range []string{"restored", "peer"} {
+		if _, err := s.Create(ctx, id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db := s.orm.WithContext(ctx)
+	if err := db.Exec(`INSERT INTO events(session_id,sequence,kind,data,created_at) VALUES
+ ('restored',1,'message','{}','2026-01-07T00:00:00Z'),
+ ('restored',2,'job','{"id":"done","status":"succeeded"}','2026-01-02T00:00:00Z'),
+ ('restored',3,'job_output','{"id":"done"}','2026-01-03T00:00:00Z'),
+ ('restored',4,'job_output','{"id":"unfinished"}','2026-01-08T00:00:00Z'),
+ ('restored',5,'session_renamed','{}','2026-01-09T00:00:00Z'),
+ ('restored',6,'context_notice','{"checkpoint":{"throughSequence":7}}','2026-01-10T00:00:00Z'),
+ ('restored',7,'message','{}','2026-01-11T00:00:00Z'),
+ ('restored',8,'message','{}','2026-01-12T00:00:00Z'),
+ ('peer',1,'message','{}','2026-01-04T00:00:00Z')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Only [1,7) and [9,∞) are visible; version 1 retains the discarded tail.
+	if err := db.Exec(`INSERT INTO conversation_history_ranges(session_id,version,source_id,from_sequence,before_sequence) VALUES
+ ('restored',0,'restored',1,7), ('restored',0,'restored',9,` + openHistoryEnd + `),
+ ('restored',1,'restored',1,9)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	check := func(wantIDs, wantTimes []string) {
+		t.Helper()
+		page, err := s.SessionPage(ctx, Pagination{}, SessionSearch{Sort: SessionUpdatedNewest}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids, times []string
+		for _, item := range page.Items {
+			ids = append(ids, item.ID)
+			times = append(times, item.UpdatedAt)
+		}
+		if !reflect.DeepEqual(ids, wantIDs) || !reflect.DeepEqual(times, wantTimes) {
+			t.Fatalf("got %v at %v, want %v at %v", ids, times, wantIDs, wantTimes)
+		}
+	}
+	check([]string{"peer", "restored"}, []string{"2026-01-04T00:00:00Z", "2026-01-03T00:00:00Z"})
+	if err := db.Exec(`INSERT INTO events(session_id,sequence,kind,data,created_at) VALUES
+ ('restored',9,'conversation_reverted','{}','2026-01-05T00:00:00Z')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	check([]string{"restored", "peer"}, []string{"2026-01-05T00:00:00Z", "2026-01-04T00:00:00Z"})
+}

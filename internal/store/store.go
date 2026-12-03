@@ -323,9 +323,8 @@ func readSessions(db, query *gorm.DB, limit, offset int, search SessionSearch) (
   COALESCE((SELECT status FROM history_runs WHERE session_id=sessions.id ORDER BY created_at DESC,id DESC LIMIT 1),'') AS latest_run_status,
   (SELECT COUNT(*) FROM queued_inputs WHERE session_id=sessions.id AND status IN ('queued','paused')) AS pending_input_count`
 	if search.Sort.byUpdate() {
-		// The event primary key supports this lookup without scanning history.
 		// Read markers, pins and open/closed state do not append content events.
-		columns += `, COALESCE((SELECT created_at FROM history_events WHERE session_id=sessions.id ORDER BY sequence DESC LIMIT 1),sessions.created_at) AS updated_at`
+		columns += `, COALESCE(` + latestVisibleEventTime + `,sessions.created_at) AS updated_at`
 	}
 	if err := withSessionTitle(query).Select(columns).
 		Order(search.order()).Limit(limit).Offset(offset).Find(&rows).Error; err != nil {
