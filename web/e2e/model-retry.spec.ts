@@ -1,23 +1,34 @@
 import { test, expect } from './fixtures'
-import type { Message, StreamEvent } from '@vista/client'
-import type { ModelDiagnosticSummary } from '@vista/client'
+import type { MainOutput, Message, ModelDiagnosticSummary, StreamEvent } from '@vista/client'
 
 test.describe('transient model failure', () => {
-  test.use({ modelFailure: { status: 502, attempts: 1, retryAfterMs: 8000,
+  test.use({ replyWithPrompt: true, modelFailure: { status: 502, attempts: 1, retryAfterMs: 8000,
     body: { error: { type: 'server_error', message: 'Synthetic upstream request error: test-key' } } } })
 
   test('waiting survives reload and the recovered request has separate diagnostics', async ({ page, vista }) => {
     await page.evaluate(() => { localStorage.setItem('vista-debug-mode', 'true'); document.cookie = 'vista-debug-mode=true; Path=/' })
     await page.reload()
-    await page.locator('.sender-card textarea').fill('Recover this request')
-    await page.locator('.sender-card textarea').press('Enter')
-    const status = page.locator('.conversation-execution strong[role="status"]')
-    await expect(status).toContainText('waiting for retry 1/3')
-    const sessionPath = new URL(page.url()).pathname
-    await page.reload()
-    await expect(status).toContainText('waiting for retry 1/3')
-    expect(vista.modelRequests).toHaveLength(1)
-    await expect(page.locator('article.assistant .markdown')).toContainText('Mock reply: Hi', { timeout: 15_000 })
+    const lead = 'Mock reply: ', fragment = '只再跑一次普通重启，不足', tail = '以证明修好了。'
+    // Fill the first stream batch to its 2048-byte boundary and leave a short
+    // suffix for the worker to flush after reporting successful recovery.
+    const before = 'Keep this reply in one row. '.repeat(90).slice(0, 2048 - Buffer.byteLength(lead + fragment)) + fragment
+    const reply = page.locator('article.assistant .markdown')
+    const release = vista.pauseModelReplies(true)
+    let sessionPath: string
+    try {
+      await page.locator('.sender-card textarea').fill(before + tail)
+      await page.locator('.sender-card textarea').press('Enter')
+      const status = page.locator('.conversation-execution strong[role="status"]')
+      await expect(status).toContainText('waiting for retry 1/3')
+      sessionPath = new URL(page.url()).pathname
+      await page.reload()
+      await expect(status).toContainText('waiting for retry 1/3')
+      expect(vista.modelRequests).toHaveLength(1)
+      await expect(reply).toHaveText([lead + before], { timeout: 15_000 })
+    } finally {
+      release()
+    }
+    await expect(reply).toHaveText([lead + before + tail])
     await expect(page.locator('.run-failure-message')).toHaveCount(0)
     expect(vista.modelRequests).toHaveLength(2)
     expect(vista.modelRequests[1]).toEqual(vista.modelRequests[0])
@@ -25,6 +36,14 @@ test.describe('transient model failure', () => {
     const events = await vista.api(`${sessionPath}/event-page`) as StreamEvent[]
     expect(events.filter(event => event.kind === 'model_request')).toHaveLength(2)
     expect(events.filter(event => event.kind === 'model_retry').map(event => event.data.status)).toEqual(['waiting', 'succeeded'])
+    const succeeded = events.find(event => event.kind === 'model_retry' && event.data.status === 'succeeded')!
+    const text = events.filter(event => event.kind === 'model_delta' && event.data.turn === succeeded.data.turn)
+    expect(text.map(event => event.data.content)).toEqual([lead + before, tail])
+    expect(text[0]!.sequence).toBeLessThan(succeeded.sequence)
+    expect(text[1]!.sequence).toBeGreaterThan(succeeded.sequence)
+    const index = await vista.api(`${sessionPath}/runs/${messages[0]!.runId}/main-outputs`) as MainOutput[]
+    expect(index).toEqual([expect.objectContaining({ sequence: text[0]!.sequence, lastSequence: text[1]!.sequence,
+      offset: 0, endOffset: Buffer.byteLength(lead + before + tail) })])
     const calls = (await vista.api(`${sessionPath}/runs/${messages[0]!.runId}/diagnostics`) as ModelDiagnosticSummary[])
       .filter(call => call.purpose === 'conversation')
     expect(calls).toHaveLength(2)
@@ -34,6 +53,9 @@ test.describe('transient model failure', () => {
     await expect(retry).toContainText('Request recovered after retry 1/3')
     await expect(retry).toContainText('Synthetic upstream request error: [redacted]')
     await expect(retry).not.toContainText('test-key')
+    await page.reload()
+    await expect(reply).toHaveText([lead + before + tail])
+    await expect(retry).toContainText('Request recovered after retry 1/3')
   })
 })
 
