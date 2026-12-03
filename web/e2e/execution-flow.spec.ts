@@ -2029,21 +2029,24 @@ test('a running command exposes details only when there is something to read @re
   const events = hydrationEvents().slice(0, 2), runId = events[0].data.runId as string
   const fixture = await mockExecution(page, mockOrigin, events)
   const tool = { callId: 'live-command', name: 'shell', input: { command: 'make build', directory: '/synthetic/source', timeoutSeconds: 30 } }
-  fixture.append('tool', { status: 'started', tool })
+  fixture.append('tool', { status: 'started', tool: { callId: tool.callId, name: tool.name } })
   const trace = page.locator(`.run-trace[data-run-id="${runId}"]`)
   const title = nodeTitle(trace, runId, 'tool/main/live-command')
   const row = stepNode(title)
   const disclosure = row.locator('button.ui-thought-chain-node-header')
-  await expect(title).toContainText('make build')
+  await expect(title).toBeVisible()
   await expect(row).toHaveClass(/ui-thought-chain-node-loading/)
   await expect(disclosure).toHaveCount(0)
   await expect(row.locator('.trace-step-details')).toHaveCount(0)
 
-  fixture.append('tool', { status: 'running', tool, content: 'Compiling frontend.' })
+  fixture.append('tool', { status: 'running', tool })
+  await expect(title).toContainText(tool.input.command)
   await expect(disclosure).toHaveAttribute('aria-expanded', 'false')
   await expect(row.locator('.trace-step-details')).toHaveCount(0)
   await disclosure.click()
-  await expect(row.locator('.trace-step-details')).toContainText('Compiling frontend.')
+  await expect(row.locator('.trace-input-full')).toHaveText(tool.input.command)
+  fixture.append('tool', { status: 'running', tool, content: 'Compiling frontend.' })
+  await expect(row.locator('.tool-outputs')).toContainText('Compiling frontend.')
   expect(fixture.outputReads).toEqual([])
   expect(fixture.unexpected).toEqual([])
 })
@@ -2235,11 +2238,12 @@ test('execution tool results render once, keep useful summaries, and move metada
   await expect(stepNode(fullTitle).locator('.trace-input-preview')).toHaveText('cat src/example.ts')
   await expect(stepNode(fullTitle).locator('button.ui-thought-chain-node-header')).toHaveAttribute('title', 'cat src/example.ts')
   await readFull(fullTitle)
-  const fullNode = fullTitle.locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," ui-thought-chain-node ")][1]')
-  await expect(fullNode.locator('pre.trace-output')).toHaveCount(1)
-  await expect(fullNode.locator('pre.trace-output')).toHaveText(source.full)
+  await expect(stepNode(fullTitle).locator('.trace-input-full')).toHaveText('cat src/example.ts')
+  const fullOutput = stepNode(fullTitle).locator('.tool-outputs pre.trace-output')
+  await expect(fullOutput).toHaveCount(1)
+  await expect(fullOutput).toHaveText(source.full)
   expect(fixture.outputReads.filter(path => path.includes('artifact-full'))).toEqual([fullPath + '?full=1'])
-  const card = fullNode.locator('.trace-result-card')
+  const card = stepNode(fullTitle).locator('.tool-outputs .trace-result-card')
   const viewport = card.locator('.trace-result-viewport')
   await expect(card).toHaveAttribute('data-result-kind', 'text')
   const size = await viewport.evaluate(element => ({ height: element.clientHeight, full: element.scrollHeight, limit: Math.min(384, innerHeight * .4) }))
@@ -2253,7 +2257,7 @@ test('execution tool results render once, keep useful summaries, and move metada
   const resultDialog = page.getByRole('dialog', { name: 'Output', exact: true })
   await expect(resultDialog).toBeVisible()
   await expect(resultDialog.locator('pre.trace-output')).toHaveText(source.full)
-  await expect(fullNode.locator('pre.trace-output')).toHaveCount(0)
+  await expect(fullOutput).toHaveCount(0)
   await resultDialog.getByRole('button', { name: 'Copy result', exact: true }).click()
   await expect.poll(() => page.evaluate(() => (window as any).resultCardCopy)).toBe(source.full)
   await page.keyboard.press('Escape')
@@ -2272,7 +2276,7 @@ test('execution tool results render once, keep useful summaries, and move metada
   const failedNode = failedTitle.locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," ui-thought-chain-node ")][1]')
   await expect(failedNode.locator('p.tool-output-error')).toHaveCount(1)
   await expect(failedNode.locator('p.tool-output-error')).toHaveText(source.error)
-  await expect(failedNode.locator('pre.trace-output')).toHaveText('/synthetic\n')
+  await expect(failedNode.locator('.tool-outputs pre.trace-output')).toHaveText('/synthetic\n')
   await readFull(nodeTitle(trace, runId, 'tool/main/source-search'))
   await expect(trace.locator('.trace-search-results li')).toHaveCount(1)
   await expect(trace.locator('.trace-search-path')).toHaveText('src/example.ts')
@@ -2312,7 +2316,7 @@ test('execution tool results render once, keep useful summaries, and move metada
   await page.keyboard.press('Escape')
   await expect(debug).not.toBeVisible()
   await scrollToTraceStep(page, trace, runId, 'tool/main/shell-full')
-  await expect(fullNode.locator('pre.trace-output'), 'Opening and closing debug details preserves the expanded execution output').toHaveText(source.full)
+  await expect(fullOutput, 'Opening and closing debug details preserves the expanded execution output').toHaveText(source.full)
   await readFull(fullTitle)
   await fullTitle.scrollIntoViewIfNeeded()
   await assertNoHorizontalOverflow(page)
@@ -2324,7 +2328,9 @@ test('reasoning headings and long commands stay readable without hiding executio
   const source = cleanToolOutputEvents()
   const command = "python3 - <<'PY'\n" + Array.from({ length: 8 }, (_, index) => `print('Synthetic command line ${index + 1}')`).join('\n') + '\nPY'
   for (const event of source.events) if (event.kind === 'tool' && event.data.tool.callId === 'shell-full') event.data.tool.input.command = command
-  const fixture = await mockExecution(page, mockOrigin, source.events)
+  const fixture = await mockExecution(page, mockOrigin, source.events, { outputContents: {
+    '/sessions/execution-session/artifacts/artifact-full/output': source.full,
+  } })
   const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
   const title = await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/shell-full')
   const node = stepNode(title)
@@ -2333,27 +2339,32 @@ test('reasoning headings and long commands stay readable without hiding executio
   await settleLayout(page)
   await expect(node.locator('.trace-input-full')).not.toBeVisible()
   await expect(node.locator('.trace-input-preview'), 'Layout rather than character count limits the command preview').toHaveText(command)
-  const geometry = await header.evaluate(element => {
+  const measureHeading = () => header.evaluate(element => {
     const icon = element.querySelector('.ui-thought-chain-node-icon svg')!.getBoundingClientRect()
     const title = element.querySelector('.ui-thought-chain-node-title')!
     const bounds = title.getBoundingClientRect()
     const lineHeight = parseFloat(getComputedStyle(title).lineHeight)
     const arrow = element.querySelector('.ui-thought-chain-node-collapse-icon')!.getBoundingClientRect()
     return {
-      height: bounds.height, lineHeight, clipped: title.scrollHeight > title.clientHeight,
+      height: bounds.height, lineHeight, clipped: title.scrollWidth > title.clientWidth,
       arrowGap: arrow.left - bounds.right, columnGap: parseFloat(getComputedStyle(element).columnGap),
       iconOffset: Math.abs((icon.top + icon.bottom) / 2 - (bounds.top + lineHeight / 2)),
     }
   })
-  expect(geometry.height).toBeLessThanOrEqual(geometry.lineHeight * 2 + 1)
-  expect(geometry.clipped, 'The rendered preview is clipped at two lines').toBe(true)
-  expect(geometry.arrowGap, 'The clamped text box extends to the gap before the chevron').toBeCloseTo(geometry.columnGap, 0)
-  expect(geometry.iconOffset, 'Status icons align with the first title line even when the target wraps').toBeLessThanOrEqual(2)
+  const geometry = await measureHeading()
+  expect(geometry.height, 'The command title stays on one line').toBeLessThanOrEqual(geometry.lineHeight + 1)
+  expect(geometry.clipped, 'Only the available width clips the command').toBe(true)
+  expect(geometry.arrowGap, 'The title extends to the gap before the chevron').toBeCloseTo(geometry.columnGap, 0)
+  expect(geometry.iconOffset, 'The status icon aligns with the title').toBeLessThanOrEqual(2)
+  await expect(header.locator('.ui-thought-chain-node-title')).toHaveCSS('text-overflow', 'ellipsis')
   await expect(header).toHaveAttribute('aria-expanded', 'false')
   expect(fixture.outputReads).toEqual([])
   await header.click()
-  await expect(node.locator('.trace-input-full')).toHaveText(command)
-  await expect(node.locator('.trace-input-full')).toBeVisible()
+  const fullCommand = node.locator('.trace-input-full')
+  await expect(fullCommand).toBeVisible()
+  await expect.poll(() => fullCommand.textContent()).toBe(command)
+  expect((await measureHeading()).height).toBeCloseTo(geometry.height, 0)
+  await expect(node.locator('.trace-step-content pre.trace-output')).toHaveText(source.full)
   await header.click()
   await expect(node.locator('.trace-input-full')).not.toBeVisible()
   await assertNoHorizontalOverflow(page)
@@ -2378,6 +2389,30 @@ test('reasoning headings and long commands stay readable without hiding executio
   await page.screenshot({ path: testInfo.outputPath('readable-reasoning-and-command.png'), animations: 'disabled' })
 })
 
+test('tool and source titles preserve input beyond the old character limit @responsive', async ({ page, mockOrigin }) => {
+  const fixture = await mockExecution(page, mockOrigin, cleanToolOutputEvents().events.slice(0, 2))
+  const summary = `/fixture/${'long-directory/'.repeat(14)}report.txt`
+  const url = `https://example.test/${'long-segment-'.repeat(16)}source`
+  fixture.append('tool', { turn: 1, status: 'started', tool: { callId: 'long-summary', name: 'read_file', summary } })
+  const source = fixture.append('source', { turn: 1, content: url })
+  const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
+  for (const [key, input, details] of [
+    ['tool/main/long-summary', summary, '.trace-input-full'],
+    [`source/${source.sequence}`, url, '.trace-step-content a'],
+  ]) {
+    const title = await scrollToTraceStep(page, trace, fixture.runId, key)
+    const step = stepNode(title)
+    const header = step.locator('button.ui-thought-chain-node-header')
+    await expect(header.locator('.trace-input-preview')).toHaveText(input)
+    await header.click()
+    await expect(step.locator(details)).toHaveText(input)
+    await expect(header.locator('.ui-thought-chain-node-title')).toHaveCSS('text-overflow', 'ellipsis')
+    expect(await step.locator('.trace-step-details').evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    await header.click()
+  }
+  expect(fixture.unexpected).toEqual([])
+})
+
 test('tool output failure falls back to one inline preview and Retry replaces it with the full result', async ({ page, mockOrigin }, testInfo) => {
   const source = cleanToolOutputEvents()
   const runId = source.events[0].data.runId as string
@@ -2386,19 +2421,20 @@ test('tool output failure falls back to one inline preview and Retry replaces it
   const trace = page.locator(`.run-trace[data-run-id="${runId}"]`)
   const title = nodeTitle(trace, runId, 'tool/main/shell-full')
   await readFull(title)
-  const node = title.locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," ui-thought-chain-node ")][1]')
+  const node = stepNode(title)
+  const result = node.locator('.tool-outputs')
   await expect(node.locator('.trace-output-load-error')).toBeVisible()
-  await expect(node.locator('pre.trace-output')).toHaveCount(1)
-  await expect(node.locator('pre.trace-output')).toHaveText(source.full.slice(0, 1024))
+  await expect(result.locator('pre.trace-output')).toHaveCount(1)
+  await expect(result.locator('pre.trace-output')).toHaveText(source.full.slice(0, 1024))
   await node.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(node.locator('.trace-output-load-error')).toHaveCount(0)
-  await expect(node.locator('pre.trace-output')).toHaveCount(1)
-  await expect(node.locator('pre.trace-output')).toHaveText(source.full)
+  await expect(result.locator('pre.trace-output')).toHaveCount(1)
+  await expect(result.locator('pre.trace-output')).toHaveText(source.full)
   expect(fixture.outputReads).toEqual([fullPath + '?full=1', fullPath + '?full=1'])
   await readFull(title)
   await expect(node.locator('.trace-step-details')).toHaveCount(0)
   await readFull(title)
-  await expect(node.locator('pre.trace-output'), 'Reopening a recovered tool reuses the successful full snapshot').toHaveText(source.full)
+  await expect(result.locator('pre.trace-output'), 'Reopening a recovered tool reuses the successful full snapshot').toHaveText(source.full)
   expect(fixture.outputReads).toHaveLength(2)
   expect(fixture.unexpected).toEqual([])
   await title.scrollIntoViewIfNeeded()
