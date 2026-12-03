@@ -16,27 +16,31 @@ import (
 
 const companionEnv = "VISTA_INTERNAL_SERVICE_TRAY"
 
-// A service launched in a graphical session starts a windowless companion.
+// A local graphical session can host a windowless service companion.
 // Wails keeps one desktop per user configuration; a manual launch focuses it.
 func startServiceTray() {
-	if runtime.GOOS == "linux" && (os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" || (os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("WAYLAND_SOCKET") == "")) {
-		return
-	}
 	if runtime.GOOS == "windows" && os.Getenv("SESSIONNAME") == "Services" {
 		return
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return
-	}
-	cmd := exec.Command(exe, "--service-companion")
-	cmd.Env = append(os.Environ(), companionEnv+"=1")
-	// The companion can outlive the service during restart. Keep its standard
-	// streams detached so it cannot retain the service's log file handles.
-	platform.Detach(cmd)
-	if cmd.Start() == nil {
-		go func() { _ = cmd.Wait() }()
-	}
+	// The old tray needs the new service's status before releasing the
+	// desktop name. Do not make HTTP readiness wait for that handoff.
+	go func() {
+		exe, err := os.Executable()
+		if err != nil {
+			return
+		}
+		env := serviceTrayEnvironment()
+		if env == nil {
+			return
+		}
+		cmd := exec.Command(exe, "--service-companion")
+		cmd.Env = append(env, companionEnv+"=1")
+		// The companion can outlive the service; don't retain its log handles.
+		platform.Detach(cmd)
+		if cmd.Start() == nil {
+			_ = cmd.Wait()
+		}
+	}()
 }
 
 func connectRegistered() (*url.URL, string, serviceStatus, error) {
