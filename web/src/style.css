@@ -1073,7 +1073,8 @@ body {
   border-color: transparent;
   color: var(--accent);
 }
-.sessions-panel li:hover,.sessions-panel li:has(.session-menu[aria-expanded=true]) {
+.sessions-panel .session-card:hover,
+.sessions-panel .session-card:has(.session-menu[aria-expanded=true]) {
   background: var(--hover);
 }
 .session-name {
