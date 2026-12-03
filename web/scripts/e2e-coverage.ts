@@ -81,6 +81,7 @@ const consumers: [RegExp, string[]][] = [
   [/^internal\/provider\/(?:reasoning_controls|session_reasoning)\.go$/, ['models', 'conversation']],
   [/^web\/src\/ConversationSender\.vue$/, ['navigation', 'conversation', 'sidebar']],
   [/^web\/src\/ui\/Sender\.vue$/, ['conversation', 'models', 'sessions']],
+  [/^web\/src\/ui\/LoadingIcon\.vue$/, ['conversation', 'sessions']],
   [/^web\/src\/(?:ui\/ProgressBar|BatchOperationModal)\.vue$/, ['operationProgress']],
   [/^web\/src\/ui\/Collapsible\.vue$/, ['conversation', 'models', 'skills', 'mcp']],
   [/^internal\/(?:network|codexauth|copilotauth|useragent)\/|^internal\/server\/(?:network_config|provider_network)|^web\/src\/(?:Network|ProxySelection|client\/network|composables\/useNetwork)/, ['network', 'models', 'search', 'mcp', 'conversation']],

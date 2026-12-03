@@ -70,7 +70,20 @@ test('executing sessions show progress in the pin slot or before touch actions a
     await expect(row.locator('.session-indicator.running')).toHaveText('Executing')
     await expect(loading).toBeVisible()
     await expect(loading).toHaveAttribute('aria-hidden', 'true')
-    await expect(loading.locator('.ui-icon-spin')).toHaveCSS('animation-name', 'ui-spin')
+    const icon = loading.locator('svg')
+    const arc = icon.locator('circle')
+    await expect(icon).toHaveCSS('transform', 'none')
+    await expect(arc).toHaveCSS('animation-duration', '0.8s')
+    expect(await arc.evaluate(element => {
+      const [animation] = element.getAnimations()
+      animation.pause()
+      const offsets = [0, 400].map(time => {
+        animation.currentTime = time
+        return parseFloat(getComputedStyle(element).strokeDashoffset)
+      })
+      animation.play()
+      return offsets
+    })).toEqual([0, -50])
     const loadingBox = (await loading.boundingBox())!
     const pinBox = (await pin.boundingBox())!
     const menuBox = (await trigger.boundingBox())!
@@ -86,7 +99,7 @@ test('executing sessions show progress in the pin slot or before touch actions a
     }
     await page.screenshot({ path: info.outputPath('session-executing.png'), animations: 'disabled' })
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    await expect(loading.locator('.ui-icon-spin')).toHaveCSS('animation-name', 'none')
+    await expect(arc).toHaveCSS('animation-name', 'none')
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     // In a short drawer, hover can scroll a clipped row into view.
     await row.scrollIntoViewIfNeeded()
