@@ -2,14 +2,19 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { imageSource, markdownImageKey, useMessageImageRoute } from './composables/useMessageImageRoute'
-import { downloadImage } from './ui/imageDownload'
+import { useWorkspace } from './composables/useWorkspace'
+import { useMessageFileRoute } from './composables/useMessageFileRoute'
 import { renderMarkdown } from './ui/markdown'
-const props = defineProps<{ content: string; role: string; previewId?: string }>()
+import './ui/messageFile.css'
+const props = defineProps<{ content: string; role: string; previewId?: string; sessionId?: string }>()
 const emit = defineEmits<{ failure: [error: unknown] }>()
 const { t } = useI18n()
+const { client } = useWorkspace()
 const preview = useMessageImageRoute()
-function openImage(event: MouseEvent) {
-  if (event.target instanceof Element && event.target.closest('a[data-vista-image-download]')) { downloadImage(event); return }
+const { openFile } = useMessageFileRoute()
+function openMedia(event: MouseEvent) {
+  const anchor = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a.message-file')
+  if (anchor && openFile(event, anchor.href)) return
   if (!props.previewId || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
   const trigger = event.target instanceof Element && event.target.closest<HTMLElement>('[data-image-preview]')
   if (!trigger) return
@@ -24,20 +29,18 @@ function openImage(event: MouseEvent) {
   void preview.open(key, false, { vistaImageKey: key, vistaImageSource: src })
 }
 const rendered = computed(() => {
+  const files = props.role === 'assistant' && props.sessionId
+    ? new URL(client.url(`/sessions/${encodeURIComponent(props.sessionId)}/resources/`), location.href) : undefined
   try { return { html: renderMarkdown(props.content, props.previewId ? index => ({
-    key: markdownImageKey(props.previewId!, index), label: t('zoomImage', { index: index + 1 }),
-  }) : undefined, t('imageDownloadOriginal')), failed: false } }
+    key: markdownImageKey(props.previewId!, index), label: t('zoomImage', { index: index + 1 }), name: t('attachedImage'),
+  }) : undefined, files), failed: false } }
   catch (error) { emit('failure', error); return { html: '', failed: true } }
 })
 </script>
 
 <template>
   <template v-if="rendered.failed"><small role="status">{{ t('messagePlainTextFallback') }}</small><div class="markdown message-plain-text" :data-quote-role="role">{{ content }}</div></template>
-  <div v-else class="markdown" :data-quote-role="role" @click="openImage" v-html="rendered.html"></div>
+  <div v-else class="markdown" :data-quote-role="role" @click="openMedia" v-html="rendered.html"></div>
 </template>
 
 <style scoped>.message-plain-text{white-space:pre-wrap;overflow-wrap:anywhere}</style>
-<style scoped>
-.markdown :deep(.inline-image-preview){display:block;max-width:100%;padding:0;border:0;background:none;color:inherit;line-height:0;cursor:zoom-in}
-.markdown :deep(img[data-image-preview]){cursor:zoom-in}
-</style>

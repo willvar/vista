@@ -7,7 +7,7 @@ import { createRouter, createWebHistory, RouterView, useRoute, type RouteRecordR
 import App from './App.vue'
 import AppProvider from './AppProvider.vue'
 import { profileHome, profileIdPattern, routeProfileId } from './client/profileScope'
-import MessageImagePreview from './MessageImagePreview.vue'
+import MessageFilePreview from './MessageFilePreview.vue'
 import ConversationPage from './pages/ConversationPage.vue'
 import { i18n, initializeLanguage } from './i18n'
 import { installAssetRecovery, showBootFailure } from './asset-recovery'
@@ -53,5 +53,5 @@ const router = createRouter({ history: createWebHistory(), routes: [{
 // Reject a partially matched or noncanonical prefix.
 router.beforeEach(to => !(to.params.profilePrefix || to.params.profileId) || routeProfileId(to.params) !== 'default' || '/')
 installAssetRecovery(router)
-const Root = { render: () => h(AppProvider, null, { default: () => [h(RouterView), h(MessageImagePreview)] }) }
+const Root = { render: () => h(AppProvider, null, { default: () => [h(RouterView), h(MessageFilePreview)] }) }
 initializeLanguage().then(() => createApp(Root).use(router).use(i18n).mount('#app')).catch(showBootFailure)
