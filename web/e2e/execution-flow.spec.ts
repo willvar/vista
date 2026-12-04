@@ -3121,7 +3121,14 @@ sourceTest('a failed execution-details render leaves the formal answer visible',
 })
 
 sourceTest('a failed Markdown renderer displays escaped plain text and retains copying', async ({ page, mockOrigin }) => {
-  await page.route('**/src/ui/markdown.ts', route => route.fulfill({ contentType: 'text/javascript', body: 'export function renderMarkdown() { throw new Error("Injected Markdown rendering failure") }' }))
+  // The query bypasses this route so only the renderer, not the module's other exports, is replaced.
+  await page.route('**/src/ui/markdown.ts', route => route.fulfill({
+    contentType: 'text/javascript',
+    body: `
+      export * from './markdown.ts?fixture-original'
+      export function renderMarkdown() { throw new Error("Injected Markdown rendering failure") }
+    `,
+  }))
   const source = hydrationEvents()
   const answer: Message = { id: 'plain-answer', sequence: source.at(-1)!.sequence + 1, runId: source[0].data.runId, role: 'assistant', content: 'Saved <script>unsafe()</script> **answer**.', createdAt: '' }
   source.push({ sequence: answer.sequence, kind: 'run_finished', data: { runId: answer.runId, status: 'succeeded', message: answer } })
