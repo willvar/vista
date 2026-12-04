@@ -94,6 +94,8 @@ The browser downloads a sent message's originals before withdrawing it, so relea
   cancel the server operation. Page requests abort when the component unmounts.
 - `GET /api/sessions/:id/resources/:hash` serves the original only if that Session
   owns it. Existing message image URLs continue to resolve ordered attachments.
+  `?metadata=1` reads the owned reference without opening the original; the viewer
+  uses its media type and loads bytes only when opened.
 
 ## Migration and reclamation
 
