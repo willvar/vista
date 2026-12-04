@@ -268,6 +268,7 @@ for (const stop of ['media', 'execution'] as const) {
       if (req.url === '/gateway/models') return res.end(JSON.stringify({ data: advertised }))
       res.writeHead(404).end()
     })
+    const releaseReply = vista.pauseModelReplies()
     try {
       await bind(vista, 'video', await connect(vista, await waitListening(fixture)), 'fixture-video')
       await page.goto(vista.origin)
@@ -275,10 +276,16 @@ for (const stop of ['media', 'execution'] as const) {
       await sender.fill('Fixture video')
       await sender.press('Control+Enter')
       const sequence = await mediaSourceSequence(page, vista, 'Fixture video')
-      await reachMediaSource(page, sequence)
-      const card = page.locator('[data-generation-kind="video"]')
-      await expect(card).toHaveAttribute('data-generation-status', 'started')
+      // The prompt can be saved before generation has started. Keep following
+      // the live tail until the actual pending card arrives; do not seek an
+      // as-yet-unrendered generation by scrolling around the prompt sequence.
+      await expect(page.locator(`.message-row.user[data-timeline-sequence="${sequence}"]`)).toContainText('Fixture video')
+      releaseReply()
       await expect.poll(() => posts).toBe(1)
+      const card = page.locator(`.generation-row[data-generation-source="${sequence}"] [data-generation-kind="video"]`)
+      await expect(card).toHaveAttribute('data-generation-status', 'started')
+      await card.scrollIntoViewIfNeeded()
+      await expect(card).toBeInViewport()
       if (stop === 'media') {
         await sender.fill('Fixture stop generation')
         await sender.press('Control+Enter')
@@ -301,7 +308,7 @@ for (const stop of ['media', 'execution'] as const) {
       await expect(card.locator('.generation-activity')).toHaveCount(0)
       expect(posts).toBe(1)
       await expect(card.getByRole('link')).toHaveCount(0)
-    } finally { fixture.closeAllConnections(); await new Promise<void>(r => fixture.close(() => r())) }
+    } finally { releaseReply(); fixture.closeAllConnections(); await new Promise<void>(r => fixture.close(() => r())) }
   })
 }
 
