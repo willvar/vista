@@ -1,11 +1,31 @@
 import DOMPurify from 'dompurify'
 import MarkdownIt from 'markdown-it'
-import { isStoredImage } from './imageDownload'
+import { conversationResourceLink, filePresentation, playableVideo } from './messageFile.ts'
 
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true })
-markdown.renderer.rules.link_open = (tokens, index, options, _env, renderer) => {
+markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
   const link = tokens[index]!
   const href = link.attrGet('href')
+  const files = env?.files, base = env?.base
+  const file = typeof href === 'string' && files instanceof URL && typeof base === 'string'
+    ? conversationResourceLink(href, files, base) : undefined
+  // Leave normal links, image links and rich labels to the normal renderer.
+  const text = tokens[index + 1], end = tokens[index + 2]
+  if (file && text?.type === 'text' && text.content.trim() && end?.type === 'link_close') {
+    const name = text.content.trim(), { kind, detail } = filePresentation(name)
+    const play = playableVideo(name)
+    link.attrSet('href', file.href)
+    link.attrJoin('class', 'message-file')
+    link.attrSet('data-file-kind', kind)
+    link.attrSet('data-file-action', play ? 'play' : 'preview')
+    link.attrSet('title', name)
+    if (play || !detail) {
+      link.attrSet('target', '_blank')
+      link.attrSet('rel', 'noopener noreferrer')
+    } else link.attrSet('download', '')
+    end.meta = { fileDetail: detail }
+    return renderer.renderToken(tokens, index, options) + '<span class="message-file-icon" aria-hidden="true"></span><span class="message-file-content"><span class="message-file-name">'
+  }
   if (href && !String(href).startsWith('#')) {
     link.attrSet('target', '_blank')
     link.attrSet('rel', 'noopener noreferrer')
@@ -13,30 +33,57 @@ markdown.renderer.rules.link_open = (tokens, index, options, _env, renderer) => 
   return renderer.renderToken(tokens, index, options)
 }
 
+markdown.renderer.rules.link_close = (tokens, index, options, _env, renderer) => {
+  const detail = tokens[index]!.meta?.fileDetail
+  const close = renderer.renderToken(tokens, index, options)
+  if (typeof detail !== 'string') return close
+  return '</span>' + (detail ? `<small class="message-file-detail">${markdown.utils.escapeHtml(detail)}</small>` : '') + '</span>' + close
+}
+
+type ImagePreview = { key: string; label: string; name: string }
 const renderImage = markdown.renderer.rules.image!
 markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
-  const nextPreview = env?.imagePreview as (() => { key: string; label: string }) | undefined
+  const nextPreview = env?.imagePreview as (() => ImagePreview) | undefined
   const preview = nextPreview?.()
+  if (!preview) return renderImage(tokens, index, options, env, renderer)
   let linked = false
   for (let i = index - 1; i >= 0; i--) {
     const token = tokens[i]!
     if (token.type === 'link_open' || token.type === 'link_close') { linked = token.type === 'link_open'; break }
   }
-  if (linked && preview) tokens[index]!.attrSet('data-image-preview', preview.key)
-  const original = renderImage(tokens, index, options, env, renderer)
-  const image = preview && !linked ? `<button type="button" class="inline-image-preview" data-image-preview="${markdown.utils.escapeHtml(preview.key)}" aria-label="${markdown.utils.escapeHtml(preview.label)}">${original}</button>` : original
-  const src = tokens[index]!.attrGet('src')
-  if (!src || !env?.imageDownload) return image
-  let url: URL
-  try { url = new URL(String(src), window.location.href) } catch { return image }
-  if (url.origin !== window.location.origin || !isStoredImage(url.pathname)) return image
-  if (linked) return image
-  const href = markdown.utils.escapeHtml(url.pathname)
-  const text = markdown.utils.escapeHtml(String(env.imageDownload))
-  return `${image}<br><a href="${href}" download data-vista-image-download="">${text}</a>`
+  const token = tokens[index]!
+  token.attrJoin('class', 'message-file-thumbnail')
+  token.attrSet('loading', 'lazy')
+  token.attrSet('decoding', 'async')
+  const image = renderImage(tokens, index, options, env, renderer)
+  const escape = markdown.utils.escapeHtml
+  const name = escape(String(token.attrGet('alt') || '').trim() || preview.name)
+  const attrs = `class="message-file" data-file-kind="image" data-file-action="preview" title="${name}" data-image-preview="${escape(preview.key)}"`
+  const content = `<span class="message-file-thumb">${image}</span><span class="message-file-name">${name}</span>`
+  return linked ? `<span ${attrs}>${content}</span>` :
+    `<button type="button" ${attrs} aria-label="${escape(preview.label)}">${content}</button>`
 }
 
-export function renderMarkdown(content: string, preview?: (index: number) => { key: string; label: string }, imageDownload?: string) {
+// Match only images that Markdown actually renders, and only in this
+// conversation's original-resource URL scope. Links and code do not count.
+export function markdownResourceImages(content: string, resources: URL, base: string): string[] {
+  if (!content.includes('![')) return []
+  const images: string[] = []
+  for (const block of markdown.parse(content, {})) for (const token of block.children || []) {
+    if (token.type !== 'image') continue
+    const src = token.attrGet('src')
+    if (typeof src !== 'string' || !src) continue
+    try {
+      const url = new URL(src, base)
+      if (url.origin !== resources.origin || url.username || url.password || !url.pathname.startsWith(resources.pathname)) continue
+      const hash = url.pathname.slice(resources.pathname.length)
+      if (/^[a-f0-9]{64}$/.test(hash)) images.push(hash)
+    } catch { /* Invalid URLs are not conversation resources. */ }
+  }
+  return images
+}
+
+export function renderMarkdown(content: string, preview?: (index: number) => ImagePreview, files?: URL) {
   let index = 0
-  return DOMPurify.sanitize(markdown.render(content, { imageDownload, imagePreview: preview && (() => preview(index++)) }), { ADD_ATTR: ['target', 'download'] })
+  return DOMPurify.sanitize(markdown.render(content, { imagePreview: preview && (() => preview(index++)), files, base: files && location.href }), { ADD_ATTR: ['target', 'download'] })
 }

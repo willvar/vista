@@ -16,6 +16,7 @@ import TimelineItem from './TimelineItem.vue'
 import { createRunTraceView, type RunTraceViewState } from './state/runTraceView'
 import { inRunTraceRange } from './state/runTraceRange'
 import type { TimelineLayout, TraceTimelineEntry } from './state/conversationTimeline'
+import { isGenerationEvent } from './state/generationCards'
 
 const props = defineProps<{
   sessionId: string; runId: string; events: StreamEvent[]; active: boolean; status: string; before: number; first: number
@@ -29,7 +30,7 @@ const props = defineProps<{
   recentOnly: boolean
   openingEvents?: StreamEvent[]
 }>()
-const emit = defineEmits<{ inspect: [event?: Event]; entries: [value: TraceTimelineEntry[], ready: boolean]; measure: [element: Element | null] }>()
+const emit = defineEmits<{ inspect: [event?: Event]; entries: [value: TraceTimelineEntry[], ready: boolean, media: StreamEvent[]]; measure: [element: Element | null] }>()
 const { t } = useI18n()
 const { client, statusLabel, historicalModelLabel, debugMode } = useWorkspace()
 const stoppingTasks = ref<Record<string, boolean>>({})
@@ -156,8 +157,11 @@ const entries = computed<TraceTimelineEntry[]>(() => showLoading.value ? [status
   ...items.value.map(node => ({ key: node.key, sequence: node.sequence, lastSequence: node.lastSequence })),
   ...orphanAgents.value.map(agent => ({ key: `agent/${agent.task.id}`, sequence: agent.task.sequence, lastSequence: agent.task.lastSequence })),
 ])
-watch([entries, timelineReady, () => props.paused], () => {
-  if (!props.paused) emit('entries', entries.value, timelineReady.value)
+// Reuse the run's existing overview/history reads; older generation results
+// need not be fetched separately when they leave the recent event tail.
+const media = computed(() => events.value.filter(isGenerationEvent))
+watch([entries, timelineReady, media, () => props.paused], () => {
+  if (!props.paused) emit('entries', entries.value, timelineReady.value, media.value)
 }, { immediate: true, flush: 'post' })
 function retryPage() { emit('inspect'); void load() }
 watch(() => [props.sessionId, props.runId, props.after], () => {

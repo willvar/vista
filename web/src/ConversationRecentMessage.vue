@@ -40,7 +40,7 @@ function locate() { open.value = false; emit('locate', props.message) }
           <div class="recent-sent-original" tabindex="0">
             <MessageMarkdown v-if="content" :content="content" role="user" :preview-id="`recent-${message.id}`" />
             <p v-if="imageLabel" class="recent-sent-images">{{ imageLabel }}</p>
-            <MessageImages v-if="message.imageCount" :session-id="sessionId" :message-id="message.id" :count="message.imageCount" inline />
+            <MessageImages v-if="message.imageCount" :session-id="sessionId" :message-id="message.id" :count="message.imageCount" />
           </div>
           <div class="recent-sent-detail-actions"><MessageActions v-if="content" :text="content" /><v-button variant="text" @click="locate">{{ t('recentSentLocate') }}</v-button></div>
         </section>

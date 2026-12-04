@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http'
 import { test, expect, type VistaFixture } from './fixtures'
 import { closeSettings } from './settings-navigation'
 import { scrollToConversationEntry } from './conversation-scroll'
-import type { Message } from '@vista/client'
+import type { Message, StreamEvent } from '@vista/client'
 import type { Page } from '@playwright/test'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLW8AAAAASUVORK5CYII=', 'base64')
@@ -53,8 +53,8 @@ async function mediaSourceSequence(page: Page, vista: VistaFixture, prompt: stri
 }
 
 function reachMediaSource(page: Page, sequence: number) {
-  // Generation cards belong to the sent row, not to the latest assistant reply.
-  return scrollToConversationEntry(page, `.message-row[data-timeline-sequence="${sequence}"]`, sequence)
+  // The result keeps its originating prompt even if another turn arrived first.
+  return scrollToConversationEntry(page, `.generation-row[data-generation-source="${sequence}"]`, sequence)
 }
 
 test.use({ replyWithPrompt: true, imageModel: true })
@@ -126,7 +126,8 @@ test('chooses classified media and decision models by name from saved connection
     await reachMediaSource(page, imageSequence)
     const image = page.locator('[data-generation-kind="image"]')
     await expect(image).toHaveAttribute('data-generation-status', 'succeeded')
-    const imageURL = await image.locator('img').getAttribute('src')
+    await expect(image.locator('button.message-file[data-file-kind="image"] .message-file-name')).toHaveText('generated.png')
+    const imageURL = await image.locator('img.message-file-thumbnail').getAttribute('src')
     const hash = imageURL?.split('/').at(-1)
     expect(hash).toMatch(/^[a-f0-9]{64}$/)
     const sessionId = new URL(page.url()).pathname.split('/').at(-1)!
@@ -135,9 +136,9 @@ test('chooses classified media and decision models by name from saved connection
     expect(await original.body()).toEqual(png)
     expect(requests.filter(r => r.path === '/gateway/images/generations')).toHaveLength(1)
     await expect.poll(() => image.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
-    await expect(image.getByRole('link', { name: 'Download original image' })).toHaveAttribute('href', imageURL!)
+    await expect(image.locator('a[download]')).toHaveCount(0)
     await image.getByRole('button', { name: 'Enlarge image 1' }).click()
-    const preview = page.getByRole('dialog', { name: 'Image preview' })
+    const preview = page.getByRole('dialog', { name: 'generated.png', exact: true })
     await expect(preview.getByRole('img')).toBeVisible()
     await expect(preview.getByRole('link', { name: 'Download original image' })).toHaveAttribute('href', vista.origin + imageURL!)
     await expect(preview.locator('a[target="_blank"]')).toHaveCount(0)
@@ -149,14 +150,30 @@ test('chooses classified media and decision models by name from saved connection
     await reachMediaSource(page, videoSequence)
     const video = page.locator('[data-generation-kind="video"]')
     await expect(video).toHaveAttribute('data-generation-status', 'started')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await expect.poll(() => video.locator('.generation-activity').evaluate(el => getComputedStyle(el, '::after').animationName)).toContain('generation-indeterminate')
     await sender.fill('Can we continue while the clip is queued?')
     await sender.press('Control+Enter')
     await expect(page.locator('article.assistant').filter({ hasText: 'Can we continue while the clip is queued?' })).toBeVisible()
     await reachMediaSource(page, videoSequence)
     await expect(video).toHaveAttribute('data-generation-status', 'started')
     ready = true
+    let completedVideo = 0
+    await expect.poll(async () => {
+      const events: StreamEvent[] = await vista.api(`/sessions/${sessionId}/event-page`)
+      completedVideo = events.find(({ kind, data }) => kind === 'tool' && data.status === 'succeeded' &&
+        data.tool?.name === 'generate_video' && data.tool.sourceSequence === videoSequence)?.sequence ?? 0
+      return completedVideo
+    }).toBeGreaterThan(videoSequence)
+    // The completion can move outside the short viewport after the intervening reply.
+    const completedRow = `.generation-row[data-generation-source="${videoSequence}"][data-timeline-sequence="${completedVideo}"]`
+    await scrollToConversationEntry(page, completedRow, completedVideo, 'end')
     await expect(video).toHaveAttribute('data-generation-status', 'succeeded')
-    const link = await video.getByRole('link').getAttribute('href')
+    await expect(video.locator('.generation-activity')).toHaveCount(0)
+    const file = video.locator('.message-file[data-file-kind="video"]')
+    await expect(file).toHaveAttribute('data-file-action', 'play')
+    await expect(file.locator('.message-file-name')).toHaveText('generated.mp4')
+    const link = await file.getAttribute('href')
     expect(await (await page.request.get(vista.origin + link)).body()).toEqual(mp4)
     const submissions = requests.filter(r => r.path === '/gateway/videos/generations')
     expect(submissions).toHaveLength(1)
@@ -166,7 +183,7 @@ test('chooses classified media and decision models by name from saved connection
     await expect.poll(() => requests.some(r => r.path === '/gateway/systemone')).toBe(true)
     expect(requests.filter(r => ['/gateway/images/generations', '/gateway/videos/generations', '/gateway/systemone'].includes(r.path)).every(r => r.hasSavedAuth)).toBe(true)
     await page.reload()
-    await reachMediaSource(page, videoSequence)
+    await scrollToConversationEntry(page, completedRow, completedVideo)
     await expect(video).toHaveAttribute('data-generation-status', 'succeeded')
     const outsider = await vista.api('/sessions', { method: 'POST', body: '{}' })
     expect(outsider.id).not.toBe(sessionId)
@@ -182,6 +199,63 @@ test('chooses classified media and decision models by name from saved connection
     await expect(unavailable).toHaveCount(0)
     expect((await vista.api('/model-config')).generation.map((row: { kind: string }) => row.kind)).toEqual(['video', 'decision'])
   } finally { fixture.closeAllConnections(); await new Promise<void>(r => fixture.close(() => r())) }
+})
+
+test('same-run generated images appear once after generation, including on reload', { tag: '@responsive' }, async ({ page, vista }) => {
+  let complete!: () => void
+  const gate = new Promise<void>(resolve => { complete = resolve })
+  const fixture = createServer(async (req, res) => {
+    res.setHeader('content-type', 'application/json')
+    if (req.url === '/gateway/models') return res.end(JSON.stringify({ data: advertised }))
+    if (req.url === '/gateway/images/generations' && req.method === 'POST') {
+      await gate
+      return res.end(JSON.stringify({ data: [{ b64_json: png.toString('base64') }] }))
+    }
+    res.writeHead(404).end()
+  })
+  try {
+    await bind(vista, 'image', await connect(vista, await waitListening(fixture)), 'fixture-image')
+    await page.goto(vista.origin)
+    const sender = page.locator('.sender-card textarea')
+    await sender.fill('Fixture image inline')
+    await sender.press('Control+Enter')
+    const source = await mediaSourceSequence(page, vista, 'Fixture image inline')
+    await reachMediaSource(page, source)
+    const pending = page.locator('[data-generation-kind="image"][data-generation-status="started"]')
+    await expect(pending).toContainText('Generating image')
+    const activity = pending.locator('.generation-activity')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await expect.poll(() => activity.evaluate(el => getComputedStyle(el, '::after').animationName)).toContain('generation-indeterminate')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(activity).toBeVisible()
+    await expect.poll(() => activity.evaluate(el => getComputedStyle(el, '::after').animationName)).toBe('none')
+    complete()
+    const reply = page.locator('.message-row.assistant').filter({ has: page.getByRole('img', { name: 'Fixture generated image' }) })
+    // Inspecting the pending animation scrolls away from the live tail.
+    const sessionPath = new URL(page.url()).pathname
+    await expect.poll(async () => (await vista.api(`${sessionPath}/messages`) as Message[])
+      .some(message => message.role === 'assistant' && message.content.includes('![Fixture generated image]'))).toBe(true)
+    const jump = page.getByRole('button', { name: 'Jump to latest', exact: true })
+    await expect.poll(async () => await reply.isVisible() || await jump.isVisible()).toBe(true)
+    if (await jump.isVisible()) await jump.click()
+    await expect(reply).toBeVisible()
+    for (const reload of [false, true]) {
+      if (reload) { await page.reload(); await expect(reply).toBeVisible() }
+      await reachMediaSource(page, source)
+      const progress = page.locator('.message-row[data-progress]').filter({ hasText: 'Preparing the image.' })
+      const card = page.locator(`.generation-row[data-generation-source="${source}"]`)
+      await expect(card.locator('.generation-card')).toHaveAttribute('data-generation-status', 'succeeded')
+      await expect(card.locator('img, .generation-activity')).toHaveCount(0)
+      await expect(reply.locator('button.message-file[data-file-kind="image"] img.message-file-thumbnail')).toHaveCount(1)
+      await expect(reply.locator('a[download]')).toHaveCount(0)
+      expect(Number(await card.getAttribute('data-timeline-sequence'))).toBeGreaterThan(Number(await progress.getAttribute('data-timeline-sequence')))
+      expect(Number(await card.getAttribute('data-timeline-sequence'))).toBeLessThan(Number(await reply.getAttribute('data-timeline-sequence')))
+    }
+  } finally {
+    complete()
+    fixture.closeAllConnections()
+    await new Promise<void>(resolve => fixture.close(() => resolve()))
+  }
 })
 
 for (const stop of ['media', 'execution'] as const) {
@@ -210,8 +284,21 @@ for (const stop of ['media', 'execution'] as const) {
         await sender.press('Control+Enter')
         await expect(page.locator('article.assistant').filter({ hasText: 'Fixture stop processed.' })).toBeVisible()
       } else await page.getByRole('button', { name: 'Stop current execution', exact: true }).click()
-      await reachMediaSource(page, sequence)
+      const sessionPath = new URL(page.url()).pathname
+      let stoppedAt = 0
+      await expect.poll(async () => {
+        const events: StreamEvent[] = await vista.api(`${sessionPath}/event-page`)
+        const generation = events.find(event => event.kind === 'tool' && event.data.tool?.name === 'generate_video' && event.data.tool?.sourceSequence === sequence)
+        const stopped = events.find(event => event.kind === 'tool' && event.data.tool?.name === 'generate_video' &&
+          event.data.tool?.sourceSequence === sequence && event.data.tool?.mediaState === 'stopped')
+        const finished = events.find(event => event.kind === 'run_finished' && event.data.runId === generation?.data.runId)
+        stoppedAt = stopped?.sequence ?? finished?.sequence ?? 0
+        return stoppedAt
+      }).toBeGreaterThan(sequence)
+      const stoppedRow = `.generation-row[data-generation-source="${sequence}"][data-timeline-sequence="${stoppedAt}"]`
+      await scrollToConversationEntry(page, stoppedRow, stoppedAt, 'end')
       await expect(card).toHaveAttribute('data-generation-status', 'stopped')
+      await expect(card.locator('.generation-activity')).toHaveCount(0)
       expect(posts).toBe(1)
       await expect(card.getByRole('link')).toHaveCount(0)
     } finally { fixture.closeAllConnections(); await new Promise<void>(r => fixture.close(() => r())) }

@@ -16,12 +16,12 @@ window.addEventListener('message', event => {
   const root = document.documentElement
   let lastDark: boolean | undefined
   const reportAppearance = () => {
-    const dark = root.dataset.theme === 'dark' || !!root.querySelector('.message-image-viewer[open]')
+    const dark = root.dataset.theme === 'dark' || root.hasAttribute('data-vista-image-preview')
     if (dark !== lastDark) port.postMessage(dark ? 'dark' : 'light')
     lastDark = dark
   }
   const theme = new MutationObserver(reportAppearance)
-  theme.observe(root, { attributes: true, subtree: true, attributeFilter: ['data-theme', 'open'] })
+  theme.observe(root, { attributeFilter: ['data-theme', 'data-vista-image-preview'] })
   document.addEventListener('focusin', report)
   document.addEventListener('focusout', blur)
   release = () => {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import GenerationCard from '../GenerationCard.vue'
-import { generationCards } from '../state/generationCards'
+import { generationCards, type GenerationCard as GenerationResult } from '../state/generationCards'
+import { markdownResourceImages } from '../ui/markdown'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Empty as VEmpty, Alert as VAlert, Button as VButton, Modal as VModal, Spin as VSpin } from '../ui'
@@ -25,8 +26,8 @@ import RunToolOutput from '../RunToolOutput.vue'
 import BackgroundProcesses from '../BackgroundProcesses.vue'
 import { conversationTimeline, recentSentMessage, type TimelineLayout, type TimelineEntry, type TraceTimelineEntry } from '../state/conversationTimeline'
 import { createRunTraceView, type RunTraceViewState } from '../state/runTraceView'
-import { displayOutputKey, needsFullMessageText, jobActive } from '@vista/client'
-import type { Message, ReplyTraceSegment, ConversationItem, ConversationBranch, MessageDraft } from '@vista/client'
+import { displayOutputKey, needsFullDisplayText, needsFullMessageText, jobActive } from '@vista/client'
+import type { Message, ReplyTraceSegment, ConversationItem, ConversationBranch, MessageDraft, StreamEvent } from '@vista/client'
 import MessageUsage from '../MessageUsage.vue'
 import MessageActions from '../MessageActions.vue'
 import FailureHelp from '../FailureHelp.vue'
@@ -108,7 +109,6 @@ watch([() => selected.value?.id, () => route.params.id], ([id, routed]) => {
   branchDestination.value = undefined
   if (target.message) void locateSource(target.message, t('outputLoadFailed'), false)
 })
-const cards = computed(() => generationCards(processEvents.value))
 const runningJobs = computed(() => jobs.value.filter(jobActive).length)
 const showExecution = computed(() => (agentWorking.value && !!agentStatus.value) || compacting.value || !!compactionResult.value)
 const executionClock = computed(() => manualCompacting.value || compactionRequestPending.value || compactionResult.value ? null : runClock.value)
@@ -139,6 +139,7 @@ const browsingHistory = ref(false)
 let openingRead: Promise<void> | undefined
 const settledTraces = shallowRef(new Set<string>())
 const traceEntries = shallowRef<Record<string, TraceTimelineEntry[]>>({})
+const traceMedia = shallowRef<Record<string, StreamEvent[]>>({})
 const history = useConversationHistory({
   items: messages, session: () => selected.value?.id, revision: viewRevision,
   synchronized: () => snapshotReady.value,
@@ -166,11 +167,29 @@ const traceSources = computed(() => availableTraces.value
   .map(source => ({ ...source, replyTurns: runReplyTurns(source.segment.runId), modelResults: resultsForTrace(source.segment) })))
 watch(() => selected.value?.id, () => {
   openingIndexes.value = true; openingRead = undefined; browsingHistory.value = false
-  requestedTraces.value = new Set(); settledTraces.value = new Set(); traceEntries.value = {}
+  requestedTraces.value = new Set(); settledTraces.value = new Set(); traceEntries.value = {}; traceMedia.value = {}
 }, { flush: 'sync' })
+const generations = computed(() => generationCards([
+  ...traceSources.value.flatMap(({ segment }) => traceMedia.value[segment.key] || []),
+  ...[...openingEvents.value.values()].flat(), ...processEvents.value,
+]))
+const imagesInReplies = computed(() => {
+  const images = new Set<string>()
+  const session = selected.value?.id
+  if (!session) return images
+  const runs = new Set(generations.value.filter(card => card.kind === 'image' && card.status === 'succeeded').map(card => card.runId))
+  if (!runs.size) return images
+  const resources = new URL(workspace.client.url(`/sessions/${encodeURIComponent(session)}/resources/`), location.href)
+  for (const item of history.items.value) {
+    if (!runs.has(item.runId) || item.role !== 'assistant' || item.progress || item.contextSummary || item.failure ||
+      history.missing.value.has(item.displayKey) || needsFullDisplayText(item)) continue
+    for (const hash of markdownResourceImages(item.content, resources, location.href)) images.add(`${item.runId}/${hash}`)
+  }
+  return images
+})
 const timeline = computed(() => history.prepared.value ? conversationTimeline(history.items.value,
   Object.fromEntries(traceSources.value.map(({ segment }) => [segment.key, traceEntries.value[segment.key] || []])),
-  history.hasEarlier.value ? history.items.value[0]?.displaySequence ?? Infinity : 0) : [])
+  history.hasEarlier.value ? history.items.value[0]?.displaySequence ?? Infinity : 0, generations.value) : [])
 const empty = computed(() => !messages.value.length && !timeline.value.length)
 const tracesByRun = computed(() => {
   const result = new Map<string, string[]>()
@@ -187,13 +206,13 @@ function readableSavedReply(row: TimelineEntry) {
 }
 function rowReady(row: TimelineEntry) {
   if (row.trace) return settledTraces.value.has(row.trace)
-  return (tracesByRun.value.get(row.message?.runId || '') || []).every(key => settledTraces.value.has(key))
+  return (tracesByRun.value.get(row.message?.runId || row.generation?.runId || '') || []).every(key => settledTraces.value.has(key))
 }
 const openingReady = ref(false)
 const seededTraces = computed(() => new Set(availableTraces.value.filter(source => openingEvents.value.has(source.segment.runId)).map(source => source.segment.key)))
 const scrolling = useConversationScroll({ element: messageList, rows: timeline, session: () => selected.value?.id,
   prepared: history.prepared, openingReady, readableSavedReply, rowReady,
-  seedRow: row => !agentWorking.value && (row.trace ? seededTraces.value.has(row.trace) : openingEvents.value.has(row.message?.runId || '')),
+  seedRow: row => !agentWorking.value && (row.trace ? seededTraces.value.has(row.trace) : openingEvents.value.has(row.message?.runId || row.generation?.runId || '')),
   missing: history.missing, paused, earlier: history.earlier, viewportBudget: true })
 const { showJumpToLatest } = scrolling
 onUnmounted(setFollowLatest(() => scrolling.following.value))
@@ -219,13 +238,17 @@ const visibleMessages = computed(() => scrolling.layouts.value.flatMap(layout =>
   const row = scrolling.rows.value[layout.index]!
   return row.message ? [{ key: row.key, index: layout.index, message: row.message, layout }] : []
 }))
+const visibleGenerations = computed(() => scrolling.layouts.value.flatMap(layout => {
+  const card: GenerationResult | undefined = scrolling.rows.value[layout.index]?.generation
+  return card ? [{ card, layout }] : []
+}))
 const demandedRows = computed(() => scrolling.demand.value.map(layout => scrolling.rows.value[layout.index]).filter(row => !!row))
 const openingRun = computed(() => trailingTrace.value?.runId || history.items.value.at(-1)?.runId)
 const executionRows = computed(() => {
   if (browsingHistory.value) return demandedRows.value
   // The fitting probes and overscan can briefly mount older runs. Do not
   // turn them into opening HTTP requests or readiness dependencies.
-  if (!scrolling.presented.value) return demandedRows.value.filter(row => row.message?.runId === openingRun.value ||
+  if (!scrolling.presented.value) return demandedRows.value.filter(row => (row.message?.runId || row.generation?.runId) === openingRun.value ||
     row.trace && tracesByRun.value.get(openingRun.value || '')?.includes(row.trace))
   return scrolling.viewport.value.map(layout => scrolling.rows.value[layout.index]).filter(row => !!row)
 })
@@ -242,12 +265,12 @@ watch([history.prepared, scrolling.fittingSeed], ([prepared, seeded]) => {
   }
 }, { flush: 'post' })
 const detailedTraces = computed(() => new Set(executionRows.value.flatMap(row => row.trace ? [row.trace]
-  : tracesByRun.value.get(row.message?.runId || '') || [])))
+  : tracesByRun.value.get(row.message?.runId || row.generation?.runId || '') || [])))
 watch([() => demandedRows.value.map(row => row.key).join('\0'), () => executionRows.value.map(row => row.key).join('\0'),
   history.prepared, viewRevision, scrolling.presented, scrolling.fittingSeed, scrolling.following, openingRun, activeRunID, agentWorking, () => trailingTrace.value?.key], () => {
   const rows = executionRows.value
   history.setVisible(demandedRows.value.flatMap(row => row.message ? [row.message.displayKey] : []))
-  const runs = new Set(rows.flatMap(row => row.message ? [row.message.runId] : []))
+  const runs = new Set(rows.flatMap(row => row.message ? [row.message.runId] : row.generation ? [row.generation.runId] : []))
   if (!scrolling.presented.value && openingRun.value) runs.add(openingRun.value)
   if (!hasNewer.value && scrolling.following.value) {
     if (agentWorking.value && activeRunID.value) runs.add(activeRunID.value)
@@ -278,7 +301,8 @@ const traceLayouts = computed(() => {
   }
   return groups
 })
-function receiveTrace(key: string, entries: TraceTimelineEntry[], ready: boolean) {
+function receiveTrace(key: string, entries: TraceTimelineEntry[], ready: boolean, media: StreamEvent[]) {
+  if (ready || !traceMedia.value[key]?.length) traceMedia.value = { ...traceMedia.value, [key]: media }
   // Keep ready rows in place; a newly requested trace can show an inline loader.
   if (!ready && (traceEntries.value[key]?.length || !entries.length)) return
   traceEntries.value = { ...traceEntries.value, [key]: entries }
@@ -291,6 +315,8 @@ watch(() => [...workspace.conversation.messages.value.map(message => traceSegmen
   if ([...settledTraces.value].some(key => !retained.has(key))) settledTraces.value = new Set([...settledTraces.value].filter(key => retained.has(key)))
   const entries = Object.entries(traceEntries.value).filter(([key]) => retained.has(key))
   if (entries.length !== Object.keys(traceEntries.value).length) traceEntries.value = Object.fromEntries(entries)
+  const media = Object.entries(traceMedia.value).filter(([key]) => retained.has(key))
+  if (media.length !== Object.keys(traceMedia.value).length) traceMedia.value = Object.fromEntries(media)
 })
 function traceView(key: string) { return traceViews.value[key] ||= createRunTraceView() }
 let readObserver: IntersectionObserver | undefined
@@ -447,7 +473,7 @@ onUnmounted(() => {
             :run-id="source.segment.runId"
             :view-state="traceView(source.segment.key)"
             :paused="paused" :layout="traceLayouts[source.segment.key] || {}"
-            @entries="(entries, ready) => receiveTrace(source.segment.key, entries, ready)" @measure="scrolling.measure"
+            @entries="(entries, ready, media) => receiveTrace(source.segment.key, entries, ready, media)" @measure="scrolling.measure"
             :events="processEvents"
             :active="source.segment.active"
             :after="source.segment.after"
@@ -475,14 +501,17 @@ onUnmounted(() => {
 
           </RunTrace><template #fallback="{ retry }"><div class="conversation-render-notice"><span>{{ t('executionDetailsUnavailable') }}</span><v-button @click="retry">{{ t('retry') }}</v-button></div></template></RenderGuard>
 
+          <TimelineItem v-for="{ card, layout } in visibleGenerations" :key="layout.key" :layout="layout" :paused="paused" @measure="scrolling.measure"
+            class="generation-row" :data-timeline-sequence="card.sequence" :data-generation-source="card.source">
+            <GenerationCard :session-id="selected.id" :card="card" :show-result="card.kind !== 'image' || !imagesInReplies.has(`${card.runId}/${card.hash}`)" />
+          </TimelineItem>
           <TimelineItem v-for="row in visibleMessages" :key="row.key" :layout="row.layout" :paused="paused || history.missing.value.has(row.key)" @measure="scrolling.measure" :data-display-key="row.message.displayKey" :data-timeline-sequence="row.message.displaySequence" :data-progress="row.message.progress || undefined"
             class="timeline-row message-row" :class="[row.message.role, { 'quote-source-target': quoteSourceKey === row.message.displayKey }]">
           <div v-if="history.missing.value.has(row.key)" class="message-output-loading" role="status">{{ t('outputLoading') }}</div>
-          <article v-else :ref="observeReply" :data-session-id="selected.id" :data-context-summary="row.message.contextSummary || undefined" :data-reply-sequence="row.message.role === 'assistant' && !row.message.contextSummary && !row.message.progress ? row.message.sequence : undefined" :class="[row.message.role, { 'question-reply': row.message.questionCallId, 'main-output': row.message.progress, 'live-response': row.message.progress && !row.message.mainOutput?.complete && agentWorking }]"><Bubble :streaming="!!row.message.progress && !row.message.mainOutput?.complete && agentWorking" :content="row.message.content" :placement="row.message.role === 'user' ? 'end' : 'start'" :variant="row.message.role === 'user' ? 'filled' : 'borderless'" :styles="{ body: { maxWidth: '100%', width: row.message.role === 'assistant' ? '100%' : undefined } }"><template #header><div class="message-meta"><time :datetime="row.message.createdAt" :title="localTime(row.message.createdAt)">{{ localTime(row.message.createdAt) }}</time></div></template><template #content><div v-if="row.message.failure" class="markdown run-failure-message" :data-quote-role="row.message.role" role="alert">{{ row.message.content }}</div><MessageMarkdown v-else :content="row.message.content" :role="row.message.role" :preview-id="row.message.displayKey" @failure="renderFailure" /><FailureHelp v-if="row.message.failure" :failure="{ kind: 'execution', runId: row.message.runId, error: row.message.content, sequence: row.message.sequence, messageId: row.message.id, createdAt: row.message.createdAt, provider: row.message.provider, modelId: row.message.modelId, modelKey: row.message.modelKey }" /><MessageImages v-if="row.message.imageCount && selected" :session-id="selected.id" :message-id="row.message.id" :count="row.message.imageCount!" /><small v-if="modelOutputLoading[displayOutputKey(row.message)]" class="message-output-loading" role="status">{{ t('outputLoading') }}</small><div v-if="modelOutputFailure[displayOutputKey(row.message)]" class="message-output-error"><small role="alert" :title="modelOutputFailure[displayOutputKey(row.message)]">{{ t('outputLoadFailed') }}</small><v-button @click="history.retry(row.message)">{{ t('retry') }}</v-button></div></template><template v-if="!row.message.progress" #footer><div class="reply-footer">
+          <article v-else :ref="observeReply" :data-session-id="selected.id" :data-context-summary="row.message.contextSummary || undefined" :data-reply-sequence="row.message.role === 'assistant' && !row.message.contextSummary && !row.message.progress ? row.message.sequence : undefined" :class="[row.message.role, { 'question-reply': row.message.questionCallId, 'main-output': row.message.progress, 'live-response': row.message.progress && !row.message.mainOutput?.complete && agentWorking }]"><Bubble :streaming="!!row.message.progress && !row.message.mainOutput?.complete && agentWorking" :content="row.message.content" :placement="row.message.role === 'user' ? 'end' : 'start'" :variant="row.message.role === 'user' ? 'filled' : 'borderless'" :styles="{ body: { maxWidth: '100%', width: row.message.role === 'assistant' ? '100%' : undefined } }"><template #header><div class="message-meta"><time :datetime="row.message.createdAt" :title="localTime(row.message.createdAt)">{{ localTime(row.message.createdAt) }}</time></div></template><template #content><div v-if="row.message.failure" class="markdown run-failure-message" :data-quote-role="row.message.role" role="alert">{{ row.message.content }}</div><MessageMarkdown v-else :content="row.message.content" :role="row.message.role" :session-id="selected.id" :preview-id="row.message.displayKey" @failure="renderFailure" /><FailureHelp v-if="row.message.failure" :failure="{ kind: 'execution', runId: row.message.runId, error: row.message.content, sequence: row.message.sequence, messageId: row.message.id, createdAt: row.message.createdAt, provider: row.message.provider, modelId: row.message.modelId, modelKey: row.message.modelKey }" /><MessageImages v-if="row.message.imageCount && selected" :session-id="selected.id" :message-id="row.message.id" :count="row.message.imageCount!" /><small v-if="modelOutputLoading[displayOutputKey(row.message)]" class="message-output-loading" role="status">{{ t('outputLoading') }}</small><div v-if="modelOutputFailure[displayOutputKey(row.message)]" class="message-output-error"><small role="alert" :title="modelOutputFailure[displayOutputKey(row.message)]">{{ t('outputLoadFailed') }}</small><v-button @click="history.retry(row.message)">{{ t('retry') }}</v-button></div></template><template v-if="!row.message.progress" #footer><div class="reply-footer">
   <MessageBranchSwitch v-if="row.message.role === 'user' && branchNavigation.get(row.message.id)"
     :navigation="branchNavigation.get(row.message.id)!" :busy="branchSwitchBusy" @select="switchBranch" />
   <MessageActions :allow-mutation="row.message.role === 'user'" :mutation-disabled="busy || !selected.open" @edit="beginEditMessage(row.message)" @withdraw="requestWithdrawal(row.message)" :text="row.message.content" :full-text="row.message.mainOutput || needsFullMessageText(row.message) ? () => fullMessageText(row.message) : undefined" /><MessageUsage v-if="row.message.role === 'assistant'" :results="resultsForMessage(row.message)" :model-name="runModelName(row.message)" :run-duration-ms="row.message.runDurationMs" /></div></template></Bubble></article>
-        <GenerationCard v-for="card in cards.get(row.message.sequence)" :key="card.key" :session-id="selected.id" :card="card" />
           </TimelineItem></div>
 
         </div>
