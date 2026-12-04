@@ -103,7 +103,8 @@ func (s *Store) openingRuns(ctx context.Context, id string, messages []Message) 
 func openingEvent(event Event) (Event, bool) {
 	switch event.Kind {
 	case "tool":
-		return CompactToolEvent(event), true
+		event = CompactToolEvent(event)
+		return event, event.Kind != "internal"
 	case "message", "run_finished":
 		var data map[string]json.RawMessage
 		if json.Unmarshal(event.Data, &data) == nil {
