@@ -64,6 +64,25 @@ func nativeWait(t *testing.T, description string, ready func() bool) {
 	t.Fatalf("timed out waiting for %s", description)
 }
 
+func removeNativeTestProfile(t *testing.T, path string) {
+	t.Helper()
+	// WebView2 can hold a private user-data folder after the Vista process exits.
+	// Require actual removal; only retry errors indicating a file is still in use.
+	var last error
+	defer func() {
+		if last != nil {
+			t.Logf("last private profile removal error: %v", last)
+		}
+	}()
+	nativeWait(t, "private desktop profile release", func() bool {
+		last = os.RemoveAll(path)
+		return last == nil || !errors.Is(last, windows.ERROR_SHARING_VIOLATION) && !errors.Is(last, windows.ERROR_LOCK_VIOLATION)
+	})
+	if last != nil {
+		t.Fatalf("remove private desktop profile: %v", last)
+	}
+}
+
 type iconIdentifier struct {
 	Size   uint32
 	Window uintptr
@@ -232,17 +251,7 @@ func TestNativeWindowsTray(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		// The WebView2 subprocesses can finish writing their private profile
-		// after the desktop exits. Keep the cleanup bounded and require success.
-		var err error
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-			if err = os.RemoveAll(root); err == nil {
-				return
-			}
-		}
-		t.Errorf("remove private desktop profile: %v", err)
-	})
+	t.Cleanup(func() { removeNativeTestProfile(t, root) })
 	t.Setenv("APPDATA", root)
 	t.Setenv("VISTA_HOST", "127.0.0.1")
 	t.Setenv("VISTA_NO_BROWSER", "1")
@@ -358,6 +367,9 @@ func TestNativeWindowsTray(t *testing.T) {
 	if instance.IsAlive(after.PID) || trayIcon(tray) {
 		t.Fatal("Stop left the companion or tray running")
 	}
+	// Start the next independent scenario with a fresh WebView2 profile, never
+	// while the first scenario's runtime still has it open.
+	removeNativeTestProfile(t, filepath.Join(root, "vista-desktop", "webview2"))
 	t.Run("unmatched running service", func(t *testing.T) {
 		// Windows accepts appended bytes without changing the PE entry point.
 		// Give the simulated legacy service a different binary hash without
