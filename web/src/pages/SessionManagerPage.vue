@@ -23,7 +23,7 @@ const {
   openTotal, closedSessions, totalSessions, serverStatus, busy, debugMode, stateSync,
   backToWorkspace, action, closeConfirmation, requestSessionClose,
   workerAvailable, displaySessionTitle,
-  client, pathInProfile, scopeActive, changeSessionGroup, sessionGroupError, leaveChangedSessions,
+  client, pathInWorkspace, scopeActive, changeSessionGroup, sessionGroupError, leaveChangedSessions,
 } = useWorkspace()
 const sessionSearch = ref('')
 const searchQuery = ref('')
@@ -136,12 +136,12 @@ async function enterSession(item: Session) {
   if (busy.value || selecting.value || renamingSessionID.value) return
   entryError.value = ''
   const entry = sessionEntryId(item)
-  if (entry) return router.push(pathInProfile(`/sessions/${entry}`))
+  if (entry) return router.push(pathInWorkspace(`/sessions/${entry}`))
   busy.value = true
   enteringSessionID.value = item.id
   try {
     await client.request(`/sessions/${item.id}/open`, { method: 'POST' })
-    if (scopeActive()) await router.push(pathInProfile(`/sessions/${item.id}`))
+    if (scopeActive()) await router.push(pathInWorkspace(`/sessions/${item.id}`))
   } catch (cause) {
     entryError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -295,7 +295,7 @@ function localTime(utc: string) {
             <strong v-else class="session-name" :title="displaySessionTitle(item)">{{ displaySessionTitle(item) }}</strong>
           </InlineSessionTitle>
           <div class="managed-session-meta"><time :datetime="sortingByUpdate ? item.updatedAt ?? item.createdAt : item.createdAt">{{ localTime(sortingByUpdate ? item.updatedAt ?? item.createdAt : item.createdAt) }}</time><template v-if="!sessionEntryId(item)"><span aria-hidden="true">·</span><span>{{ t('closed') }}</span></template></div>
-          <SessionIndicators :session="item" :worker-available="managedWorkerAvailable(item.id)" :links="!busy && !selecting && !renamingSessionID" @open="id => router.push(pathInProfile(`/sessions/${id}`))" />
+          <SessionIndicators :session="item" :worker-available="managedWorkerAvailable(item.id)" :links="!busy && !selecting && !renamingSessionID" @open="id => router.push(pathInWorkspace(`/sessions/${id}`))" />
         </div>
         <div v-if="!selecting" class="managed-session-actions">
           <SessionPin :session="item" />

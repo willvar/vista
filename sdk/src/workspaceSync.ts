@@ -1,8 +1,8 @@
 import { streamSSE } from './sse.js'
 import type { VistaClient } from './vista.js'
-import type { ServerStatus, SessionListSnapshot, SessionWindowInterest, SessionWindowSnapshot, ModelCatalog, ModelDiagnosticSummary, NetworkConfiguration, OMPCatalogInfo, LoginUpdate, MCPState, ResourceStorageStatus, ScheduleSnapshot, ServerConfig } from './types.js'
+import type { ServerStatus, SessionListSnapshot, SessionWindowInterest, SessionWindowSnapshot, ModelCatalog, ModelDiagnosticSummary, NetworkConfiguration, OMPCatalogInfo, LoginUpdate, MCPState, ResourceStorageStatus, ScheduleSnapshot, ServerConfig, WorkspaceEntry } from './types.js'
 
-export const stateTopics = ['sessions', 'status', 'models', 'catalog', 'provider-login', 'mcp', 'storage', 'diagnostics', 'statistics', 'skills', 'connection-statistics', 'server-config', 'network', 'profiles', 'drafts', 'schedules'] as const
+export const stateTopics = ['sessions', 'status', 'models', 'catalog', 'provider-login', 'mcp', 'storage', 'diagnostics', 'statistics', 'skills', 'connection-statistics', 'server-config', 'network', 'workspaces', 'drafts', 'schedules'] as const
 export type StateTopic = typeof stateTopics[number]
 export type StateConnection = { phase: 'connecting' | 'ready' | 'error' | 'stopped'; error?: string }
 export type WorkspaceSnapshots = {
@@ -12,6 +12,7 @@ export type WorkspaceSnapshots = {
   network?: NetworkConfiguration
   serverConfig?: ServerConfig
   schedules?: ScheduleSnapshot
+  workspaces?: WorkspaceEntry[]
   diagnostics?: { after: number; through: number; records: ModelDiagnosticSummary[] }
 }
 type Checkpoint = WorkspaceSnapshots & { epoch: string; revisions: Record<StateTopic, number>; subscriptionId?: string }
@@ -21,7 +22,7 @@ type Listener = {
   active: boolean; lifetime: AbortController; seen: Partial<Record<StateTopic, number>>; epoch: string; attempt: number; pending?: Promise<void>
 }
 const snapshotKeys = { sessions: 'sessions', status: 'status', models: 'models', catalog: 'catalog',
-  'provider-login': 'providerLogins', mcp: 'mcp', storage: 'storage', diagnostics: 'diagnostics', statistics: undefined, skills: undefined, 'connection-statistics': undefined, 'server-config': 'serverConfig', network: 'network', profiles: undefined, drafts: undefined, schedules: 'schedules' } as const
+  'provider-login': 'providerLogins', mcp: 'mcp', storage: 'storage', diagnostics: 'diagnostics', statistics: undefined, skills: undefined, 'connection-statistics': undefined, 'server-config': 'serverConfig', network: 'network', workspaces: 'workspaces', drafts: undefined, schedules: 'schedules' } as const
 type Options = {
   client: Pick<VistaClient, 'openWorkspaceEvents' | 'request'>
   status: (status: StateConnection) => void
@@ -85,13 +86,14 @@ export function createWorkspaceSync(options: Options) {
     const current = () => !owner.signal.aborted && connection === owner
     latest = undefined
     let subscriptionId = '', sentInterests = '', updatingInterests = false
+    let workspaceInterest = 'workspaces'
     let subscriptionSignal: AbortSignal | undefined
     const updateInterests = async () => {
       if (!subscriptionId || !subscriptionSignal || subscriptionSignal.aborted || updatingInterests || !current()) return
       updatingInterests = true
       try {
         while (current()) {
-          const topics = [...new Set([...listeners].flatMap(listener => listener.topics))].sort()
+          const topics = [...new Set([...listeners].flatMap(listener => listener.topics.map(topic => topic === 'workspaces' ? workspaceInterest : topic)))].sort()
           const window = sessionWindow
           const key = JSON.stringify([topics, window])
           if (key === sentInterests) break
@@ -126,6 +128,12 @@ export function createWorkspaceSync(options: Options) {
         }
         if (frame.event !== 'state') return
         const point: Checkpoint = JSON.parse(frame.data)
+        // Pre-rename servers sent only this legacy revision and no list payload.
+        const legacy = (point.revisions as undefined | { profiles?: number })?.profiles
+        if (point.revisions && point.revisions.workspaces === undefined && typeof legacy === 'number') {
+          point.revisions.workspaces = legacy
+          workspaceInterest = 'profiles'
+        }
         if (!point.epoch || !point.revisions || stateTopics.some(topic => !Number.isSafeInteger(point.revisions[topic]) || point.revisions[topic]! < 0)) throw new Error('Invalid state checkpoint')
         if (point.subscriptionId && point.subscriptionId !== subscriptionId) {
           subscriptionId = point.subscriptionId; subscriptionSignal = signal; sentInterests = ''; interestsChanged?.()
@@ -155,6 +163,9 @@ export function createWorkspaceSync(options: Options) {
           || !Number.isSafeInteger(point.serverConfig.config.port) || point.serverConfig.config.port < 1 || point.serverConfig.config.port > 65535
           || !Number.isSafeInteger(point.serverConfig.runningPort) || !['file', 'default'].includes(point.serverConfig.source))) throw new Error('Invalid server configuration snapshot')
         if (point.network !== undefined && (!point.network || typeof point.network.revision !== 'string' || typeof point.network.version !== 'string' || !point.network.config || !Array.isArray(point.network.config.profiles))) throw new Error('Invalid network configuration snapshot')
+        if (point.workspaces !== undefined && (!Array.isArray(point.workspaces) || point.workspaces[0]?.id !== 'default'
+          || point.workspaces.some(space => !space || typeof space.id !== 'string' || typeof space.name !== 'string'
+            || space.icon !== undefined && typeof space.icon !== 'string'))) throw new Error('Invalid workspace list snapshot')
         if (point.diagnostics !== undefined && (!point.diagnostics || !Array.isArray(point.diagnostics.records)
           || !Number.isSafeInteger(point.diagnostics.after) || point.diagnostics.after < 0
           || point.diagnostics.through !== point.revisions.diagnostics || point.diagnostics.after > point.diagnostics.through

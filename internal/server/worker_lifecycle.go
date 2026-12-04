@@ -160,7 +160,7 @@ func (a *App) launchWorker(ctx context.Context, id string) (*worker, *bufio.Scan
 		return nil, nil, err
 	}
 	cmd := exec.Command(exe, "worker")
-	if a.namedProfile {
+	if a.namedWorkspace {
 		cmd.Args = append(cmd.Args, "--config-dir", a.configDir)
 	}
 	cmd.Env = modelcatalog.WorkerEnvironment(os.Environ(), a.modelCredentialEnvironment()...)

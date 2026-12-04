@@ -20,7 +20,7 @@ type SessionBranchGroup struct {
 	FailedID             string `json:"failedId,omitempty"`
 }
 
-// PreferBranch stores only an explicit selection in this Profile's store.
+// PreferBranch stores only an explicit selection in this workspace's store.
 // Reading or falling back to another branch never writes this preference.
 func (s *Store) PreferBranch(ctx context.Context, id string) (changed bool, err error) {
 	err = s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

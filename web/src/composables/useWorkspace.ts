@@ -4,7 +4,7 @@ import { layerTokens, returnToParent, useRouteLayer, withLayers } from './routeL
 import { useI18n } from 'vue-i18n'
 import { VistaAPIError, createWorkspaceSync, mergeSessionSnapshot, mergeSessionMetadata, sessionEntryId, sessionListActivity } from '@vista/client'
 import type { StateTopic, StateConnection, WorkspaceSnapshots, ModelCatalog, ServerStatus, Session, SessionSort, SyncCheckpoint } from '@vista/client'
-import { createProfileClient, profilePath, profileStorageKey, routeProfileId } from '../client/profileScope'
+import { createWorkspaceClient, scopedWorkspacePath, workspaceStorageKey, routeWorkspaceId } from '../client/workspaceScope'
 import { draftStoragePrefix, useConversation } from './useConversation'
 import { usePresentation } from './usePresentation'
 import { useSidebarSessions } from './useSidebarSessions'
@@ -13,15 +13,16 @@ import { isPlainEscape } from './useEscape'
 import { quoteStoragePrefix } from '../state/quotedReply'
 import { trackActivity } from '../client/activity'
 
-function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, compactHeight: Readonly<Ref<boolean>>) {
+function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, compactHeight: Readonly<Ref<boolean>>) {
   const route = useRoute()
   const router = useRouter()
   const { t } = useI18n({ useScope: 'global' })
-  const client = createProfileClient(() => document.documentElement.lang, profileId)
+  const leaveMissingWorkspace = () => { if (scopeActive()) location.replace('/') }
+  const client = createWorkspaceClient(() => document.documentElement.lang, workspaceId, leaveMissingWorkspace)
   const host = window as Window & { _vistaIOSApp?: boolean; webkit?: { messageHandlers?: { vistaReconnect?: { postMessage(value: string): void } } } }
   const nativeReconnect = host._vistaIOSApp ? host.webkit?.messageHandlers?.vistaReconnect : undefined
-  const pathInProfile = (path: string) => profilePath(profileId, path)
-  const storageKey = (key: string) => profileStorageKey(key, profileId)
+  const pathInWorkspace = (path: string) => scopedWorkspacePath(workspaceId, path)
+  const storageKey = (key: string) => workspaceStorageKey(key, workspaceId)
   const forgetLocalDraft = (id: string) => {
     try {
       localStorage.removeItem(storageKey(draftStoragePrefix) + id)
@@ -73,7 +74,7 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, com
   const modelCatalog = ref<ModelCatalog>({ default: '', models: [] })
   const modelsReady = ref(false)
   const serverStatus = ref<ServerStatus | null>(null)
-  const drawer = useRouteLayer('sessions-drawer', to => routeProfileId(to.params) === profileId && (to.name === 'home' || to.name === 'session'))
+  const drawer = useRouteLayer('sessions-drawer', to => routeWorkspaceId(to.params) === workspaceId && (to.name === 'home' || to.name === 'session'))
   const drawerEntryOpen = computed(() => drawer.current.value !== undefined)
   const mobileSessionsOpen = computed(() => !desktop.value && drawerEntryOpen.value)
   const workspacePath = computed(() => router.resolve(withLayers(route, [])).fullPath)
@@ -94,7 +95,7 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, com
   const settingsOpen = computed(() => route.name === 'settings' || String(route.name).startsWith('settings-'))
   const sessionManagerOpen = computed(() => route.name === 'session-manager')
   const needsProvider = computed(() => modelsReady.value && !modelCatalog.value.models.some(model => model.provider))
-  const interactionPreferences = useInteractionPreferences(client, cause => { error.value = String(cause) }, profileId)
+  const interactionPreferences = useInteractionPreferences(client, cause => { error.value = String(cause) }, workspaceId)
   const revisions = { sessions: 0, models: 0, status: 0 }
   const stateConnection = ref<StateConnection>({ phase: 'connecting' })
   const stateSync = createWorkspaceSync({
@@ -111,24 +112,24 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, com
   const wantsMetrics = computed(() => debugMode.value || route.name === 'settings-about')
   watch(wantsMetrics, value => stateSync.setMetrics(value && !document.hidden))
   let disposed = false
-  const scopeActive = () => !disposed && routeProfileId(route.params) === profileId
+  const scopeActive = () => !disposed && routeWorkspaceId(route.params) === workspaceId
   let stopActivity: (() => void) | undefined
   // Schedule history is an explicit read-only entry, not a request to reopen a session.
   const readingHistory = () => route.name === 'session' && route.query.history === '1'
-  const conversation = useConversation({ client, sessions, modelCatalog, error, busy, refresh: refreshSessions, translate: t, profileId, interactionPreferences, serverDrafts: true,
+  const conversation = useConversation({ client, sessions, modelCatalog, error, busy, refresh: refreshSessions, translate: t, workspaceId, interactionPreferences, serverDrafts: true,
     acceptResolvedSession: session => {
       if (session.open || readingHistory() || route.name !== 'session' || route.params.id !== session.id) return true
-      void router.replace(pathInProfile('/sessions'))
+      void router.replace(pathInWorkspace('/sessions'))
       return false
     },
-    onSessionStarted: async session => { if (scopeActive()) await router.push(pathInProfile(`/sessions/${session.id}`)) } })
-  const stopProfileGuard = router.beforeEach(async to => {
-    if (!scopeActive() || routeProfileId(to.params) === profileId) return
+    onSessionStarted: async session => { if (scopeActive()) await router.push(pathInWorkspace(`/sessions/${session.id}`)) } })
+  const stopWorkspaceGuard = router.beforeEach(async to => {
+    if (!scopeActive() || routeWorkspaceId(to.params) === workspaceId) return
     const changingConversation = () => busy.value || conversation.editingMessage.value
-    if (changingConversation()) { error.value = t('profileSwitchBusy'); return false }
+    if (changingConversation()) { error.value = t('workspaceSwitchBusy'); return false }
     try { await conversation.flushDrafts() }
     catch { error.value = t('draftUnsaved'); return false }
-    if (changingConversation()) { error.value = t('profileSwitchBusy'); return false }
+    if (changingConversation()) { error.value = t('workspaceSwitchBusy'); return false }
   })
   const { selected, manualCompacting, compactionRequestPending, agentWorking, selectedModel } = conversation
   const senderDisabled = computed(() => manualCompacting.value || compactionRequestPending.value || !interactionPreferences.ready.value || !modelsReady.value
@@ -174,8 +175,8 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, com
           } else conversation.clearSession()
         }
         if (target && routedID === target) {
-          if (!item) { await router.replace(pathInProfile('/')); return }
-          if (!item.open && !readingHistory() && selected.value?.id !== target) { await router.replace(pathInProfile('/sessions')); return }
+          if (!item) { await router.replace(pathInWorkspace('/')); return }
+          if (!item.open && !readingHistory() && selected.value?.id !== target) { await router.replace(pathInWorkspace('/sessions')); return }
         }
         // A new session can receive an update before its first send leaves
         // home. Only actual route navigation may clear that in-flight scope.
@@ -225,17 +226,17 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, com
   function restorePage(event: PageTransitionEvent) { if (event.persisted) resumeState() }
 
   function modalQuery() { return selected.value?.open ? { session: selected.value.id } : {} }
-  function backToWorkspace() { void router.push(pathInProfile(selected.value?.open ? `/sessions/${selected.value.id}` : '/')) }
+  function backToWorkspace() { void router.push(pathInWorkspace(selected.value?.open ? `/sessions/${selected.value.id}` : '/')) }
   function closeSettings() {
     if (!settingsOpen.value || layerTokens(route).length) return
-    returnToParent(router, pathInProfile(selected.value?.open ? `/sessions/${selected.value.id}` : '/'))
+    returnToParent(router, pathInWorkspace(selected.value?.open ? `/sessions/${selected.value.id}` : '/'))
   }
-  function openSessionManager() { void navigateFromSidebar({ path: pathInProfile('/sessions'), query: modalQuery() }) }
-  function openSettings() { void navigateFromSidebar({ path: pathInProfile(window.matchMedia('(max-width: 830px)').matches ? '/settings' : '/settings/general'), query: modalQuery() }) }
+  function openSessionManager() { void navigateFromSidebar({ path: pathInWorkspace('/sessions'), query: modalQuery() }) }
+  function openSettings() { void navigateFromSidebar({ path: pathInWorkspace(window.matchMedia('(max-width: 830px)').matches ? '/settings' : '/settings/general'), query: modalQuery() }) }
 
   async function create() {
     if (busy.value) return
-    await navigateFromSidebar(pathInProfile('/'))
+    await navigateFromSidebar(pathInWorkspace('/'))
     if (route.name !== 'home') return
     if (selected.value) conversation.clearSession()
     await nextTick()
@@ -293,7 +294,7 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, com
   async function leaveChangedSessions(affected: ReadonlySet<string>) {
     if (!scopeActive()) return
     if (selected.value && affected.has(selected.value.id)) conversation.clearSession()
-    if (route.name === 'session' && affected.has(String(route.params.id))) await router.replace(pathInProfile('/'))
+    if (route.name === 'session' && affected.has(String(route.params.id))) await router.replace(pathInWorkspace('/'))
     else if (typeof route.query.session === 'string' && affected.has(route.query.session)) {
       const query = { ...route.query }
       delete query.session
@@ -307,7 +308,7 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, com
         await leaveChangedSessions(new Set(await changeSessionGroup(item, kind)))
       } else {
         await client.request(`/sessions/${item.id}/${kind}`, { method: 'POST' })
-        if (scopeActive() && kind === 'open' && sessionManagerOpen.value) await router.push(pathInProfile(`/sessions/${item.id}`))
+        if (scopeActive() && kind === 'open' && sessionManagerOpen.value) await router.push(pathInWorkspace(`/sessions/${item.id}`))
       }
     } catch (cause) { error.value = sessionGroupError(cause) }
     finally { busy.value = false }
@@ -327,7 +328,7 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, com
     const id = conversation.openingSessionId.value
     if (state.httpStatus === 404 && id && scopeActive() && route.name === 'session' && id === route.params.id) {
       conversation.clearSession()
-      void router.replace(pathInProfile('/'))
+      void router.replace(pathInWorkspace('/'))
     }
   })
   let composing = false
@@ -374,7 +375,7 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, com
     window.removeEventListener('compositionend', compositionEnd, true)
     window.removeEventListener('keydown', onEscape)
     disposed = true
-    stopProfileGuard()
+    stopWorkspaceGuard()
     routeRequests.abort()
     stateSync.stop()
     window.removeEventListener('online', resumeState)
@@ -387,7 +388,7 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, com
   function mib(bytes: number) { return (bytes / 1048576).toFixed(1) }
   return {
     compactHeight, client, stateSync, stateConnection, reconnectWorkspace, router, route, error, busy, debugMode, sidebar, sidebarSort, openSessions, openTotal, closedSessions, totalSessions, attentionCount, modelCatalog, serverStatus, mobileSessionsOpen, drawerEntryOpen,
-    sessionsReady, modelsReady, profileId, pathInProfile, scopeActive, workspacePath, openMobileSessions, closeMobileSessions, navigateFromSidebar,
+    sessionsReady, modelsReady, workspaceId, pathInWorkspace, scopeActive, leaveMissingWorkspace, workspacePath, openMobileSessions, closeMobileSessions, navigateFromSidebar,
     changeSessionGroup, sessionGroupError, leaveChangedSessions,
     settingsOpen, sessionManagerOpen, needsProvider, senderDisabled, conversation, selected, modalQuery, backToWorkspace, openSessionManager,
     openSettings, closeSettings, create, action, renameTitle,
@@ -398,8 +399,8 @@ function createWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, com
 
 export type Workspace = ReturnType<typeof createWorkspace>
 const workspaceKey: InjectionKey<Workspace> = Symbol('vista-workspace')
-export function provideWorkspace(profileId: string, desktop: Readonly<Ref<boolean>>, compactHeight: Readonly<Ref<boolean>>) {
-  const workspace = createWorkspace(profileId, desktop, compactHeight)
+export function provideWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, compactHeight: Readonly<Ref<boolean>>) {
+  const workspace = createWorkspace(workspaceId, desktop, compactHeight)
   provide(workspaceKey, workspace)
   return workspace
 }

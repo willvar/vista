@@ -1,4 +1,4 @@
-import { profileStorageKey } from '../client/profileScope.ts'
+import { workspaceStorageKey } from '../client/workspaceScope.ts'
 import { attachmentPaths, nativeAttachment, nativeAttachmentPath, serviceDrafts, type DraftInput } from './serviceDrafts.ts'
 import { computed, onScopeDispose, reactive, ref, shallowRef, toRefs, watch, type Ref } from 'vue'
 import { VistaAPIError, mergeSessionMetadata, restoreConversationSnapshot, createConversationSync, appendMessage, createConversationState, messageResults, runResults, pruneConversationWindow, reduceConversationEvent, replyTraceSegments, trailingTraceSegment, conversationItems, displayBodyVersion, displayOutputKey, hydrateMainOutput, mainOutputKey, mainOutputText, mergeMainOutputs, confirmInputEvent, projectInputQueue, jobActive } from '@vista/client'
@@ -20,7 +20,7 @@ export type ConversationOptions = {
   translate: (key: string, params?: Record<string, unknown>) => string
   interactionPreferences?: InteractionPreferences
   serverDrafts?: boolean
-  profileId?: string
+  workspaceId?: string
   acceptResolvedSession?: (session: Session) => boolean
   onSessionStarted?: (session: Session) => Promise<void>
 }
@@ -34,11 +34,11 @@ function mergeOutputSnapshot<T extends { id: string }>(snapshot: T[], current: T
   return [...newer, ...snapshot.filter(item => !newerIDs.has(item.id))]
 }
 
-export function useConversation({ client, sessions, modelCatalog, error, busy, refresh, translate: t, profileId = 'default', interactionPreferences = useInteractionPreferences(undefined, undefined, profileId), serverDrafts = false, acceptResolvedSession, onSessionStarted }: ConversationOptions) {
+export function useConversation({ client, sessions, modelCatalog, error, busy, refresh, translate: t, workspaceId = 'default', interactionPreferences = useInteractionPreferences(undefined, undefined, workspaceId), serverDrafts = false, acceptResolvedSession, onSessionStarted }: ConversationOptions) {
   const { rememberedModel, reasoningByModelId: reasoningByModel } = interactionPreferences
-  const draftPrefix = profileStorageKey(draftStoragePrefix, profileId)
-  const welcomeKey = profileStorageKey(welcomeDraftStorageKey, profileId)
-  const quotePrefix = profileStorageKey(quoteStoragePrefix, profileId)
+  const draftPrefix = workspaceStorageKey(draftStoragePrefix, workspaceId)
+  const welcomeKey = workspaceStorageKey(welcomeDraftStorageKey, workspaceId)
+  const quotePrefix = workspaceStorageKey(quoteStoragePrefix, workspaceId)
   function readDraft(id: string) {
     try { return localStorage.getItem(draftPrefix + id) || '' } catch { return '' }
   }
@@ -133,7 +133,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     restoringDraft = true
     draft.value = value.text; quotedReply.value = value.quote; attachedImages.value = value.files
     restoringDraft = false
-  }, profileId) : undefined
+  }, workspaceId) : undefined
   let loadedDraftKey: string | undefined
   function selectDraft() {
     if (!persisted) return
@@ -143,7 +143,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     persisted.select(key, inputs(), () => {
       try {
         if (localStorage.getItem(textKey) === oldText) localStorage.removeItem(textKey)
-        if (oldQuote && JSON.stringify(readQuotedReply(key, profileId)) === JSON.stringify(oldQuote)) localStorage.removeItem(quotePrefix + key)
+        if (oldQuote && JSON.stringify(readQuotedReply(key, workspaceId)) === JSON.stringify(oldQuote)) localStorage.removeItem(quotePrefix + key)
       } catch { /* Imported and still intact on the server. */ }
     },currentScope?.controller.signal)
   }
@@ -632,7 +632,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     attachedImages.value = analysisImageDrafts.get(session.id) || []
     analysisImageDrafts.delete(session.id)
     draft.value = readDraft(session.id)
-    quotedReply.value = readQuotedReply(session.id, profileId)
+    quotedReply.value = readQuotedReply(session.id, workspaceId)
     restoringDraft = false
     selectDraft()
     restoreSelection(session)

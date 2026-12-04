@@ -351,9 +351,9 @@ Vista 不为上游 SSE 事件、完整模型正文和原生续传状态设置字
 
 `list_sessions` 仅分页返回元数据，可按标题、打开状态和 RFC 3339 活动时间上限筛选（不含上限）。整理时使用 `idleOnly`，排除来源、置顶、未读及非空闲会话。
 
-`read_session` 只接受一个可选的字符串参数 `ref`。传 `{}` 查看来源会话的最近消息预览；传会话 ID 作为 `ref` 可浏览其他打开或关闭的会话，不启动 Worker。用预览或搜索命中的 `readRef` 读取消息正文，用子智能体报告的 `readRef` 读取保存的模型文本。预览翻页和正文续读都原样传回 `nextRef`。页大小和偏移量由工具管理，引用不会改变 Profile 或历史可见范围。仅保留运行 ID 和轮次的旧报告，可在其所属会话中用 `ref: "output/<runId>/<turn>"` 读取。此工具不激活附件；工具产物仍用 `read_tool_output`。
+`read_session` 只接受一个可选的字符串参数 `ref`。传 `{}` 查看来源会话的最近消息预览；传会话 ID 作为 `ref` 可浏览其他打开或关闭的会话，不启动 Worker。用预览或搜索命中的 `readRef` 读取消息正文，用子智能体报告的 `readRef` 读取保存的模型文本。预览翻页和正文续读都原样传回 `nextRef`。页大小和偏移量由工具管理，引用不会改变空间 或历史可见范围。仅保留运行 ID 和轮次的旧报告，可在其所属会话中用 `ref: "output/<runId>/<turn>"` 读取。此工具不激活附件；工具产物仍用 `read_tool_output`。
 
-`search_messages` 在当前 Profile 的已保存消息里做不区分大小写的字面匹配，包括已关闭会话。每个命中包含片段、消息序号和可传给 `read_session` 的 `readRef`。即使当前页没有命中，也应使用 `nextCursor` 和同一查询继续搜索（若有游标）。
+`search_messages` 在当前空间的已保存消息里做不区分大小写的字面匹配，包括已关闭会话。每个命中包含片段、消息序号和可传给 `read_session` 的 `readRef`。即使当前页没有命中，也应使用 `nextCursor` 和同一查询继续搜索（若有游标）。
 
 `close_sessions` 和 `delete_sessions` 仅主智能体可单独调用，接受 1–20 个互不重复的明确会话 ID，不含来源会话。Worker 通过进程间通信发起等待，服务端保存预览和一次性决定。用户只能提交已展示目标的子集，空集合表示拒绝。选中会话的事件流同步临时确认状态，不推进持久化事件游标；重连恢复仍有效的请求，Worker 退出或取消即撤回。服务重启不会重放确认；等待期间不分离工具或继续请求模型。
 
@@ -449,4 +449,8 @@ HTTP 默认监听所有 IPv4 网卡，应用不限制请求的 Host 或 Origin�
 
 ## 定时执行
 
-`internal/server/schedules.go` 驱动各 Profile 内的 `schedules` 和 `schedule_runs`。自然触发时刻或手动请求键去重；普通消息、Run 与触发绑定先在同一事务提交，再派发给 Worker。原有 Run 事务记录完成、中断和待答。只有已经启动的定时执行不参加重启续跑；未启动的触发沿用原宽限期限。启动时只读探查非默认 Profile 的数据库，不依赖打开页面才能执行。`schedules` 仅在订阅时通过共享状态流推送；任务指令和分页历史使用按需 HTTP 读取。
+`internal/server/schedules.go` 驱动各空间内的 `schedules` 和 `schedule_runs`。自然触发时刻或手动请求键去重；普通消息、Run 与触发绑定先在同一事务提交，再派发给 Worker。原有 Run 事务记录完成、中断和待答。只有已经启动的定时执行不参加重启续跑；未启动的触发沿用原宽限期限。启动时只读探查非默认空间 的数据库，不依赖打开页面才能执行。`schedules` 仅在订阅时通过共享状态流推送；任务指令和分页历史使用按需 HTTP 读取。
+
+## 空间路由
+
+空间注册表使用 `GET/POST /api/workspaces` 和 `GET/PATCH/DELETE /api/workspaces/{id}`。侧栏只读取当前空间的元数据。可选 `icon` 字段保存内置图标标识；用空字符串可恢复默认图标，不改变名称。删除请求须传入 `{ "confirm": "delete-workspace" }`。注册表提交后通过 `workspaces` 共享状态主题同步；旧 `/api/profiles` 请求仍可使用。

@@ -18,7 +18,7 @@ import (
 const imageDownloadPath = "/__vista_desktop_image/"
 const imageDownloadLimit = 64 << 20
 
-var storedImagePath = regexp.MustCompile(`^(?:/profiles/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?/api/sessions/[\w-]{1,128}/(?:resources/[0-9a-f]{64}|messages/[\w-]{1,128}/images/[0-9]{1,6})$`)
+var storedImagePath = regexp.MustCompile(`^(?:/(?:workspaces|profiles)/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?/api/sessions/[\w-]{1,128}/(?:resources/[0-9a-f]{64}|messages/[\w-]{1,128}/images/[0-9]{1,6})$`)
 
 var imageSaveText = map[string][2]string{
 	"en":    {"Save original image", "Could not save the image."},

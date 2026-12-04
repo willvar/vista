@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import type { ImageRef } from '@vista/client'
 import { IconChevronLeft, IconChevronRight, IconCode, IconDownload } from '@tabler/icons-vue'
 import { Button, Modal } from './ui'
-import { createProfileClient, routeProfileId } from './client/profileScope'
+import { createWorkspaceClient, routeWorkspaceId } from './client/workspaceScope'
 import { useMessageFileRoute } from './composables/useMessageFileRoute'
 import { imageSource, readMessageImageKey, useMessageImageRoute } from './composables/useMessageImageRoute'
 import { layerTokens } from './composables/routeLayers'
@@ -19,7 +19,7 @@ const route = useRoute()
 const router = useRouter()
 const fileLayer = useMessageFileRoute()
 const imageLayer = useMessageImageRoute()
-const client = computed(() => createProfileClient(() => document.documentElement.lang, routeProfileId(route.params)))
+const client = computed(() => createWorkspaceClient(() => document.documentElement.lang, routeWorkspaceId(route.params)))
 const topLayer = computed(() => layerTokens(route).at(-1))
 const imageKey = computed(() => topLayer.value === `image-preview:${imageLayer.current.value}` ? imageLayer.current.value : undefined)
 

@@ -55,7 +55,8 @@ func (h *appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Lock()
 	app, next := h.app, h.next
-	api := strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/profiles/")
+	workspaceRoute := isWorkspaceRoute(r.URL.Path)
+	api := strings.HasPrefix(r.URL.Path, "/api/") || workspaceRoute
 	// Stopping remains available if a reset failed partway through deletion.
 	if r.URL.Path == "/api/stop" {
 		h.mu.Unlock()
@@ -79,8 +80,8 @@ func (h *appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer stop()
 		r = r.WithContext(ctx)
 	}
-	if app.profiles != nil && !app.namedProfile && (strings.HasPrefix(r.URL.Path, "/profiles/") || r.URL.Path == "/api/profiles" || strings.HasPrefix(r.URL.Path, "/api/profiles/")) {
-		app.profiles.ServeHTTP(w, r)
+	if app.workspaces != nil && !app.namedWorkspace && workspaceRoute {
+		app.workspaces.ServeHTTP(w, r)
 		return
 	}
 	next.ServeHTTP(w, r)
@@ -99,8 +100,8 @@ func (h *appHandler) stopApp() error {
 	}
 	h.app.stopAll()
 	h.requests.Wait()
-	if h.app.profiles != nil && !h.app.namedProfile {
-		h.app.profiles.close()
+	if h.app.workspaces != nil && !h.app.namedWorkspace {
+		h.app.workspaces.close()
 	}
 	h.app.background.Wait()
 	if err := mcphost.Recover(h.app.dir); err != nil {
@@ -126,15 +127,19 @@ func (h *appHandler) stopApp() error {
 }
 
 func (h *appHandler) close() {
+	if err := h.closeAndDrain(); err != nil {
+		log.Printf("close Vista data: %v", err)
+	}
+}
+
+func (h *appHandler) closeAndDrain() error {
 	h.lifecycleMu.Lock()
 	defer h.lifecycleMu.Unlock()
 	h.closed = true
 	h.mu.Lock()
 	h.unavailable = true
 	h.mu.Unlock()
-	if err := h.stopApp(); err != nil {
-		log.Printf("close Vista data: %v", err)
-	}
+	return h.stopApp()
 }
 
 func confirmAppChange(w http.ResponseWriter, r *http.Request, confirm, purpose string) bool {

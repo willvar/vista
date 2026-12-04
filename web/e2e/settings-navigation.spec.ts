@@ -145,8 +145,8 @@ test('cancelling a guarded history jump keeps the whole workspace visible', asyn
 })
 
 test('a directly opened settings layer has an in-app parent after refresh', async ({ page, vista }) => {
-  const profile = await vista.api('/profiles', { method: 'POST', body: JSON.stringify({ name: 'Other workspace' }) })
-  const about = `${vista.origin}/profiles/${profile.id}/settings/about`
+  const profile = await vista.api('/workspaces', { method: 'POST', body: JSON.stringify({ name: 'Other workspace' }) })
+  const about = `${vista.origin}/workspaces/${profile.id}/settings/about`
   await page.goto(`${about}?layer=advanced:`)
   await page.reload()
   const dialog = page.getByRole('dialog', { name: 'Advanced settings', exact: true })

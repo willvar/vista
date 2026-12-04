@@ -1,5 +1,5 @@
 import { useRoute } from 'vue-router'
-import { routeProfileId, profilePath } from '../client/profileScope'
+import { routeWorkspaceId, scopedWorkspacePath } from '../client/workspaceScope'
 import { filePreviewKey } from '../ui/filePreview'
 import { useRouteLayer } from './routeLayers'
 
@@ -10,7 +10,7 @@ export function useMessageFileRoute() {
     const session = route.params.id
     if (route.name !== 'session' || typeof session !== 'string' || event.defaultPrevented || event.button ||
       event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return false
-    const conversation = new URL(profilePath(routeProfileId(route.params), `/api/sessions/${encodeURIComponent(session)}/`), location.origin)
+    const conversation = new URL(scopedWorkspacePath(routeWorkspaceId(route.params), `/api/sessions/${encodeURIComponent(session)}/`), location.origin)
     const key = filePreviewKey(href, conversation, location.href)
     if (!key) return false
     event.preventDefault()

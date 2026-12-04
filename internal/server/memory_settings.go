@@ -57,8 +57,8 @@ func loadMemoryConfig(dir string) (memoryConfig, error) {
 	return config, nil
 }
 func (a *App) memorySettings() memoryConfig {
-	if a.namedProfile {
-		return a.profiles.device.memorySettings()
+	if a.namedWorkspace {
+		return a.workspaces.device.memorySettings()
 	}
 	a.memoryMu.Lock()
 	defer a.memoryMu.Unlock()
@@ -68,8 +68,8 @@ func (a *App) memorySettings() memoryConfig {
 	return a.memoryConfig
 }
 func (a *App) memorySettingsHTTP(w http.ResponseWriter, r *http.Request) {
-	if a.namedProfile {
-		a.profiles.device.memorySettingsHTTP(w, r)
+	if a.namedWorkspace {
+		a.workspaces.device.memorySettingsHTTP(w, r)
 		return
 	}
 	if r.Method == http.MethodGet {
@@ -104,8 +104,8 @@ func (a *App) memorySettingsHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	list := []*App{a}
-	if a.profiles != nil {
-		list = a.profiles.scopedApps()
+	if a.workspaces != nil {
+		list = a.workspaces.scopedApps()
 	}
 	for _, app := range list {
 		app.publishWorkerLimits(input)

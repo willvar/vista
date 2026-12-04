@@ -230,7 +230,7 @@ func runIO(parent context.Context, configDir string, commands io.Reader, results
 		finish := activeDone
 		activeMu.Unlock()
 		if !process {
-			// The server must not close the Profile's store while an in-process
+			// The server must not close the workspace's store while an in-process
 			// run still uses it. The pipe owner unblocks any pending writes.
 			<-finish
 			agents.Close()

@@ -36,8 +36,8 @@ func (a *App) residentMemoryLocked() uint64 {
 }
 func (a *App) residentMemory() uint64 {
 	list := []*App{a}
-	if a.profiles != nil {
-		list = a.profiles.scopedApps()
+	if a.workspaces != nil {
+		list = a.workspaces.scopedApps()
 	}
 	used := platform.RSS()
 	for _, profile := range list {
@@ -48,7 +48,7 @@ func (a *App) residentMemory() uint64 {
 	return used
 }
 
-func (a *App) admitProfileRun(ctx context.Context, available uint64, running int) error {
+func (a *App) admitWorkspaceRun(ctx context.Context, available uint64, running int) error {
 	total, err := a.activeExecutions(ctx, running)
 	if err != nil {
 		return err

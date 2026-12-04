@@ -40,7 +40,7 @@ export const responsiveGrep = new RegExp([
 const groups: Record<string, string[]> = {
   navigation: ['layer-navigation', 'settings-navigation', 'modal-motion', 'drawer-swipe', 'images', 'follow-up'],
   conversation: ['service-drafts', 'generation-tools', 'background-process', 'compaction', 'composer-sizing', 'conversation-sync', 'detached', 'empty-reply', 'execution-flow', 'failure-analysis', 'follow-up', 'images', 'interjection', 'iteration', 'layout', 'main-outputs', 'message-revert', 'conversation-history-versions', 'model-diagnostics', 'model-retry', 'provider-output', 'question', 'quoted-reply', 'usage', 'worker-status'],
-  sessions: ['background-process', 'profiles', 'branch-workspace', 'management-pagination', 'session-actions', 'agent-session-tools', 'session-batch', 'session-bulk', 'session-close', 'session-flow', 'session-manager', 'session-sidebar', 'session-reminders', 'session-scope', 'state-sync'],
+  sessions: ['background-process', 'workspaces', 'branch-workspace', 'management-pagination', 'session-actions', 'agent-session-tools', 'session-batch', 'session-bulk', 'session-close', 'session-flow', 'session-manager', 'session-sidebar', 'session-reminders', 'session-scope', 'state-sync'],
   models: ['generation-tools', 'codex-login', 'model-catalog', 'model-names', 'model-visibility', 'onboarding', 'provider-errors', 'provider-import', 'provider-setup', 'selection-flow', 'selection-stats'],
   personalization: ['conversation-history-versions', 'agent-settings', 'long-term-instructions', 'extension-import', 'settings-batch'],
   skills: ['skills-settings', 'extension-import', 'settings-batch'],
@@ -54,7 +54,7 @@ const groups: Record<string, string[]> = {
   operationProgress: ['environment-check', 'resource-storage', 'session-batch', 'settings-batch'],
   contextHeader: ['resource-storage', 'settings-navigation'],
   schedules: ['schedules'],
-  sidebar: ['schedules', 'profiles', 'drawer-swipe', 'sidebar-width', 'settings-navigation'],
+  sidebar: ['schedules', 'workspaces', 'drawer-swipe', 'sidebar-width', 'settings-navigation'],
 }
 const consumers: [RegExp, string[]][] = [
   [/^web\/src\/(?:MessageUsage\.vue|ui\/replyUsagePreferences\.ts|pages\/SettingsPage\.vue)$|^internal\/store\/reply_timing\.go$/, ['replyUsage']],
@@ -66,9 +66,9 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/(?:android-host-state\.ts|MessageFilePreview\.vue|File(?:Pdf|Text)Preview\.vue|composables\/useMessage(?:Image|File)Route\.ts|ui\/(?:(?:filePreview|fileTextMarkup|imageDownload|markdown)\.ts|messageFile\.(?:ts|css)))$/, ['navigation', 'conversation']],
   [/^internal\/(?:schedule\/|(?:server|store)\/schedules\.go$)|^web\/src\/(?:Schedule(?:Settings|ClockInput|DateTimeInput)\.vue|state\/scheduleTiming\.ts|pages\/(?:Schedules|Settings)Page\.vue)$/, ['schedules']],
   [/^web\/src\/state\/clientRuntime\.ts$/, ['about']],
-  [/^web\/src\/(?:App|ProfileMenu)\.vue$/, ['sidebar']],
+  [/^web\/src\/(?:App|WorkspaceMenu|WorkspaceManager)\.vue$/, ['sidebar']],
   [/^web\/src\/(?:SessionSortMenu\.vue|composables\/useSidebarSessions\.ts)$|^sdk\/src\/sessionPages\.ts$/, ['sessions', 'sidebar']],
-  [/^internal\/server\/profiles\.go$|^web\/src\/(?:ProfileMenu\.vue|client\/profileScope\.)/, ['sessions', 'models', 'about']],
+  [/^internal\/server\/(?:workspaces|workspace_delete)\.go$|^web\/src\/(?:Workspace(?:Menu|Manager)\.vue|client\/workspaceScope\.|ui\/workspaceIcons\.ts)/, ['sessions', 'models', 'about', 'navigation']],
   [/^internal\/store\/(?:branches|branch_history|branch_workspace)\.go$|^internal\/server\/revert\.go$|^web\/src\/state\/conversationBranches\.ts$/, ['conversation', 'sessions']],
   [/^internal\/(?:store|server)\/session_title\.go$|^web\/src\/composables\/usePresentation\.ts$/, ['conversation', 'sessions']],
   [/^internal\/(?:store|server)\/drafts\.go$|^web\/src\/composables\/serviceDrafts\./, ['conversation', 'about', 'sessions']],

@@ -36,7 +36,7 @@ const maxStateEventStreams = maxEventStreams
 const maxStateFrameBytes = 512 << 10
 const maxStateSnapshotBytes = maxStateFrameBytes - len("event: state\ndata: \n\n")
 
-var stateTopics = []string{"sessions", "status", "models", "catalog", "provider-login", "mcp", "storage", "diagnostics", "statistics", "connection-statistics", "skills", "server-config", "network", "profiles", "drafts", "schedules"}
+var stateTopics = []string{"sessions", "status", "models", "catalog", "provider-login", "mcp", "storage", "diagnostics", "statistics", "connection-statistics", "skills", "server-config", "network", "workspaces", legacyWorkspaceTopic, "drafts", "schedules"}
 
 type stateSessionWindow struct {
 	store.SessionPage
@@ -46,6 +46,7 @@ type stateSessionWindow struct {
 
 type stateCheckpoint struct {
 	SessionWindow  *stateSessionWindow        `json:"sessionWindow,omitempty"`
+	Workspaces     []workspaceEntry           `json:"workspaces,omitempty"`
 	Schedules      *scheduleSnapshot          `json:"schedules,omitempty"`
 	Network        *networkConfigView         `json:"network,omitempty"`
 	SubscriptionID string                     `json:"subscriptionId,omitempty"`

@@ -6,7 +6,7 @@ import { createApp, defineComponent, h } from 'vue'
 import { createRouter, createWebHistory, RouterView, useRoute, type RouteRecordRaw } from 'vue-router'
 import App from './App.vue'
 import AppProvider from './AppProvider.vue'
-import { profileHome, profileIdPattern, routeProfileId } from './client/profileScope'
+import { workspaceHome, workspaceIdPattern, routeWorkspaceId } from './client/workspaceScope'
 import MessageFilePreview from './MessageFilePreview.vue'
 import ConversationPage from './pages/ConversationPage.vue'
 import { i18n, initializeLanguage } from './i18n'
@@ -15,13 +15,13 @@ import './style.css'
 const SettingsPage = () => import('./pages/SettingsPage.vue')
 const SessionManagerPage = () => import('./pages/SessionManagerPage.vue')
 // The document, router and locale stay alive. Only the data-owning workspace
-// is recreated, so streams, editors and revision cursors remain Profile-local.
-const ProfileWorkspace = defineComponent({
+// is recreated, so streams, editors and revision cursors remain workspace-local.
+const ScopedWorkspace = defineComponent({
   setup() {
     const route = useRoute()
     return () => {
-      const profileId = routeProfileId(route.params)
-      return h(App, { key: profileId, profileId })
+      const workspaceId = routeWorkspaceId(route.params)
+      return h(App, { key: workspaceId, workspaceId })
     }
   },
 })
@@ -42,16 +42,16 @@ const routes: RouteRecordRaw[] = [
   { path: 'sessions', name: 'session-manager', components: { default: ConversationPage, overlay: SessionManagerPage }, meta: { workspaceOverlay: 'sessions' } },
   { path: 'schedules', redirect: to => ({ name: 'settings-schedules', params: to.params, query: to.query, hash: to.hash }) },
   { path: 'sessions/:id', name: 'session', component: ConversationPage },
-  { path: ':pathMatch(.*)*', redirect: to => profileHome(routeProfileId(to.params)) },
+  { path: ':pathMatch(.*)*', redirect: to => workspaceHome(routeWorkspaceId(to.params)) },
 ]
 const router = createRouter({ history: createWebHistory(), routes: [{
-  path: `/:profilePrefix(profiles)?/:profileId(${profileIdPattern})?`,
-  component: ProfileWorkspace,
+  path: `/:workspacePrefix(workspaces)?/:workspaceId(${workspaceIdPattern})?`,
+  component: ScopedWorkspace,
   children: routes,
 }] })
-// Optional parent parameters let named navigation inherit the current Profile.
+// Optional parent parameters let named navigation inherit the current workspace.
 // Reject a partially matched or noncanonical prefix.
-router.beforeEach(to => !(to.params.profilePrefix || to.params.profileId) || routeProfileId(to.params) !== 'default' || '/')
+router.beforeEach(to => !(to.params.workspacePrefix || to.params.workspaceId) || routeWorkspaceId(to.params) !== 'default' || '/')
 installAssetRecovery(router)
 const Root = { render: () => h(AppProvider, null, { default: () => [h(RouterView), h(MessageFilePreview)] }) }
 initializeLanguage().then(() => createApp(Root).use(router).use(i18n).mount('#app')).catch(showBootFailure)

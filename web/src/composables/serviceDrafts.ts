@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { VistaAPIError, type VistaClient } from '@vista/client'
-import { profileStorageKey } from '../client/profileScope.ts'
+import { workspaceStorageKey } from '../client/workspaceScope.ts'
 import type { QuotedReply } from '../state/quotedReply.ts'
 
 export type DraftImage = { hash: string; name: string; mediaType: string; bytes: number; referenceOnly?: boolean }
@@ -30,8 +30,8 @@ function readPending(storageKey: string): Pending | undefined {
 type Phase = 'idle' | 'loadFailed' | 'saveFailed' | 'conflict'
 type Entry = { saved?: Saved; current?: DraftInput; dirty: boolean; phase: Phase; work: Promise<unknown>; timer?: ReturnType<typeof setTimeout>; legacy?: () => void; conflictBase?: number; sentThrough?: number }
 
-export function serviceDrafts(client: VistaClient, apply: (key: string, input: DraftInput) => void, profileId = 'default') {
-  const pendingDraftKey = (key: string) => profileStorageKey('vista-pending-draft:', profileId) + key
+export function serviceDrafts(client: VistaClient, apply: (key: string, input: DraftInput) => void, workspaceId = 'default') {
+  const pendingDraftKey = (key: string) => workspaceStorageKey('vista-pending-draft:', workspaceId) + key
   const currentKey = ref('home')
   const phase = ref<Phase>('idle')
   const entries = new Map<string, Entry>()
@@ -39,7 +39,7 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
   const path = (key: string) => `/drafts/${encodeURIComponent(key)}`
   let disposed = false
   // A read belongs to one visit, even when shared state triggered it.
-  // Writes can outlive a conversation view, but not its Profile workspace.
+  // Writes can outlive a conversation view, but not its workspace.
   const writeLifetime = new AbortController()
   let readView = new AbortController()
   const readSignal = (caller?: AbortSignal) => caller ? AbortSignal.any([readView.signal, caller]) : readView.signal
@@ -237,7 +237,7 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
     forget(key)
     void refresh(key)
   }
-  // A Profile switch unmounts this editor. Commit only dirty drafts, including
+  // A workspace switch unmounts this editor. Commit only dirty drafts, including
   // their in-memory attachments, without waiting for an obsolete view read.
   async function flush() {
     const pending = [...entries].flatMap(([key, e]) => e.dirty && e.current ? [{ key, input: e.current }] : [])
@@ -254,7 +254,7 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
     // Failed or conflicting text can be recovered in this tab. Unsaved files
     // cannot be recovered after unmount, so keep that editor open instead.
     if ([...entries].some(([key, e]) => e.dirty && (e.current?.files.length || !remember(key, e)))) {
-      throw Error('Draft could not be retained when switching Profile')
+      throw Error('Draft could not be retained when switching workspaces')
     }
   }
   return { phase, change, select, refresh, save, sent, flush, dispose: () => {

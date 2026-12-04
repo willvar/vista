@@ -3,7 +3,7 @@
 [简体中文](./message-revert.zh-CN.md)
 
 Editing opens a temporary composer without changing history.
-**Settings → Personalization → Branching** is off by default and follows the Profile across devices.
+**Settings → Personalization → Branching** is off by default and follows the workspace across devices.
 With Branching off, resending an edit or confirming a withdrawal retains the conversation address and saves the displaced history as a restorable version, not an active branch.
 The WebUI has no standalone history-restore action. Branch arrows appear only with sent messages.
 Let work in the current conversation finish or resolve its pending actions before replacing history. Other branches are unchanged.
@@ -13,7 +13,7 @@ Both modes preserve earlier committed messages and replies, including earlier re
 Use the left and right arrows below the changed message to switch between its versions. If that message is outside the visible history, scroll back to it. Unsent replacements are excluded from the arrows until they are sent. Switching branches keeps each draft with its own branch and does not stop work or transfer queued input. One foreground run can be active across the branches of a conversation. Already executed tools, work on the host filesystem and remote side effects are not undone.
 
 The sidebar keeps one row per conversation. It shows activity across open branches; when present, click a status such as **Waiting for your answer** to open the branch that needs attention.
-Using the version arrows saves the preferred branch for this Profile on the Vista service. Entering from the sidebar or Manage sessions uses that preference on any device connected to the same Profile. It never redirects another tab that's already reading a branch. Opening a direct URL, reloading, or clicking an activity status does not change the preference.
+Using the version arrows saves the preferred branch for this workspace on the Vista service. Entering from the sidebar or Manage sessions uses that preference on any device connected to the same workspace. It never redirects another tab that's already reading a branch. Opening a direct URL, reloading, or clicking an activity status does not change the preference.
 If the preferred branch isn't open, the row opens the original if available, otherwise another open branch. This does not reopen a closed branch or replace the saved preference. Reopen an entirely closed conversation from Manage sessions. Explicitly choosing a closed version with the arrows reopens just that branch, without resuming its tasks or opening sibling branches.
 
 ## Storage and context
@@ -26,5 +26,5 @@ A branch has a stable ID, parent, and original message identifier. It uses a sep
 
 - `internal/store/branches_test.go`: original history, the single foreground slot, and compaction cutoff isolation.
 - `internal/server/revert_test.go`: original resource ownership and restored composer data without filesystem changes.
-- `internal/store/history_versions_test.go` and `web/e2e/conversation-history-versions.spec.ts`: same-session replacement, restoration, original branches, and the Profile preference.
+- `internal/store/history_versions_test.go` and `web/e2e/conversation-history-versions.spec.ts`: same-session replacement, restoration, original branches, and the workspace preference.
 - `web/e2e/message-revert.spec.ts`: edit, withdrawal, interjection, branch changes during live work and existing file effects.

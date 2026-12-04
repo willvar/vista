@@ -1,4 +1,4 @@
-import { profileStorageKey } from '../client/profileScope.ts'
+import { workspaceStorageKey } from '../client/workspaceScope.ts'
 
 export type QuoteSource = { key: string; sequence: number; createdAt: string }
 export type QuotedText = { text: string; role: 'user' | 'assistant'; source?: QuoteSource }
@@ -18,9 +18,9 @@ function readText(value: unknown): QuotedText | null {
       ? { source: { key: source.key, sequence: source.sequence!, createdAt: new Date(source.createdAt).toISOString() } } : {}) }
 }
 
-export function readQuotedReply(sessionId: string, profileId = 'default'): QuotedReply | null {
+export function readQuotedReply(sessionId: string, workspaceId = 'default'): QuotedReply | null {
   try {
-    const value = JSON.parse(localStorage.getItem(profileStorageKey(quoteStoragePrefix, profileId) + sessionId) || 'null')
+    const value = JSON.parse(localStorage.getItem(workspaceStorageKey(quoteStoragePrefix, workspaceId) + sessionId) || 'null')
     if (!value || typeof value !== 'object') return null
     // Earlier clients stored a single selection without numbering or a source.
     const legacy = readText(value)

@@ -76,6 +76,9 @@ func (a *App) addStateSnapshots(ctx context.Context, host string, point *stateCh
 			point.Network = &config
 		}
 	}
+	if changed("workspaces") && a.workspaces != nil {
+		point.Workspaces = a.workspaces.snapshot()
+	}
 	if changed("schedules") {
 		version := point.Epoch + ":" + strconv.FormatUint(point.Revisions["schedules"], 10)
 		if snapshot, err := a.scheduleSnapshot(ctx, version); err == nil {
@@ -100,8 +103,9 @@ func (point *stateCheckpoint) limitPayload() error {
 		return err
 	}
 	omit := map[string]func(){
-		"schedules": func() { point.Schedules = nil },
-		"models":    func() { point.Models = nil }, "diagnostics": func() { point.Diagnostics = nil },
+		"workspaces": func() { point.Workspaces = nil },
+		"schedules":  func() { point.Schedules = nil },
+		"models":     func() { point.Models = nil }, "diagnostics": func() { point.Diagnostics = nil },
 		"sessions": func() { point.Sessions = nil }, "sessionWindow": func() { point.SessionWindow = nil },
 		"mcp": func() { point.MCP = nil }, "catalog": func() { point.Catalog = nil },
 		"providerLogins": func() { point.ProviderLogins = nil }, "storage": func() { point.Storage = nil },
