@@ -297,3 +297,42 @@ test('scheduled task snapshots reuse the last revision and recover on a new inst
   assert.deepEqual(versions, ['a:1', undefined, 'b:1'])
   assert.deepEqual(sent[2], [])
 })
+
+test('workspace registry updates are scoped and only reused at the same revision', async t => {
+  const interests: string[][] = []
+  const f = fixture(async (_, topics) => { interests.push(topics) })
+  t.after(() => f.sync.stop())
+  const updated: Array<WorkspaceSnapshots['workspaces']> = []
+  const stop = f.sync.subscribe(['workspaces'], async (_, __, point) => { updated.push(point.workspaces) })
+  f.sync.start(); await until(() => f.sinks.length === 1)
+  f.point({}, 'server-a', 0, { subscriptionId: 'current' })
+  await until(() => updated.length === 1 && interests.length === 1)
+  assert.deepEqual(interests[0], ['workspaces'])
+  assert.equal(updated[0], undefined, 'initial checkpoint needs HTTP calibration')
+  const list = [{ id: 'default', name: '' }, { id: 'new', name: 'Research', icon: 'book' }]
+  f.point({ workspaces: 1 }, 'server-a', 0, { workspaces: list })
+  await until(() => updated.length === 2)
+  f.point({ workspaces: 1, models: 1 })
+  await until(() => f.sync.snapshot()?.workspaces !== undefined)
+  assert.deepEqual(f.sync.snapshot()?.workspaces, list)
+  f.point({ workspaces: 2, models: 1 })
+  await until(() => updated.length === 3)
+  assert.equal(updated[2], undefined, 'a revision without its payload must not reuse deleted entries')
+  stop(); await until(() => interests.length === 2)
+  assert.deepEqual(interests[1], [])
+})
+
+test('the current SDK reconciles legacy registry revisions and interests', async t => {
+  const interests: string[][] = []
+  const f = fixture(async (_, topics) => { interests.push(topics) })
+  t.after(() => f.sync.stop())
+  const seen: number[] = []
+  f.sync.subscribe(['workspaces'], async (_, __, ___, revisions) => { seen.push(revisions.workspaces) })
+  f.sync.start(); await until(() => f.sinks.length === 1)
+  const revisions = Object.fromEntries(stateTopics.filter(topic => topic !== 'workspaces').map(topic => [topic, 0]))
+  const write = (rev: number) => f.sinks[0]!.enqueue(encoder.encode(
+    `event: state\ndata: ${JSON.stringify({ epoch: 'old', subscriptionId: 'legacy', revisions: { ...revisions, profiles: rev } })}\n\n`))
+  write(5); await until(() => seen.length === 1 && interests.length === 1)
+  write(6); await until(() => seen.length === 2)
+  assert.deepEqual(seen, [5, 6]); assert.deepEqual(interests[0], ['profiles'])
+})

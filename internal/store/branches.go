@@ -125,7 +125,7 @@ func (s *Store) fork(ctx context.Context, source, child, messageID string, chang
 	if _, err = appendEvent(ctx, tx, child, "branch_forked", map[string]int64{"beforeSequence": cut}); err != nil {
 		return branch, err
 	}
-	// The owning profile already holds these originals. Transfer only scoped
+	// The owning workspace already holds these originals. Transfer only scoped
 	// authorization, not message-resource rows or physical resource data.
 	if _, err = execSQL(ctx, tx, `INSERT INTO session_resources(session_id,hash,name)
  SELECT ?,sr.hash,sr.name FROM session_resources sr WHERE sr.session_id=? AND (

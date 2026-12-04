@@ -184,17 +184,17 @@ test('one-time tasks enter or pick date and time to the second in one layer', { 
 })
 
 test('legacy scheduled-task link preserves the Profile, editor layer and hash', async ({ page, vista }) => {
-  const profile = await vista.api('/profiles', { method: 'POST', body: JSON.stringify({ name: 'Schedule settings' }) })
-  const prefix = `/profiles/${profile.id}`
+  const profile = await vista.api('/workspaces', { method: 'POST', body: JSON.stringify({ name: 'Schedule settings' }) })
+  const prefix = `/workspaces/${profile.id}`
   const layer = 'schedule-editor:'
   await page.goto(`${vista.origin}${prefix}/schedules?layer=${encodeURIComponent(layer)}#entry`)
   await expect(page).toHaveURL(url => url.origin === vista.origin && url.pathname === `${prefix}/settings/schedules` && url.searchParams.get('layer') === layer && url.hash === '#entry')
   await expect(page.getByRole('dialog', { name: 'New scheduled task', exact: true })).toBeVisible()
 })
 
-test('native restart activates due work in a non-default Profile without a client opening it', async ({ vista }) => {
-  const profile = await vista.api('/profiles', { method: 'POST', body: JSON.stringify({ name: 'Night shift' }) })
-  const scoped = `/profiles/${profile.id}/api`
+test('native restart activates due work in a named workspace without a client opening it', async ({ vista }) => {
+  const profile = await vista.api('/workspaces', { method: 'POST', body: JSON.stringify({ name: 'Night shift' }) })
+  const scoped = `/workspaces/${profile.id}/api`
   const call = async (path: string, body?: object) => {
     const result = await fetch(vista.origin + scoped + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
     if (!result.ok) throw Error(`${path}: ${result.status} ${await result.text()}`)

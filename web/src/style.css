@@ -1676,14 +1676,14 @@ body {
   text-align: left;
   color: var(--text-secondary);
 }
-.sidebar-profile-row {
+.sidebar-workspace-row {
   display: grid;
   grid-template-columns: minmax(0,1fr) auto;
   align-items: stretch;
   gap: .2rem;
 }
-.sidebar-profile-row .settings-trigger { width: 44px; min-height: 44px; padding: 0; justify-content: center; }
-.sidebar-profile-row .settings-trigger svg { width: 18px; height: 18px; }
+.sidebar-workspace-row .settings-trigger { width: 44px; min-height: 44px; padding: 0; justify-content: center; }
+.sidebar-workspace-row .settings-trigger svg { width: 18px; height: 18px; }
 .welcome-toolbar {
   position: absolute;
   inset: 0 0 auto;

@@ -14,7 +14,7 @@ import (
 var errSessionReadRef = errors.New("invalid ref: copy a session ID, readRef, or nextRef unchanged")
 
 // A read reference is an address, not authorization. Resolve it through the
-// caller's Profile and the same visible history as a fresh read.
+// caller's workspace and the same visible history as a fresh read.
 type sessionReadRef struct {
 	sessionID string
 	kind      string

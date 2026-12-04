@@ -18,6 +18,7 @@ func TestDesktopImageDownload(t *testing.T) {
 	}{
 		{base.String(), token, image, true},
 		{base.String(), token, "/profiles/12345678-1234-1234-1234-1234567890ab" + image, true},
+		{base.String(), token, "/workspaces/12345678-1234-1234-1234-1234567890ab" + image, true},
 		{base.String(), token, "/api/sessions/abc/resources/" + strings.Repeat("a", 64), true},
 		{base.String(), token, "/api/status", false},
 		{base.String(), token, "//other.example/image", false},

@@ -14,7 +14,7 @@ import (
 	"vista/internal/store"
 )
 
-func TestInProcessWorkerCommitsAttachmentInOwningProfile(t *testing.T) {
+func TestInProcessWorkerCommitsAttachmentInOwningWorkspace(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	config := filepath.Join(t.TempDir(), "profile")
@@ -46,7 +46,7 @@ func TestInProcessWorkerCommitsAttachmentInOwningProfile(t *testing.T) {
 		t.Fatalf("upload: %d %s", w.Code, w.Body.String())
 	}
 	if _, err := db.SessionResource(ctx, id, ref.Hash); err != nil {
-		t.Fatalf("resource did not commit in its Profile: %v", err)
+		t.Fatalf("resource did not commit in its workspace: %v", err)
 	}
 	owners, err := db.WorkerOwners(ctx)
 	if err != nil || len(owners) != 0 {

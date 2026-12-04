@@ -299,7 +299,7 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 		http.Error(w, "could not check execution capacity", 500)
 		return
 	}
-	if err := a.admitProfileRun(r.Context(), available, counts.Running); err != nil {
+	if err := a.admitWorkspaceRun(r.Context(), available, counts.Running); err != nil {
 		a.admissionLock().Unlock()
 		http.Error(w, err.Error(), 503)
 		return
@@ -616,7 +616,7 @@ func (a *App) launchQueuedInput(sessionID string) {
 		var counts store.Counts
 		counts, err = a.store.SessionCounts(a.ctx)
 		if err == nil {
-			err = a.admitProfileRun(a.ctx, available, counts.Running)
+			err = a.admitWorkspaceRun(a.ctx, available, counts.Running)
 		}
 	}
 	if err != nil {

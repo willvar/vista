@@ -16,5 +16,5 @@ export function downloadImage(event: MouseEvent) {
 }
 
 export function isStoredImage(path: string) {
-  return /^(?:\/profiles\/[a-f0-9-]{36})?\/api\/sessions\/[\w-]{1,128}\/(?:resources\/[a-f0-9]{64}|messages\/[\w-]{1,128}\/images\/[0-9]{1,6})$/.test(path)
+  return /^(?:\/(?:workspaces|profiles)\/[a-f0-9-]{36})?\/api\/sessions\/[\w-]{1,128}\/(?:resources\/[a-f0-9]{64}|messages\/[\w-]{1,128}\/images\/[0-9]{1,6})$/.test(path)
 }

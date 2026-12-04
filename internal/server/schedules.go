@@ -315,7 +315,7 @@ func (a *App) tryScheduledRun(occurrence store.ScheduleRun) error {
 	_, selected, modelErr := a.modelsSnapshot().ResolveEnabled(item.ModelKey)
 	expired := now > occurrence.DueAt+schedule.Grace.Milliseconds()
 	if modelErr != nil {
-		// Custom inventories load asynchronously after the service opens a Profile.
+		// Custom inventories load asynchronously after the service opens a workspace.
 		// A disabled known connection is not an inventory delay.
 		if !expired && time.Since(a.started) < 15*time.Second {
 			catalog := a.modelsSnapshot()
@@ -344,7 +344,7 @@ func (a *App) tryScheduledRun(occurrence store.ScheduleRun) error {
 		a.admissionLock().Unlock()
 		return err
 	}
-	if a.admitProfileRun(ctx, available, counts.Running) != nil {
+	if a.admitWorkspaceRun(ctx, available, counts.Running) != nil {
 		a.admissionLock().Unlock()
 		return nil
 	}
@@ -411,18 +411,18 @@ func (a *App) closeScheduledExecution(run store.ScheduleRun) error {
 	return nil
 }
 
-func (p *profiles) restoreScheduleProfiles() {
+func (p *workspaces) restoreScheduleWorkspaces() {
 	for _, item := range p.snapshot() {
-		if item.ID == defaultProfile || p.device.ctx.Err() != nil {
+		if item.ID == defaultWorkspace || p.device.ctx.Err() != nil {
 			continue
 		}
-		if err := p.restoreScheduleProfile(item.ID); err != nil && p.device.ctx.Err() == nil {
-			log.Printf("restore Profile schedules: %v", err)
+		if err := p.restoreScheduleWorkspace(item.ID); err != nil && p.device.ctx.Err() == nil {
+			log.Printf("restore workspace schedules: %v", err)
 		}
 	}
 }
 
-func (p *profiles) restoreScheduleProfile(id string) error {
+func (p *workspaces) restoreScheduleWorkspace(id string) error {
 	path := filepath.Join(p.configDir(id), "state", "vista.db")
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -432,7 +432,7 @@ func (p *profiles) restoreScheduleProfile(id string) error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("invalid Profile scheduling database")
+		return fmt.Errorf("invalid workspace scheduling database")
 	}
 	view, err := store.OpenReadOnly(path)
 	if err != nil {

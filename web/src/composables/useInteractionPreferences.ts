@@ -1,4 +1,4 @@
-import { profileStorageKey } from '../client/profileScope.ts'
+import { workspaceStorageKey } from '../client/workspaceScope.ts'
 import { ref, watch } from 'vue'
 import type { VistaClient } from '@vista/client'
 
@@ -23,9 +23,9 @@ function readJSON<T>(key: string, fallback: T): T {
   try { return JSON.parse(readPreference(key) || 'null') ?? fallback } catch { return fallback }
 }
 
-export function useInteractionPreferences(client?: VistaClient, report: (error: unknown) => void = () => {}, profileId = 'default') {
-  const rememberedModel = ref<RememberedModel | null>(readJSON(profileStorageKey('vista-last-model', profileId), null))
-  const reasoningByModelId = ref<Record<string, string>>(readJSON(profileStorageKey('vista-reasoning-by-model', profileId), {}))
+export function useInteractionPreferences(client?: VistaClient, report: (error: unknown) => void = () => {}, workspaceId = 'default') {
+  const rememberedModel = ref<RememberedModel | null>(readJSON(workspaceStorageKey('vista-last-model', workspaceId), null))
+  const reasoningByModelId = ref<Record<string, string>>(readJSON(workspaceStorageKey('vista-reasoning-by-model', workspaceId), {}))
   const ready = ref(!client)
   let hydrating = false
   let saving = Promise.resolve()
@@ -35,12 +35,12 @@ export function useInteractionPreferences(client?: VistaClient, report: (error: 
   }
   watch(rememberedModel, (value, previous) => {
     if (value) {
-      savePreference(profileStorageKey('vista-last-model', profileId), JSON.stringify(value))
+      savePreference(workspaceStorageKey('vista-last-model', workspaceId), JSON.stringify(value))
       if (value.key !== previous?.key) persist({ manualModelKey: value.key })
     }
   }, { flush: 'sync' })
   watch(reasoningByModelId, value => {
-    savePreference(profileStorageKey('vista-reasoning-by-model', profileId), JSON.stringify(value)); persist({ reasoningByModelId: value })
+    savePreference(workspaceStorageKey('vista-reasoning-by-model', workspaceId), JSON.stringify(value)); persist({ reasoningByModelId: value })
   }, { flush: 'sync' })
   async function load(signal?: AbortSignal) {
     if (!client || ready.value) return

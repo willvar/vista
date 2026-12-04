@@ -18,9 +18,9 @@ Closing a Vista conversation stops its Worker. Switching pages or closing the br
 
 ## Upgrading and restoring an older version
 
-Before upgrading, stop the service and make a private, consistent backup of the entire Vista configuration directory, including its database, configuration, credentials, resources, and all Profile directories. Include any attachment storage configured outside that directory in the backup procedure.
-An existing installation becomes the default Profile without moving its session database or changing its session links. New branches and server-side drafts are stored in the corresponding Profile.
-Do not use an older binary to open data already changed by a newer version: for example, Vista v0.2.4 cannot read the `profiles` setting written when a Profile is created or renamed. To return to an older build, stop the newer service and use a separate restoration of the pre-upgrade backup; do not overwrite or merge the two data directories in place. Changes made after the backup are not part of the restored data.
+Before upgrading, stop the service and make a private, consistent backup of the entire Vista configuration directory, including its database, configuration, credentials, resources, and all workspace directories. Include any attachment storage configured outside that directory in the backup procedure.
+Existing data stays in the default workspace without moving its session database. Old `/profiles/{id}/…` bookmarks redirect to `/workspaces/{id}/…`; the `profiles` registry key, workspace IDs, and data directories are unchanged.
+Do not use an older binary to open data already changed by a newer version: for example, Vista v0.2.4 cannot read the `profiles` setting written when a workspace is created or renamed. To return to an older build, stop the newer service and use a separate restoration of the pre-upgrade backup; do not overwrite or merge the two data directories in place. Changes made after the backup are not part of the restored data.
 
 ## Port-change restart
 

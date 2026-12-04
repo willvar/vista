@@ -12,14 +12,14 @@ import { useWorkspace } from './composables/useWorkspace'
 import { useStateQuery } from './composables/useStateQuery'
 import { useRouteLayer } from './composables/routeLayers'
 import { modelPickerOptions } from './composables/usePresentation'
-import { profileIdPattern, routeProfileId } from './client/profileScope'
+import { workspaceIdPattern, routeWorkspaceId } from './client/workspaceScope'
 
 const { t, locale } = useI18n({ useScope: 'global' })
-const { client, stateSync, modelCatalog, modelLabel, settingProviderName, profileId, pathInProfile, router } = useWorkspace()
-const inScope = (route: RouteLocationNormalized) => route.name === 'settings-schedules' && routeProfileId(route.params) === profileId
+const { client, stateSync, modelCatalog, modelLabel, settingProviderName, workspaceId, pathInWorkspace, router } = useWorkspace()
+const inScope = (route: RouteLocationNormalized) => route.name === 'settings-schedules' && routeWorkspaceId(route.params) === workspaceId
 const editorLayer = useRouteLayer('schedule-editor', inScope)
 const historyLayer = useRouteLayer('schedule-history', inScope)
-const validId = new RegExp(`^${profileIdPattern}$`)
+const validId = new RegExp(`^${workspaceIdPattern}$`)
 const { data, loading, error } = useStateQuery<ScheduleSnapshot>(client, stateSync, '/schedules', ['schedules'], Infinity, point => point.schedules)
 const items = computed(() => data.value?.items ?? [])
 const actionError = ref('')
@@ -210,7 +210,7 @@ defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
       <ul class="schedule-list">
         <li v-for="run in history" :key="run.id" class="schedule-row">
           <div><strong>{{ format(run.dueAt, historyItem?.rule) }}</strong><p>{{ runLabel(run) }}</p></div>
-          <Button v-if="run.sessionId" @click="router.push({ path: pathInProfile(`/sessions/${run.sessionId}`), query: { history: '1' } })">{{ t('open') }}</Button>
+          <Button v-if="run.sessionId" @click="router.push({ path: pathInWorkspace(`/sessions/${run.sessionId}`), query: { history: '1' } })">{{ t('open') }}</Button>
         </li>
       </ul>
       <Button v-if="before" :disabled="historyLoading" @click="readHistory(true)">{{ t('scheduleOlder') }}</Button>

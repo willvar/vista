@@ -156,6 +156,7 @@ export type ProxyProfile = {
   authentication: 'none' | 'password'; connectIp?: string; insecureSkipVerify?: boolean; hasCredentials?: boolean
   username?: string; password?: string
 }
+export type WorkspaceEntry = { id: string; name: string; icon?: string }
 export type NetworkSettings = { globalProxy: string; profiles: ProxyProfile[] }
 export type NetworkConfiguration = { config: NetworkSettings; revision: string; version: string }
 export type NetworkReference = { kind: 'global' | 'provider'; name: string; key?: string }

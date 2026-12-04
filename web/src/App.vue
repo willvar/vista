@@ -11,7 +11,7 @@ import { useSidebarWidth } from './composables/useSidebarWidth'
 import { useDrawerSwipe } from './composables/useDrawerSwipe'
 import VistaMark from './VistaMark.vue'
 import VistaStartupMark from './VistaStartupMark.vue'
-import ProfileMenu from './ProfileMenu.vue'
+import WorkspaceMenu from './WorkspaceMenu.vue'
 import SessionIndicators from './SessionIndicators.vue'
 import InlineSessionTitle from './InlineSessionTitle.vue'
 import SessionPin from './SessionPin.vue'
@@ -19,7 +19,7 @@ import SessionSortMenu from './SessionSortMenu.vue'
 import SessionActionDialog from './SessionActionDialog.vue'
 import { sessionEntryId, sessionListActivity } from '@vista/client'
 import type { Session } from '@vista/client'
-const props = defineProps<{ profileId: string }>()
+const props = defineProps<{ workspaceId: string }>()
 const { t } = useI18n({ useScope: 'global' })
 onErrorCaptured(error => { if (captureAssetError(error)) return false })
 const { desktop, width: sidebarWidth, minimum, maximum, resize, finishResize, reset } = useSidebarWidth()
@@ -37,7 +37,7 @@ watchEffect(cleanup => {
 })
 const { route, conversation, error, busy, totalSessions, sidebar, sidebarSort, openTotal, openSessions, selected, serverStatus, mobileSessionsOpen, drawerEntryOpen, settingsOpen,
   sessionsReady, modelsReady, stateConnection, reconnectWorkspace, openSettings, closeSettings, openSessionManager, create, action, workerAvailable, displaySessionTitle,
-  closeConfirmation, cancelSessionClose, confirmSessionClose, pathInProfile, workspacePath, closeMobileSessions, navigateFromSidebar } = provideWorkspace(props.profileId, desktop, compactHeight)
+  closeConfirmation, cancelSessionClose, confirmSessionClose, pathInWorkspace, workspacePath, closeMobileSessions, navigateFromSidebar } = provideWorkspace(props.workspaceId, desktop, compactHeight)
 const initialLoading = computed(() => !sessionsReady.value || !modelsReady.value || !serverStatus.value)
 const initialLoadDelayed = ref(false)
 watch(initialLoading, (loading, _, cleanup) => {
@@ -142,7 +142,7 @@ watch(mobileSessionsOpen, async open => {
   }
 }, { immediate: true })
 const selectedRoot = computed(() => selected.value?.branchRootId || selected.value?.id)
-function openBranch(id: string) { void navigateFromSidebar(pathInProfile(`/sessions/${id}`)) }
+function openBranch(id: string) { void navigateFromSidebar(pathInWorkspace(`/sessions/${id}`)) }
 function activateSession(item: Session) {
   const id = sessionEntryId(item)
   if (!id) return
@@ -201,8 +201,8 @@ function isExecuting(item: Session) {
         <footer class="sessions-panel-footer">
           <nav class="sidebar-navigation" :aria-label="t('workspaceHeading')">
             <v-button variant="text" class="manage-sessions-link" @click="openSessionManager"><IconLayoutGrid aria-hidden="true" />{{ t('manageSessions') }}</v-button>
-            <div class="sidebar-profile-row">
-              <ProfileMenu />
+            <div class="sidebar-workspace-row">
+              <WorkspaceMenu />
               <v-button variant="text" class="settings-trigger" :aria-label="t('settings')" :title="t('settings')" @click="settingsOpen ? closeSettings() : openSettings()"><IconSettings aria-hidden="true" /></v-button>
             </div>
           </nav>
