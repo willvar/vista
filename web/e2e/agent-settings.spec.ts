@@ -37,6 +37,7 @@ async function mockAgentSettings(page: Page, origin: string, section = 'general'
       return reply(saved)
     }
     if (method !== 'GET') { forbidden.push(`${method} ${path}`); return route.abort() }
+    if (path === '/workspaces/default') return reply({ id: 'default', name: '' })
     if (path === '/preferences') return reply({ userId: 'settings-user', manualModelKey: '', reasoningByModelId: {} })
     if (path === '/models') return reply({ default: '', models: [] })
     if (path === '/sessions') return reply([])

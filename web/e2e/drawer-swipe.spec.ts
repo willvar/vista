@@ -273,9 +273,9 @@ test('vertical touch scrolling keeps the drawer open without switching or closin
   const { active, other } = await prepareSessions(page, vista, 24)
   const panel = await openDrawer(page)
   const list = panel.locator('ul')
-  const profileTrigger = panel.getByRole('button', { name: 'Profiles', exact: true })
-  await expect(profileTrigger).toBeInViewport({ ratio: 1 })
-  const footerY = (await profileTrigger.boundingBox())!.y
+  const workspaceTrigger = panel.getByRole('button', { name: 'Workspaces', exact: true })
+  await expect(workspaceTrigger).toBeInViewport({ ratio: 1 })
+  const footerY = (await workspaceTrigger.boundingBox())!.y
   // The list scrolls independently so footer controls remain reachable.
   await list.evaluate(element => { element.scrollTop = 0 })
   const box = (await list.boundingBox())!
@@ -293,8 +293,8 @@ test('vertical touch scrolling keeps the drawer open without switching or closin
   }
   await touch.end()
   await expect.poll(() => list.evaluate(element => element.scrollTop)).toBeGreaterThan(15)
-  await expect(profileTrigger).toBeInViewport({ ratio: 1 })
-  expect((await profileTrigger.boundingBox())!.y).toBeCloseTo(footerY, 0)
+  await expect(workspaceTrigger).toBeInViewport({ ratio: 1 })
+  expect((await workspaceTrigger.boundingBox())!.y).toBeCloseTo(footerY, 0)
   await expect(panel).toHaveClass(/mobile-open/)
   await expect.poll(() => panel.evaluate(element => Math.round(element.getBoundingClientRect().x))).toBe(0)
   await expectCurrentSession(page, vista, active, other)
