@@ -39,6 +39,9 @@ export function readQuotedReply(sessionId: string, workspaceId = 'default'): Quo
   } catch { return null }
 }
 
+// Match the numbered source heading or the older form with a UTC timestamp.
+const sourcedQuoteHeader = /^[^·]+\d · [^·]+ · #\d+$| · #\d+ · \d{4}-\d{2}-\d{2}T[\d:.]+Z$/
+
 // Display-only extraction of leading quote context, including older quote drafts.
 // Unknown Markdown stays intact; the canonical message is never changed.
 export function sentMessageBody(content: string): string {
@@ -50,7 +53,7 @@ export function sentMessageBody(content: string): string {
     const [header, ...lines] = body.slice(0, end).split('\n')
     const bare = header?.startsWith('> ')
     const quoted = bare ? [header!, ...lines] : lines
-    if ((!bare && !/ · #\d+ · \d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(header || ''))
+    if ((!bare && !sourcedQuoteHeader.test(header || ''))
       || !quoted.length || quoted.some(line => !line.startsWith('> '))) break
     body = body.slice(end + 2)
     stripped = true
@@ -61,7 +64,7 @@ export function sentMessageBody(content: string): string {
 export function formatQuotedReply(text: string, reply: QuotedReply | null, label: (quote: QuotedExcerpt, number: number) => string): string {
   if (!reply?.items.length) return text
   return reply.items.map((quote, index) => {
-    const source = quote.source ? ` · #${quote.source.sequence} · ${quote.source.createdAt}` : ''
+    const source = quote.source ? ` · #${quote.source.sequence}` : ''
     const body = quote.text.replace(/\r\n?/g, '\n').split('\n').map(line => `> ${line}`).join('\n')
     return `${quote.source ? '' : '> '}${label(quote, index + 1)}${source}\n${body}`
   }).join('\n\n') + '\n\n' + text
