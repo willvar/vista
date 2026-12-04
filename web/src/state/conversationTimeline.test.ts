@@ -24,12 +24,12 @@ test('messages and execution steps share event order and stable keys across prep
   assert.equal(recentSentMessage([{ ...sent, content: '' }, message(6)], 6), undefined)
   assert.equal(recentSentMessage([message(6)], 6), undefined)
   const sourceQuote = 'Quote 1 · Quoted reply · #5 · 2026-01-01T12:00:00.000Z\n> Earlier text\n> \n> More quoted text'
-  const secondQuote = '引用2 · 引用消息 · #6 · 2026-01-01T12:01:00.000Z\n> 另一段引用'
+  const secondQuote = '引用2 · 引用消息 · #6\n> 另一段引用'
   const combined = sourceQuote + '\n\n' + secondQuote + '\n\nMy own question.\n\nKeep this paragraph.'
   assert.equal(sentMessageBody(combined), 'My own question.\n\nKeep this paragraph.')
   assert.equal(sentMessageBody(sourceQuote + '\n\n'), '')
   assert.equal(sentMessageBody('> Earlier single quote\n> \n> More context\n\nMy own question.'), 'My own question.')
-  const ordinary = 'My heading\r\n> Ordinary Markdown\r\n\r\nMy question'
+  const ordinary = 'My heading · #5\r\n> Ordinary Markdown\r\n\r\nMy question'
   assert.equal(sentMessageBody(ordinary), ordinary, 'Do not guess at unrecognized quote headers')
   assert.equal(rows[1]!.content, 'The latest request', 'Reference selection never rewrites canonical messages')
 })
@@ -52,7 +52,8 @@ test('restored source-less quotes keep their full text while previews show the q
   assert.ok(formatted.endsWith('\n\n' + question))
   const mixed = { items: [...restored.items, { id: 2, text: 'Current quote', role: 'user' as const,
     source: { key: 'message/current', sequence: 6, createdAt: '2026-01-01T12:01:00.000Z' } }], nextId: 3 }
-  assert.equal(sentMessageBody(formatQuotedReply(question, mixed, quote => `Quote ${quote.id}`)), question)
+  const mixedText = formatQuotedReply(question, mixed, (quote, number) => `Quote ${number} · ${quote.role === 'assistant' ? 'Quoted reply' : 'Quoted message'}`)
+  assert.equal(sentMessageBody(mixedText), question)
   assert.equal(sentMessageBody(formatQuotedReply('', restored, () => 'Quote 1')), '')
 })
 
@@ -63,8 +64,8 @@ test('draft quote numbers follow the remaining order without changing identity o
     { id: 9, text: 'Second remaining', role: 'user' as const },
   ] }
   const before = JSON.stringify(reply)
-  const text = formatQuotedReply('Question', reply, (_quote, number) => `Quote ${number}`)
-  assert.equal(text, 'Quote 1 · #8 · 2026-01-01T12:00:00.000Z\n> First remaining\n\n> Quote 2\n> Second remaining\n\nQuestion')
+  const text = formatQuotedReply('Question', reply, (quote, number) => `引用${number} · ${quote.role === 'assistant' ? '引用回复' : '引用消息'}`)
+  assert.equal(text, '引用1 · 引用回复 · #8\n> First remaining\n\n> 引用2 · 引用消息\n> Second remaining\n\nQuestion')
   assert.equal(JSON.stringify(reply), before)
   assert.equal(sentMessageBody(text), 'Question')
   assert.equal(formatQuotedReply('Next', { nextId: 11, items: [reply.items[1]!] }, (_quote, number) => `Quote ${number}`),

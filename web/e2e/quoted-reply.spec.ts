@@ -232,11 +232,8 @@ async function selectText(source: Locator, text?: string) {
 }
 
 async function quoteHeader(source: Locator, number = 1, role = 'Quoted reply') {
-  const metadata = await source.evaluate(element => {
-    const row = element.closest<HTMLElement>('[data-display-key]')!
-    return { sequence: row.dataset.timelineSequence, createdAt: new Date(row.querySelector('time')!.dateTime).toISOString() }
-  })
-  return `Quote ${number} · ${role} · #${metadata.sequence} · ${metadata.createdAt}`
+  const sequence = await source.evaluate(element => element.closest<HTMLElement>('[data-display-key]')!.dataset.timelineSequence)
+  return `Quote ${number} · ${role} · #${sequence}`
 }
 
 async function quoteSelected(page: Page, touch: boolean) {
@@ -257,14 +254,16 @@ async function quoteSelected(page: Page, touch: boolean) {
 test('selected text reaches the model with the question and remains quoted after refresh', { tag: '@responsive' }, async ({ page, vista, isMobile }, testInfo) => {
   const session = await createConversation(page, vista)
   const input = page.locator('.sender-card textarea')
+  const reply = page.locator('article.assistant')
   await input.fill('Explain this passage.')
-  const header = await quoteHeader(page.locator('article.assistant [data-quote-role]'))
-  await selectText(page.locator('article.assistant [data-quote-role]'), passage)
+  const header = await quoteHeader(reply.locator('[data-quote-role]'))
+  await selectText(reply.locator('[data-quote-role]'), passage)
   await expect(page.locator('.message-quote-action')).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('selection-action.png'), animations: 'disabled' })
   await quoteSelected(page, isMobile)
   await expect(input).toHaveValue('Explain this passage.')
   await expect(page.locator('.sender-quote p')).toHaveText(passage)
+  await expect(page.locator('.sender-quote-source')).toHaveText(`Quoted reply · ${await reply.locator('time').innerText()}`)
   await page.screenshot({ path: testInfo.outputPath('quoted-draft-light.png'), animations: 'disabled' })
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.screenshot({ path: testInfo.outputPath('quoted-draft-dark.png'), animations: 'disabled' })
@@ -280,13 +279,14 @@ test('selected text reaches the model with the question and remains quoted after
   await expect.poll(async () => (await vista.api(`/sessions/${session.id}/messages`) as Message[]).filter(message => message.role === 'assistant').length).toBe(2)
   const saved: Message[] = await vista.api(`/sessions/${session.id}/messages`)
   const sent = saved.filter(item => item.role === 'user').at(-1)!
+  expect(sent.content).toBe(expected)
   await page.reload()
   await scrollToMessage(page, sent.sequence)
   const message = page.locator('article.user').last()
   await expect(message.locator('blockquote')).toHaveText([passage, secondPassage])
   await expect(message).toContainText('Explain this passage.')
-  await expect(message).toContainText('Quote 1 · Quoted reply')
-  await expect(message).toContainText('Quote 2 · Quoted message')
+  await expect(message).toContainText(header)
+  await expect(message).toContainText(secondHeader)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
 })
 
