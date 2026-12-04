@@ -21,6 +21,17 @@ func TestOpeningSnapshotIsBoundedAndKeepsCanonicalEvents(t *testing.T) {
 	if _, _, err = s.BeginRun(ctx, id, "small", "question", "Question"); err != nil {
 		t.Fatal(err)
 	}
+	privateTools := make(map[int64]bool)
+	for _, status := range []string{"started", "succeeded"} {
+		event, err := s.AppendRunEvent(ctx, id, "small", "tool", map[string]any{
+			"runId": "small", "status": status,
+			"tool": map[string]string{"name": "update_checklist", "callId": "private-plan"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		privateTools[event.Sequence] = true
+	}
 	original, err := s.AppendRunEvent(ctx, id, "small", "tool", map[string]any{"runId": "small", "tool": map[string]string{"name": "read_file", "callId": "tool"}, "content": strings.Repeat("x", 1200) + "canonical-only"})
 	if err != nil {
 		t.Fatal(err)
@@ -37,6 +48,9 @@ func TestOpeningSnapshotIsBoundedAndKeepsCanonicalEvents(t *testing.T) {
 	}
 	var compact Event
 	for _, e := range shot.OpeningRuns[0].Events {
+		if privateTools[e.Sequence] {
+			t.Fatalf("opening seed included internal tool event at sequence %d as %s", e.Sequence, e.Kind)
+		}
 		if e.Sequence == original.Sequence {
 			compact = e
 		}
