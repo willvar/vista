@@ -73,6 +73,13 @@ func (a *App) uploadResource(w http.ResponseWriter, r *http.Request, sessionID s
 // Resource responses use bounded hashing/copying. Holding the library lock
 // protects files from manual cleanup while a response is in progress.
 func (a *App) serveResource(w http.ResponseWriter, r *http.Request, ref resources.Ref) {
+	if r.URL.Query().Get("metadata") == "1" {
+		// The route already checked ownership. Choose a preview without
+		// opening or hashing the original solely to read metadata.
+		w.Header().Set("Cache-Control", "no-store")
+		jsonOut(w, ref)
+		return
+	}
 	library := resources.Library{StateDir: a.dir}
 	unlock, err := library.Lock(r.Context())
 	if err != nil {

@@ -48,6 +48,7 @@ SQLite 保存 `resources` 元数据、`session_resources` 所有权和有序的 
 - `GET /api/resource-storage` 返回异步操作和最近扫描；`POST` 的 `{"action":"scan"}` 或 `{"action":"clean"}` 返回 202 并发起操作，并发请求共用已有操作。
 - 占用按实际文件去重，区分被引用及可清理数量／字节。清理在每次删除前复查所有权，报告数量和释放空间，结束后重新扫描。关闭设置不取消服务端操作，组件卸载会中止页面请求。
 - `GET /api/sessions/:id/resources/:hash` 只向持有原件的会话提供内容，消息图片 URL 按有序附件读取。
+  `?metadata=1` 只返回已授权的资源元数据，不打开原件；查看器在用户点开后才读取所需字节。
 
 ## 迁移与回收
 

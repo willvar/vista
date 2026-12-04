@@ -100,6 +100,60 @@ func TestImageUploadUsesRealWorkerAndBoundedReferences(t *testing.T) {
 	}
 }
 
+func TestResourceMetadataIsScopedAndDoesNotReadOriginal(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "vista.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	owner, other := "00000000-0000-4000-8000-000000000070", "00000000-0000-4000-8000-000000000071"
+	for _, id := range []string{owner, other} {
+		if _, err = db.Create(ctx, id, "preview"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := filepath.Join(dir, "report.txt")
+	if err = os.WriteFile(name, []byte("preview original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lib := resources.Library{StateDir: dir}
+	unlock, err := lib.Lock(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := lib.ImportAttachment(ctx, name, "report.txt")
+	if err == nil {
+		err = db.AttachResource(ctx, owner, ref, nil)
+	}
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob, err := lib.Path(ref.Hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(blob); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{store: db, dir: dir}
+	query := httptest.NewRequest(http.MethodGet, "/resources/"+ref.Hash+"?metadata=1", nil)
+	owned := httptest.NewRecorder()
+	app.sessionResource(owned, query, owner, ref.Hash)
+	var got resources.Ref
+	if owned.Code != http.StatusOK || owned.Header().Get("Cache-Control") != "no-store" ||
+		json.Unmarshal(owned.Body.Bytes(), &got) != nil || got.Name != ref.Name || got.MediaType != "text/plain" || got.Bytes != ref.Bytes || got.Hash != ref.Hash {
+		t.Fatalf("owned metadata: %d %s", owned.Code, owned.Body.String())
+	}
+	missing := httptest.NewRecorder()
+	app.sessionResource(missing, query, other, ref.Hash)
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("foreign metadata: %d", missing.Code)
+	}
+}
+
 type zeroImageReader struct{}
 
 func (zeroImageReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }
