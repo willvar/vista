@@ -16,8 +16,8 @@ export const test = base.extend<{ mockOrigin: string }, { settingsResponses: Rec
       await nativeFixture.use({}, async vista => {
         await vista.api('/resource-storage', { method: 'POST', body: JSON.stringify({ action: 'scan' }) })
         await expect.poll(async () => (await vista.api('/resource-storage')).phase).toBe('idle')
-        const paths = ['/preferences', '/agent-settings', '/models', '/status', '/sessions?page=1&pageSize=20&open=true',
-          '/model-config', '/provider-config', '/model-catalog', '/generation-models', '/mcp-config', '/skills',
+        const paths = ['/workspaces/default', '/preferences', '/agent-settings', '/models', '/status',
+          '/sessions?page=1&pageSize=20&open=true', '/model-config', '/provider-config', '/model-catalog', '/generation-models', '/mcp-config', '/skills',
           '/resource-storage', '/search-config', '/server-config', '/user-agent', '/network-config']
         await Promise.all(paths.map(async path => { values[path] = await vista.api(path) }))
       })

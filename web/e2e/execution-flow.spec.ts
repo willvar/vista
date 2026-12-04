@@ -361,6 +361,7 @@ async function mockExecution(page: Page, origin: string, source = replayEvents()
       unexpected.push(`${request.method()} ${path}`)
       return route.fulfill({ status: 500, body: 'Replay fixture forbids mutations and model requests' })
     }
+    if (path === '/workspaces/default') return reply({ id: 'default', name: '' })
     if (options.attachmentRefs?.[path]) return reply(options.attachmentRefs[path])
     if (options.imageContents?.[path]) { imageReads.push(path); return route.fulfill({ contentType: 'image/png', body: options.imageContents[path] }) }
     if (path === `/sessions/${session.id}/checkpoint`) return reply(checkpoint())

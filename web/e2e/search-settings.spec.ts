@@ -50,6 +50,7 @@ async function mockSearchSettings(page: Page, origin: string) {
       }
     }
     if (method === 'GET') {
+      if (path === '/workspaces/default') return reply({ id: 'default', name: '' })
       if (path === '/network-config') return reply({ config: { globalProxy: '', profiles: [] }, revision: 'network-fixture', version: 'mock-state:0' })
       if (path === '/preferences') return reply({ userId: 'settings-user', manualModelKey: '', reasoningByModelId: {} })
       if (path === '/models') return reply({ default: '', models: [] })
