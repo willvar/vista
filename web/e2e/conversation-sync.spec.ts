@@ -13,7 +13,10 @@ test.beforeEach(async ({ page, vista }) => {
 async function deliveryFault(page: Page) {
   await page.addInitScript(() => {
     const original = window.fetch.bind(window)
-    const audit = { streams: 0, drop: '', dropped: 0, checkpoints: 0, completedReply: 0 }
+    const holdOpening = new URLSearchParams(location.search).has('hold-opening-checkpoint')
+    let releaseOpening!: () => void
+    const opening = new Promise<void>(resolve => { releaseOpening = resolve })
+    const audit = { streams: 0, drop: '', dropped: 0, checkpoints: 0, completedReply: 0, releaseOpening }
     Object.assign(window, { __conversationDelivery: audit })
     window.fetch = async (input, options) => {
       const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -24,7 +27,7 @@ async function deliveryFault(page: Page) {
       const decoder = new TextDecoder(), encoder = new TextEncoder()
       let buffer = ''
       const body = response.body.pipeThrough(new TransformStream({
-        transform(chunk, sink) {
+        async transform(chunk, sink) {
           buffer += decoder.decode(chunk, { stream: true })
           let end: number
           while ((end = buffer.indexOf('\n\n')) >= 0) {
@@ -33,6 +36,7 @@ async function deliveryFault(page: Page) {
               audit.checkpoints++
               const point = JSON.parse(frame.split('\n').find(line => line.startsWith('data: '))!.slice(6))
               if (!point.session.executing) audit.completedReply = point.session.latestReplySequence || 0
+              if (holdOpening && audit.checkpoints === 1) await opening
             }
             if (audit.drop === 'silent' || audit.drop === 'records' && frame.includes('event: record')) { audit.dropped++; continue }
             sink.enqueue(encoder.encode(frame))
@@ -95,6 +99,36 @@ test('four saved replies recover from a connected silent stream without reload o
   expect(audit.streams).toBe(2)
   expect(audit.dropped).toBeGreaterThan(0)
 })
+
+for (const inspect of [false, true]) {
+  test(`opening stream has priority over auxiliary reads${inspect ? ' unless the user opens context info' : ''}`, { tag: '@responsive' }, async ({ page, vista }) => {
+    const id = inspect ? (await vista.api('/sessions', { method: 'POST', body: '{}' })).id : await start(page, vista)
+    const endpoints = ['artifacts', 'context', 'context-usage', 'jobs']
+    const prefix = `/api/sessions/${id}/`
+    const reads: string[] = []
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (path.startsWith(prefix) && endpoints.includes(path.slice(prefix.length))) reads.push(path.slice(prefix.length))
+    })
+    if (inspect) await page.route(`**${prefix}context-usage`, route => route.fulfill({ json: { tokens: 1234, sequence: 0 } }))
+    try {
+      await page.goto(`${vista.origin}/sessions/${id}?hold-opening-checkpoint`)
+      await expect.poll(() => page.evaluate(() => (window as any).__conversationDelivery.checkpoints)).toBe(1)
+      await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
+      if (!inspect) await expect(page.locator('.messages article.assistant .markdown')).toHaveText('Mock reply: Recovery round 1')
+      expect(reads).toEqual([])
+      if (inspect) {
+        await page.locator('.context-compaction').click()
+        await expect(page.locator('.context-usage-estimate')).toContainText('1.2K')
+        expect(reads).toEqual(['context-usage'])
+      }
+    } finally {
+      await page.evaluate(() => (window as any).__conversationDelivery.releaseOpening?.())
+    }
+    await expect.poll(() => [...reads].sort()).toEqual(endpoints)
+    await expect(page.locator('.conversation-sync-notice')).toHaveCount(0)
+  })
+}
 
 test('a small opening snapshot keeps earlier saved history reachable', { tag: '@responsive' }, async ({ page, vista }) => {
   test.setTimeout(60_000)

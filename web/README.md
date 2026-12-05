@@ -91,7 +91,7 @@ The mobile session drawer and message-image preview are route layers. `complete(
 
 Conversation switches abort old requests and reject late callbacks by generation. Event sequences deduplicate SSE replay and reconcile snapshots. A stale snapshot must not replace newer titles, execution, or pending-answer state.
 
-Core initialization uses a consistent `/snapshot`; auxiliary failures do not block streaming.
+Core initialization uses a consistent `/snapshot` and presents it without waiting for the event stream. Automatic reads of job and artifact lists, compaction status, and context usage wait for the first verified checkpoint for that snapshot. Explicitly opened context and output details still load on demand.
 SSE record coverage and separate checkpoints verify applied progress without advancing the cursor.
 Stream faults, inactivity, foreground/online events, and manual retry share bounded replay and snapshot recovery, preserving composer state and older-history windows.
 Recovery only reads persisted data; it does not resend messages or invoke models/tools, and adds no periodic conversation-content polling.

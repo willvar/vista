@@ -24,7 +24,10 @@ export type ConversationOptions = {
   acceptResolvedSession?: (session: Session) => boolean
   onSessionStarted?: (session: Session) => Promise<void>
 }
-type Scope = { id: string; generation: number; controller: AbortController; initialSelectionVersion?: number; sync?: ReturnType<typeof createConversationSync> }
+type Scope = {
+  id: string; generation: number; controller: AbortController; initialSelectionVersion?: number; sync?: ReturnType<typeof createConversationSync>
+  pendingAuxiliary?: { usageRequested?: boolean }
+}
 export const draftStoragePrefix = 'vista-session-draft:'
 export const welcomeDraftStorageKey = 'vista-home-draft'
 
@@ -50,7 +53,6 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   const openingSessionId = ref('')
   const viewRevision = ref(0)
   let acknowledgedReplySequence = 0
-  let auxiliaryRevision = 0
   const refs = toRefs(state)
   const { selected, messages, processEvents, modelDrafts, modelResults, activeRunID, runProgress, jobs, artifacts } = refs
   const olderActivity = ref<StreamEvent[]>([])
@@ -294,15 +296,28 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (!usage || !Number.isFinite(usage.tokens) || usage.tokens < 0 || sequence < (contextUsage.value?.sequence || 0)) return
     contextUsage.value = { ...usage, sequence }
   }
-  async function refreshContextUsage() {
+  async function refreshContextUsage(inspecting = false) {
     const scope = currentScope
     if (!scope || !current(scope)) return
+    const pending = scope.pendingAuxiliary
+    if (inspecting) {
+      if (!pending || pending.usageRequested || contextUsage.value) return
+      pending.usageRequested = true
+    } else if (pending) {
+      // A new reply or model choice can invalidate an estimate requested by
+      // the panel. Recompute once the initial stream has been verified.
+      pending.usageRequested = false
+      return
+    }
     const requestID = ++contextUsageRequest
     try {
       const usage = await request<ContextUsage | null>(scope, `/sessions/${scope.id}/context-usage`)
       if (current(scope) && requestID === contextUsageRequest) applyContextUsage(usage, usage?.sequence || 0)
-    } catch { /* A display estimate must not interrupt the conversation. */ }
+    } catch {
+      if (pending && requestID === contextUsageRequest) pending.usageRequested = false
+    }
   }
+  function inspectContextUsage() { void refreshContextUsage(true) }
   function applyCompaction(status: CompactionStatus | null | undefined, sequence: number, terminal = true) {
     if (!status?.runId || !['compacting', 'compacted', 'failed', 'interrupted'].includes(status.phase) || sequence < (compaction.value?.sequence || 0)) return
     const incomingPhase = status.phase
@@ -406,8 +421,11 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (rollback) {
       olderActivity.value = []; hasOlderActivity.value = false
       compaction.value = null; contextUsage.value = null; maintenanceRunID = ''
-      contextUsageRequest++
     }
+    // Publish the snapshot now; auxiliary HTTP reads must not contend with
+    // the event stream before it verifies this snapshot's cursor.
+    scope.pendingAuxiliary = {}
+    contextUsageRequest++
     Object.assign(state, next)
     openingRuns.value = snapshot.openingRuns || []
     // The synchronous history watcher must anchor against the restored rows.
@@ -422,8 +440,6 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       if (event.kind === 'context_status') applyCompaction(event.data, event.sequence)
       if (event.kind === 'context_usage' && !event.data.depth) applyContextUsage(event.data, event.sequence)
     }
-    void loadAuxiliary(scope)
-    void refreshContextUsage()
   }
   function connectStream(scope: Scope) {
     if (scope.sync) return scope.sync.start()
@@ -455,7 +471,15 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
           ? { ...verified, waitingForBackground: item.waitingForBackground, branchGroup: item.branchGroup }
           : item)
       },
-      status: status => { if (ownsScope(scope)) synchronization.value = status },
+      status: status => {
+        if (!ownsScope(scope)) return
+        synchronization.value = status
+        const pending = scope.pendingAuxiliary
+        if (!pending || !current(scope) || !['ready', 'stopped'].includes(status.phase)) return
+        scope.pendingAuxiliary = undefined
+        void loadAuxiliary(scope)
+        if (!pending.usageRequested) void refreshContextUsage()
+      },
       diagnostics: value => { if (ownsScope(scope)) syncDiagnostics.value = value },
     })
     const { signal } = scope.controller
@@ -581,7 +605,6 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     snapshotReady.value = false
     openingRuns.value = []
     acknowledgedReplySequence = 0
-    auxiliaryRevision++
     readingSequence = 0
     generation++
     if (busyOwner) { busyOwner = null; busy.value = false }
@@ -651,9 +674,9 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     await connectStream(scope)
   }
   async function loadAuxiliary(scope: Scope) {
-    const revision = ++auxiliaryRevision
+    const view = viewRevision.value
     const load = async <T>(path: string, apply: (value: T) => void) => {
-      try { const value = await request<T>(scope, `/sessions/${scope.id}/${path}`); if (current(scope) && revision === auxiliaryRevision) apply(value) }
+      try { const value = await request<T>(scope, `/sessions/${scope.id}/${path}`); if (current(scope) && view === viewRevision.value) apply(value) }
       catch (failure) { scope.sync?.diagnostic(`auxiliary ${path} failed`, failure) }
     }
     await Promise.all([
@@ -678,7 +701,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       state.jobs = mergeOutputSnapshot(sessionJobs, state.jobs, jobsBefore)
         .sort((a, b) => Number(jobActive(b)) - Number(jobActive(a))).slice(0, 200)
       state.artifacts = mergeOutputSnapshot(sessionArtifacts, state.artifacts, artifactsBefore).slice(0, 200)
-    } catch (failure) { report(scope, failure) }
+    } catch (failure) { if (view === viewRevision.value) report(scope, failure) }
   }
   async function loadOlderActivity() {
     const scope = currentScope
@@ -1346,7 +1369,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     selectedProcessingTier, processingTiers, chooseProcessingTier, modelOverrideKey, chooseModelOverride, canChooseModel, pendingModelLocked,
      pendingInputs, inputQueuePaused, pendingBusy, mutateInput, resumeInputs, compaction, compacting, compactionResult, contextUsage, canCompact, compactSession, manualCompacting, compactionRequestPending, continueAfterCompaction, fillContinueDraft,
     draft, quotedTexts, quoteSelection, removeQuote, agentWorking, agentStatus, hasTaskDetails, recallLastUserMessage,
-    synchronization, syncDiagnostics, snapshotReady, openingSessionId, viewRevision, resynchronize, renderFailure, setFollowLatest,
+    synchronization, syncDiagnostics, snapshotReady, openingSessionId, viewRevision, resynchronize, renderFailure, setFollowLatest, inspectContextUsage,
     selectSession, clearSession, refreshConversation, loadOlderActivity, showRecentActivity, loadOlder, loadNewer, loadLatest, markRead,
     send, submitMessage, analyzingFailure, canAnalyzeFailure, analyzeFailure, canRetryFailure, retryFailure, submitQuestion, cancelExecution, readModelOutput, modelOutputLoading, modelOutputFailure,
     fullMessageText, resultsForMessage, resultsForRun, resultsForTrace, traceSegment, trailingTrace, runStartedAt, runReplyTurns, runActivityAnchor, firstRunSequence, liveDrafts,
