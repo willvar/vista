@@ -44,6 +44,8 @@ test('the session badge shows background running only while the run waits for it
 })
 
 test('real process survives foreground completion, persists metadata and logs, and stops from the monitor', { tag: '@responsive' }, async ({ page, vista }, testInfo) => {
+  // A title event interleaved in this run would make its tail ineligible for seeding.
+  await vista.api('/agent-settings', { method: 'PUT', body: JSON.stringify({ automaticTitles: false }) })
   await page.reload()
   await page.locator('.sender-card textarea').fill('Start process')
   await page.locator('.sender-card textarea').press('Control+Enter')
@@ -76,7 +78,15 @@ test('real process survives foreground completion, persists metadata and logs, a
   await expect(dialog).toHaveCount(0)
   expect((await readJobs())[0].status).toBe('running')
   // Closing the view leaves the process alive, including across page reloads.
+  const opening = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname === `/api/sessions/${id}/snapshot` && url.searchParams.get('opening') === '1' && response.ok()
+  })
   await page.reload()
+  const snapshot = await (await opening).json()
+  expect(snapshot.session).toMatchObject({ running: true, executing: false })
+  expect(snapshot.openingRuns?.map((run: { runId: string }) => run.runId)).toContain(job.runId)
+  await expect(page.locator('article.assistant').last()).toContainText('Process started.')
   await page.getByRole('button', { name: 'Background processes 1', exact: true }).click()
   await expect(output).toContainText('live tick')
   await expect(dialog.locator('.process-details')).not.toContainText('Expires')

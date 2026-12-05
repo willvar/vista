@@ -174,7 +174,9 @@ func (s *Store) conversationSnapshot(ctx context.Context, id string, limit int, 
 		if latest.ID != "" {
 			activeRun = latest.ID
 		}
-		if opening && !snapshot.Session.Running && !snapshot.Session.Executing && snapshot.Session.Pending == nil && len(snapshot.QueuedInputs) == 0 {
+		// Background work and queued inputs don't invalidate a saved run.
+		// openingRuns checks that each candidate is complete and bounded.
+		if opening {
 			if snapshot.OpeningRuns, err = view.openingRuns(ctx, id, snapshot.Messages); err != nil {
 				return err
 			}
