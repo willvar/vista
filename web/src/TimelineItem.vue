@@ -20,8 +20,9 @@ provide(historyReadKey, (key, pending) => {
 // measured box while the original output is being read again.
 const held = computed(() => props.layout.size > 0 && (props.paused || reads.value.size > 0))
 const position = computed(() => ({ order: props.layout.index,
+  top: props.layout.windowed ? `${props.layout.start}px` : undefined,
   height: held.value ? `${props.layout.size}px` : undefined, overflow: held.value ? 'clip' : undefined }))
-// Measure normal flow rows for loads and anchor restoration.
+// Register once; ResizeObserver handles subsequent size changes.
 onMounted(() => emit('measure', element.value))
 onUnmounted(() => { reportRead?.(props.layout.key, false); emit('measure', null) })
 </script>

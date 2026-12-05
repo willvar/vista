@@ -5,6 +5,10 @@
 #include "vista.h"
 
 #if VISTA_IOS_SMOKE
+static BOOL vistaScrollTest(void) {
+    return [NSProcessInfo.processInfo.environment[@"VISTA_IOS_SCROLL_TEST"] isEqualToString:@"1"];
+}
+
 @interface VistaSmokeReceipt : NSObject <WKScriptMessageHandler>
 @end
 @implementation VistaSmokeReceipt
@@ -115,6 +119,13 @@
         }
         NSURLComponents *target = previous ? [NSURLComponents componentsWithURL:previous resolvingAgainstBaseURL:NO] : nil;
         target.port = url.port;
+#if VISTA_IOS_SMOKE
+        if (vistaScrollTest()) {
+            if (!target) target = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+            target.path = @"/assets/ios-scroll-ci/index.html";
+            target.query = @"native-conversation-scroll=1";
+        }
+#endif
         [web loadRequest:[NSURLRequest requestWithURL:target.URL ?: url]];
     }];
 }
@@ -133,11 +144,13 @@
         "}, { once: true });"
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
 #if VISTA_IOS_SMOKE
-    [config.userContentController addScriptMessageHandler:[[VistaSmokeReceipt alloc] init] name:@"vistaSmoke"];
-    NSString *script = [NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"smoke" withExtension:@"js"]
-        encoding:NSUTF8StringEncoding error:nil];
-    [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:script
-        injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES]];
+    if (!vistaScrollTest()) {
+        [config.userContentController addScriptMessageHandler:[[VistaSmokeReceipt alloc] init] name:@"vistaSmoke"];
+        NSString *script = [NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"smoke" withExtension:@"js"]
+            encoding:NSUTF8StringEncoding error:nil];
+        [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:script
+            injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES]];
+    }
 #endif
     WKWebView *web = [[WKWebView alloc] initWithFrame:CGRectZero configuration:config];
     self.web = web;

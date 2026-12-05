@@ -14,7 +14,7 @@ bash ios/smoke.sh
 make ios-app IOS_SDK=iphoneos
 ```
 
-The **iOS preview** check in **Vista validation** runs these checks on affected pull requests. It exercises the simulator without Apple signing secrets and packages the unsigned ARM64 app as a workflow artifact. This is not an App Store release or an installable IPA.
+The **iOS preview** check in **Vista validation** runs these checks on affected pull requests. It exercises the simulator without Apple signing secrets, including scroll ownership and jump-to-latest in a WKWebView with XCUITest gestures, and packages the unsigned ARM64 app as a workflow artifact. This is not an App Store release or an installable IPA.
 
 The device build is `.vista/ios/iphoneos/Vista.app` and targets iOS 17.4 or later. Running it on an iPhone requires Apple development signing and a provisioning profile for this bundle and device, or a signed distribution build. Do not include signing material in the repository. Simulator checks cannot verify a physical device's keyboard, document picker, suspension, or memory limits.
 
