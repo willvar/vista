@@ -11,7 +11,10 @@ final class ScrollTests: XCTestCase {
         XCTAssertTrue(web.waitForExistence(timeout: 20), "WKWebView did not open")
 
         func wait(_ label: String, timeout: TimeInterval = 8) {
-            XCTAssertTrue(web.staticTexts[label].waitForExistence(timeout: timeout), label)
+            if !web.staticTexts[label].waitForExistence(timeout: timeout) {
+                let visibleLabels = web.staticTexts.allElementsBoundByIndex.prefix(8).map(\.label)
+                XCTFail("Missing stage: \(label). WebView labels: \(visibleLabels)")
+            }
         }
         func tap(_ label: String) { web.buttons[label].tap() }
         func gesture(from start: CGFloat, to end: CGFloat) {

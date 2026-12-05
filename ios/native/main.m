@@ -121,6 +121,7 @@ static BOOL vistaScrollTest(void) {
         target.port = url.port;
 #if VISTA_IOS_SMOKE
         if (vistaScrollTest()) {
+            if (!target) target = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
             target.path = @"/assets/ios-scroll-ci/index.html";
             target.query = @"native-conversation-scroll=1";
         }
