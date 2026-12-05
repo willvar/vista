@@ -8,11 +8,14 @@ const paused = ref(false)
 const missing = ref(new Set<string>())
 const parameters = new URLSearchParams(location.search)
 const pendingTarget = parameters.has('pending-target')
+const windowedRetry = parameters.has('windowed-end-retry')
+const interruptRetry = parameters.has('interrupt-retry')
 const count = parameters.has('delayed-arrival') || pendingTarget ? 4 : 40
 const rows = computed(() => Array.from({ length: count }, (_, index) => ({ key: `row-${index}`, sequence: index + 1 })))
-const scrolling = useConversationScroll({ element, rows, session: () => 'scroll-contract', prepared: ref(true), missing, paused, earlier: async () => {} })
+const scrolling = useConversationScroll({ element, rows, session: () => 'scroll-contract', prepared: ref(true), missing, paused, earlier: async () => {}, viewportBudget: windowedRetry })
 const growth = ref(0)
 const writeKind = ref('')
+const endAttempts = ref(0)
 const arrivalDistance = ref<number>()
 const arrivalJumpVisible = ref<boolean>()
 let delayedArrival = false
@@ -20,6 +23,11 @@ let armed = false
 const lastKey = rows.value.at(-1)!.key
 
 function readEarlier() {
+  if (windowedRetry) {
+    const signal = scrolling.beginLocation(false)
+    scrolling.revealLocation(signal, rows.value[0]!.key, () => {})
+    return
+  }
   scrolling.inspect()
   element.value?.scrollTo({ top: 0 })
 }
@@ -29,6 +37,7 @@ function jump(delayed = false) {
   arrivalJumpVisible.value = undefined
   growth.value = 0
   writeKind.value = ''
+  endAttempts.value = 0
   armed = !pendingTarget
   missing.value = new Set([lastKey])
   scrolling.beginJump()
@@ -67,6 +76,16 @@ watch(element, (viewport, _, onCleanup) => {
     const options = typeof first === 'number' ? { left: first, top } : first
     const inject = armed && scrolling.loading.value && scrolling.following.value
       && (options.top ?? 0) >= viewport.scrollHeight - viewport.clientHeight - 3
+    if (windowedRetry && endAttempts.value && scrolling.following.value &&
+      (options.top ?? 0) >= viewport.scrollHeight - viewport.clientHeight - 3) endAttempts.value++
+    if (windowedRetry && inject) {
+      // A native write can be ignored or clamped before the virtual extent has
+      // settled. Leave the DOM offset and size unchanged on the first command.
+      armed = false
+      endAttempts.value = 1
+      if (interruptRetry) viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+      return
+    }
     scroll(inject && delayedArrival ? { ...options, behavior: 'smooth' } : options)
     if (inject) measureAfterWrite('end')
   }) as typeof viewport.scrollTo
@@ -78,10 +97,11 @@ watch(element, (viewport, _, onCleanup) => {
   <main class="scroll-contract">
     <h1>Conversation scrolling</h1>
     <button @click="readEarlier">Read earlier</button>
-    <button @click="jump()">{{ pendingTarget ? 'Jump with pending target' : 'Jump with late measurement' }}</button>
+    <button @click="jump()">{{ windowedRetry ? 'Jump with an ignored end write' : pendingTarget ? 'Jump with pending target' : 'Jump with late measurement' }}</button>
     <button v-if="pendingTarget" @click="missing = new Set()">Finish target preparation</button>
     <button @click="jump(true)">Jump with delayed arrival</button>
     <output data-testid="late-growth">{{ growth }}</output>
+    <output v-if="windowedRetry" data-testid="end-attempts">{{ endAttempts }}</output>
     <output data-testid="scroll-write">{{ writeKind }}</output>
     <output data-testid="arrival-distance">{{ arrivalDistance }}</output>
     <output data-testid="arrival-jump-visible">{{ arrivalJumpVisible }}</output>
@@ -89,7 +109,8 @@ watch(element, (viewport, _, onCleanup) => {
     <output data-testid="jump-visible">{{ scrolling.showJumpToLatest.value }}</output>
     <div ref="element" class="scroll-contract-viewport" :aria-busy="scrolling.loading.value" :inert="!scrolling.presented.value"
       @scroll="scrolling.onScroll" @wheel="scrolling.onWheel" @keydown="scrolling.onKeyDown">
-      <div class="message-space">
+      <div class="message-space" :class="{ 'message-space-windowed': scrolling.virtualized.value }"
+        :style="scrolling.virtualized.value ? { height: `${scrolling.virtualHeight.value}px` } : undefined">
         <TimelineItem v-for="layout in scrolling.layouts.value" :key="String(layout.key)" :layout="layout" :paused="paused || missing.has(String(layout.key))" @measure="scrolling.measure">
           <div v-if="missing.has(layout.key)" role="status">Loading row…</div>
           <div v-else :style="{ height: `${layout.index === rows.length - 1 ? 800 : 80 + layout.index % 4 * 20}px` }">Row {{ layout.index + 1 }}</div>

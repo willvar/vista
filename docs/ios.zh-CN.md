@@ -14,7 +14,7 @@ bash ios/smoke.sh
 make ios-app IOS_SDK=iphoneos
 ```
 
-受影响的 PR 会运行 **Vista validation** 工作流中的 **iOS preview** 检查。它不需要 Apple 签名凭据即可跑模拟器，并把未签名的 ARM64 应用保存为工作流产物；这不是 App Store 发布，也不是可直接安装的 IPA。
+受影响的 PR 会运行 **Vista validation** 工作流中的 **iOS preview** 检查。它不需要 Apple 签名凭据即可跑模拟器，用 XCUITest 手势在 WKWebView 中检查滚动接管和回到最新，并把未签名的 ARM64 应用保存为工作流产物；这不是 App Store 发布，也不是可直接安装的 IPA。
 
 真机包位于 `.vista/ios/iphoneos/Vista.app`，最低系统为 iOS 17.4。要装到 iPhone 上，需要与应用和设备匹配的 Apple 开发签名及描述文件，或已签名的分发包。不要把签名凭据放入仓库。模拟器不能验证真机上的键盘、文件选择、后台挂起或内存限制。
 

@@ -205,6 +205,8 @@ a {
   padding-block: var(--history-padding-start, 0px) var(--history-padding-end, 0px);
 }
 .timeline-row { flex: none; display: flow-root; box-sizing: border-box; min-width: 0; overflow-anchor: none; }
+.message-space-windowed { position: relative; box-sizing: border-box; }
+.message-space-windowed .timeline-row { position: absolute; inset-inline: 0; }
 .messages.history-preparing > * { visibility: hidden; }
 .history-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
 .history-loading-earlier { bottom: auto; padding: 12px; background: linear-gradient(var(--canvas) 65%, transparent); }

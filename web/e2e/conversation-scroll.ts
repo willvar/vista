@@ -28,17 +28,26 @@ export async function scrollToConversationEntry(page: Page, selector: string, se
       fraction: element.scrollTop / span,
       start: Number((element as HTMLElement).dataset.renderStart ?? (element as HTMLElement).dataset.historyStart),
       count: Number(element.querySelector('.message-space')?.getAttribute('data-row-count')),
-      // Loaded rows stay mounted. Only intersecting rows describe the viewport.
+      // Only intersecting rows describe the viewport, not the overscan window.
       sequences: [...element.querySelectorAll<HTMLElement>('[data-timeline-sequence]')].flatMap(row => {
         const rect = row.getBoundingClientRect()
         return rect.bottom > bounds.top && rect.top < bounds.bottom ? [Number(row.dataset.timelineSequence)] : []
       }) }
   }, selector)
+  const afterLayout = () => scroller.evaluate(() => new Promise<void>(done =>
+    requestAnimationFrame(() => requestAnimationFrame(() => done()))))
   let state = await inspect()
   let low = 0, high = 1, fraction = from === 'end' || sequence === Infinity ? 1 : 0, previousStart = -1
   // Hundreds of compact trace steps span more pages in the shortest viewport.
   for (let attempt = 0; attempt < 180; attempt++) {
-    if (state.visible) break
+    if (state.visible) {
+      // A visible virtual row can be recycled by the next layout correction.
+      // Keep seeking by sequence if it moved; never scroll a captured DOM node.
+      await afterLayout()
+      state = await inspect()
+      if (state.visible) break
+      low = 0; high = 1
+    }
     const { start, count } = state
     if (start !== previousStart) { low = 0; high = 1; previousStart = start }
     const older = state.position === undefined && sequence < start
@@ -54,7 +63,7 @@ export async function scrollToConversationEntry(page: Page, selector: string, se
       }, { timeout: 20_000, intervals: [70, 150, 240], message: `Entry ${selector} appears or older history advances` }).toBe(true)
       // An earlier row can appear before ResizeObserver corrects the reading
       // anchor. Recheck its position after the browser applies that correction.
-      await scroller.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      await afterLayout()
       state = await inspect()
       continue
     }
@@ -62,7 +71,7 @@ export async function scrollToConversationEntry(page: Page, selector: string, se
     await page.waitForTimeout(180)
     await expect(scroller).toHaveAttribute('aria-busy', 'false')
     state = await inspect()
-    if (state.visible) break
+    if (state.visible) continue
     if (count !== state.count) { low = 0; high = 1 }
     const { sequences } = state
     if (!sequences.length) continue
@@ -74,9 +83,6 @@ export async function scrollToConversationEntry(page: Page, selector: string, se
     }
     fraction = (low + high) / 2
   }
-  // Geometry can settle between inspect() and the final assertion. Once a
-  // row is mounted, let the browser scroll its final box rather than a stale offset.
-  if (await target.count() === 1) await target.scrollIntoViewIfNeeded()
   await expect(target, `Conversation entry ${selector} remains reachable`).toBeInViewport()
   return target
 }
