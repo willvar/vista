@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import { effectScope, nextTick, ref } from 'vue'
+import { effectScope, nextTick, ref, watch } from 'vue'
 import { useConversation, welcomeDraftStorageKey, type ConversationOptions } from './useConversation.ts'
 import { useInteractionPreferences } from './useInteractionPreferences.ts'
 import { useConversationHistory } from './useConversationHistory.ts'
@@ -987,6 +987,44 @@ for (const fail of [false, true]) {
 
 
 
+test('opening side reads wait for the current conversation checkpoint, including after a rebuild', async t => {
+  const reads: string[] = []
+  const opened = new Map<string, ReturnType<typeof deferred<void>>>()
+  const { conversation, client, streams } = fixture(t, path => {
+    if (/\/(jobs|artifacts|context|context-usage)$/.test(path)) reads.push(path)
+    return undefined
+  })
+  client.streamEvents = async (id, options) => {
+    streams.set(id, options)
+    await options.beforeConnect?.()
+    opened.get(id)?.resolve()
+  }
+  await conversation.selectSession(session('a'))
+  assert.equal(conversation.messages.value.at(-1)?.content, 'a-history')
+  assert.deepEqual(reads, [], 'opening the event stream must not queue side requests')
+  const stale = streams.get('a')!
+
+  await conversation.selectSession(session('b'))
+  assert.equal(stale.signal.aborted, true)
+  await stale.onCheckpoint?.({ throughSequence: 1, session: session('a') })
+  assert.deepEqual(reads, [], 'a stale stream cannot release the new conversation reads')
+  const current = streams.get('b')!
+  const point = { throughSequence: 1, session: session('b') }
+  await current.onCheckpoint?.(point)
+  await current.onCheckpoint?.(point)
+  const once = ['artifacts', 'context', 'context-usage', 'jobs'].map(endpoint => `/sessions/b/${endpoint}`)
+  assert.deepEqual([...reads].sort(), once, 'heartbeat checkpoints do not repeat initialization reads')
+
+  reads.length = 0
+  const rebuilt = deferred<void>()
+  opened.set('b', rebuilt)
+  conversation.resynchronize()
+  await rebuilt.promise
+  assert.deepEqual(reads, [], 'snapshot recovery also gives the replacement stream priority')
+  await streams.get('b')!.onCheckpoint?.(point)
+  assert.deepEqual([...reads].sort(), once)
+})
+
 test('auxiliary refresh never reads or replaces the transaction-owned input queue', async t => {
   const queued = { id: 'pending', status: 'queued', content: 'Deliver once' }
   let reads = 0
@@ -1074,7 +1112,11 @@ test('manual success restores after refresh and protects existing text and attac
   const { conversation } = fixture(t, path => {
     if (path.endsWith('/context')) return Promise.resolve(compactStatus('compacted', 9))
   })
+  const restored = deferred<void>()
+  const stop = watch(conversation.compaction, value => { if (value?.phase === 'compacted') restored.resolve() })
+  t.after(stop)
   await conversation.selectSession(session('a'))
+  await restored.promise
   assert.equal(conversation.fillContinueDraft(), false)
   assert.equal(conversation.draft.value, 'draft A')
   conversation.draft.value = ''

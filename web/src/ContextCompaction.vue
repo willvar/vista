@@ -7,13 +7,14 @@ import type { ContextUsage } from '@vista/client'
 import { useWorkspace } from './composables/useWorkspace'
 
 const props = defineProps<{ usage: ContextUsage | null; disabled: boolean }>()
-const emit = defineEmits<{ compact: [] }>()
+const emit = defineEmits<{ compact: []; inspect: [] }>()
 const { t } = useI18n({ useScope: 'global' })
 const { route, mobileSessionsOpen } = useWorkspace()
 const open = ref(false)
 const number = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 const tokens = computed(() => props.usage ? number.format(props.usage.tokens) : '')
 watch([() => route.fullPath, mobileSessionsOpen], () => { open.value = false })
+watch(open, value => { if (value && !props.usage) emit('inspect') })
 function compact() {
   if (props.disabled || !open.value) return
   open.value = false
