@@ -96,11 +96,46 @@ func TestIdleSnapshotCacheNeverReusesUnversionedMetadata(t *testing.T) {
 	if bytes.Equal(x, y) || !bytes.Contains(y, []byte(`"pinned":true`)) || !bytes.Contains(read("?limit=3"), []byte(`"pinned":true`)) {
 		t.Fatal("served stale metadata after commit")
 	}
-	if _, _, err = s.BeginRun(ctx, id, "working", "current", "new input"); err != nil {
+	const background = "background-run"
+	if _, _, err = s.BeginRun(ctx, id, background, "background-q", "start job"); err != nil {
+		t.Fatal(err)
+	}
+	if event, err := s.RecordJob(ctx, store.Job{ID: "job", SessionID: id, RunID: background, Status: "starting"}); err != nil || event == nil {
+		t.Fatalf("record background job: event=%v err=%v", event != nil, err)
+	}
+	if _, err = s.FinishRun(ctx, id, background, "background-a", "succeeded", "job started"); err != nil {
+		t.Fatal(err)
+	}
+
+	checkBackgroundOpening := func(wantRun string, wantQueued int) {
+		t.Helper()
+		var active store.ConversationSnapshot
+		if err := json.Unmarshal(read("?limit=3&opening=1"), &active); err != nil {
+			t.Fatal(err)
+		}
+		if !active.Session.Running || active.Session.Executing || len(active.QueuedInputs) != wantQueued ||
+			len(active.OpeningRuns) != 2 || active.OpeningRuns[0].RunID != wantRun {
+			t.Fatalf("non-idle opening lost the completed tail or queue: running=%v executing=%v queued=%d seeds=%d",
+				active.Session.Running, active.Session.Executing, len(active.QueuedInputs), len(active.OpeningRuns))
+		}
+		rev, ok := s.SnapshotRevision(ctx)
+		if !ok {
+			t.Fatal("missing snapshot revision")
+		}
+		if _, ok := a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, rev, 3, true}); ok {
+			t.Fatal("non-idle opening snapshot was cached")
+		}
+	}
+	checkBackgroundOpening(background, 0)
+	const working = "working"
+	if _, _, err = s.BeginRun(ctx, id, working, "current", "new input"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.QueueInput(ctx, id, "queued", "follow up"); err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Contains(read("?limit=3&opening=1"), []byte(`"openingRuns"`)) {
-		t.Fatal("active conversation advertised a complete opening seed")
+		t.Fatal("unfinished new tail advertised a complete opening seed")
 	}
 	_ = read("")
 	version, ok = s.SnapshotRevision(ctx)
@@ -110,4 +145,8 @@ func TestIdleSnapshotCacheNeverReusesUnversionedMetadata(t *testing.T) {
 	if _, ok = a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, store.MaxConversationSnapshotLimit, false}); ok {
 		t.Fatal("active snapshot was cached")
 	}
+	if _, err = s.FinishRun(ctx, id, working, "working-a", "succeeded", "follow-up answer"); err != nil {
+		t.Fatal(err)
+	}
+	checkBackgroundOpening(working, 1)
 }
