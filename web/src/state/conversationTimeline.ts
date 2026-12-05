@@ -10,7 +10,7 @@ export type TimelineEntry = {
   trace?: string
   step?: string
 }
-export type TimelineLayout = { index: number; start: number; size: number; key: string }
+export type TimelineLayout = { index: number; start: number; size: number; key: string; windowed?: boolean }
 export function traceTimelineKey(trace: string, step: string) { return `trace/${trace}/${step}` }
 
 // Use the measured DOM viewport, not prefetch or bottom-follow intent.

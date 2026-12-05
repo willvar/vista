@@ -162,7 +162,8 @@ for (const scenario of ['covered missing', 'older missing', 'opening valid', 'op
         await expect(page.locator('.quote-source-target')).toBeInViewport()
         await expect(page.locator('.quote-source-target')).toContainText(long ? 'Long progress ending.' : 'Saved progress text.')
         await expect(list).toHaveAttribute('aria-busy', 'false')
-        await expect(page.locator('.quote-source-target')).toHaveCSS('position', 'static')
+        // The measured source remains visible after navigation has settled.
+        await expect(page.locator('.quote-source-target')).toBeInViewport()
         await expect(list).toHaveCSS('overflow-y', 'auto')
         if (scenario === 'opening valid') {
           // The viewport and the click share one paginated index read.

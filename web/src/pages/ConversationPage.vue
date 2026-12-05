@@ -293,6 +293,7 @@ watch([() => demandedRows.value.map(row => row.key).join('\0'), () => executionR
     openingRead = first
   }
 }, { flush: 'post' })
+const noTraceLayout = Object.freeze({})
 const traceLayouts = computed(() => {
   const groups: Record<string, Record<string, TimelineLayout>> = {}
   for (const layout of scrolling.layouts.value) {
@@ -463,7 +464,9 @@ onUnmounted(() => {
           @touchstart="scrolling.onTouchStart" @touchmove.passive="scrolling.onTouchMove" @touchend.passive="scrolling.onTouchEnd" @touchcancel.passive="scrolling.onTouchEnd"
           @pointerdown.capture="scrolling.onPointerDown" @keydown.capture="scrolling.onKeyDown">
           <v-empty v-if="empty" class="vista-empty-state conversation-empty" :description="t('conversationEmpty')" />
-          <div class="message-space" :data-count="history.items.value.length" :data-row-count="scrolling.rows.value.length">
+          <div class="message-space" :class="{ 'message-space-windowed': scrolling.virtualized.value }"
+            :style="scrolling.virtualized.value ? { height: `${scrolling.virtualHeight.value}px` } : undefined"
+            :data-count="history.items.value.length" :data-row-count="scrolling.rows.value.length">
           <RenderGuard v-for="source in traceSources" :key="`${source.segment.key}/${viewRevision}`" :reset-key="source.segment.key" @failure="renderFailure"><RunTrace
             :key="`${source.segment.key}/${viewRevision}`"
             :detailed="detailedTraces.has(source.segment.key)"
@@ -472,7 +475,7 @@ onUnmounted(() => {
             :session-id="selected.id"
             :run-id="source.segment.runId"
             :view-state="traceView(source.segment.key)"
-            :paused="paused" :layout="traceLayouts[source.segment.key] || {}"
+            :paused="paused" :layout="traceLayouts[source.segment.key] || noTraceLayout"
             @entries="(entries, ready, media) => receiveTrace(source.segment.key, entries, ready, media)" @measure="scrolling.measure"
             :events="processEvents"
             :active="source.segment.active"
