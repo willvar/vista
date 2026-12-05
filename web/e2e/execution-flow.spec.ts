@@ -1181,7 +1181,7 @@ test('new execution steps preserve the reading position and expanded outputs rem
   expect(fixture.unexpected).toEqual([])
 })
 
-test('expanded execution history remains mounted and cached when scrolling away @responsive', async ({ page, mockOrigin }) => {
+test('expanded execution history remounts with the original output and no additional reads @responsive', async ({ page, mockOrigin }) => {
   test.setTimeout(60_000)
   const events = deterministicEvents(true)
   const runId = events[0].data.runId as string
@@ -1203,7 +1203,8 @@ test('expanded execution history remains mounted and cached when scrolling away 
   await expect(stepNode(title).locator('.tool-output-entry pre')).toHaveText(expected)
   const reads = { history: fixture.historyPages.length, output: fixture.outputReads.length, overview: fixture.overviewReads.filter(path => path.includes(`/runs/${runId}/`)).length }
   await page.getByRole('button', { name: 'Jump to latest', exact: true }).click()
-  await expect(title).toBeAttached()
+  await expect(page.locator('.message-space-windowed')).toHaveCount(1)
+  await expect(title).toHaveCount(0)
   await expect(title).not.toBeInViewport()
   await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
   // In a short landscape viewport, the row’s action footer can be visible
@@ -1215,7 +1216,7 @@ test('expanded execution history remains mounted and cached when scrolling away 
   await scrollToTraceStep(page, trace, runId, 'tool/main/call-310')
   await expect(stepNode(title).locator('.tool-output-entry pre')).toHaveText(expected)
   expect({ history: fixture.historyPages.length, output: fixture.outputReads.length, overview: fixture.overviewReads.filter(path => path.includes(`/runs/${runId}/`)).length }).toEqual(reads)
-  await expect(trace.locator('.trace-step-row')).toHaveCount(Number(await trace.locator('.trace-steps').getAttribute('data-step-count')))
+  expect(await trace.locator('.trace-step-row').count()).toBeLessThan(Number(await trace.locator('.trace-steps').getAttribute('data-step-count')))
   expect(fixture.unexpected).toEqual([])
 })
 
@@ -1229,6 +1230,11 @@ test('continuous native history fits two collapsed screens and loads earlier pag
     events.push({ sequence, kind: 'message', createdAt, data: user },
       { sequence: sequence + 1, kind: 'tool', createdAt, data: { runId, status: 'succeeded', taskId: 'main', tool: { callId: `read-${index}`, name: 'read_file', summary: 'Read source' }, content: 'Source preview' } },
       { sequence: sequence + 3, kind: 'run_finished', createdAt, data: { runId, status: 'succeeded', message: reply } })
+    if (!index) events.splice(events.length - 1, 0, {
+      sequence: sequence + 2, kind: 'tool', createdAt,
+      data: { runId, status: 'succeeded', taskId: 'main', tool: { name: 'generate_video', callId: 'history-video', sourceSequence: sequence,
+        generated: { hash: 'a'.repeat(64), name: 'History clip.mp4', mediaType: 'video/mp4', bytes: 100 } } },
+    })
   }
   const fixture = await mockExecution(page, mockOrigin, events, { messages })
   await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
@@ -1255,6 +1261,13 @@ test('continuous native history fits two collapsed screens and loads earlier pag
   await scrollToConversationEntry(page, '[data-display-key="user-0"]', 1)
   await expect(page.getByText('Task 1', { exact: true })).toBeVisible()
   expect(Number(await list.getAttribute('data-render-start'))).toBe(1)
+  await expect(list.locator('.message-space-windowed')).toHaveCount(1)
+  const card = await scrollToConversationEntry(page, '.generation-row[data-generation-source="1"]', 3)
+  await expect(card.locator('.generation-card')).toHaveAttribute('data-generation-status', 'succeeded')
+  await expect(card).toContainText('History clip.mp4')
+  await page.getByRole('button', { name: 'Jump to latest', exact: true }).click()
+  await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
+  await expect(card).toHaveCount(0)
   expect(fixture.unexpected).toEqual([])
 })
 
@@ -1499,6 +1512,33 @@ scrollTest('a jump cannot finish at an unprepared bottom target', { tag: '@respo
   await expect(viewport).toHaveAttribute('aria-busy', 'false')
   await expect.poll(() => viewport.evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeLessThanOrEqual(3)
   await expect(page.getByTestId('jump-visible')).toHaveText('false')
+})
+
+for (const interrupted of [false, true]) scrollTest(`windowed latest jump ${interrupted ? 'stops retrying when the reader takes over' : 'recovers from an ignored native end write'}`, { tag: '@responsive' }, async ({ page, mockOrigin }) => {
+  await page.goto(`${mockOrigin}/?conversation-scroll&windowed-end-retry${interrupted ? '&interrupt-retry' : ''}`)
+  const viewport = page.locator('.scroll-contract-viewport')
+  const gap = () => viewport.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)
+  await expect(viewport).toHaveAttribute('aria-busy', 'false')
+  await page.getByRole('button', { name: 'Read earlier', exact: true }).click()
+  await expect(viewport.locator('.message-space-windowed')).toHaveCount(1)
+  await expect(viewport.getByText('Row 1', { exact: true })).toBeInViewport()
+  await expect(viewport).toHaveAttribute('aria-busy', 'false')
+  await expect.poll(gap).toBeGreaterThan(100)
+  await page.getByRole('button', { name: 'Jump with an ignored end write', exact: true }).click()
+  const attempts = page.getByTestId('end-attempts')
+  await expect.poll(async () => Number(await attempts.textContent())).toBeGreaterThan(0)
+  await expect(viewport).toHaveAttribute('aria-busy', 'false')
+  if (interrupted) {
+    await expect(page.getByTestId('following')).toHaveText('false')
+    await expect(page.getByTestId('jump-visible')).toHaveText('true')
+    await expect(attempts).toHaveText('1')
+    await expect(viewport.getByText('Row 1', { exact: true })).toBeInViewport()
+  } else {
+    await expect.poll(gap).toBeLessThanOrEqual(3)
+    await expect.poll(async () => Number(await attempts.textContent())).toBeGreaterThan(1)
+    await expect(page.getByTestId('following')).toHaveText('true')
+    await expect(page.getByTestId('jump-visible')).toHaveText('false')
+  }
 })
 
 test('layout notifications between input and scrolling cannot restore bottom following', { tag: '@responsive' }, async ({ page, mockOrigin }) => {

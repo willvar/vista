@@ -28,7 +28,7 @@ export async function scrollToConversationEntry(page: Page, selector: string, se
       fraction: element.scrollTop / span,
       start: Number((element as HTMLElement).dataset.renderStart ?? (element as HTMLElement).dataset.historyStart),
       count: Number(element.querySelector('.message-space')?.getAttribute('data-row-count')),
-      // Loaded rows stay mounted. Only intersecting rows describe the viewport.
+      // Only intersecting rows describe the viewport, not the overscan window.
       sequences: [...element.querySelectorAll<HTMLElement>('[data-timeline-sequence]')].flatMap(row => {
         const rect = row.getBoundingClientRect()
         return rect.bottom > bounds.top && rect.top < bounds.bottom ? [Number(row.dataset.timelineSequence)] : []
