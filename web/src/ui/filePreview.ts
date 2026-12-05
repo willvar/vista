@@ -23,6 +23,7 @@ export function filePreviewPath(session: string, key: string) {
 
 export function filePreviewType(mediaType: string) {
   const type = mediaType.split(';', 1)[0]?.trim().toLowerCase() || ''
+  if (['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(type)) return 'image'
   if (['video/mp4', 'video/webm', 'video/ogg'].includes(type)) return 'video'
   if (['audio/wave', 'audio/wav', 'audio/x-wav', 'audio/mpeg', 'audio/ogg', 'audio/webm', 'audio/mp4', 'audio/aac', 'audio/flac', 'audio/x-flac'].includes(type)) return 'audio'
   if (type === 'application/pdf') return 'pdf'
