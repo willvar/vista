@@ -23,7 +23,12 @@ goarch=$arch
 output="$PWD/.vista/ios/$sdk"
 mkdir -p "$output"
 work=$(mktemp -d "$output/build.XXXXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+scroll_assets=
+cleanup() {
+    if [[ -n "$scroll_assets" ]]; then rm -rf -- "$scroll_assets"; fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
 sdk_path=$(xcrun --sdk "$sdk" --show-sdk-path)
 clang=$(xcrun --sdk "$sdk" -f clang)
 flags="-isysroot $sdk_path -target $target"
@@ -33,6 +38,16 @@ extras=()
 if [[ ${IOS_SMOKE:-0} == 1 ]]; then
     [[ "$sdk" == iphonesimulator ]]
     cp ios/smoke.js "$app/smoke.js"
+    # CI serves the existing Vue controls over the app's authenticated origin.
+    # These assets are not part of the normal WebUI or device build.
+    asset_target="$PWD/internal/server/assets/assets/ios-scroll-ci"
+    [[ ! -e "$asset_target" ]]
+    node --input-type=module - "$work/scroll-controls" <<'JS'
+import { buildControls } from './web/scripts/build-controls.ts'
+await buildControls(process.argv[2], '/assets/ios-scroll-ci/')
+JS
+    mv "$work/scroll-controls" "$asset_target"
+    scroll_assets="$asset_target"
     extras=(-DVISTA_IOS_SMOKE)
 fi
 env GOOS=ios GOARCH="$goarch" CGO_ENABLED=1 CC="$clang" CGO_CFLAGS="$flags" CGO_LDFLAGS="$flags" \

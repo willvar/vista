@@ -1,5 +1,4 @@
-import { build } from 'vite'
-import vue from '@vitejs/plugin-vue'
+import { buildControls } from './build-controls.ts'
 import { resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -9,14 +8,7 @@ import { controlAssets } from '../e2e/frontend-server'
 // The application is built by make before Playwright starts. Build the separate
 // control-contract page once too, rather than transforming it in every worker.
 export default async function setup() {
-  await build({
-    configFile: false,
-    root: resolve(import.meta.dirname, '../e2e/controls'),
-    plugins: [vue()],
-    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-    logLevel: 'warn',
-    build: { outDir: controlAssets, emptyOutDir: true, reportCompressedSize: false },
-  })
+  await buildControls(controlAssets)
   const runtime = resolve(import.meta.dirname, '../.vista/test-state')
   await mkdir(runtime, { recursive: true })
   const preparations = await mkdtemp(resolve(runtime, 'preparations-'))

@@ -40,3 +40,12 @@ for phase in created restored; do
     printf 'PASS %s: WKWebView, authenticated HTTP/SSE, SQLite, in-process Worker, foreground recovery.\n' "$phase"
     xcrun simctl terminate "$device" "$bundle"
 done
+
+# Reuse the installed CI build on the same device; XCUITest drives real
+# simulator touch input on the native WKWebView, not DOM scroll commands.
+xcodebuild test -project ios/scroll-tests/VistaScrollTests.xcodeproj -scheme VistaScrollTests \
+    -destination "id=$device" -derivedDataPath "$work/DerivedData" -resultBundlePath "$work/Scroll.xcresult" \
+    -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO || {
+    xcrun xcresulttool get test-results tests --path "$work/Scroll.xcresult" || true
+    exit 1
+}
