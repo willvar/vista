@@ -54,7 +54,6 @@ const requested = computed<Target | undefined>(() => {
 // Retain the last displayed content through the shared modal's exit animation.
 const shown = shallowRef<Target>()
 const href = computed(() => shown.value?.href)
-const image = computed(() => shown.value?.image === true)
 const imageReady = ref(false)
 const media = ref<HTMLMediaElement>()
 const file = ref<ImageRef>()
@@ -64,6 +63,8 @@ const pager = ref<{ pages: number; pageBusy: boolean } | null>(null)
 const loading = ref(false)
 const failed = ref(false)
 const type = computed(() => file.value && filePreviewType(file.value.mediaType))
+// Use the stored MIME type without replacing the file link's history entry.
+const image = computed(() => shown.value?.image === true || (type.value === 'image' && !failed.value))
 const markdown = computed(() => !image.value && type.value === 'text' && !!file.value && isMarkdownFile(file.value.name, file.value.mediaType))
 const title = computed(() => file.value?.name || t(image.value ? 'imagePreviewTitle' : 'filePreviewTitle'))
 const downloadLabel = computed(() => t(image.value ? 'imageDownloadOriginal' : 'downloadOriginalFile'))
@@ -113,7 +114,9 @@ function afterClose() {
   file.value = undefined
 }
 function imageFailed() {
-  if (requested.value === shown.value) imageLayer.drop()
+  if (requested.value !== shown.value) return
+  if (shown.value?.image) imageLayer.drop()
+  else failed.value = true
 }
 function download(event: MouseEvent) {
   if (image.value) downloadImage(event)

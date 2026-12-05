@@ -6,8 +6,8 @@ import type { Message } from '@vista/client'
 
 test.use({ imageModel: true })
 
-async function imageFiles(page: Page, count: number) {
-  const images = await page.evaluate(count => Array.from({ length: count }, (_, index) => {
+async function imageFiles(page: Page, count: number, mimeType: 'image/png' | 'image/jpeg' = 'image/png') {
+  const images = await page.evaluate(({ count, mimeType }) => Array.from({ length: count }, (_, index) => {
     const canvas = document.createElement('canvas')
     canvas.width = index % 2 ? 320 : 480
     canvas.height = index % 2 ? 480 : 320
@@ -17,9 +17,10 @@ async function imageFiles(page: Page, count: number) {
     context.fillStyle = 'white'
     context.font = '48px sans-serif'
     context.fillText(`Image ${index + 1}`, 120, 175)
-    return canvas.toDataURL('image/png').split(',')[1]!
-  }), count)
-  return images.map((data, index) => ({ name: `sample-${index + 1}.png`, mimeType: 'image/png', buffer: Buffer.from(data, 'base64') }))
+    return canvas.toDataURL(mimeType).split(',')[1]!
+  }), { count, mimeType })
+  const extension = mimeType === 'image/jpeg' ? 'jpg' : 'png'
+  return images.map((data, index) => ({ name: `sample-${index + 1}.${extension}`, mimeType, buffer: Buffer.from(data, 'base64') }))
 }
 
 async function expectNoPageOverflow(page: Page) {
@@ -444,6 +445,54 @@ test('reply images open the shared viewer and save the original bytes', async ({
   await expect(page).toHaveURL(conversationURL)
   const other = await vista.api('/sessions', { method: 'POST', body: '{}' })
   expect((await page.request.get(`${vista.origin}/api/sessions/${other.id}/resources/${ref.hash}`)).status()).toBe(404)
+})
+
+test('a plain reply link opens a stored JPEG using its metadata', async ({ page, vista, hasTouch }) => {
+  const original = (await imageFiles(page, 1, 'image/jpeg'))[0]!.buffer
+  const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
+  const path = `/sessions/${session.id}`
+  const ref = await vista.api(path + '/resources?name=original.jpg', {
+    method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: original,
+  })
+  const resource = `/api${path}/resources/${ref.hash}`
+  await vista.api(path + '/messages', {
+    method: 'POST', body: JSON.stringify({ content: `Display retained file ${resource}` }),
+  })
+  const reads: string[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.origin === vista.origin && url.pathname === resource && request.method() === 'GET') {
+      reads.push(url.searchParams.has('metadata') ? 'metadata' : 'original')
+    }
+  })
+  await page.goto(vista.origin + path)
+  const link = page.locator('article.assistant a.message-file').filter({ hasText: 'report.txt' })
+  await expect(link).toBeVisible()
+  expect(reads).toEqual([])
+  const conversationURL = page.url()
+  if (hasTouch) await link.tap()
+  else await link.click()
+  const viewer = await expectOriginalRatio(page, 480, 320, 'original.jpg')
+  expect(reads).toEqual(['metadata', 'original'])
+  const save = viewer.getByRole('link', { name: 'Download original image' })
+  await expect(save).toHaveAttribute('download', 'original.jpg')
+  await expect(save).toHaveAttribute('data-vista-image-download', '')
+  if (!hasTouch) {
+    const [download] = await Promise.all([page.waitForEvent('download'), save.click()])
+    expect(download.suggestedFilename()).toBe('original.jpg')
+    expect(await readFile((await download.path())!)).toEqual(original)
+  }
+  expect(page.context().pages()).toHaveLength(1)
+  await page.goBack()
+  await expect(viewer).toBeHidden()
+  await expect(page).toHaveURL(conversationURL)
+  await page.goForward()
+  await expectOriginalRatio(page, 480, 320, 'original.jpg')
+
+  await page.route(vista.origin + resource, route => route.fulfill({ contentType: 'image/jpeg', body: 'unreadable' }))
+  await page.reload()
+  await expect(viewer.getByRole('status')).toContainText('This file cannot be previewed.')
+  await expect(viewer.getByRole('link', { name: 'Download original file' })).toHaveJSProperty('href', vista.origin + resource)
 })
 
 test('multiple images send once with the shortcut and no text and open previews at their original proportions', async ({ page, vista, hasTouch }, testInfo) => {

@@ -17,6 +17,15 @@ test('preview references are bound to the current Profile and conversation', () 
   assert.equal(filePreviewType('application/zip'), undefined)
 })
 
+test('only supported stored image media types use the image viewer', () => {
+  for (const type of ['image/jpeg', 'image/png', 'image/gif', 'image/webp']) {
+    assert.equal(filePreviewType(type), 'image')
+  }
+  assert.equal(filePreviewType('IMAGE/JPEG; example=value'), 'image')
+  assert.equal(filePreviewType('image/svg+xml'), undefined)
+  assert.equal(filePreviewType('application/octet-stream'), undefined)
+})
+
 test('Markdown source is available for Markdown extensions or a declared Markdown media type', () => {
   assert.equal(isMarkdownFile('README.MD', 'text/plain'), true)
   assert.equal(isMarkdownFile('notes', 'TEXT/X-MARKDOWN; charset=utf-8'), true)
