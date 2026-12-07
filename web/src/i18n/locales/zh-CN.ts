@@ -1027,7 +1027,7 @@ export default {
   "replyUsageSummary": "模型调用摘要",
   "replyUsageHint": "选择在此浏览器的回复底部显示哪些内容。不影响统计记录，完整数据仍可在详情中查看。",
   "replyUsageModel": "连接与模型",
-  "replyUsageDuration": "总用时",
+  "replyUsageDuration": "本轮耗时",
   "replyUsageCalls": "模型调用次数",
   "replyUsageDurationHelp": "从本轮开始执行到结束的时间，包含工具执行和重试等待，不含开始前的排队时间。",
   "modelTTFT": "TTFT {value}",

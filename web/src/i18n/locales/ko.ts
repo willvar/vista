@@ -1027,7 +1027,7 @@ export default {
   "replyUsageSummary": "모델 호출 요약",
   "replyUsageHint": "이 브라우저에서 답변 아래에 표시할 항목을 선택합니다. 기록되는 데이터와 상세 정보는 변경되지 않습니다.",
   "replyUsageModel": "연결 및 모델",
-  "replyUsageDuration": "총 소요 시간",
+  "replyUsageDuration": "실행 시간",
   "replyUsageCalls": "모델 호출 횟수",
   "replyUsageDurationHelp": "실행 시작부터 종료까지의 시간입니다. 도구 실행과 재시도 대기는 포함하지만 시작 전 대기열 시간은 제외합니다.",
   "modelTTFT": "TTFT {value}",

@@ -1027,7 +1027,7 @@ export default {
   "replyUsageSummary": "Zusammenfassung der Modellaufrufe",
   "replyUsageHint": "Wähle aus, was in diesem Browser unter Antworten angezeigt wird. Die Aufzeichnung und die Detailansicht bleiben unverändert.",
   "replyUsageModel": "Verbindung und Modell",
-  "replyUsageDuration": "Gesamtdauer",
+  "replyUsageDuration": "Laufdauer",
   "replyUsageCalls": "Anzahl der Modellaufrufe",
   "replyUsageDurationHelp": "Zeit vom Start bis zum Ende dieses Laufs. Sie umfasst den Werkzeugeinsatz und Wartezeiten bei Wiederholungen, aber nicht die Wartezeit vor dem Start.",
   "modelTTFT": "TTFT {value}",

@@ -1,8 +1,31 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { conversationTimeline, recentSentMessage } from './conversationTimeline.ts'
-import type { ConversationItem } from '@vista/client'
+import { continuationFooters, conversationTimeline, recentSentMessage } from './conversationTimeline.ts'
+import type { ConversationItem, Message } from '@vista/client'
 import { formatQuotedReply, readQuotedReply, sentMessageBody } from './quotedReply.ts'
+
+test('automatic continuations share one footer without crossing real inputs or history gaps', () => {
+  const message = (sequence: number, fields: Partial<Message> = {}): Message =>
+    ({ id: `m${sequence}`, sequence, runId: 'run', role: 'assistant', content: `Part ${sequence}`, createdAt: '', ...fields })
+  const user = message(2, { role: 'user' })
+  const first = message(5)
+  const second = message(9, { resultsAfter: 5 })
+  const third = message(13, { resultsAfter: 9, runDurationMs: 125_542 })
+  const summary = message(7, { contextSummary: true })
+  const followup = message(8, { role: 'user' })
+  assert.deepEqual(continuationFooters([user, first], 'run'), new Map([[first.id, []]]))
+  assert.deepEqual(continuationFooters([user, first, summary, second], 'run'), new Map([[first.id, []], [second.id, []]]))
+  assert.deepEqual(continuationFooters([user, first, summary, second, third]),
+    new Map([[first.id, []], [second.id, []], [third.id, [first, second, third]]]))
+  assert.deepEqual(continuationFooters([user, first]), new Map(), 'Keep the last real reply if execution ends without more text')
+  assert.deepEqual(continuationFooters([user, first, followup, second]), new Map())
+  assert.deepEqual(continuationFooters([user, first, followup], 'run'), new Map(), 'The user starts another answer within the run')
+  assert.deepEqual(continuationFooters([user, first, { ...second, runId: 'different-run' }]), new Map())
+  assert.deepEqual(continuationFooters([first, third]), new Map(), 'Do not invent coverage for an unloaded predecessor')
+  for (const boundary of [message(8, { questionCallId: 'question' }), message(8, { failure: true })]) {
+    assert.deepEqual(continuationFooters([user, first, boundary, { ...second, resultsAfter: 8 }]), new Map())
+  }
+})
 
 test('messages and execution steps share event order and stable keys across prepends', () => {
   const message = (sequence: number): ConversationItem => ({ id: `m${sequence}`, displayKey: `m${sequence}`, sequence, displaySequence: sequence, runId: 'run', role: 'assistant', content: 'text', createdAt: '' })

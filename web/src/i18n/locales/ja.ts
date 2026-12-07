@@ -1027,7 +1027,7 @@ export default {
   "replyUsageSummary": "モデル呼び出しの概要",
   "replyUsageHint": "このブラウザーで返信の下に表示する項目を選びます。記録や詳細表示には影響しません。",
   "replyUsageModel": "接続とモデル",
-  "replyUsageDuration": "合計時間",
+  "replyUsageDuration": "実行時間",
   "replyUsageCalls": "モデル呼び出し回数",
   "replyUsageDurationHelp": "実行の開始から終了までの時間です。ツールの実行や再試行の待機を含み、開始前の待ち時間は含みません。",
   "modelTTFT": "TTFT {value}",

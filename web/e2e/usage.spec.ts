@@ -187,7 +187,7 @@ test('measured TPS and TTFT match persisted model timing and survive refresh @re
   await expect(reply.locator('.model-tps')).toHaveText(/TPS \d+\.\d/)
   await expect(reply.locator('.model-call-count')).toHaveText('· 1 model call')
   await expect(reply.locator('.model-call-count svg')).toHaveCount(0)
-  await expect(reply.locator('.model-ttft + .model-duration')).toHaveText(/Total time \d/)
+  await expect(reply.locator('.model-ttft + .model-duration')).toHaveText(/Run time \d/)
   const messages = await vista.api(`/sessions/${session.id}/messages`)
   const saved = messages.find((message: { role: string }) => message.role === 'assistant')
   const result = saved?.modelResults?.[0]
@@ -203,11 +203,11 @@ test('measured TPS and TTFT match persisted model timing and survive refresh @re
   await expect(reply.locator('.model-tps')).toHaveAttribute('title', /including time to first token and excluding tool execution/)
   expect(saved.runDurationMs).toBeGreaterThanOrEqual(Math.floor(result.durationMs))
   const duration = saved.runDurationMs < 1000 ? `${saved.runDurationMs}ms` : `${(saved.runDurationMs / 1000).toFixed(2)}s`
-  await expect(reply.locator('.model-duration')).toHaveText(`· Total time ${duration}`)
+  await expect(reply.locator('.model-duration')).toHaveText(`· Run time ${duration}`)
   await page.reload()
   await expect(reply.locator('.model-tps')).toHaveText(expected)
   await expect(reply.locator('.model-ttft')).toHaveText(expectedTTFT)
-  await expect(reply.locator('.model-duration')).toHaveText(`· Total time ${duration}`)
+  await expect(reply.locator('.model-duration')).toHaveText(`· Run time ${duration}`)
 })
 
 test('reply summary fields can be hidden without losing model details @responsive', async ({ page, context, vista }, testInfo) => {
@@ -239,10 +239,10 @@ test('reply summary fields can be hidden without losing model details @responsiv
   else await detailsButton.click()
   const details = page.locator('.usage-popover:visible .usage-details')
   await expect(details.getByRole('columnheader', { name: 'Input', exact: true })).toBeVisible()
-  await expect(details.locator('.usage-summary')).toContainText('Total time')
+  await expect(details.locator('.usage-summary')).toContainText('Run time')
   await page.keyboard.press('Escape')
   await expect(details).toHaveCount(0)
-  for (const name of ['Connection and model', 'Output', 'Cache', 'Cache hit rate', 'Reasoning', 'TPS', 'TTFT', 'Total time']) await hide(name)
+  for (const name of ['Connection and model', 'Output', 'Cache', 'Cache hit rate', 'Reasoning', 'TPS', 'TTFT', 'Run time']) await hide(name)
   await page.reload()
   await expect(detailsButton).toBeVisible()
   await expect(summary).toHaveCount(0)

@@ -1173,6 +1173,9 @@ body {
   padding-bottom: var(--message-spacing);
   min-width: 0;
 }
+.message-row.reply-continuing {
+  padding-bottom: 10px;
+}
 .messages article {
   min-width: 0;
   width: 100%;

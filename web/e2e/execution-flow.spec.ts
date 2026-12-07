@@ -527,13 +527,18 @@ test('runtime continuation keeps full streamed text through model completion and
   expect(fixture.unexpected).toEqual([])
 })
 
-for (const answered of [false, true]) test(`runtime continuation shows live execution ${answered ? 'after' : 'before'} its first reply @responsive`, async ({ page, mockOrigin }) => {
+for (const answered of [false, true]) test(`runtime continuation shows live execution ${answered ? 'after' : 'before'} its first reply @responsive`, async ({ page, context, mockOrigin }) => {
   const runId = 'runtime-live-trace', createdAt = '2026-01-01T12:00:00Z'
+  const modelResult = (inputTokens: number, outputTokens: number) => ({ provider: 'openai-chat', id: 'gpt-6-astra',
+    finishReason: 'stop', usage: { inputTokens, outputTokens, cacheReadTokens: 0, reasoningTokens: 0 } })
   const events: StreamEvent[] = [{ sequence: 1, kind: 'run_started', createdAt, data: { runId, runtime: true } }]
   const messages: Message[] = []
   if (answered) {
     events.push({ sequence: 2, kind: 'model_reasoning_delta', createdAt, data: { runId, turn: 1, content: 'First phase completed.' } })
-    const first: Message = { id: 'first-reply', runId, role: 'assistant', sequence: 3, content: 'First reply.', createdAt, resultsAfter: 0 }
+    const result = modelResult(30, 10)
+    events.push({ sequence: 3, kind: 'model_result', createdAt, data: { runId, turn: 1, modelResult: result } })
+    const first: Message = { id: 'first-reply', runId, role: 'assistant', sequence: 4, content: 'First reply.', createdAt,
+      modelResults: [{ sequence: 3, runId, turn: 1, depth: 0, ...result }] }
     events.push({ sequence: first.sequence, kind: 'message', createdAt, data: first })
     messages.push(first)
   }
@@ -545,6 +550,11 @@ for (const answered of [false, true]) test(`runtime continuation shows live exec
   fixture.append('model_reasoning_delta', { turn, content: 'Checking the remaining work.' })
   const reasoning = page.locator('.trace-reasoning').filter({ hasText: 'Checking the remaining work.' })
   await expect(reasoning).toBeVisible()
+  const first = page.locator('.message-row.assistant').filter({ hasText: 'First reply.' })
+  if (answered) {
+    await expect(first).toHaveCount(1)
+    await expect(first.locator('.reply-footer')).toHaveCount(0)
+  }
   // Live progress is readable before the viewport requests compact detail pages.
   await expect.poll(() => fixture.overviewReads.length).toBe(answered ? 2 : 1)
   const overviews = [...fixture.overviewReads]
@@ -568,12 +578,17 @@ for (const answered of [false, true]) test(`runtime continuation shows live exec
   await expect(reasoning).toBeVisible()
   await expect(tool).toBeVisible()
   await expect.poll(() => fixture.sseRequests).toBe(2)
+  if (answered) await expect(first.locator('.reply-footer')).toHaveCount(0)
   const traceId = await reasoning.getAttribute('id')
+  const result = modelResult(60, 20)
+  const resultEvent = fixture.append('model_result', { turn, modelResult: result })
   const reply: Message = { id: 'end-reply', runId, role: 'assistant', sequence: fixture.events.at(-1)!.sequence + 1,
-    content: 'Continuation finished.', createdAt, resultsAfter: answered ? 3 : 0 }
+    content: 'Continuation finished.', createdAt, resultsAfter: answered ? messages[0].sequence : 0 }
+  const durationMs = 125_542
   fixture.session.executing = false
-  fixture.messages.push(reply)
-  fixture.append('run_finished', { status: 'succeeded', message: reply })
+  fixture.messages.push({ ...reply, runDurationMs: durationMs,
+    modelResults: [{ sequence: resultEvent.sequence, runId, turn, depth: 0, ...result }] })
+  fixture.append('run_finished', { status: 'succeeded', message: reply, replyTiming: { sequence: reply.sequence, durationMs } })
   const final = page.locator('.message-row.assistant').filter({ hasText: reply.content })
   await expect(final).toHaveCount(1)
   await expect(reasoning).toHaveCount(1)
@@ -581,6 +596,20 @@ for (const answered of [false, true]) test(`runtime continuation shows live exec
   await expect(tool).toHaveCount(1)
   expect(await reasoning.evaluate(element => element.getBoundingClientRect().top)).toBeLessThan(await final.evaluate(element => element.getBoundingClientRect().top))
   await expect(page.locator('.message-row.user')).toHaveCount(0)
+  const footers = page.locator('.message-row.assistant .reply-footer')
+  const calls = final.locator('.model-call-count')
+  const duration = final.locator('.model-duration')
+  await expect(footers).toHaveCount(1)
+  await expect(duration).toHaveText('· Run time 2m 5s')
+  await expect(calls).toHaveText(answered ? '· 2 model calls' : '· 1 model call')
+  await page.reload()
+  await expect(calls).toHaveText(answered ? '· 2 model calls' : '· 1 model call')
+  await expect(footers).toHaveCount(1)
+  await expect(duration).toHaveText('· Run time 2m 5s')
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await final.getByRole('button', { name: 'Copy reply', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
+    answered ? `First reply.\n\n${reply.content}` : reply.content)
   expect(fixture.unexpected).toEqual([])
 })
 

@@ -1024,7 +1024,7 @@ export default {
   "replyUsageSummary": "Model call summary",
   "replyUsageHint": "Choose what appears below replies in this browser. This does not change what Vista records or what you can see in the details.",
   "replyUsageModel": "Connection and model",
-  "replyUsageDuration": "Total time",
+  "replyUsageDuration": "Run time",
   "replyUsageCalls": "Number of model calls",
   "replyUsageDurationHelp": "Time from the start of this run to its end, including tools and retry waits but not earlier time in the queue.",
   "modelTTFT": "TTFT {value}",

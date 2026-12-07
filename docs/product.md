@@ -197,7 +197,9 @@ With Debug mode enabled, About Vista offers a confirmed full reset. It stops run
 
 Settings → General → Model call summary lets you choose which fields appear under replies in this browser.
 All fields are enabled by default, and the reply’s action area still opens full model usage details when the model call count is hidden.
-Total time spans the run from actual start to end, including tool execution, required child work and retries, but not time queued before the run.
+When a run posts several replies without another user input between them, those replies share one copy and usage footer.
+Copy includes their reply text in order, without the execution details.
+Run time spans the run from actual start to end, including tool execution, required child work and retries, but not time queued before the run.
 It appears on the run’s last reply only when reliable timing is available.
 
 Settings → Usage uses one 7/30/90-day period for daily activity/consumption trends and a weekday/hour activity heatmap, displayed in the viewer's timezone.

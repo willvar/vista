@@ -1027,7 +1027,7 @@ export default {
   "replyUsageSummary": "Resumen de llamadas al modelo",
   "replyUsageHint": "Elige qué se muestra debajo de las respuestas en este navegador. El registro y los detalles no cambian.",
   "replyUsageModel": "Conexión y modelo",
-  "replyUsageDuration": "Tiempo total",
+  "replyUsageDuration": "Duración de la ejecución",
   "replyUsageCalls": "Número de llamadas al modelo",
   "replyUsageDurationHelp": "Tiempo desde el inicio hasta el final de esta ejecución, incluidas las herramientas y las esperas por reintentos, pero no el tiempo previo en cola.",
   "modelTTFT": "TTFT {value}",

@@ -947,7 +947,7 @@ export default { ...base, ...{
   "replyUsageSummary": "模型呼叫摘要",
   "replyUsageHint": "選擇在此瀏覽器的回覆底部顯示哪些內容。不影響統計記錄，完整資料仍可在詳情中檢視。",
   "replyUsageModel": "連線與模型",
-  "replyUsageDuration": "總用時",
+  "replyUsageDuration": "本輪耗時",
   "replyUsageCalls": "模型呼叫次數",
   "replyUsageDurationHelp": "從本輪開始執行到結束的時間，包含工具執行和重試等待，不含開始前的排隊時間。",
   "modelTTFTHelp": "從模型請求開始到收到首段正文或可見推理的等待時間。訊息尾部顯示首個有計時記錄的主會話請求，不計工具執行時間。",
