@@ -22,4 +22,5 @@ make ios-app IOS_SDK=iphoneos
 
 - UIKit 使用 WKWebView 边到边绘制。WebUI 让控件避开安全区，UIKit 在停靠式键盘出现时调整视图高度。
 - Go 服务和 Worker 共用应用进程。Worker 保留已有协议和 Profile 数据隔离，但没有独立的进程内存限制；应用按 iOS 提供的内存余量决定是否接受新工作。
-- WebView 通过经过认证的 IPv4 回环监听访问内置界面和原有 HTTP/SSE 接口。原生壳在导航前设置私有 HttpOnly Cookie。iOS 应用不开放公共监听，也不提供桌面式进程重启控件。退到后台时关闭本机监听及 HTTP 连接，不关闭 Go 服务。回到前台时在原来的私有地址重开监听，设置新的 Cookie 后再恢复 WebUI 事件流，保留当前页面。
+- WebView 通过固定的回环地址 `127.0.0.1:5186` 访问内置界面和原有 HTTP/SSE 接口。原生壳在导航前设置私有 HttpOnly Cookie。应用不开放公共监听，也不提供端口设置或桌面式重启入口。
+- 退到后台时关闭本机监听及 HTTP 连接，不关闭 Go 服务。回到前台时在同一地址重开监听，成功后设置新的 Cookie 并恢复 WebUI 事件流，保留当前页面。端口被占用时，请释放端口后点「Retry（重试）」；Vista 不会改用其他端口。

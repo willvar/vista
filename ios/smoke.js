@@ -43,6 +43,7 @@
   try {
     await element('.welcome-intro .welcome-icon')
     require(window._vistaIOSApp === true, 'native host marker missing')
+    require(location.origin === 'http://127.0.0.1:5186', `unexpected app origin: ${location.origin}`)
     await waitForSafeArea()
     require(!document.cookie.includes('vista_app='), 'private cookie is visible to JS')
     const denied = await fetch('/api/status', { credentials: 'omit' })
@@ -52,6 +53,9 @@
     const title = 'Vista iOS CI fixture'
     let session = (await api('/sessions')).find(item => item.title === title)
     const phase = session ? 'restored' : 'created'
+    if (phase === 'created') localStorage.setItem('vista-appearance', 'dark')
+    else require(document.documentElement.dataset.theme === 'dark', 'theme did not survive a cold start')
+
     session ??= await api('/sessions', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }),
     })

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"syscall"
 
 	"vista/internal/launch"
 	"vista/internal/server"
@@ -29,8 +30,11 @@ func main() {
 }
 
 func serve() error {
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	listener, err := server.ListenLocalAppSocket()
 	if err != nil {
+		if errors.Is(err, syscall.EADDRINUSE) {
+			fmt.Fprintln(os.Stdout, "port-in-use")
+		}
 		return err
 	}
 	defer listener.Close()

@@ -24,6 +24,7 @@ static BOOL vistaScrollTest(void) {
 @property(nonatomic, strong) WKWebView *web;
 @property(nonatomic, strong) NSURL *origin;
 @property(nonatomic, strong) UILabel *status;
+@property(nonatomic, strong) UIButton *retry;
 @property(nonatomic) BOOL preparing;
 @property(nonatomic) NSUInteger preparation;
 @property(nonatomic) BOOL backgrounded;
@@ -55,10 +56,20 @@ static BOOL vistaScrollTest(void) {
     self.status.textAlignment = NSTextAlignmentCenter;
     self.status.numberOfLines = 0;
     [self.view addSubview:self.status];
+    self.retry = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.retry.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.retry setTitle:NSLocalizedString(@"Retry", nil) forState:UIControlStateNormal];
+    [self.retry addTarget:self action:@selector(prepareVista) forControlEvents:UIControlEventTouchUpInside];
+    self.retry.hidden = YES;
+    [self.view addSubview:self.retry];
     [NSLayoutConstraint activateConstraints:@[
         [self.status.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
         [self.status.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:20],
         [self.status.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-20],
+        [self.retry.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [self.retry.topAnchor constraintEqualToAnchor:self.status.bottomAnchor constant:8],
+        [self.retry.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [self.retry.widthAnchor constraintGreaterThanOrEqualToConstant:44],
     ]];
     [self prepareVista];
 }
@@ -78,6 +89,8 @@ static BOOL vistaScrollTest(void) {
 - (void)prepareVista {
     if (!self.isViewLoaded || self.backgrounded || self.preparing) return;
     self.preparing = YES;
+    self.retry.hidden = YES;
+    if (!self.status.hidden) self.status.text = NSLocalizedString(@"Starting Vista…", nil);
     NSUInteger preparation = ++self.preparation;
     NSString *home = NSHomeDirectory();
     NSString *release = UIDevice.currentDevice.systemVersion;
@@ -86,20 +99,34 @@ static BOOL vistaScrollTest(void) {
         char *failure = VistaStart((char *)home.fileSystemRepresentation, (char *)release.UTF8String, &origin, &cookie);
         NSURL *url = origin ? [NSURL URLWithString:@(origin)] : nil;
         NSString *header = cookie ? @(cookie) : nil;
+        BOOL portInUse = failure && [@(failure) isEqualToString:@"port-in-use"];
         free(failure);
         free(origin);
         free(cookie);
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (preparation == self.preparation) [self openVista:url cookie:header preparation:preparation];
+            if (preparation == self.preparation) [self openVista:url cookie:header portInUse:portInUse preparation:preparation];
         });
     });
 }
 
-- (void)openVista:(NSURL *)url cookie:(NSString *)header preparation:(NSUInteger)preparation {
+- (void)openVista:(NSURL *)url cookie:(NSString *)header portInUse:(BOOL)portInUse preparation:(NSUInteger)preparation {
     NSHTTPCookie *cookie = url && header ? [NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie": header} forURL:url].firstObject : nil;
     if (!cookie.isHTTPOnly) {
         self.preparing = NO;
-        self.status.text = NSLocalizedString(@"Vista could not start. Return to the app to retry.", nil);
+        // Do not leave an old page connected to an origin Vista failed to bind.
+        self.origin = nil;
+        [self.web removeObserver:self forKeyPath:@"themeColor"];
+        self.web.navigationDelegate = nil;
+        self.web.UIDelegate = nil;
+        [self.web stopLoading];
+        [self.web removeFromSuperview];
+        self.web = nil;
+        self.status.text = portInUse
+            ? NSLocalizedString(@"The local port Vista needs is in use. Close the other app using it and try again.", nil)
+            : NSLocalizedString(@"Vista could not start.", nil);
+        self.status.hidden = NO;
+        self.retry.hidden = NO;
+        [self setNeedsStatusBarAppearanceUpdate];
         return;
     }
     NSURL *previous = [self isLocal:self.web.URL] ? self.web.URL : nil;

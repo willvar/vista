@@ -48,10 +48,11 @@ func TestAppLoopbackAuthenticatesBeforeCORS(t *testing.T) {
 }
 
 func TestLocalAppResumesWithFreshTransportOnTheSameOrigin(t *testing.T) {
-	l, err := ListenLocalApp()
+	socket, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
+	l := newAppListener(socket)
 	address, oldToken := l.Addr().String(), l.Token()
 	s := &http.Server{Handler: protectAppLoopback(address, l.Token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/events" {
@@ -104,6 +105,17 @@ func TestLocalAppResumesWithFreshTransportOnTheSameOrigin(t *testing.T) {
 	}
 	if l.Token() != "" {
 		t.Fatal("backgrounded app still has a valid cookie")
+	}
+	occupied, err := net.Listen("tcp4", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = occupied.Close() })
+	if err := l.Resume(); err == nil || l.Addr().String() != address || l.Token() != "" {
+		t.Fatal("an occupied port must not change the origin or issue a cookie")
+	}
+	if err := occupied.Close(); err != nil {
+		t.Fatal(err)
 	}
 	if err := l.Resume(); err != nil {
 		t.Fatal(err)

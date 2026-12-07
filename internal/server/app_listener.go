@@ -20,15 +20,25 @@ type AppListener struct {
 	closed  bool
 }
 
+// ListenLocalAppSocket keeps the embedded WebUI's origin stable across starts.
+// It is independent of the port configured for a standalone Vista service.
+func ListenLocalAppSocket() (*net.TCPListener, error) {
+	return net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 5186})
+}
+
 func ListenLocalApp() (*AppListener, error) {
-	socket, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	socket, err := ListenLocalAppSocket()
 	if err != nil {
 		return nil, err
 	}
+	return newAppListener(socket), nil
+}
+
+func newAppListener(socket *net.TCPListener) *AppListener {
 	l := &AppListener{addr: socket.Addr().(*net.TCPAddr), clients: make(map[*appConn]struct{})}
 	l.ready = sync.NewCond(&l.mu)
 	l.bind(socket)
-	return l, nil
+	return l
 }
 
 func (l *AppListener) bind(socket *net.TCPListener) {

@@ -119,10 +119,10 @@ public final class VistaService extends Service {
         }
     }
 
-    private void finished(Backend ended) {
+    private void finished(Backend ended, int failureText) {
         if (backend != ended) return;
         backend = null;
-        setState(null, status == R.string.stopping ? R.string.stopped : R.string.failed);
+        setState(null, status == R.string.stopping ? R.string.stopped : failureText);
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
     }
@@ -147,6 +147,7 @@ public final class VistaService extends Service {
 
         @Override public void run() {
             Process process = null;
+            int failureText = R.string.failed;
             try {
                 File executable = new File(getApplicationInfo().nativeLibraryDir, "libvista.so");
                 ProcessBuilder builder = new ProcessBuilder(executable.getAbsolutePath(), "android-serve")
@@ -161,7 +162,13 @@ public final class VistaService extends Service {
                 }
                 try (BufferedReader stdout = new BufferedReader(new InputStreamReader(
                         process.getInputStream(), StandardCharsets.US_ASCII))) {
-                    Endpoint ready = new Endpoint(stdout.readLine());
+                    String firstLine = stdout.readLine();
+                    if ("port-in-use".equals(firstLine)) {
+                        failureText = R.string.port_in_use;
+                        process.waitFor();
+                        return;
+                    }
+                    Endpoint ready = new Endpoint(firstLine);
                     main.post(() -> {
                         if (backend == this && status == R.string.starting) {
                             setState(ready, R.string.running);
@@ -173,7 +180,8 @@ public final class VistaService extends Service {
                 Log.w("Vista", "Local backend stopped: " + failure.getMessage());
             } finally {
                 if (process != null && process.isAlive()) process.destroyForcibly();
-                main.post(() -> finished(this));
+                int text = failureText;
+                main.post(() -> finished(this, text));
             }
         }
     }

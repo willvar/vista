@@ -5,6 +5,8 @@
     <string name="stopping">Stopping Vista…</string>
     <string name="stopped">Vista is stopped</string>
     <string name="failed">Could not start or connect to Vista.</string>
+    <string name="port_in_use">The local port Vista needs is in use. Close the other app using it and try again.</string>
     <string name="start">Start Vista</string>
+    <string name="retry">Retry</string>
     <string name="stop">Stop</string>
 </resources>

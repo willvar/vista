@@ -363,7 +363,9 @@ public final class VistaActivity extends Activity {
         root.setBackgroundColor(Color.WHITE);
         setBarIconAppearance(true);
         message.setText(text);
-        startButton.setVisibility(text == R.string.stopped || text == R.string.failed ? Button.VISIBLE : Button.GONE);
+        boolean failed = text == R.string.failed || text == R.string.port_in_use;
+        startButton.setText(failed ? R.string.retry : R.string.start);
+        startButton.setVisibility(text == R.string.stopped || failed ? Button.VISIBLE : Button.GONE);
         root.addView(statusPanel, new FrameLayout.LayoutParams(-1, -1));
     }
 

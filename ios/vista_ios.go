@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 
 	"vista/internal/server"
 )
@@ -54,7 +55,7 @@ func VistaStart(home, release *C.char, origin, cookie **C.char) *C.char {
 		deployed, err = start(C.GoString(home), C.GoString(release))
 		if err != nil {
 			log.Printf("start Vista: %v", err)
-			return C.CString("Vista could not start.")
+			return localAppFailure(err)
 		}
 	}
 	transport.Lock()
@@ -65,11 +66,18 @@ func VistaStart(home, release *C.char, origin, cookie **C.char) *C.char {
 	listener := deployed.listener
 	if err := listener.Resume(); err != nil {
 		log.Printf("resume Vista loopback: %v", err)
-		return C.CString("Vista could not open its local connection.")
+		return localAppFailure(err)
 	}
 	*origin = C.CString("http://" + listener.Addr().String())
 	*cookie = C.CString("vista_app=" + listener.Token() + "; Path=/; HttpOnly; SameSite=Strict")
 	return nil
+}
+
+func localAppFailure(err error) *C.char {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return C.CString("port-in-use")
+	}
+	return C.CString("unavailable")
 }
 
 func start(home, release string) (endpoint, error) {
