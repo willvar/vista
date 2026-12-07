@@ -208,19 +208,22 @@ async function createConversation(page: Page, vista: VistaFixture, content = `${
   return session
 }
 
-async function selectText(source: Locator, text?: string) {
+async function selectText(source: Locator, text?: string, occurrence = 1) {
   await source.scrollIntoViewIfNeeded()
-  return source.evaluate((element, text) => {
+  return source.evaluate((element, { text, occurrence }) => {
     const range = document.createRange()
     if (text) {
       const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
       let node: Node | null
-      while ((node = walker.nextNode())) {
-        const offset = node.textContent?.indexOf(text) ?? -1
-        if (offset < 0) continue
-        range.setStart(node, offset)
-        range.setEnd(node, offset + text.length)
-        break
+      let remaining = occurrence
+      find: while ((node = walker.nextNode())) {
+        const body = node.textContent || ''
+        for (let offset = body.indexOf(text); offset >= 0; offset = body.indexOf(text, offset + text.length)) {
+          if (--remaining) continue
+          range.setStart(node, offset)
+          range.setEnd(node, offset + text.length)
+          break find
+        }
       }
       if (range.collapsed) throw new Error('Quoted passage was not found')
     } else range.selectNodeContents(element)
@@ -229,12 +232,7 @@ async function selectText(source: Locator, text?: string) {
     selection.addRange(range)
     document.dispatchEvent(new Event('selectionchange'))
     return selection.toString()
-  }, text)
-}
-
-async function quoteHeader(source: Locator, number = 1, role = 'Quoted reply') {
-  const sequence = await source.evaluate(element => element.closest<HTMLElement>('[data-display-key]')!.dataset.timelineSequence)
-  return `Quote ${number} · ${role} · #${sequence}`
+  }, { text, occurrence })
 }
 
 async function quoteSelected(page: Page, touch: boolean) {
@@ -257,7 +255,6 @@ test('selected text reaches the model with the question and remains quoted after
   const input = page.locator('.sender-card textarea')
   const reply = page.locator('article.assistant')
   await input.fill('Explain this passage.')
-  const header = await quoteHeader(reply.locator('[data-quote-role]'))
   await selectText(reply.locator('[data-quote-role]'), passage)
   await expect(page.locator('.message-quote-action')).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('selection-action.png'), animations: 'disabled' })
@@ -269,11 +266,10 @@ test('selected text reaches the model with the question and remains quoted after
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.screenshot({ path: testInfo.outputPath('quoted-draft-dark.png'), animations: 'disabled' })
   await scrollToConversationEntry(page, 'article.user [data-quote-role]')
-  const secondHeader = await quoteHeader(page.locator('article.user [data-quote-role]'), 2, 'Quoted message')
   await selectText(page.locator('article.user [data-quote-role]'), secondPassage)
   await quoteSelected(page, isMobile)
   await page.getByRole('button', { name: 'Send', exact: true }).click()
-  const expected = `${header}\n> ${passage}\n\n${secondHeader}\n> ${secondPassage}\n\nExplain this passage.`
+  const expected = `Quote 1\n> Immediately before: Mock reply:\n> Selected text: ${passage}\n\nQuote 2\n> Immediately before: ${passage}\n> Selected text: ${secondPassage}\n\nExplain this passage.`
   await expect.poll(() => vista.modelRequests.at(-1)?.messages?.filter(message => message.role === 'user').at(-1)?.content).toBe(expected)
   await expect(page.locator('.sender-quote')).toHaveCount(0)
   await expect(input).toHaveValue('')
@@ -284,11 +280,42 @@ test('selected text reaches the model with the question and remains quoted after
   await page.reload()
   await scrollToMessage(page, sent.sequence)
   const message = page.locator('article.user').last()
-  await expect(message.locator('blockquote')).toHaveText([passage, secondPassage])
+  await expect(message.locator('blockquote')).toHaveText([
+    `Immediately before: Mock reply: Selected text: ${passage}`,
+    `Immediately before: ${passage} Selected text: ${secondPassage}`,
+  ])
   await expect(message).toContainText('Explain this passage.')
-  await expect(message).toContainText(header)
-  await expect(message).toContainText(secondHeader)
+  await expect(message).toContainText('Quote 1')
+  await expect(message).toContainText('Quote 2')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
+})
+
+test('repeated text in one code block sends the cue from the actual selection', { tag: '@responsive' }, async ({ page, vista, isMobile }) => {
+  const repeated = '[Existing actions and usage]'
+  const cues = ['The main answer ends here.', 'The follow-up ends here.']
+  const sourceText = ['Proposed layout:', '', '```', cues[0], repeated, cues[1], repeated, 'Total time 2m 5s', '```'].join('\n')
+  for (const [index, cue] of cues.entries()) {
+    const session = await createConversation(page, vista, sourceText)
+    const source = page.locator('article.assistant pre code')
+    await expect(source).toContainText(cues[1]!)
+    expect(await selectText(source, repeated, index + 1)).toBe(repeated)
+    await quoteSelected(page, isMobile)
+    const card = page.locator('.sender-quote')
+    await expect(card.locator('p')).toHaveText(repeated)
+    await expect(card.locator('.sender-quote-hint')).toHaveCount(0)
+    await expect.poll(async () => (await vista.api(`/drafts/${session.id}`)).quote?.items[0]?.hint).toEqual({ side: 'before', text: cue })
+    await page.reload()
+    await card.getByRole('button', { name: 'Expand quote', exact: true }).click()
+    await expect(card.locator('.sender-quote-hint')).toHaveText(`Immediately before: ${cue}`)
+    await card.getByRole('button', { name: 'Collapse quote', exact: true }).click()
+    const question = 'Should this be here?'
+    await page.locator('.sender-card textarea').fill(question)
+    await page.getByRole('button', { name: 'Send', exact: true }).click()
+    // Check the new user message alone: resolving the occurrence must not depend
+    // on the original reply being in the retained model history.
+    const expected = `Quote 1\n> Immediately before: ${cue}\n> Selected text: ${repeated}\n\n${question}`
+    await expect.poll(() => vista.modelRequests.at(-1)?.messages?.filter(message => message.role === 'user').at(-1)?.content).toBe(expected)
+  }
 })
 
 test('restored legacy quote drafts show the new question in the recent sent preview', { tag: '@responsive' }, async ({ page, vista }) => {
@@ -304,7 +331,7 @@ test('restored legacy quote drafts show the new question in the recent sent prev
   const recent = page.locator('.conversation-recent-message')
   await expect(recent).toBeVisible()
   await expect(recent.locator('.recent-sent-trigger')).toHaveAttribute('aria-description', question)
-  const expected = '> Quote 1 · Quoted reply\n' + text.split('\n').map(line => '> ' + line).join('\n') + '\n\n' + question
+  const expected = 'Quote 1\n' + text.split('\n').map(line => '> ' + line).join('\n') + '\n\n' + question
   expect(vista.modelRequests.at(-1)?.messages?.filter(message => message.role === 'user').at(-1)?.content).toBe(expected)
   const messages = await vista.api(`/sessions/${session.id}/messages`) as Message[]
   expect(messages.filter(message => message.role === 'user').at(-1)?.content).toBe(expected)
@@ -367,11 +394,10 @@ test('quotes append, persist with their own session draft, and can be removed in
   await expect(page.locator('.sender-quote-header strong')).toHaveText('Quote 1')
   await expect(page.locator('.sender-quote')).toHaveAttribute('data-quote-id', '5')
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
-  const header = await quoteHeader(page.locator('article.user [data-quote-role]'), 1, 'Quoted message')
   await input.fill('Explain the remaining quote.')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect.poll(() => vista.modelRequests.at(-1)?.messages?.filter(message => message.role === 'user').at(-1)?.content)
-    .toBe(`${header}\n> ${passage}\n\nExplain the remaining quote.`)
+    .toBe(`Quote 1\n> Immediately after: ${secondPassage}\n> Selected text: ${passage}\n\nExplain the remaining quote.`)
   const messages = await vista.api(`/sessions/${first.id}/messages`) as Message[]
   expect(messages.find(message => message.role === 'user')!.content).toBe(`${passage}\n\n${secondPassage}`)
 })
@@ -445,13 +471,12 @@ test('a quote sent during execution reaches the next model request intact', asyn
     await input.fill('Keep working.')
     await input.press('Enter')
     await expect(page.getByRole('button', { name: 'Stop current execution', exact: true })).toBeEnabled()
-    const header = await quoteHeader(page.locator('article.assistant [data-quote-role]'))
     await selectText(page.locator('article.assistant [data-quote-role]'), passage)
     await quoteSelected(page, isMobile)
     await input.fill('Explain this next.')
     await page.getByRole('button', { name: 'Send', exact: true }).click()
-    const expected = `${header}\n> ${passage}\n\nExplain this next.`
-    await expect.poll(async () => (await vista.api(`/sessions/${session.id}/inputs`) as QueuedInput[]).find(item => item.content === expected)?.status).toBe('queued')
+    const expected = `Quote 1\n> Immediately before: Mock reply:\n> Selected text: ${passage}\n\nExplain this next.`
+    await expect.poll(async () => (await vista.api(`/sessions/${session.id}/inputs`) as QueuedInput[]).find(item => item.content.endsWith('Explain this next.'))).toMatchObject({ status: 'queued', content: expected })
     await expect(page.locator('.sender-quote')).toHaveCount(0)
     release()
     await expect.poll(() => vista.modelRequests.at(-1)?.messages?.filter(message => message.role === 'user').at(-1)?.content).toBe(expected)
@@ -463,7 +488,6 @@ test('long selections remain complete while the quote preview keeps the composer
   await createConversation(page, vista, content)
   const source = page.locator('article.assistant [data-quote-role]')
   await expect(source).toContainText('End of the full quote.')
-  const header = await quoteHeader(source)
   const selected = await selectText(source)
   expect(new TextEncoder().encode(selected).length).toBeGreaterThan(4096)
   await quoteSelected(page, isMobile)
@@ -477,7 +501,7 @@ test('long selections remain complete while the quote preview keeps the composer
   await expect(send).toBeInViewport()
   await page.screenshot({ path: testInfo.outputPath('long-quote-preview.png'), animations: 'disabled' })
   await send.click()
-  const expected = header + '\n' + selected.split('\n').map(line => `> ${line}`).join('\n') + '\n\nExplain the ending.'
+  const expected = 'Quote 1\n' + selected.split('\n').map(line => `> ${line}`).join('\n') + '\n\nExplain the ending.'
   await expect.poll(() => vista.modelRequests.at(-1)?.messages?.filter(message => message.role === 'user').at(-1)?.content).toBe(expected)
 })
 

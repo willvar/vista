@@ -115,7 +115,8 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   const attachedPreviewURLs = ref<string[]>([])
   const draft = ref(readWelcomeDraft())
   const quotedReply = ref<QuotedReply | null>(null)
-  const quotedTexts = computed(() => quotedReply.value?.items || [])
+  const formattedDraft = computed(() => formatQuotedReply(draft.value, quotedReply.value, t))
+  const quotedTexts = computed(() => formattedDraft.value.items)
   const editingMessage = ref<Message | null>(null)
   const editingHistory = ref<HistoryChange>()
   const rollbackFailure = ref('')
@@ -993,10 +994,10 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   function quoteSelection(quote: QuotedText) {
     if (!selected.value?.open || busy.value || !quote.text.trim()) return
     const id = quotedReply.value?.nextId || 1
-    quotedReply.value = { items: [...quotedTexts.value, { ...quote, id }], nextId: id + 1 }
+    quotedReply.value = { items: [...(quotedReply.value?.items || []), { ...quote, id }], nextId: id + 1 }
   }
   function removeQuote(id: number) {
-    if (!busy.value && quotedReply.value) quotedReply.value = { ...quotedReply.value, items: quotedTexts.value.filter(quote => quote.id !== id) }
+    if (!busy.value && quotedReply.value) quotedReply.value = { ...quotedReply.value, items: quotedReply.value.items.filter(quote => quote.id !== id) }
   }
   function applyInputConfirmation(event: StreamEvent) {
     state.inputConfirmations = confirmInputEvent(state.inputConfirmations, event, state.lastEvent)
@@ -1024,7 +1025,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (!session && (!interactionPreferences.ready.value || !modelCatalog.value.models.some(model => model.key === selectedModel.value && !!model.provider))) return
     const text = draft.value
     const quote = quotedReply.value
-    const content = formatQuotedReply(text, quote, (item, number) => t('quoteNumber', { number }) + ' · ' + t(item.role === 'assistant' ? 'quotedReply' : 'quotedMessage'))
+    const { content } = formattedDraft.value
     const files = [...attachedImages.value]
     const edited = editingMessage.value
     const sentInput: DraftInput = {text,quote,files}

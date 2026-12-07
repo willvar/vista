@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { continuationFooters, conversationTimeline, recentSentMessage } from './conversationTimeline.ts'
 import type { ConversationItem, Message } from '@vista/client'
-import { formatQuotedReply, readQuotedReply, sentMessageBody } from './quotedReply.ts'
+import { formatQuotedReply, readQuotedReply, sentMessageBody, type QuotedReply } from './quotedReply.ts'
+import { catalogs } from '../i18n/catalogs.ts'
+
+const t = (key: string, values?: Record<string, unknown>) =>
+  catalogs['zh-CN'][key as keyof typeof catalogs.en].replace(/\{(\w+)\}/g, (_, name) => String(values?.[name]))
 
 test('automatic continuations share one footer without crossing real inputs or history gaps', () => {
   const message = (sequence: number, fields: Partial<Message> = {}): Message =>
@@ -48,36 +52,36 @@ test('messages and execution steps share event order and stable keys across prep
   assert.equal(recentSentMessage([message(6)], 6), undefined)
   const sourceQuote = 'Quote 1 · Quoted reply · #5 · 2026-01-01T12:00:00.000Z\n> Earlier text\n> \n> More quoted text'
   const secondQuote = '引用2 · 引用消息 · #6\n> 另一段引用'
-  const combined = sourceQuote + '\n\n' + secondQuote + '\n\nMy own question.\n\nKeep this paragraph.'
+  const combined = [sourceQuote, secondQuote, 'Quote 3\n> New quote', 'My own question.\n\nKeep this paragraph.'].join('\n\n')
   assert.equal(sentMessageBody(combined), 'My own question.\n\nKeep this paragraph.')
   assert.equal(sentMessageBody(sourceQuote + '\n\n'), '')
   assert.equal(sentMessageBody('> Earlier single quote\n> \n> More context\n\nMy own question.'), 'My own question.')
-  const ordinary = 'My heading · #5\r\n> Ordinary Markdown\r\n\r\nMy question'
+  const ordinary = 'Phase 1\r\n> Ordinary Markdown\r\n\r\nMy question'
   assert.equal(sentMessageBody(ordinary), ordinary, 'Do not guess at unrecognized quote headers')
   assert.equal(rows[1]!.content, 'The latest request', 'Reference selection never rewrites canonical messages')
 })
 
-test('restored source-less quotes keep their full text while previews show the question', t => {
+test('restored source-less quotes keep their full text while previews show the question', ctx => {
   const text = 'Older quoted text 中文 🙂\r\n\r\n'.repeat(40)
   const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => JSON.stringify({ role: 'assistant', text }) } })
-  t.after(() => {
+  ctx.after(() => {
     if (storage) Object.defineProperty(globalThis, 'localStorage', storage)
     else Reflect.deleteProperty(globalThis, 'localStorage')
   })
   const restored = readQuotedReply('legacy-session')!
   assert.deepEqual(restored.items, [{ id: 1, role: 'assistant', text }])
   const question = 'My actual question.\n\nKeep this paragraph.'
-  const formatted = formatQuotedReply(question, restored, quote => `引用 ${quote.id} · 引用回复`)
+  const formatted = formatQuotedReply(question, restored, t).content
   assert.equal(sentMessageBody(formatted), question)
-  assert.ok(formatted.startsWith('> 引用 1 · 引用回复\n> Older quoted text 中文 🙂\n> \n'))
+  assert.ok(formatted.startsWith('引用1\n> Older quoted text 中文 🙂\n> \n'))
   assert.equal(formatted.match(/Older quoted text 中文 🙂/g)?.length, 40)
   assert.ok(formatted.endsWith('\n\n' + question))
   const mixed = { items: [...restored.items, { id: 2, text: 'Current quote', role: 'user' as const,
     source: { key: 'message/current', sequence: 6, createdAt: '2026-01-01T12:01:00.000Z' } }], nextId: 3 }
-  const mixedText = formatQuotedReply(question, mixed, (quote, number) => `Quote ${number} · ${quote.role === 'assistant' ? 'Quoted reply' : 'Quoted message'}`)
+  const mixedText = formatQuotedReply(question, mixed, t).content
   assert.equal(sentMessageBody(mixedText), question)
-  assert.equal(sentMessageBody(formatQuotedReply('', restored, () => 'Quote 1')), '')
+  assert.equal(sentMessageBody(formatQuotedReply('', restored, t).content), '')
 })
 
 test('draft quote numbers follow the remaining order without changing identity or source', () => {
@@ -87,11 +91,37 @@ test('draft quote numbers follow the remaining order without changing identity o
     { id: 9, text: 'Second remaining', role: 'user' as const },
   ] }
   const before = JSON.stringify(reply)
-  const text = formatQuotedReply('Question', reply, (quote, number) => `引用${number} · ${quote.role === 'assistant' ? '引用回复' : '引用消息'}`)
-  assert.equal(text, '引用1 · 引用回复 · #8\n> First remaining\n\n> 引用2 · 引用消息\n> Second remaining\n\nQuestion')
+  const text = formatQuotedReply('Question', reply, t).content
+  assert.equal(text, '引用1\n> First remaining\n\n引用2\n> Second remaining\n\nQuestion')
   assert.equal(JSON.stringify(reply), before)
   assert.equal(sentMessageBody(text), 'Question')
-  assert.equal(formatQuotedReply('Next', { nextId: 11, items: [reply.items[1]!] }, (_quote, number) => `Quote ${number}`),
-    '> Quote 1\n> Second remaining\n\nNext')
-  assert.equal(formatQuotedReply('No quotes', { nextId: 11, items: [] }, () => 'unused'), 'No quotes')
+  assert.equal(formatQuotedReply('Next', { nextId: 11, items: [reply.items[1]!] }, t).content,
+    '引用1\n> Second remaining\n\nNext')
+  assert.equal(formatQuotedReply('No quotes', { nextId: 11, items: [] }, t).content, 'No quotes')
+})
+
+test('every locale can preview sent numbered quotes independent of the current language', () => {
+  for (const catalog of Object.values(catalogs)) {
+    assert.equal(sentMessageBody(`${catalog.quoteNumber.replace('{number}', '2')}\n> Excerpt\n\nQuestion`), 'Question')
+  }
+})
+
+test('nearby cues share a byte budget without displacing quoted text or the question', () => {
+  const reply: QuotedReply = { nextId: 6, items: [1, 2, 3, 4, 5].map(id => ({
+    id, role: 'assistant', text: `第${id}处\r\n> 原文 🙂`, hint: { side: 'before', text: '界'.repeat(id === 5 ? 33 : 32) },
+  })) }
+  const withoutHints = { ...reply, items: reply.items.map(({ hint, ...quote }) => quote) }
+  const base = formatQuotedReply('Question', withoutHints, t).content
+  const display = formatQuotedReply('Question', reply, t)
+  assert.match(display.content, /引用1\n> 紧邻上文：界{32}\n> 选中的原文：第1处\n> > 原文 🙂/)
+  assert.ok(Buffer.byteLength(display.content) - Buffer.byteLength(base) <= 288)
+  assert.deepEqual(display.items.filter(quote => quote.hint).map(quote => quote.id), [1, 2])
+  for (const id of [3, 4, 5]) assert.ok(display.content.includes(`引用${id}\n> 第${id}处\n> > 原文 🙂`))
+  assert.equal(sentMessageBody(display.content), 'Question')
+  const question = 'x'.repeat(8192 - Buffer.byteLength(base) + 'Question'.length)
+  const atLimit = formatQuotedReply(question, reply, t)
+  assert.equal(atLimit.content, formatQuotedReply(question, withoutHints, t).content)
+  assert.equal(Buffer.byteLength(atLimit.content), 8192)
+  assert.ok(atLimit.items.every(quote => !quote.hint))
+  assert.ok(reply.items.every(quote => quote.hint), 'Budgeting must not discard saved cues')
 })

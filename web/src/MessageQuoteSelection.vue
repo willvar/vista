@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { QuotedText } from './state/quotedReply'
+import { quoteHintBytes, type QuoteHint, type QuotedText } from './state/quotedReply'
 
 const props = defineProps<{ root: HTMLElement | null; sessionId: string; disabled: boolean }>()
 const emit = defineEmits<{ quote: [quote: QuotedText] }>()
@@ -14,6 +14,52 @@ let selectionChanged = false
 function selectedSource(node: Node | null) {
   return (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>('[data-quote-role]')
 }
+function adjacentHint(source: HTMLElement, range: Range, side: QuoteHint['side']): QuoteHint | undefined {
+  const before = side === 'before'
+  const point = before ? range.startContainer : range.endContainer
+  const offset = before ? range.startOffset : range.endOffset
+  if (!source.contains(point)) return
+  const walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT)
+  const limit = quoteHintBytes + 2 // Keep enough code units for a clipped Unicode character.
+  let cursor: Node = point
+  let text = ''
+  const bodyText = (node: Text) => !node.parentElement?.closest('button,[hidden],[aria-hidden="true"],[inert],.message-file')
+  if (point instanceof Text) {
+    if (bodyText(point)) text = before ? point.data.slice(Math.max(0, offset - limit), offset) : point.data.slice(offset, offset + limit)
+  } else if (before && offset < point.childNodes.length) {
+    cursor = point.childNodes[offset]!
+  } else if (before || offset > 0) {
+    // Place the walker just after the element contents preceding the boundary.
+    cursor = before ? point : point.childNodes[offset - 1]!
+    while (cursor.lastChild) cursor = cursor.lastChild
+    if (before && cursor instanceof Text && bodyText(cursor)) text = cursor.data.slice(-limit)
+  }
+  walker.currentNode = cursor
+  // The renderer does not accept raw HTML. Walk only the nearby body text,
+  // excluding generated controls, rather than copying or searching the reply.
+  for (let i = 0; i < 64 && text.length < limit; i++) {
+    const node = (before ? walker.previousNode() : walker.nextNode()) as Text | null
+    if (!node) break
+    if (!bodyText(node)) continue
+    const room = limit - text.length
+    text = before ? node.data.slice(-room) + text : text + node.data.slice(0, room)
+  }
+  const lines = text.trim().split(/\r\n?|\n/)
+  const line = (before ? lines.at(-1)! : lines[0]!).trim().replace(/^\p{Surrogate}|\p{Surrogate}$/gu, '')
+  if (!line) return
+  const chars = [...line]
+  if (before) chars.reverse()
+  const encoder = new TextEncoder()
+  let bytes = 0
+  let cue = ''
+  for (const char of chars) {
+    bytes += encoder.encode(char).length
+    if (bytes > quoteHintBytes) break
+    cue = before ? char + cue : cue + char
+  }
+  return cue.trim() ? { side, text: cue.trim() } : undefined
+}
+
 function readSelection(): { selected: Selection; source: HTMLElement; quote: QuotedText } | null {
   const selected = window.getSelection()
   const source = selectedSource(selected?.anchorNode || null)
@@ -38,12 +84,14 @@ function updateSelection() {
   const top = viewport?.offsetTop || 0
   const bottom = top + (viewport?.height || window.innerHeight)
   const bounds = props.root.getBoundingClientRect()
-  const rect = [...selected.getRangeAt(0).getClientRects()].filter(rect => rect.width > 0 && rect.height > 0
+  const range = selected.getRangeAt(0)
+  const rect = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0
     && rect.bottom > Math.max(top, bounds.top) && rect.top < Math.min(bottom, bounds.bottom)).at(-1)
   if (!rect) { selection.value = null; return }
   const below = window.matchMedia('(pointer: coarse)').matches || rect.top - 44 < Math.max(top, bounds.top)
+  const hint = adjacentHint(source, range, 'before') ?? adjacentHint(source, range, 'after')
   selection.value = {
-    quote, source, sessionId: props.sessionId,
+    quote: hint ? { ...quote, hint } : quote, source, sessionId: props.sessionId,
     left: Math.max(8, Math.min(rect.left, document.documentElement.clientWidth - 160)),
     top: Math.max(top + 8, Math.min(below ? rect.bottom + 8 : rect.top - 44, bottom - 44)),
   }

@@ -1,21 +1,38 @@
 import { workspaceStorageKey } from '../client/workspaceScope.ts'
 
 export type QuoteSource = { key: string; sequence: number; createdAt: string }
-export type QuotedText = { text: string; role: 'user' | 'assistant'; source?: QuoteSource }
+export type QuoteHint = { side: 'before' | 'after'; text: string }
+export type QuotedText = { text: string; role: 'user' | 'assistant'; source?: QuoteSource; hint?: QuoteHint }
 export type QuotedExcerpt = QuotedText & { id: number }
 export type QuotedReply = { items: QuotedExcerpt[]; nextId: number }
+type TranslateQuote = (key: string, values?: Record<string, unknown>) => string
 
 export const quoteStoragePrefix = 'vista-session-quote:'
+export const quoteHintBytes = 96
+const encoder = new TextEncoder()
+const size = (text: string) => encoder.encode(text).length
+
+function readHint(value: unknown): QuoteHint | undefined {
+  const hint = value as Partial<QuoteHint> | undefined
+  if (hint && (hint.side === 'before' || hint.side === 'after') && typeof hint.text === 'string'
+    && hint.text.length <= quoteHintBytes && !/[\r\n]/.test(hint.text) && hint.text.trim() && size(hint.text) <= quoteHintBytes)
+    return { side: hint.side, text: hint.text }
+}
+
+export function quoteHintLabel(hint: QuoteHint, t: TranslateQuote) {
+  return t(hint.side === 'before' ? 'quoteNearbyBefore' : 'quoteNearbyAfter', { text: hint.text })
+}
 
 function readText(value: unknown): QuotedText | null {
   if (!value || typeof value !== 'object') return null
   const quote = value as Record<string, unknown>
   if (typeof quote.text !== 'string' || !quote.text.trim() || quote.role !== 'user' && quote.role !== 'assistant') return null
   const source = quote.source as Partial<QuoteSource> | undefined
+  const hint = readHint(quote.hint)
   return { text: quote.text, role: quote.role,
     ...(source && typeof source.key === 'string' && source.key && Number.isSafeInteger(source.sequence) && source.sequence! > 0
       && typeof source.createdAt === 'string' && Number.isFinite(Date.parse(source.createdAt))
-      ? { source: { key: source.key, sequence: source.sequence!, createdAt: new Date(source.createdAt).toISOString() } } : {}) }
+      ? { source: { key: source.key, sequence: source.sequence!, createdAt: new Date(source.createdAt).toISOString() } } : {}), ...(hint ? { hint } : {}) }
 }
 
 export function readQuotedReply(sessionId: string, workspaceId = 'default'): QuotedReply | null {
@@ -41,6 +58,8 @@ export function readQuotedReply(sessionId: string, workspaceId = 'default'): Quo
 
 // Match the numbered source heading or the older form with a UTC timestamp.
 const sourcedQuoteHeader = /^[^·]+\d · [^·]+ · #\d+$| · #\d+ · \d{4}-\d{2}-\d{2}T[\d:.]+Z$/
+// Stored headings can use any supported locale, not just the current one.
+export const numberedQuoteHeader = /^(?:引用|(?:Quote|Zitat|Cita|Citation|인용|Citação|Цитата) )[1-9]\d*$/
 
 // Display-only extraction of leading quote context, including older quote drafts.
 // Unknown Markdown stays intact; the canonical message is never changed.
@@ -53,7 +72,7 @@ export function sentMessageBody(content: string): string {
     const [header, ...lines] = body.slice(0, end).split('\n')
     const bare = header?.startsWith('> ')
     const quoted = bare ? [header!, ...lines] : lines
-    if ((!bare && !sourcedQuoteHeader.test(header || ''))
+    if ((!bare && !numberedQuoteHeader.test(header || '') && !sourcedQuoteHeader.test(header || ''))
       || !quoted.length || quoted.some(line => !line.startsWith('> '))) break
     body = body.slice(end + 2)
     stripped = true
@@ -61,11 +80,31 @@ export function sentMessageBody(content: string): string {
   return stripped ? body : content
 }
 
-export function formatQuotedReply(text: string, reply: QuotedReply | null, label: (quote: QuotedExcerpt, number: number) => string): string {
-  if (!reply?.items.length) return text
-  return reply.items.map((quote, index) => {
-    const source = quote.source ? ` · #${quote.source.sequence}` : ''
-    const body = quote.text.replace(/\r\n?/g, '\n').split('\n').map(line => `> ${line}`).join('\n')
-    return `${quote.source ? '' : '> '}${label(quote, index + 1)}${source}\n${body}`
-  }).join('\n\n') + '\n\n' + text
+const quoteLines = (text: string) => text.replace(/\r\n?/g, '\n').split('\n').map(line => `> ${line}`).join('\n')
+
+export function formatQuotedReply(text: string, reply: QuotedReply | null, t: TranslateQuote) {
+  if (!reply?.items.length) return { content: text, items: reply?.items ?? [] }
+  const headers = reply.items.map((_, i) => t('quoteNumber', { number: i + 1 }))
+  const blocks = reply.items.map((quote, i) => `${headers[i]}\n${quoteLines(quote.text)}`)
+  const suffix = `\n\n${text}`
+  const base = blocks.join('\n\n') + suffix
+  if (!reply.items.some(quote => quote.hint)) return { content: base, items: reply.items }
+  // Optional text (including labels) must not spend more than 288 bytes or push
+  // an otherwise valid message over the server's 8 KiB input limit.
+  let budget = Math.min(288, 8192 - size(base))
+  const items = reply.items.map((quote, i) => {
+    if (!quote.hint) return quote
+    const hint = readHint(quote.hint)
+    if (hint && budget > 0) {
+      const block = `${headers[i]}\n${quoteLines(quoteHintLabel(hint, t))}\n${quoteLines(t('quoteSelectedOriginal', { text: quote.text }))}`
+      const extra = size(block) - size(blocks[i]!)
+      if (extra <= budget) {
+        budget -= extra
+        blocks[i] = block
+        return quote
+      }
+    }
+    return { ...quote, hint: undefined }
+  })
+  return { content: blocks.join('\n\n') + suffix, items }
 }

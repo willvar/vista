@@ -2,7 +2,7 @@
 import { nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button as VButton } from './ui'
-import type { QuotedExcerpt } from './state/quotedReply'
+import { quoteHintLabel, type QuotedExcerpt } from './state/quotedReply'
 import { useWorkspace } from './composables/useWorkspace'
 
 const props = defineProps<{ quotes: QuotedExcerpt[]; disabled: boolean }>()
@@ -41,7 +41,10 @@ function toggle(id: number) {
           </button>
           <span v-else class="sender-quote-label">{{ t(quote.role === 'assistant' ? 'quotedReply' : 'quotedMessage') }}</span>
         </div>
-        <p :id="`quote-preview-${quote.id}`" :class="{ expanded: expanded.has(quote.id) }">{{ quote.text }}</p>
+        <div :id="`quote-preview-${quote.id}`">
+          <p :class="{ expanded: expanded.has(quote.id) }">{{ quote.text }}</p>
+          <small v-if="quote.hint && expanded.has(quote.id)" class="sender-quote-hint">{{ quoteHintLabel(quote.hint, t) }}</small>
+        </div>
         <button type="button" class="sender-quote-toggle" :aria-expanded="expanded.has(quote.id)" :aria-controls="`quote-preview-${quote.id}`" @click="toggle(quote.id)">{{ t(expanded.has(quote.id) ? 'collapseQuote' : 'expandQuote') }}</button>
       </div>
       <v-button variant="text" class="icon-button sender-quote-remove icon-close" :aria-label="t('removeQuoteNumber', { number: index + 1 })" :disabled="disabled" @click="emit('remove', quote.id)">×</v-button>
@@ -63,6 +66,7 @@ function toggle(id: number) {
 .sender-quote-source:focus-visible,.sender-quote-toggle:focus-visible{outline:var(--focus-outline,2px solid var(--accent));outline-offset:2px}
 .sender-quote-body p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin:0;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.6}
 .sender-quote-body p.expanded{display:block;overflow:visible}
+.sender-quote-hint{display:block;margin-top:4px;color:var(--muted);overflow-wrap:anywhere}
 .sender-quote-toggle{margin-top:4px;color:var(--accent)}
 @media(max-height:520px){
   .sender-quotes{gap:6px;max-height:calc(var(--viewport-height) * .25);margin:6px 8px 0}

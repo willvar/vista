@@ -440,7 +440,7 @@ test('quoted selections preserve the draft and become ordinary persisted user co
   assert.equal(conversation.draft.value, 'Explain this part.')
   assert.deepEqual(JSON.parse(saved.get(quoteStoragePrefix + 'a')!).items, conversation.quotedTexts.value)
   await conversation.send()
-  assert.deepEqual(sent, [{ content: '> Quote 1 · quotedReply\n> First line\n> 第二行 café 🙂\n\nExplain this part.',
+  assert.deepEqual(sent, [{ content: 'Quote 1\n> First line\n> 第二行 café 🙂\n\nExplain this part.',
     modelKey: 'example', reasoningEffort: 'low', processingTier: '', images: [] }])
   assert.equal(conversation.messages.value.at(-1)?.content, sent[0]!.content)
   assert.equal(conversation.quotedTexts.value.length, 0)
@@ -461,7 +461,7 @@ test('sending a restored legacy quote preserves its full text and exposes the qu
   conversation.draft.value = 'Explain the new question.'
   await conversation.send()
   assert.equal(posted.length, 1)
-  assert.equal(posted[0]!.content, '> Quote 1 · quotedReply\n> Old context\n> \n> 第二段\n\nExplain the new question.')
+  assert.equal(posted[0]!.content, 'Quote 1\n> Old context\n> \n> 第二段\n\nExplain the new question.')
   assert.equal(conversation.messages.value.at(-1)?.content, posted[0]!.content)
   assert.equal(sentMessageBody(posted[0]!.content), 'Explain the new question.')
   assert.equal(saved.has(quoteStoragePrefix + 'a'), false)
@@ -491,7 +491,7 @@ test('quotes survive session changes and failed sends, and removing a quote pres
   conversation.removeQuote(1)
   assert.deepEqual(conversation.quotedTexts.value.map(quote => quote.id), [2])
   await conversation.send()
-  assert.equal(posted.at(-1), '> Quote 1 · quotedMessage\n> Another quote\n\nQuestion A')
+  assert.equal(posted.at(-1), 'Quote 1\n> Another quote\n\nQuestion A')
   assert.equal(conversation.quotedTexts.value[0]?.id, 2, 'Sending a failed draft does not change stable quote identity')
   conversation.removeQuote(2)
   assert.equal(conversation.draft.value, 'Question A')
