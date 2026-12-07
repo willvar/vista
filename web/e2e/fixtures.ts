@@ -51,7 +51,7 @@ const execute = promisify(execFile)
 let catalogFixture: string | undefined
 function modelCatalogFixture() {
   if (catalogFixture !== undefined) return catalogFixture
-  const catalog = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../internal/provider/omp_models.json'), 'utf8'))
+  const catalog = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../internal/testcatalog/testdata/omp-models.json'), 'utf8'))
   const reasoning = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../internal/testcatalog/testdata/reasoning.json'), 'utf8'))
   const providers = Object.fromEntries(Object.keys(reasoning).sort().map(provider => [provider,
     Object.fromEntries(Object.keys(reasoning[provider]).sort().map(id => [id, reasoning[provider][id]]))]))
@@ -60,9 +60,10 @@ function modelCatalogFixture() {
   return catalogFixture = JSON.stringify(catalog)
 }
 
-type NativeOptions = { configuredProvider: boolean; additionalModelIDs: string[]; advertisedReasoningEfforts: string[] | undefined; imageModel: boolean; budgetModel: boolean; replyWithPrompt: boolean; followUpTool: boolean; questionTool: boolean; instructionTool: boolean; sessionActionTool: boolean; progressCalls: number; longProgress: boolean; terminalReasoning: boolean; interleavedOutput: boolean; emptyReply: boolean; detachedTask: boolean; backgroundProcess: boolean; fileChanges: boolean; providerOutput: ProviderOutput | undefined; modelFailure: ModelFailure | undefined }
+type NativeOptions = { installedCatalog: boolean; configuredProvider: boolean; additionalModelIDs: string[]; advertisedReasoningEfforts: string[] | undefined; imageModel: boolean; budgetModel: boolean; replyWithPrompt: boolean; followUpTool: boolean; questionTool: boolean; instructionTool: boolean; sessionActionTool: boolean; progressCalls: number; longProgress: boolean; terminalReasoning: boolean; interleavedOutput: boolean; emptyReply: boolean; detachedTask: boolean; backgroundProcess: boolean; fileChanges: boolean; providerOutput: ProviderOutput | undefined; modelFailure: ModelFailure | undefined }
 
 const nativeDefaults: NativeOptions = {
+  installedCatalog: true,
   configuredProvider: true,
   additionalModelIDs: [],
   advertisedReasoningEfforts: undefined,
@@ -89,7 +90,7 @@ const nativeDefaults: NativeOptions = {
 // persistent data; ordinary cases retain the same per-test lifecycle.
 export const nativeFixture = {
   async use(options: Partial<NativeOptions>, use: (vista: VistaFixture, stop: () => Promise<string>) => Promise<void>, seed?: string) {
-    const { configuredProvider, additionalModelIDs, advertisedReasoningEfforts, imageModel, budgetModel, replyWithPrompt, followUpTool, questionTool, instructionTool, sessionActionTool, progressCalls, longProgress, terminalReasoning, interleavedOutput, emptyReply, detachedTask, backgroundProcess, fileChanges, providerOutput, modelFailure } = { ...nativeDefaults, ...options }
+    const { installedCatalog, configuredProvider, additionalModelIDs, advertisedReasoningEfforts, imageModel, budgetModel, replyWithPrompt, followUpTool, questionTool, instructionTool, sessionActionTool, progressCalls, longProgress, terminalReasoning, interleavedOutput, emptyReply, detachedTask, backgroundProcess, fileChanges, providerOutput, modelFailure } = { ...nativeDefaults, ...options }
     if (!process.env.VISTA_CHROME) throw new Error('Set VISTA_CHROME to the isolated test browser executable')
     const binary = resolve(process.env.VISTA_BIN || join(import.meta.dirname, '../../bin/vista'))
     const root = resolve(import.meta.dirname, '../.vista/test-state')
@@ -439,7 +440,7 @@ export const nativeFixture = {
     mkdirSync(configDirectory, { mode: 0o700 })
     if (seed) restoreHistoryState(seed, join(configDirectory, 'state'))
     // Reasoning tests consume explicit models.dev controls, never OMP's inferred tiers.
-    writeFileSync(join(configDirectory, 'omp-models.json'), modelCatalogFixture(), { mode: 0o600 })
+    if (installedCatalog) writeFileSync(join(configDirectory, 'omp-models.json'), modelCatalogFixture(), { mode: 0o600 })
     // Catalog scheduling has its own mocked tests; ordinary UI fixtures stay offline.
     writeFileSync(join(configDirectory, 'model-catalog-status.json'), JSON.stringify({ nextCheckAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() }), { mode: 0o600 })
     writeFileSync(join(configDirectory, 'models.json'), JSON.stringify(configuredProvider
@@ -501,6 +502,7 @@ export const nativeFixture = {
 }
 
 export const test = base.extend<NativeOptions & { vista: VistaFixture }>({
+  installedCatalog: [true, { option: true }],
   configuredProvider: [true, { option: true }],
   additionalModelIDs: [[], { option: true }],
   advertisedReasoningEfforts: [undefined, { option: true }],
@@ -521,8 +523,8 @@ export const test = base.extend<NativeOptions & { vista: VistaFixture }>({
   fileChanges: [false, { option: true }],
   providerOutput: [undefined, { option: true }],
   modelFailure: [undefined, { option: true }],
-  vista: async ({ configuredProvider, additionalModelIDs, advertisedReasoningEfforts, imageModel, budgetModel, replyWithPrompt, followUpTool, questionTool, instructionTool, sessionActionTool, progressCalls, longProgress, terminalReasoning, interleavedOutput, emptyReply, detachedTask, backgroundProcess, fileChanges, providerOutput, modelFailure }, use) => {
-    await nativeFixture.use({ configuredProvider, additionalModelIDs, advertisedReasoningEfforts, imageModel, budgetModel, replyWithPrompt, followUpTool, questionTool, instructionTool, sessionActionTool, progressCalls, longProgress, terminalReasoning, interleavedOutput, emptyReply, detachedTask, backgroundProcess, fileChanges, providerOutput, modelFailure }, use)
+  vista: async ({ installedCatalog, configuredProvider, additionalModelIDs, advertisedReasoningEfforts, imageModel, budgetModel, replyWithPrompt, followUpTool, questionTool, instructionTool, sessionActionTool, progressCalls, longProgress, terminalReasoning, interleavedOutput, emptyReply, detachedTask, backgroundProcess, fileChanges, providerOutput, modelFailure }, use) => {
+    await nativeFixture.use({ installedCatalog, configuredProvider, additionalModelIDs, advertisedReasoningEfforts, imageModel, budgetModel, replyWithPrompt, followUpTool, questionTool, instructionTool, sessionActionTool, progressCalls, longProgress, terminalReasoning, interleavedOutput, emptyReply, detachedTask, backgroundProcess, fileChanges, providerOutput, modelFailure }, use)
   },
   page: async ({ page, vista }, use) => {
     await page.goto(vista.origin + '/')

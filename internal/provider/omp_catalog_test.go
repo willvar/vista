@@ -2,11 +2,21 @@ package provider
 
 import (
 	"encoding/json"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"vista/internal/testcatalog"
 )
+
+func TestMain(m *testing.M) {
+	if err := testcatalog.LoadBaseline(LoadOMPCatalog); err != nil {
+		panic(err)
+	}
+	os.Exit(m.Run())
+}
 
 func TestOMPCatalogRetainsSizeAndCountValidation(t *testing.T) {
 	for _, count := range []int{0, CurrentOMPCatalog().data.ModelCount + 1, 20001} {
@@ -30,7 +40,7 @@ func TestOMPCatalogRetainsSizeAndCountValidation(t *testing.T) {
 	}
 }
 
-func TestOMPCatalogSnapshotIsEmbeddedAndProviderAware(t *testing.T) {
+func TestLoadedOMPCatalogSnapshotIsProviderAware(t *testing.T) {
 	if revision := OMPCatalogRevision(); revision != "602b6c812fa9ef774f359f1e399a09d30ee2eaca" {
 		t.Fatalf("OMP snapshot revision: %q", revision)
 	}

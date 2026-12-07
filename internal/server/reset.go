@@ -16,7 +16,6 @@ import (
 	"vista/internal/configstore"
 	"vista/internal/mcphost"
 	"vista/internal/platform"
-	"vista/internal/provider"
 )
 
 // appHandler keeps the listener and instance lock while replacing a generation
@@ -198,10 +197,6 @@ func (h *appHandler) reset(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := clearUserData(h.app.configDir, h.app.dir); err != nil {
 		http.Error(w, fmt.Sprintf("reset incomplete; retry reset: %v", err), http.StatusInternalServerError)
-		return
-	}
-	if err := provider.RestoreBundledOMPCatalog(); err != nil {
-		http.Error(w, fmt.Sprintf("could not restore bundled model metadata: %v", err), http.StatusInternalServerError)
 		return
 	}
 	app, err := h.open()

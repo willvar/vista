@@ -690,7 +690,7 @@ export default {
   "modelCatalogCount": "모델 {count}개",
   "modelCatalogMetadataCount": "모델 메타데이터 {count}개",
   "modelCatalogHint": "OMP와 models.dev의 모델 이름, 기능 및 추론 옵션을 함께 업데이트합니다. Vista를 다시 시작하지 않아도 새 실행부터 적용됩니다.",
-  "modelCatalogBundled": "Vista 내장 카탈로그 사용 중",
+  "modelCatalogEmpty": "아직 다운로드한 모델 카탈로그가 없습니다",
   "modelCatalogUpdatedAt": "업데이트: {time}",
   "modelCatalogCheckedAt": "마지막 확인: {time}",
   "modelCatalogNextCheckAt": "다음 확인: {time}",

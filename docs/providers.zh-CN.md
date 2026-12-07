@@ -123,13 +123,13 @@ models.dev 的输入／输出模态和专用类别独立于对话协议准入。
 
 | 来源 | 用途 |
 | --- | --- |
-| [内置 OMP 快照](../internal/provider/omp_models.json) | 离线模型覆盖、基本资料、限制和 API 判别信息 |
+| Oh My Pi 在线目录 | 基本资料、限制和 API 判别信息 |
 | models.dev 在线目录 | 模型资料及显式推理控制的主要来源，合并前独立保存 |
 | [服务商路由](../internal/provider/catalog_providers.csv) | Vista 协议包、端点及凭据环境变量 |
 | [路由覆盖](../internal/provider/catalog_overrides.csv) | 必需的模型级协议或端点差异 |
 | [生成的回归基准](../scripts/provider_matrix/testdata/catalog.csv) | 确定性的路由／配置对照，不是真实请求结果 |
 
-[快照生成器](../scripts/build_omp_model_catalog.py)接收明确的 OMP checkout，普通构建不通过它联网抓取。运行时检查整体更新 OMP 和 models.dev。合并按精确服务商／模型 ID 匹配，不通过去掉 free 后缀或近似型号复制能力。匹配条目的名称、输入能力、推理支持及显式控制以 models.dev 为准；OMP 补齐未知限制和工具支持，并保留 models.dev 中缺少的模型。已有 OMP API 判别信息仍用于传输提示。协议路由、端点和认证由 Vista 管理，models.dev 的端点和认证不进入路由。
+[快照生成器](../scripts/build_omp_model_catalog.py)接收指定的 OMP checkout，生成[测试夹具](../internal/testcatalog/testdata/omp-models.json)，构建不会内嵌它。运行时检查整体更新 OMP 和 models.dev。合并按精确服务商／模型 ID 匹配，不通过去掉 free 后缀或近似型号复制能力。匹配条目的名称、输入能力、推理支持及显式控制以 models.dev 为准；OMP 补齐未知限制和工具支持，并保留 models.dev 中缺少的模型。已有 OMP API 判别信息仍用于传输提示。协议路由、端点和认证由 Vista 管理，models.dev 的端点和认证不进入路由。
 
 生成器与运行时读取器都支持 OMP 第 1 版压缩目录，包括共享节点、服务商公共字段及布尔位图。
 仅保留 Vista 使用的稳定元数据，不导入 OMP 传输兼容配置的基值和差量。
@@ -143,6 +143,8 @@ models.dev 的输入／输出模态和专用类别独立于对话协议准入。
 Zen、自定义、Copilot 和本地发现仍决定账号／服务可用性。元数据本身不能证明特定中转的工具、图片、推理或上下文容量，超限处理[独立于目录限制](./context-compaction.zh-CN.md)。
 
 ## 下载与安装
+
+Vista 不内置模型目录。首次安装或完整重置后，目录在第一次下载成功前为空；启动时会加载已下载的目录。目录为空时，依赖该元数据的模型不可用，明确配置的自定义模型仍可使用。
 
 [OMP 下载](../internal/provider/omp_catalog_update.go)先通过 GitHub Contents API 获取文件 SHA，再随机尝试 GitHub Raw 和 jsDelivr，字节必须匹配 Git blob SHA。同版本跳过 OMP 文件下载，但仍检查 models.dev。
 
@@ -158,7 +160,7 @@ Zen、自定义、Copilot 和本地发现仍决定账号／服务可用性。元
 
 适配器保留通用正文／工具配对，处理协议特有回放字段。服务商已执行的托管调用保存 opaque ID，不再作为本地工具执行。超过解析器来源数量上限的引用被忽略，不导致整流失败。HTTP／流处理共用 [model_http.go](../internal/provider/model_http.go) 的错误、取消及缓冲规则；明确超限进入压缩，普通失败不重放工具副作用。
 
-修改内置目录或路由后重新生成确定性基准：
+修改 OMP 测试夹具或路由后重新生成确定性路由基准：
 
 ```sh
 GOWORK=off go run ./scripts/provider_matrix > scripts/provider_matrix/testdata/catalog.csv

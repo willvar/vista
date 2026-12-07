@@ -2,13 +2,11 @@ package provider
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"sort"
-	"sync"
 	"sync/atomic"
 
 	modelcfg "vista/internal/model"
@@ -55,13 +53,9 @@ type ompCatalogFile struct {
 	ModelsDev  *modelsDevCatalog              `json:"modelsDev,omitempty"`
 }
 
-//go:embed omp_models.json
-var bundledOMPCatalog []byte
-
 var (
-	ompCatalogOnce sync.Once
-	ompCatalogData atomic.Pointer[OMPCatalogSnapshot]
-	ompCatalogErr  error
+	emptyOMPCatalog OMPCatalogSnapshot
+	ompCatalogData  atomic.Pointer[OMPCatalogSnapshot]
 )
 
 // OMPCatalogSnapshot is a validated immutable catalog. Downloads can be checked
@@ -72,14 +66,6 @@ type OMPCatalogSnapshot struct {
 }
 
 const maxOMPCatalogBytes = 8 << 20
-
-func loadOMPCatalog() {
-	catalog, err := decodeOMPCatalog(bundledOMPCatalog)
-	ompCatalogErr = err
-	if err == nil {
-		ompCatalogData.Store(catalog)
-	}
-}
 
 func decodeOMPCatalog(data []byte) (*OMPCatalogSnapshot, error) {
 	var catalog ompCatalogFile
@@ -191,27 +177,17 @@ func validEffortValue(value string) bool {
 	}
 }
 
-// CurrentOMPCatalog returns the active, immutable metadata snapshot.
+// CurrentOMPCatalog returns the active, immutable metadata snapshot. Until a
+// snapshot is installed, callers see an empty catalog.
 func CurrentOMPCatalog() *OMPCatalogSnapshot {
-	ompCatalogOnce.Do(loadOMPCatalog)
-	return ompCatalogData.Load()
-}
-
-// RestoreBundledOMPCatalog drops downloaded metadata from the active process
-// after a full reset, without fetching any external catalog.
-func RestoreBundledOMPCatalog() error {
-	catalog, err := decodeOMPCatalog(bundledOMPCatalog)
-	if err == nil {
-		catalog.Activate()
+	if catalog := ompCatalogData.Load(); catalog != nil {
+		return catalog
 	}
-	return err
+	return &emptyOMPCatalog
 }
 
-func ensureOMPCatalog() bool { return CurrentOMPCatalog() != nil }
-
-// Activate publishes a fully validated snapshot in a single operation.
+// Activate publishes an immutable snapshot in a single operation.
 func (catalog *OMPCatalogSnapshot) Activate() {
-	ompCatalogOnce.Do(loadOMPCatalog)
 	ompCatalogData.Store(catalog)
 }
 

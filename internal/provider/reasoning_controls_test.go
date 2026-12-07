@@ -152,7 +152,7 @@ func TestReasoningControlsSurviveSaveAndReload(t *testing.T) {
 	if err := CurrentOMPCatalog().Save(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := RestoreBundledOMPCatalog(); err != nil {
+	if err := LoadOMPCatalog(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	if err := LoadOMPCatalog(dir); err != nil {

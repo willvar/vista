@@ -4,13 +4,15 @@ import { settleLayout } from './layout-ready'
 import { test, expect } from './fixtures'
 import type { OMPCatalogInfo } from '@vista/client'
 
+test.use({ installedCatalog: false })
+
 function recordCheck(info: OMPCatalogInfo, automatic = false): OMPCatalogInfo {
   return { ...info, history: [{ checkedAt: info.checkedAt!, automatic, changed: !!info.lastCheckChanged, error: info.checkError,
     revision: info.revision, modelsDevRevision: info.modelsDevRevision, modelCount: info.modelCount, providerCount: info.providerCount, updatedAt: info.updatedAt }, ...info.history || []] }
 }
 
 test('OMP and models.dev updates live in About while Models manages connections', async ({ page, vista }, testInfo) => {
-  let info: OMPCatalogInfo = { revision: 'a'.repeat(40), modelsDevRevision: '', modelCount: 5673, providerCount: 78, updatedAt: '' }
+  let info: OMPCatalogInfo | undefined
   let release: (() => void) | undefined
   let posts = 0
   await page.route('**/api/model-catalog', async route => {
@@ -19,7 +21,8 @@ test('OMP and models.dev updates live in About while Models manages connections'
       await new Promise<void>(resolve => { release = resolve })
       info = recordCheck({ revision: 'b'.repeat(40), modelsDevRevision: 'c'.repeat(64), modelCount: 9000, providerCount: 240, updatedAt: '2026-10-17T15:00:00Z', checkedAt: '2026-10-18T02:00:00Z', nextCheckAt: '2026-10-19T02:07:00Z', lastCheckChanged: true })
       await route.fulfill({ json: { ...info, changed: true } })
-    } else await route.fulfill({ json: info })
+    } else if (info) await route.fulfill({ json: info })
+    else await route.continue()
   })
   try {
     await page.goto(vista.origin + '/settings/models')
@@ -33,12 +36,11 @@ test('OMP and models.dev updates live in About while Models manages connections'
     await expect(page).toHaveURL(/\/settings\/about$/)
     await expect(settings.getByRole('switch', { name: 'Debug mode', exact: true })).toHaveCount(0)
     await expect(settings.getByRole('button', { name: 'Advanced settings', exact: true })).toBeVisible()
-    await expect(catalog.locator('.omp-catalog-heading small')).toHaveText('5673 model metadata entries')
-    await expect(catalog).not.toContainText('aaaaaaa')
-    await expect(catalog).toContainText('bundled with Vista')
+    await expect(catalog.locator('.omp-catalog-heading small')).toHaveText('0 model metadata entries')
+    await expect(catalog).toContainText('No model catalog downloaded yet')
     await catalog.getByRole('button', { name: 'Update history', exact: true }).click()
     const history = page.getByRole('dialog', { name: 'Update history', exact: true })
-    await expect(history.locator('.omp-catalog-current-versions')).toHaveText('OMP aaaaaaa')
+    await expect(history.locator('.omp-catalog-current-versions')).toHaveCount(0)
     await expect(history).toContainText('No checks in the last 7 days.')
     await expect(history).toHaveAttribute('data-state', 'open')
     await page.screenshot({ path: testInfo.outputPath('model-catalog-history-empty.png'), animations: 'disabled' })
@@ -55,6 +57,7 @@ test('OMP and models.dev updates live in About while Models manages connections'
     await expect(catalog.getByRole('status')).toHaveCount(0)
     await expect(catalog.locator('.omp-catalog-heading small')).toHaveText('9000 model metadata entries')
     await expect(catalog).not.toContainText(/bbbbbbb|ccccccc/)
+    await expect(catalog).not.toContainText('No model catalog downloaded yet')
     await expect(catalog).not.toContainText('Last checked')
     await expect(catalog).not.toContainText('Next check')
     await expect(catalog).not.toContainText('Update OMP and models.dev together')

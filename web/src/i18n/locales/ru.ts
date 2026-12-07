@@ -690,7 +690,7 @@ export default {
   "modelCatalogCount": "Моделей: {count}",
   "modelCatalogMetadataCount": "Записей метаданных моделей: {count}",
   "modelCatalogHint": "Обновляет OMP и models.dev: названия, возможности и уровни рассуждений. Новые запуски используют обновление без перезапуска Vista.",
-  "modelCatalogBundled": "Используется каталог из поставки Vista",
+  "modelCatalogEmpty": "Каталог моделей ещё не загружен",
   "modelCatalogUpdatedAt": "Обновлён {time}",
   "modelCatalogCheckedAt": "Последняя проверка {time}",
   "modelCatalogNextCheckAt": "Следующая проверка {time}",

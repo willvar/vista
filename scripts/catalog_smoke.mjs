@@ -25,7 +25,7 @@ await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve))
 const vistaConfig = join(state, 'vista')
 mkdirSync(vistaConfig, { mode: 0o700 })
 writeFileSync(join(vistaConfig, 'models.json'), JSON.stringify({ default: 'deepseek', models: [{ key: 'deepseek', provider: 'catalog', providerId: 'deepseek', id: 'deepseek-flash', baseUrl: `http://127.0.0.1:${provider.address().port}/v1` }] }), { mode: 0o600 })
-prepareVistaTestConfig(state)
+prepareVistaTestConfig(state, { catalog: true })
 const env = { ...process.env, VISTA_PORT: await availableVistaPort(), XDG_CONFIG_HOME: state, TMPDIR: state, VISTA_NO_BROWSER: '1', DEEPSEEK_API_KEY: 'private-catalog-key' }
 let started = false
 try {

@@ -639,7 +639,7 @@ export default { ...base, ...{
   "modelCatalogCount": "{count} 個模型",
   "modelCatalogMetadataCount": "{count} 個模型後設資料",
   "modelCatalogHint": "同時更新 OMP 和 models.dev 的模型名稱、能力及推理檔位，新執行自動使用，無需重啟 Vista。",
-  "modelCatalogBundled": "當前使用 Vista 內建目錄",
+  "modelCatalogEmpty": "尚未下載模型目錄",
   "modelCatalogUpdatedAt": "更新於 {time}",
   "modelCatalogCheckedAt": "上次檢查 {time}",
   "modelCatalogNextCheckAt": "下次檢查 {time}",

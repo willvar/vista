@@ -78,6 +78,14 @@ func RunInProcess(ctx context.Context, configDir string, commands io.Reader, res
 }
 
 func runIO(parent context.Context, configDir string, commands io.Reader, results io.Writer, process bool) (runErr error) {
+	var deviceDir string
+	if process {
+		var err error
+		deviceDir, err = appdirs.DeviceConfig()
+		if err != nil {
+			return err
+		}
+	}
 	if _, err := fmt.Fprintln(results, "READY"); err != nil {
 		return err
 	}
@@ -392,7 +400,14 @@ func runIO(parent context.Context, configDir string, commands io.Reader, results
 			defer close(runDone)
 			defer cancel()
 			if process {
-				if err := provider.LoadOMPCatalog(configDir); err != nil {
+				catalogDir := configDir
+				// A workspace without its own download uses the device catalog.
+				if configDir != deviceDir {
+					if _, err := os.Stat(provider.OMPCatalogPath(configDir)); errors.Is(err, os.ErrNotExist) {
+						catalogDir = deviceDir
+					}
+				}
+				if err := provider.LoadOMPCatalog(catalogDir); err != nil {
 					log.Printf("Worker retaining current OMP catalog: %v", err)
 				}
 			}

@@ -95,7 +95,7 @@ func FetchOMPCatalog(ctx context.Context, client *http.Client) (*OMPCatalogSnaps
 	if decoded, err := hex.DecodeString(version.SHA); err != nil || len(decoded) != 20 {
 		return nil, errors.New("OMP returned an invalid catalog revision")
 	}
-	if current := CurrentOMPCatalog(); current != nil && current.data.Revision == version.SHA {
+	if current := CurrentOMPCatalog(); current.data.Revision == version.SHA {
 		return current, nil
 	}
 	return fetchCatalogMirrors(ctx, "OMP", []string{ompCatalogRawURL, ompCatalogCDNURL}, func(ctx context.Context, url string) (*OMPCatalogSnapshot, error) {
@@ -202,6 +202,7 @@ func LoadOMPCatalog(dir string) error {
 	path := OMPCatalogPath(dir)
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
+		emptyOMPCatalog.Activate()
 		return nil
 	}
 	if err != nil {

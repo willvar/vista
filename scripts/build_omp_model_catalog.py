@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Build Vista's compact snapshot from oh-my-pi's generated models.json.
+"""Build Vista's compact test fixture from oh-my-pi's generated models.json.
 
 OMP's committed models.json contains transport-specific fields that Vista
 cannot consume directly.  This script keeps the stable model identity,
 display name, capabilities, limits, and thinking policy while dropping runtime
 telemetry, pricing, headers, and protocol compatibility details.
 
-The input is intentionally explicit instead of fetched by the build.  A
-release can therefore be reproduced from a reviewed OMP checkout and the
-resulting snapshot remains available when the network is offline.
+The input is a reviewed OMP checkout. Tests use the recorded fixture offline;
+Vista builds do not embed it.
 """
 
 from __future__ import annotations
@@ -22,7 +21,7 @@ from typing import Any, NoReturn
 
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DEFAULT_OUTPUT = ROOT / "internal" / "provider" / "omp_models.json"
+DEFAULT_OUTPUT = ROOT / "internal" / "testcatalog" / "testdata" / "omp-models.json"
 MAX_MODELS = 20000
 EFFORTS = {"minimal", "low", "medium", "high", "xhigh", "max"}
 MODALITIES = {"text", "image", "audio", "video", "pdf"}

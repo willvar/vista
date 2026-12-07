@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"vista/internal/mcphost"
+	"vista/internal/provider"
+	"vista/internal/testcatalog"
 )
 
 func TestMain(m *testing.M) {
@@ -17,6 +19,9 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		os.Exit(0)
+	}
+	if err := testcatalog.LoadBaseline(provider.LoadOMPCatalog); err != nil {
+		panic(err)
 	}
 	os.Exit(m.Run())
 }

@@ -27,7 +27,7 @@ await new Promise(resolve => inventory.listen(0, '127.0.0.1', resolve))
 const vistaConfig = join(state, 'vista')
 mkdirSync(vistaConfig, { mode: 0o700 })
 writeFileSync(join(vistaConfig, 'models.json'), JSON.stringify({ default: 'copilot', models: [{ key: 'copilot', provider: 'catalog', providerId: 'github-copilot', id: 'gpt-6-sol', apiKey: 'test-copilot-token', baseUrl: `http://127.0.0.1:${inventory.address().port}` }] }), { mode: 0o600 })
-prepareVistaTestConfig(state)
+prepareVistaTestConfig(state, { catalog: true })
 const env = { ...process.env, VISTA_PORT: await availableVistaPort(), XDG_CONFIG_HOME: state, TMPDIR: state, VISTA_NO_BROWSER: '1' }
 try {
   const began = Date.now()

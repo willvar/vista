@@ -134,7 +134,7 @@ export const regionalOverrides = {
     "delete": "Eliminar",
     "deleteSessionConfirm": "Eliminar {title} e seu histórico? Todos os ramos serão eliminados permanentemente.",
     "awaitingAnswer": "A aguardar sua resposta",
-    "modelCatalogBundled": "A usar o catálogo incluído no Vista",
+    "modelCatalogEmpty": "Ainda não foi descarregado nenhum catálogo de modelos",
     "modelCatalogUpdating": "A atualizar…",
     "skillsSettingsHint": "Gira habilidades que as sessões podem descobrir e ler quando necessário. Ficheiros e recursos ficam neste dispositivo.",
     "skillsSearch": "Pesquisar habilidades",

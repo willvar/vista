@@ -26,6 +26,11 @@ func Config() (string, error) {
 	if workerConfigDir != "" {
 		return workerConfigDir, nil
 	}
+	return DeviceConfig()
+}
+
+// DeviceConfig is the shared configuration root even inside a workspace Worker.
+func DeviceConfig() (string, error) {
 	root, err := os.UserConfigDir()
 	if err != nil {
 		return "", err

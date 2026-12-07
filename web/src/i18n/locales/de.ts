@@ -690,7 +690,7 @@ export default {
   "modelCatalogCount": "{count} Modelle",
   "modelCatalogMetadataCount": "Modell-Metadateneinträge: {count}",
   "modelCatalogHint": "Aktualisiert OMP und models.dev für Modellnamen, Fähigkeiten und Denkstufen. Neue Läufe nutzen das Update ohne Neustart.",
-  "modelCatalogBundled": "Mit Vista ausgelieferter Katalog aktiv",
+  "modelCatalogEmpty": "Noch kein Modellkatalog heruntergeladen",
   "modelCatalogUpdatedAt": "Aktualisiert {time}",
   "modelCatalogCheckedAt": "Zuletzt geprüft {time}",
   "modelCatalogNextCheckAt": "Nächste Prüfung {time}",

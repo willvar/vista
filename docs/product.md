@@ -166,7 +166,7 @@ Typed settings APIs resolve bundles internally for runtime consumers and keep th
 About Vista presents these sections in order:
 
 1. Brand, version, and introduction.
-2. The model catalog.
+2. The [model catalog](./providers.md#download-and-installation), which is empty until Vista downloads it.
 3. Full reset, visible only in Debug mode.
 4. Restart Vista, visible whether or not Debug mode is enabled.
 5. Build information.

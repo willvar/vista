@@ -205,7 +205,7 @@ func TestOMPCatalogActivationIsSafeForConcurrentReaders(t *testing.T) {
 	readers.Wait()
 }
 
-func TestRestoreBundledCatalogDropsDownloadedMetadata(t *testing.T) {
+func TestMissingCatalogClearsLoadedMetadata(t *testing.T) {
 	original := CurrentOMPCatalog()
 	t.Cleanup(original.Activate)
 	revision := ompSourceRevision([]byte(ompTestSource))
@@ -220,13 +220,13 @@ func TestRestoreBundledCatalogDropsDownloadedMetadata(t *testing.T) {
 	if err := LoadOMPCatalog(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := RestoreBundledOMPCatalog(); err != nil {
+	if err := LoadOMPCatalog(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	if CurrentOMPCatalog().Info().Revision == revision {
-		t.Fatal("reset retained downloaded metadata")
+	if info := CurrentOMPCatalog().Info(); info != (OMPCatalogInfo{}) {
+		t.Fatalf("missing file left an active catalog: %+v", info)
 	}
-	// A later explicit reload must not be fooled by the pre-reset stat cache.
+	// A later explicit reload must not be fooled by the earlier stat cache.
 	if err := LoadOMPCatalog(dir); err != nil || CurrentOMPCatalog().Info().Revision != revision {
 		t.Fatalf("catalog could not reload after reset: %v", err)
 	}

@@ -79,14 +79,15 @@ defineExpose({ headerAction: computed(() => ({ label: checking.value ? 'modelCat
         <v-button variant="text" :disabled="loading" @click="openHistory"><IconHistory aria-hidden="true" />{{ t('modelCatalogHistory') }}</v-button>
       </div>
     </div>
-    <small v-if="catalog" class="omp-catalog-updated">{{ catalog.updatedAt ? t('modelCatalogUpdatedAt', { time: updatedAt(catalog.updatedAt) }) : t('modelCatalogBundled') }}</small>
+    <small v-if="catalog?.modelCount === 0" class="omp-catalog-updated">{{ t('modelCatalogEmpty') }}</small>
+    <small v-else-if="catalog?.updatedAt" class="omp-catalog-updated">{{ t('modelCatalogUpdatedAt', { time: updatedAt(catalog.updatedAt) }) }}</small>
     <v-alert v-if="error" type="error" role="alert" :message="error" />
   </section>
   <v-modal :open="historyOpen" @cancel="history.close" centered :z-index="1200" width="min(640px, calc(100vw - 2rem))" :title="t('modelCatalogHistory')" :footer="null" :styles="{ body: { maxHeight: 'calc(var(--viewport-height) * .7)', overflowY: 'auto' } }">
     <div class="omp-catalog-history">
       <div class="omp-catalog-history-summary">
         <p>{{ t('modelCatalogHint') }}</p>
-        <small v-if="catalog" class="omp-catalog-current-versions">OMP <span :title="catalog.revision">{{ catalog.revision.slice(0, 7) }}</span><template v-if="catalog.modelsDevRevision"> · models.dev <span :title="catalog.modelsDevRevision">{{ catalog.modelsDevRevision.slice(0, 7) }}</span></template></small>
+        <small v-if="catalog?.revision" class="omp-catalog-current-versions">OMP <span :title="catalog.revision">{{ catalog.revision.slice(0, 7) }}</span><template v-if="catalog.modelsDevRevision"> · models.dev <span :title="catalog.modelsDevRevision">{{ catalog.modelsDevRevision.slice(0, 7) }}</span></template></small>
         <small v-if="catalog?.checkedAt">{{ t('modelCatalogCheckedAt', { time: updatedAt(catalog.checkedAt) }) }}</small>
         <small v-if="catalog?.nextCheckAt">{{ t('modelCatalogNextCheckAt', { time: updatedAt(catalog.nextCheckAt) }) }}</small>
         <p>{{ t('modelCatalogSchedule') }}</p>
@@ -99,7 +100,7 @@ defineExpose({ headerAction: computed(() => ({ label: checking.value ? 'modelCat
             <span class="omp-catalog-outcome" :class="{ 'is-failed': record.error, 'is-changed': record.changed && !record.error }">{{ t(record.error ? 'modelCatalogFailed' : record.changed ? 'modelCatalogChanged' : 'modelCatalogUnchanged') }}</span>
           </div>
           <small>{{ t(record.automatic ? 'modelCatalogAutomaticCheck' : 'modelCatalogManualCheck') }} · {{ t('modelCatalogCount', { count: record.modelCount.toLocaleString(locale) }) }}</small>
-          <small class="omp-catalog-history-versions">OMP <span :title="record.revision">{{ record.revision.slice(0, 7) }}</span><template v-if="record.modelsDevRevision"> · models.dev <span :title="record.modelsDevRevision">{{ record.modelsDevRevision.slice(0, 7) }}</span></template></small>
+          <small v-if="record.revision" class="omp-catalog-history-versions">OMP <span :title="record.revision">{{ record.revision.slice(0, 7) }}</span><template v-if="record.modelsDevRevision"> · models.dev <span :title="record.modelsDevRevision">{{ record.modelsDevRevision.slice(0, 7) }}</span></template></small>
           <p v-if="record.error" class="omp-catalog-history-error">{{ record.error }}</p>
         </li>
       </ol>

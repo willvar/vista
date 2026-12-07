@@ -60,7 +60,7 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/(?:MessageUsage\.vue|ui\/replyUsagePreferences\.ts|pages\/SettingsPage\.vue)$|^internal\/store\/reply_timing\.go$/, ['replyUsage']],
   [/^web\/(?:index\.html|src\/(?:VistaMark\.vue|VistaStartupMark\.vue|brand\/))/, ['state-sync', 'appearance', 'about']],
   [/^web\/src\/(?:pages\/ConversationPage\.vue|composables\/useWorkspace\.ts)$/, ['conversation', 'sessions', 'sidebar']],
-  [/^internal\/(?:provider\/(?:reasoning_controls|session_reasoning|omp_catalog_update)\.go|modelcatalog\/custom_model_metadata\.go)$/, ['models', 'about', 'conversation']],
+  [/^internal\/(?:provider\/(?:reasoning_controls|session_reasoning|omp_catalog(?:_update)?)\.go|modelcatalog\/custom_model_metadata\.go)$/, ['models', 'about', 'conversation']],
   [/^web\/src\/composables\/routeLayers\.ts$|^web\/e2e\/controls\/LayerNavigation\.vue$/, ['navigation', 'about', 'models', 'skills', 'network', 'search', 'mcp', 'personalization']],
   [/^web\/src\/composables\/useDrawerSwipe\.ts$/, ['sidebar', 'navigation']],
   [/^web\/src\/(?:android-host-state\.ts|MessageFilePreview\.vue|File(?:Pdf|Text)Preview\.vue|composables\/(?:useMessage(?:Image|File)Route|useReplyImageNames)\.ts|ui\/(?:(?:filePreview|fileTextMarkup|imageDownload|markdown)\.ts|messageFile\.(?:ts|css)))$/, ['navigation', 'conversation']],
@@ -105,7 +105,7 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/(?:Skill)|^internal\/skill/, ['skills', 'conversation']],
   [/^web\/src\/MCP|^internal\/mcp/, ['mcp', 'conversation']],
   [/^web\/src\/(?:Search|WebPreview)|^internal\/web(?:search|fetch)/, ['search', 'conversation']],
-  [/^web\/src\/(?:About|Capacity|EnvironmentCheck|ResourceStorage|UserAgent|Reset|Restart)|^internal\/(?:capacity|useragent|buildinfo|server\/environment_check)/, ['about']],
+  [/^internal\/server\/(?:omp_catalog|model_catalog_updates)\.go$|^web\/src\/(?:About|OMPCatalog|Capacity|EnvironmentCheck|ResourceStorage|UserAgent|Reset|Restart)|^internal\/(?:capacity|useragent|buildinfo|server\/environment_check)/, ['about']],
   [/^web\/src\/(?:Statistics|Usage)|^internal\/(?:activity|usage)/, ['statistics']],
 ]
 

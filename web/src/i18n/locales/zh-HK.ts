@@ -308,7 +308,6 @@ export default { ...base, ...{
   "userAgentLoading": "正在加載 UA 設置…",
   "modelCatalogMetadataCount": "{count} 個模型元數據",
   "modelCatalogHint": "同時更新 OMP 和 models.dev 的模型名稱、能力及推理檔位，新執行自動使用，無需重啓 Vista。",
-  "modelCatalogBundled": "當前使用 Vista 內置目錄",
   "skillsSettingsHint": "管理智能體可按需讀取和使用的技能。",
   "skillsSearch": "搜索技能",
   "skillsLoading": "正在加載技能…",

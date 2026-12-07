@@ -123,13 +123,13 @@ Additional native transports include Mistral and Vercel AI Gateway. These are bu
 
 | Source | Purpose |
 | --- | --- |
-| [Bundled OMP snapshot](../internal/provider/omp_models.json) | Offline model coverage, basic metadata, limits, and API discriminators |
+| Oh My Pi online catalog | Basic metadata, limits, and API discriminators |
 | models.dev online catalog | Primary model metadata and explicit reasoning controls, kept separate before merging |
 | [Provider routes](../internal/provider/catalog_providers.csv) | Vista protocol packages, endpoints, and credential environment variables |
 | [Route overrides](../internal/provider/catalog_overrides.csv) | Required per-model protocol or endpoint differences |
 | [Generated regression fixture](../scripts/provider_matrix/testdata/catalog.csv) | Deterministic route/configuration comparison, not live-request results |
 
-The [snapshot generator](../scripts/build_omp_model_catalog.py) accepts an explicit OMP checkout; it is not run as a network step of ordinary builds. Runtime checks update OMP and models.dev together. Merge keys are exact provider/model IDs: free-suffix stripping or approximate model-name matching is not used to copy capabilities. For matching entries, models.dev supplies names, input capabilities, reasoning support, and explicit controls; OMP fills unknown limits and tool support and retains models absent from models.dev. Existing OMP API discriminators remain transport hints. Vista owns protocol routes, endpoints, and authentication; models.dev endpoints and authentication do not enter routing.
+The [snapshot generator](../scripts/build_omp_model_catalog.py) accepts an explicit OMP checkout and writes a [test fixture](../internal/testcatalog/testdata/omp-models.json); builds do not embed it. Runtime checks update OMP and models.dev together. Merge keys are exact provider/model IDs: free-suffix stripping or approximate model-name matching is not used to copy capabilities. For matching entries, models.dev supplies names, input capabilities, reasoning support, and explicit controls; OMP fills unknown limits and tool support and retains models absent from models.dev. Existing OMP API discriminators remain transport hints. Vista owns protocol routes, endpoints, and authentication; models.dev endpoints and authentication do not enter routing.
 
 Both the generator and runtime reader accept OMP's version-1 compact catalogs, including shared nodes, provider constants, and boolean masks.
 Only Vista's stable metadata subset is retained; OMP transport compatibility bases and deltas are not imported.
@@ -143,6 +143,8 @@ Native choices are encoded as declared, including explicit `off`; Default sends 
 Zen, custom, Copilot, and local discovery still decide account/service availability. Metadata alone does not certify tools, images, reasoning, or context size on a particular gateway. Context overflow handling is [independent of catalog limits](./context-compaction.md).
 
 ## Download and installation
+
+There is no bundled model catalog. A fresh installation or full reset starts with an empty catalog until the first successful download. Existing downloads are loaded at startup. Models that require this metadata are unavailable while the catalog is empty; explicitly configured custom models can still be used.
 
 [OMP downloads](../internal/provider/omp_catalog_update.go) first obtain the file SHA from GitHub Contents API. Raw GitHub and jsDelivr addresses are tried in shuffled order; downloaded bytes must match that Git blob SHA. An unchanged revision skips the OMP file download but still checks models.dev.
 
@@ -158,7 +160,7 @@ Both sources are staged and validated before atomic save to configuration-root `
 
 Adapters preserve portable text/tool pairs while handling protocol-specific replay fields. Provider-executed hosted calls keep opaque IDs and are never executed again as local tools. Extra citations beyond the parser's source limit are ignored rather than failing the whole response. HTTP/stream handling uses shared error, cancellation, and buffering rules in [model_http.go](../internal/provider/model_http.go). Explicit overflow enters compaction; ordinary failures do not replay tool effects.
 
-Regenerate the deterministic fixture after changing the bundled catalog or routes:
+Regenerate the deterministic route matrix after changing the OMP test fixture or routes:
 
 ```sh
 GOWORK=off go run ./scripts/provider_matrix > scripts/provider_matrix/testdata/catalog.csv

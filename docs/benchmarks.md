@@ -43,7 +43,8 @@ For a Codex connection, also copy its matching `codex-auth/<connectionId>.json`.
 Supply `--model-key` if the intended model is not the profile's default.
 Omit `--reasoning-effort` to use Vista's default or provide a supported value explicitly.
 
-The adapters transfer only the selected model, its matching Codex credential, and an optional `omp-models.json` catalog.
+The adapters transfer only the selected model, its matching Codex credential, and `omp-models.json` if present.
+Include the downloaded catalog when the selected model uses catalog routing; benchmark runs do not update it.
 GAIA also copies optional `search.json` network-query settings.
 Global instructions, memory, user skills, MCP connections, and other models are not transferred.
 Pending questions are not answered on the agent's behalf.

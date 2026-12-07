@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"vista/internal/appdirs"
 	"vista/internal/modelcatalog"
 	"vista/internal/platform"
 	"vista/internal/workerproto"
@@ -43,6 +44,11 @@ func (b *lockedBuffer) String() string {
 func TestWorkerAckHelper(t *testing.T) {
 	if os.Getenv("VISTA_WORKER_ACK_HELPER") != "1" {
 		return
+	}
+	if dir := os.Getenv("VISTA_WORKER_ACK_HELPER_CONFIG_DIR"); dir != "" {
+		if err := appdirs.BindWorkerConfigDir(dir); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

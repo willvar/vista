@@ -100,6 +100,48 @@ func catalogUpdateTestApp(t *testing.T) *App {
 	return app
 }
 
+func TestFirstCatalogDownloadRestoresSavedModel(t *testing.T) {
+	app := directoryTestApp(t)
+	original := provider.CurrentOMPCatalog()
+	t.Cleanup(original.Activate)
+	if err := provider.LoadOMPCatalog(app.configDir); err != nil {
+		t.Fatal(err)
+	}
+	// Older saved pins have no connection ID, but must still load before there
+	// is metadata to resolve their model and route.
+	raw := []byte(`{"default":"saved","models":[{"key":"saved","provider":"catalog","providerId":"openai","id":"gpt-6-luna","apiKey":"fixture"}]}`)
+	if err := configstore.Write(app.configDir, configstore.Models, raw); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := modelcatalog.Load(app.configDir)
+	if err != nil || resolved.Default != "saved" || !resolved.DefaultMissing() {
+		t.Fatalf("empty catalog could not retain the saved model: %+v (%v)", resolved, err)
+	}
+	app.baseModels, app.models = resolved, resolved
+	app.ompCatalogClient = &http.Client{Transport: catalogTestTransport(func(*http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("offline test")
+	})}
+	if changed, err := app.checkModelCatalog(context.Background(), true); changed || err == nil {
+		t.Fatalf("offline first check: changed=%v err=%v", changed, err)
+	}
+	if info := app.modelCatalogInfo(); info.OMPCatalogInfo != (provider.OMPCatalogInfo{}) || info.CheckError == "" {
+		t.Fatalf("failed first check should leave an empty catalog: %+v", info)
+	}
+	if _, err := os.Stat(provider.OMPCatalogPath(app.configDir)); !os.IsNotExist(err) {
+		t.Fatalf("failed first check created a catalog: %v", err)
+	}
+	app.ompCatalogClient = catalogTestClient(updatedCatalogSource)
+	if changed, err := app.checkModelCatalog(context.Background(), false); !changed || err != nil {
+		t.Fatalf("first successful download: changed=%v err=%v", changed, err)
+	}
+	if info := app.modelCatalogInfo(); info.ModelCount != 3 || info.Revision == "" || info.ModelsDevRevision == "" || info.UpdatedAt == "" || info.CheckError != "" {
+		t.Fatalf("first successful download did not install both sources: %+v", info)
+	}
+	if current := app.modelsSnapshot(); current.Default != "saved" || current.DefaultMissing() {
+		t.Fatalf("download did not restore the saved choice: %+v", current)
+	}
+}
+
 func TestOMPCatalogAPIUpdatesLiveModelsAndPersistsWithoutChangingConnections(t *testing.T) {
 	app := catalogUpdateTestApp(t)
 	before := map[string][]byte{}

@@ -177,9 +177,12 @@ func (c Catalog) DefaultMissing() bool {
 func projectSavedCatalog(dir string, raw Catalog, snapshot *provider.OMPCatalogSnapshot) (Catalog, error) {
 	resolved := raw
 	resolved.Models = slices.Clone(raw.Models)
+	noCatalog := snapshot.Info().Revision == ""
 	for i := range resolved.Models {
 		item := &resolved.Models[i]
-		if item.Provider == "catalog" && item.ConnectionID != "" && item.ID != "" && (item.catalogInventoryReference() || !snapshot.HasModel(item.ProviderID, item.ID)) {
+		// Legacy pins without a connection ID must also survive startup before
+		// the first download; keep the saved selection until metadata arrives.
+		if item.Provider == "catalog" && item.ID != "" && (noCatalog || item.ConnectionID != "" && (item.catalogInventoryReference() || !snapshot.HasModel(item.ProviderID, item.ID))) {
 			item.status = missingModelStatus
 		}
 		if item.Provider == "catalog" && (item.ConnectionOnly() || item.ModelUnavailable()) {

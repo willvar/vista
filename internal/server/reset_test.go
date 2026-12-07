@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"vista/internal/instance"
 	"vista/internal/provider"
 	"vista/internal/store"
+	"vista/internal/testcatalog"
 )
 
 func resetFixture(t *testing.T) (*appHandler, http.Handler) {
@@ -60,7 +62,29 @@ func TestResetAllReopensEmptyDataAndKeepsInstanceLock(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	h, handler := resetFixture(t)
+	readCatalog := func() provider.OMPCatalogInfo {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/model-catalog", nil))
+		var info provider.OMPCatalogInfo
+		if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("catalog status: %d %s (%v)", w.Code, w.Body, err)
+		}
+		return info
+	}
+	if got := readCatalog(); got != (provider.OMPCatalogInfo{}) {
+		t.Fatalf("fresh startup reported a model catalog: %+v", got)
+	}
 	app := h.app
+	if err := testcatalog.WriteBaseline(app.configDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.LoadOMPCatalog(app.configDir); err != nil {
+		t.Fatal(err)
+	}
+	if got := readCatalog(); got.ModelCount == 0 || got.Revision == "" {
+		t.Fatalf("installed fixture was not active before reset: %+v", got)
+	}
 	ctx := context.Background()
 	lock, err := instance.Lock(app.dir)
 	if err != nil {
@@ -98,6 +122,12 @@ func TestResetAllReopensEmptyDataAndKeepsInstanceLock(t *testing.T) {
 	}
 	if h.app == app || app.ctx.Err() == nil {
 		t.Fatal("old in-memory state was retained")
+	}
+	if got := readCatalog(); got != (provider.OMPCatalogInfo{}) {
+		t.Fatalf("reset did not reopen with an empty model catalog: %+v", got)
+	}
+	if _, err := os.Stat(provider.OMPCatalogPath(app.configDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("reset did not remove the downloaded catalog: %v", err)
 	}
 	if catalog := h.app.modelsSnapshot(); catalog.Default != "" || len(catalog.Models) != 0 {
 		t.Fatalf("reset retained an unconfigured model: %+v", catalog)

@@ -40,7 +40,8 @@ Codex 连接还需复制对应的 `codex-auth/<connectionId>.json`。
 目标模型不是配置默认项时，传入 `--model-key`。
 不传 `--reasoning-effort` 时沿用 Vista 的默认值，也可明确指定模型支持的档位。
 
-适配器只传入选中的模型、对应 Codex 凭据和可选的 `omp-models.json` 目录。
+适配器只传入选中的模型、对应 Codex 凭据和已有的 `omp-models.json`。
+选中的模型依赖目录路由时，请提供已下载的模型目录；基准运行不会更新它。
 GAIA 还会复制可选的 `search.json` 网络查询配置。
 全局提示词、记忆、用户技能、MCP 连接和其他模型不会传入；适配器也不会代替用户回答智能体的提问。
 

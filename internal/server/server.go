@@ -354,7 +354,7 @@ func loadApp(parent context.Context, cancel context.CancelFunc, configDir, dir s
 	}()
 	if len(scoped) == 0 {
 		if err := provider.LoadOMPCatalog(configDir); err != nil {
-			log.Printf("local OMP catalog unavailable; using bundled metadata: %v", err)
+			log.Printf("local model catalog unavailable: %v", err)
 		}
 	}
 	models, err := modelcatalog.Load(configDir)

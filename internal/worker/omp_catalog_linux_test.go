@@ -77,8 +77,23 @@ func TestWorkerLoadsCatalogUpdatesAtExecutionBoundariesAndAfterRestart(t *testin
 	run(input, results, "after-update", true)
 	newInput, newResults := startWorkerFixture(t, root)
 	run(newInput, newResults, "after-worker-restart", true)
+	workspace := filepath.Join(configDir, "workspace")
+	if err := os.Mkdir(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VISTA_WORKER_ACK_HELPER_CONFIG_DIR", workspace)
+	workspaceInput, workspaceResults := startWorkerFixture(t, root)
+	run(workspaceInput, workspaceResults, "workspace-uses-device-download", true)
 	if err := os.WriteFile(provider.OMPCatalogPath(configDir), []byte("invalid"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	run(input, results, "after-corrupt-cache", true)
+	if err := os.Remove(provider.OMPCatalogPath(configDir)); err != nil {
+		t.Fatal(err)
+	}
+	run(input, results, "after-removing-download", false)
+	if err := os.WriteFile(provider.OMPCatalogPath(workspace), snapshot, 0600); err != nil {
+		t.Fatal(err)
+	}
+	run(workspaceInput, workspaceResults, "workspace-uses-own-download", true)
 }

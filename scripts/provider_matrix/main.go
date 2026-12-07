@@ -1,5 +1,5 @@
 // Command provider_matrix writes a per-model verification worklist for the
-// built-in OMP inventory. Its evidence labels are deliberately narrow:
+// recorded OMP inventory. Its evidence labels are deliberately narrow:
 // resolving or configuring a route does not certify a live Provider.
 package main
 
@@ -8,9 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"vista/internal/modelcatalog"
 
+	"vista/internal/modelcatalog"
 	"vista/internal/provider"
+	"vista/internal/testcatalog"
 )
 
 func main() {
@@ -21,6 +22,9 @@ func main() {
 }
 
 func writeMatrix(output io.Writer) error {
+	if err := testcatalog.LoadBaseline(provider.LoadOMPCatalog); err != nil {
+		return err
+	}
 	writer := csv.NewWriter(output)
 	if err := writer.Write([]string{
 		"provider_id", "model_id", "model_package", "protocol_route", "default_endpoint", "wire_model_id",

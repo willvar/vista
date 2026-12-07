@@ -106,7 +106,7 @@ const model = protocol === 'bedrock'
     ? { key: 'image', provider: 'catalog', providerId: 'vercel', id: 'alibaba/qwen3.5-flash', apiKey: 'test', baseUrl: `http://127.0.0.1:${provider.address().port}/v3/ai` }
   : { key: 'image', provider: protocol, id: 'mock', apiKey: 'test', baseUrl: `http://127.0.0.1:${provider.address().port}/${protocol === 'cohere' ? 'v2' : 'v1'}`, inputModalities: ['text', 'image'] }
 writeFileSync(join(vistaConfig, 'models.json'), JSON.stringify({ default: 'image', models: [model] }), { mode: 0o600 })
-prepareVistaTestConfig(state)
+prepareVistaTestConfig(state, { catalog: true })
 writeFileSync(join(state, 'vista/capacity.json'), JSON.stringify({ budgetMiB: 8192, workerMiB: 1024, concurrentRuns: 20 }), { mode: 0o600 })
 const env = { ...process.env, VISTA_PORT: await availableVistaPort(), XDG_CONFIG_HOME: state, TMPDIR: state, VISTA_NO_BROWSER: '1' }
 if (protocol === 'bedrock' || protocol === 'bedrock-mantle-responses') Object.assign(env, { AWS_ACCESS_KEY_ID: 'test-access', AWS_SECRET_ACCESS_KEY: 'test-secret', AWS_REGION: 'us-east-1', AWS_BEARER_TOKEN_BEDROCK: '' })

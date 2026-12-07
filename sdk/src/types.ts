@@ -55,6 +55,7 @@ export type ResourceStorageConfiguration = {
 export type ResourceStorageStatus = { checkError?: string; config?: ResourceStorageConfiguration; phase: string; action?: string; stats?: ResourceStorageStats; deletedCount: number; deletedBytes: number; error?: string }
 export type ModelCatalog = { default: string; conversationDefault?: string; models: ModelInfo[]; showUnrecognizedModels?: boolean; settingsRevision?: string }
 export type OMPCatalogInfo = {
+  /** Empty until a model catalog is installed. */
   revision: string
   modelsDevRevision?: string
   modelCount: number
