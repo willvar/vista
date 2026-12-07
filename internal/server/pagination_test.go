@@ -28,8 +28,20 @@ func TestSessionManagementReturnsOnlyRequestedPageAndFullSearchCount(t *testing.
 	app := &App{store: consumer.store}
 	for i := range 25 {
 		id := fmt.Sprintf("archived-%02d", i)
-		if _, err := app.store.Create(consumer.ctx, id, fmt.Sprintf("Archived %02d", i)); err != nil {
+		title := fmt.Sprintf("Archived %02d", i)
+		if i == 1 {
+			title += " Shared needle"
+		}
+		if _, err := app.store.Create(consumer.ctx, id, title); err != nil {
 			t.Fatal(err)
+		}
+		if i%2 == 0 {
+			if _, _, err := app.store.BeginRun(consumer.ctx, id, id+"-run", id+"-input", "Shared Needle"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := app.store.FinishRun(consumer.ctx, id, id+"-run", id+"-reply", "succeeded", "Shared needle"); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if err := app.store.SetOpen(consumer.ctx, id, false); err != nil {
 			t.Fatal(err)
@@ -44,6 +56,9 @@ func TestSessionManagementReturnsOnlyRequestedPageAndFullSearchCount(t *testing.
 		{"?page=999&pageSize=10&open=false", 3, 10, 25, 5},
 		{"?pageSize=50&open=false", 1, 50, 25, 25},
 		{"?page=999&search=archived%2000", 1, 10, 1, 1},
+		{"?page=1&open=false&search=shared%20NEEDLE", 1, 10, 14, 10},
+		{"?page=999&open=false&search=shared%20NEEDLE", 2, 10, 14, 4},
+		{"?page=1&open=true&search=shared%20NEEDLE", 1, 10, 0, 0},
 		{"?page=2&open=true", 1, 10, 1, 1},
 	} {
 		w := httptest.NewRecorder()

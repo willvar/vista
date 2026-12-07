@@ -147,34 +147,47 @@ func readModelOutputPage(ctx context.Context, tx *gorm.DB, sessionID, runID stri
 	if offset > page.AvailableBytes {
 		return ModelOutputPage{}, ErrModelOutputRange
 	}
-	rows, err := tx.WithContext(ctx).Raw(`SELECT c.offset,c.length,e.data FROM history_output_chunks c
- JOIN history_events e ON e.session_id=c.session_id AND e.sequence=c.event_sequence
- WHERE c.session_id=? AND c.run_id=? AND c.turn=? AND c.offset+c.length>?
- ORDER BY c.offset`, sessionID, runID, turn, offset).Rows()
+	text, next, err := readModelOutputText(ctx, tx, sessionID, runID, turn, offset, limit)
 	if err != nil {
 		return ModelOutputPage{}, err
 	}
+	if next < page.AvailableBytes && len(text) == 0 {
+		return ModelOutputPage{}, fmt.Errorf("model output page could not advance from %d", offset)
+	}
+	page.Content, page.NextOffset = text, next
+	return page, nil
+}
+
+func readModelOutputText(ctx context.Context, tx *gorm.DB, sessionID, runID string, turn int32, offset int64, limit int) (string, int64, error) {
+	rows, err := tx.WithContext(ctx).Raw(`SELECT c.offset,c.length,e.data FROM history_output_chunks c
+ JOIN history_events e ON e.session_id=c.session_id AND e.sequence=c.event_sequence
+ WHERE c.session_id=? AND c.run_id=? AND c.turn=? AND c.offset<? AND c.offset+c.length>?
+ ORDER BY c.offset`, sessionID, runID, turn, offset+int64(limit), offset).Rows()
+	if err != nil {
+		return "", offset, err
+	}
 	defer rows.Close()
+	next := offset
 	output := make([]byte, 0, limit)
 	for len(output) < limit && rows.Next() {
 		var chunkOffset int64
 		var chunkLength int
 		var raw []byte
 		if err := rows.Scan(&chunkOffset, &chunkLength, &raw); err != nil {
-			return ModelOutputPage{}, err
+			return "", offset, err
 		}
 		var event struct {
 			Content string `json:"content"`
 		}
 		if err := json.Unmarshal(raw, &event); err != nil || len(event.Content) != chunkLength {
-			return ModelOutputPage{}, errors.New("model output index is inconsistent")
+			return "", offset, errors.New("model output index is inconsistent")
 		}
-		if page.NextOffset < chunkOffset || page.NextOffset > chunkOffset+int64(chunkLength) {
-			return ModelOutputPage{}, errors.New("model output has a gap")
+		if next < chunkOffset || next > chunkOffset+int64(chunkLength) {
+			return "", offset, errors.New("model output has a gap")
 		}
-		part := event.Content[page.NextOffset-chunkOffset:]
+		part := event.Content[next-chunkOffset:]
 		if !utf8.ValidString(part) {
-			return ModelOutputPage{}, ErrModelOutputRange
+			return "", offset, ErrModelOutputRange
 		}
 		n := min(limit-len(output), len(part))
 		for n > 0 && !utf8.ValidString(part[:n]) {
@@ -184,17 +197,13 @@ func readModelOutputPage(ctx context.Context, tx *gorm.DB, sessionID, runID stri
 			break
 		}
 		output = append(output, part[:n]...)
-		page.NextOffset += int64(n)
+		next += int64(n)
 		if n < len(part) {
 			break
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return ModelOutputPage{}, err
+		return "", offset, err
 	}
-	if page.NextOffset < page.AvailableBytes && len(output) == 0 {
-		return ModelOutputPage{}, fmt.Errorf("model output page could not advance from %d", offset)
-	}
-	page.Content = string(output)
-	return page, nil
+	return string(output), next, nil
 }

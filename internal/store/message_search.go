@@ -91,6 +91,39 @@ type searchRow struct {
 	OutputTurn                                 int32
 }
 
+func messageSearchIndexed(tx *gorm.DB, needle string) (indexed bool, err error) {
+	if utf8.RuneCountInString(needle) >= 3 {
+		err = tx.Raw("SELECT finished FROM message_search_progress WHERE id=1").Row().Scan(&indexed)
+	}
+	return indexed, err
+}
+
+// Return IDs only: the list needs no bodies or snippets, and large replies
+// must be checked against their canonical chunks instead of their previews.
+func messageSearchCandidates(needle string, indexed bool, floor, ceiling int64) (string, []any) {
+	const fields = `SELECT m.id FROM messages m`
+	const within = `m.rowid BETWEEN ? AND ?`
+	query := fields + ` WHERE ` + within + ` AND ` + chunkedSearchBody
+	args := []any{floor, ceiling}
+	if utf8.RuneCountInString(needle) < 3 {
+		query += ` UNION ` + fields + ` WHERE ` + within + ` AND vista_contains(m.content,?)`
+		return query, append(args, floor, ceiling, needle)
+	}
+	pattern := `"` + strings.ReplaceAll(needle, `"`, `""`) + `"`
+	query += ` UNION ` + fields + ` JOIN message_search_docs d ON d.message_id=m.id
+ JOIN message_search_fts ON message_search_fts.rowid=d.id WHERE message_search_fts MATCH ? AND ` + within
+	args = append(args, pattern, floor, ceiling)
+	if !indexed {
+		query += ` UNION ` + fields + ` WHERE ` + within + ` AND NOT EXISTS(SELECT 1 FROM message_search_docs d WHERE d.message_id=m.id) AND vista_contains(m.content,?)`
+		args = append(args, floor, ceiling, needle)
+	}
+	return query, args
+}
+
+// Apply candidate membership inside the history view so SQLite can seek by
+// message ID in both arms instead of materializing the entire timeline.
+const visibleMessageSearchCandidates = `SELECT session_id,id,sequence FROM history_messages WHERE id IN (SELECT id FROM candidates)`
+
 func (s *Store) SearchMessages(ctx context.Context, q MessageSearchQuery) (MessageSearchPage, error) {
 	q.Query = strings.ToLower(strings.TrimSpace(q.Query))
 	out := MessageSearchPage{Matches: []MessageSearchHit{}}
@@ -106,44 +139,27 @@ func (s *Store) SearchMessages(ctx context.Context, q MessageSearchQuery) (Messa
 				return err
 			}
 		}
-		short := utf8.RuneCountInString(q.Query) < 3
-		var indexed bool
-		if !short {
-			if err := view.orm.WithContext(ctx).Raw("SELECT finished FROM message_search_progress WHERE id=1").Row().Scan(&indexed); err != nil {
-				return err
-			}
+		indexed, err := messageSearchIndexed(view.orm, q.Query)
+		if err != nil {
+			return err
 		}
 		// Scan fallback is bounded even when a term has no hits. A continuation
 		// can advance past a window without returning any visible matches.
 		var floor int64
-		if short || !indexed {
+		if !indexed {
 			if err := view.orm.WithContext(ctx).Raw(`SELECT COALESCE((SELECT rowid FROM messages WHERE rowid<=? ORDER BY rowid DESC LIMIT 1 OFFSET 4095),0)`, q.Cursor.Row).Row().Scan(&floor); err != nil {
 				return err
 			}
 		}
-		fields := `SELECT m.rowid rid,m.id,m.session_id,m.sequence,m.content,m.role,m.run_id,m.output_bytes,m.output_turn FROM messages m`
-		within := `m.rowid BETWEEN ? AND ?`
-		candidates := fields + ` WHERE ` + within + ` AND ` + chunkedSearchBody
-		args := []any{floor, q.Cursor.Row}
-		if short {
-			candidates += ` UNION ` + fields + ` WHERE ` + within + ` AND vista_contains(m.content,?)`
-			args = append(args, floor, q.Cursor.Row, q.Query)
-		} else {
-			pattern := `"` + strings.ReplaceAll(q.Query, `"`, `""`) + `"`
-			candidates += ` UNION ` + fields + ` JOIN message_search_docs d ON d.message_id=m.id
- JOIN message_search_fts ON message_search_fts.rowid=d.id WHERE message_search_fts MATCH ? AND ` + within
-			args = append(args, pattern, floor, q.Cursor.Row)
-			if !indexed {
-				candidates += ` UNION ` + fields + ` WHERE ` + within + ` AND NOT EXISTS(SELECT 1 FROM message_search_docs d WHERE d.message_id=m.id) AND vista_contains(m.content,?)`
-				args = append(args, floor, q.Cursor.Row, q.Query)
-			}
-		}
+		candidates, args := messageSearchCandidates(q.Query, indexed, floor, q.Cursor.Row)
 		// Resolve candidates through the same active branch view as read_session.
 		// Prefer the owner when several visible branches inherit one message.
 		query := `WITH candidates AS MATERIALIZED (` + candidates + `
  ), visible AS (
- SELECT c.*,v.session_id visible_id,ROW_NUMBER() OVER(PARTITION BY c.rid ORDER BY (v.session_id=c.session_id) DESC,v.session_id) preferred
- FROM candidates c JOIN history_messages v ON v.id=c.id WHERE (?='' OR v.session_id=?) AND (?<=0 OR v.session_id<>? OR v.sequence<?)
+ SELECT m.rowid rid,m.id,m.sequence,m.role,m.run_id,m.content,m.output_bytes,m.output_turn,v.session_id visible_id,
+ ROW_NUMBER() OVER(PARTITION BY m.rowid ORDER BY (v.session_id=m.session_id) DESC,v.session_id) preferred
+ FROM (` + visibleMessageSearchCandidates + `) v JOIN messages m ON m.id=v.id
+ WHERE (?='' OR v.session_id=?) AND (?<=0 OR v.session_id<>? OR v.sequence<?)
  ) SELECT v.rid AS row,v.id,v.visible_id AS session_id,COALESCE(root.title,s.title) AS title,v.sequence,v.role,v.run_id,v.content,v.output_bytes,v.output_turn
  FROM visible v JOIN sessions s ON s.id=v.visible_id LEFT JOIN conversation_branches b ON b.branch_id=s.id LEFT JOIN sessions root ON root.id=b.root_id
  WHERE v.preferred=1 ORDER BY v.rid DESC LIMIT 33`
@@ -165,39 +181,14 @@ func (s *Store) SearchMessages(ctx context.Context, q MessageSearchQuery) (Messa
 				if row.Row == q.Cursor.Row && row.ID == q.Cursor.MessageID {
 					offset = q.Cursor.Offset
 				}
-				if offset >= row.OutputBytes {
-					continue
+				var next *MessageSearchCursor
+				snippet, found, next, err = row.searchOutput(ctx, view.orm, q.Query, offset, &budget)
+				if err != nil {
+					return err
 				}
-				for offset < row.OutputBytes {
-					if budget <= 0 {
-						out.Next = &MessageSearchCursor{Row: row.Row, Offset: offset, MessageID: row.ID}
-						return nil
-					}
-					page, err := readModelOutputPage(ctx, view.orm, row.SessionID, row.RunID, row.OutputTurn, offset, min(MaxModelOutputPageBytes, int(row.OutputBytes-offset)), false)
-					if err != nil {
-						return err
-					}
-					if page.NextOffset <= offset {
-						return ErrModelOutputRange
-					}
-					budget -= int64(len(page.Content))
-					snippet, found = messageSearchSnippet(page.Content, q.Query)
-					if found || page.NextOffset >= row.OutputBytes {
-						break
-					}
-					// Retain enough Unicode characters at the next page boundary for a term
-					// split between chunks; use byte offsets on UTF-8 boundaries.
-					keep := utf8.RuneCountInString(q.Query) - 1
-					next := page.NextOffset
-					for j := len(page.Content); j > 0 && keep > 0; keep-- {
-						_, n := utf8.DecodeLastRuneInString(page.Content[:j])
-						j -= n
-						next -= int64(n)
-					}
-					if next <= offset {
-						return ErrModelOutputRange
-					}
-					offset = next
+				if next != nil {
+					out.Next = next
+					return nil
 				}
 			} else {
 				snippet, found = messageSearchSnippet(row.Content, q.Query)
@@ -212,6 +203,45 @@ func (s *Store) SearchMessages(ctx context.Context, q MessageSearchQuery) (Messa
 		return nil
 	})
 	return out, err
+}
+
+// A nil budget is used for the session list, whose total cannot omit hits
+// beyond a tool page. Stop as soon as this reply supplies a match.
+func (row searchRow) searchOutput(ctx context.Context, tx *gorm.DB, needle string, offset int64, budget *int64) (string, bool, *MessageSearchCursor, error) {
+	for offset < row.OutputBytes {
+		if budget != nil && *budget <= 0 {
+			return "", false, &MessageSearchCursor{Row: row.Row, Offset: offset, MessageID: row.ID}, nil
+		}
+		// The visible saved message already supplies the canonical turn and size.
+		text, next, err := readModelOutputText(ctx, tx, row.SessionID, row.RunID, row.OutputTurn, offset, min(MaxModelOutputPageBytes, int(row.OutputBytes-offset)))
+		if err != nil {
+			return "", false, nil, err
+		}
+		if next <= offset {
+			return "", false, nil, ErrModelOutputRange
+		}
+		if budget != nil {
+			*budget -= int64(len(text))
+		}
+		if snippet, found := messageSearchSnippet(text, needle); found {
+			return snippet, true, nil, nil
+		}
+		if next >= row.OutputBytes {
+			break
+		}
+		// Retain enough Unicode characters to match across page boundaries.
+		keep := utf8.RuneCountInString(needle) - 1
+		for j := len(text); j > 0 && keep > 0; keep-- {
+			_, n := utf8.DecodeLastRuneInString(text[:j])
+			j -= n
+			next -= int64(n)
+		}
+		if next <= offset {
+			return "", false, nil, ErrModelOutputRange
+		}
+		offset = next
+	}
+	return "", false, nil, nil
 }
 
 func messageSearchSnippet(text, needle string) (string, bool) {

@@ -27,6 +27,14 @@ func TestMessageSearchFollowsVisibleHistoryAndReadsCanonicalChunks(t *testing.T)
 		must(err)
 		return p
 	}
+	checkGroups := func(query string, count int, open ...bool) {
+		t.Helper()
+		p, err := s.SessionPage(ctx, Pagination{}, SessionSearch{Text: query}, open...)
+		must(err)
+		if p.Total != count || len(p.Items) != count || count == 1 && p.Items[0].ID != "root" {
+			t.Fatalf("groups for %q (open %v): %+v", query, open, p)
+		}
+	}
 	_, err = s.Create(ctx, "root", "Search conversation")
 	must(err)
 	_, _, err = s.BeginRun(ctx, "root", "old", "input", "历史前缀 CaseSensitiveProbe")
@@ -51,12 +59,15 @@ func TestMessageSearchFollowsVisibleHistoryAndReadsCanonicalChunks(t *testing.T)
 		if len(got.Matches) != 1 || got.Matches[0].SessionID != "root" || !strings.Contains(strings.ToLower(got.Matches[0].Snippet), query) {
 			t.Fatalf("%q: %+v", query, got)
 		}
+		checkGroups(query, 1)
 	}
+	checkGroups("preview only", 0) // A truncated preview is not the canonical reply.
 	// Simulate a previous database that has not backfilled its search index yet.
 	must(s.orm.Exec("DELETE FROM message_search_docs WHERE message_id='input'").Error)
 	if len(search("casesensitiveprobe", "", MessageSearchCursor{}, 8).Matches) != 1 {
 		t.Fatal("unindexed row lost")
 	}
+	checkGroups("casesensitiveprobe", 1)
 	done, err := s.BackfillMessageSearch(ctx)
 	must(err)
 	if !done {
@@ -68,9 +79,15 @@ func TestMessageSearchFollowsVisibleHistoryAndReadsCanonicalChunks(t *testing.T)
 	const child = "12345678-0000-4000-8000-000000000001"
 	_, err = s.Fork(ctx, "root", child, cut.ID)
 	must(err)
+	_, _, err = s.BeginRun(ctx, child, "child-run", "child-input", `子分支 "only"`)
+	must(err)
+	_, err = s.FinishRun(ctx, child, "child-run", "child-reply", "succeeded", "Child answer")
+	must(err)
+	checkGroups(`子分支 "ONLY"`, 1)
 	if got := search("casesensitiveprobe", "", MessageSearchCursor{}, 8); len(got.Matches) != 1 {
 		t.Fatalf("inherited copy duplicated: %+v", got)
 	}
+	checkGroups("casesensitiveprobe", 1)
 	if len(search("crosschunkneedle", child, MessageSearchCursor{}, 8).Matches) != 0 {
 		t.Fatal("child exposed post-fork reply")
 	}
@@ -81,6 +98,8 @@ func TestMessageSearchFollowsVisibleHistoryAndReadsCanonicalChunks(t *testing.T)
 	if len(search("crosschunkneedle", "", MessageSearchCursor{}, 8).Matches) != 0 {
 		t.Fatal("withdrawn match leaked")
 	}
+	checkGroups("crosschunkneedle", 0)
+	checkGroups("private future body", 0)
 	point, err := s.Checkpoint(ctx, "root")
 	must(err)
 	_, err = s.RestoreHistoryVersion(ctx, "root", removed.Sequence, &point.ThroughSequence)
@@ -91,6 +110,11 @@ func TestMessageSearchFollowsVisibleHistoryAndReadsCanonicalChunks(t *testing.T)
 	if err = s.SetOpen(ctx, "root", false); err != nil {
 		t.Fatal(err)
 	}
+	// Group status, rather than the matching branch's own status, controls filtering.
+	checkGroups("crosschunkneedle", 1, true)
+	checkGroups("crosschunkneedle", 0, false)
+	must(s.SetOpen(ctx, child, false))
+	checkGroups("crosschunkneedle", 1, false)
 	reader, err := OpenReadOnly(path)
 	must(err)
 	defer reader.Close()

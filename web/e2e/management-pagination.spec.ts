@@ -95,3 +95,30 @@ test('session management pages archived summaries, searches all records and limi
   await page.waitForTimeout(300)
   expect(pages).toHaveLength(settled)
 })
+
+test('session management finds an archived message through the existing search box', async ({ page, vista }) => {
+  const archive = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Archived conversation' }) })
+  await vista.api(`/sessions/${archive.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'ArchiveProbeUnique' }) })
+  await expect.poll(async () => (await vista.api(`/sessions/${archive.id}/checkpoint`)).session.latestRunStatus).toBe('succeeded')
+  await vista.api(`/sessions/${archive.id}/close`, { method: 'POST' })
+  await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Unrelated conversation' }) })
+  const modelCalls = vista.modelUserAgents.length
+
+  await page.goto(vista.origin + '/sessions')
+  const manager = page.locator('.session-manager-page')
+  const rows = manager.locator('.managed-session')
+  await expect(rows).toHaveCount(2)
+  await manager.getByRole('textbox', { name: 'Search sessions', exact: true }).fill('archiveprobeunique')
+  await expect(rows).toHaveCount(1)
+  await expect(rows).toContainText('Archived conversation')
+  await expect(rows).not.toContainText('ArchiveProbeUnique')
+  const found = await vista.api('/sessions?page=1&open=false&search=archiveprobeunique')
+  expect(found.items.map((item: { id: string }) => item.id)).toEqual([archive.id])
+  expect(found.items[0].open).toBe(false)
+  expect(vista.modelUserAgents).toHaveLength(modelCalls)
+
+  const other = await vista.api('/workspaces', { method: 'POST', body: JSON.stringify({ name: 'Other workspace' }) })
+  const isolated = await page.request.get(`${vista.origin}/workspaces/${other.id}/api/sessions?page=1&search=archiveprobeunique`)
+  expect(isolated.ok()).toBe(true)
+  expect(await isolated.json()).toMatchObject({ total: 0, items: [] })
+})
