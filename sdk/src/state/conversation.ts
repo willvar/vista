@@ -13,6 +13,7 @@ export type ReplyTraceSegment = {
   firstSequence?: number
   after: number
   through?: number
+  hasReply?: boolean
   startedAt: string
   active: boolean
 }
@@ -40,6 +41,7 @@ export function replyTraceSegments(messages: readonly Message[], activeRunId = '
       const segment: ReplyTraceSegment = {
         key: `${runId}/${lower}`, runId, anchorId: anchor.id, after: lower,
         through: reply && (!latest || activeRunId === runId || hasNewer) ? reply.sequence : undefined,
+        hasReply: !!reply,
         startedAt: anchor.role === 'user' ? anchor.createdAt : '',
         active: !reply && latest && activeRunId === runId,
       }

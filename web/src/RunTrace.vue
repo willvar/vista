@@ -20,7 +20,7 @@ import { isGenerationEvent } from './state/generationCards'
 
 const props = defineProps<{
   sessionId: string; runId: string; events: StreamEvent[]; active: boolean; status: string; before: number; first: number
-  after?: number; through?: number
+  after?: number; through?: number; hasReply?: boolean
   replyTurns?: number[]; startedAt?: string; modelName?: string
   modelResults?: ModelResultView[]
   viewState?: RunTraceViewState
@@ -108,9 +108,12 @@ const items = computed(() => trace.value.nodes.map(node => ({
 const lastNodeByTask = computed(() => new Map(items.value.map(node => [node.taskId, node.key])))
 function agentFor(node: RunTraceNode) { return agentsById.value.get(node.taskId)! }
 const runStatusCode = computed(() => trace.value.finished?.data.status || (segmentComplete.value ? 'succeeded' : segmentActive.value ? 'active' : rootTask.value?.status || 'finished'))
-const emptyReply = computed(() => trace.value.finished?.data.status === 'succeeded' && trace.value.finished.data.emptyReply === true)
+function showsEmptyReply(finished?: StreamEvent) {
+  return !props.hasReply && finished?.data.status === 'succeeded' && finished.data.emptyReply === true
+}
+const emptyReply = computed(() => showsEmptyReply(trace.value.finished))
 const runStatus = computed(() => emptyReply.value ? t('traceEmptyReply') : trace.value.finished ? executionStatus(trace.value.finished.data.status) : segmentComplete.value ? t('traceCompleted') : segmentActive.value ? props.status : rootTask.value?.status ? executionStatus(rootTask.value.status) : t('traceFinished'))
-const hasDetails = computed(() => received.value.finished?.data.emptyReply || received.value.nodes.length > 0 || received.value.tasks.some(task => task.id !== 'main'))
+const hasDetails = computed(() => showsEmptyReply(received.value.finished) || received.value.nodes.length > 0 || received.value.tasks.some(task => task.id !== 'main'))
 const rootTask = computed(() => trace.value.tasks.find(task => task.id === 'main'))
 const modelName = computed(() => {
   const task = rootTask.value

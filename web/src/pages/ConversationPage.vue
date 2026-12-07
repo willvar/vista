@@ -499,6 +499,7 @@ onUnmounted(() => {
             :active="source.segment.active"
             :after="source.segment.after"
             :through="source.segment.through"
+            :has-reply="source.segment.hasReply"
             :status="agentStatus"
             :before="Math.max(source.message?.sequence ?? 0, lastEvent) + 1"
             :first="source.segment.firstSequence ?? firstRunSequence(source.segment.runId)"

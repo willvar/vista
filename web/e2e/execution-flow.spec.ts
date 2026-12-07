@@ -244,7 +244,8 @@ function overviewOf(events: StreamEvent[]): RunOverview {
       reasoning.add(key)
     }
     else if (event.kind === 'checklist') checklist = event
-    else if (event.kind === 'run_finished') retained.push({ ...event, data: { runId: event.data.runId, status: event.data.status } })
+    else if (event.kind === 'run_finished') retained.push({ ...event, data: { runId: event.data.runId, status: event.data.status,
+      ...(event.data.emptyReply === true ? { emptyReply: true } : {}) } })
     else if (['agent_task', 'model_request', 'model_retry', 'source', 'context_notice'].includes(event.kind)
       || event.kind === 'runtime_event' && event.data.kind === 'agent' && event.data.status === 'failed' && !event.data.modelOnly) retained.push(event)
   }
@@ -610,6 +611,47 @@ for (const answered of [false, true]) test(`runtime continuation shows live exec
   await final.getByRole('button', { name: 'Copy reply', exact: true }).click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
     answered ? `First reply.\n\n${reply.content}` : reply.content)
+  expect(fixture.unexpected).toEqual([])
+})
+
+for (const followup of [false, true]) test(`empty continuation ${followup ? 'still reports an unanswered new input' : 'does not mark a saved reply empty'} @responsive`, async ({ page, mockOrigin }) => {
+  const runId = 'empty-continuation', createdAt = '2026-01-01T12:00:00Z'
+  const user: Message = { id: 'initial-input', runId, role: 'user', sequence: 1, content: 'Check the sources.', createdAt }
+  const answer: Message = { id: 'saved-answer', runId, role: 'assistant', sequence: 2, content: 'Here are the findings.', createdAt }
+  const events: StreamEvent[] = [
+    { sequence: user.sequence, kind: 'message', data: user, createdAt },
+    { sequence: answer.sequence, kind: 'message', data: answer, createdAt },
+  ]
+  const fixture = await mockExecution(page, mockOrigin, events, { messages: [user, answer] })
+  await expect.poll(() => fixture.sseRequests).toBe(1)
+  if (followup) {
+    const input: Message = { id: 'new-input', runId, role: 'user', sequence: 3, content: 'What about another source?', createdAt }
+    fixture.messages.push(input)
+    fixture.append('message', input)
+  }
+  const model = { provider: 'openai-chat', id: 'gpt-6-astra' }
+  fixture.append('model_request', { turn: 2, ...model })
+  fixture.append('model_reasoning_delta', { turn: 2, content: 'Reviewing the remaining result.' })
+  const reasoning = page.locator('.trace-reasoning').filter({ hasText: 'Reviewing the remaining result.' })
+  await expect(reasoning).toBeVisible()
+  fixture.append('model_result', { turn: 2, modelResult: { ...model, finishReason: 'stop' } })
+  fixture.session.executing = false
+  fixture.append('run_finished', { status: 'succeeded', emptyReply: true, message: null })
+
+  const trace = page.locator(`.run-trace[data-after-sequence="${followup ? answer.sequence : 0}"]:not([data-through-sequence])`)
+  const status = page.locator('.trace-empty-reply')
+  const assertOutcome = async () => {
+    await scrollConversationTo(page, 1)
+    await expect(trace).toHaveAttribute('data-run-status', 'succeeded')
+    await settleLayout(page)
+    await expect(status).toHaveCount(followup ? 1 : 0)
+    if (followup) await expect(status).toHaveText('Execution finished; model returned no text')
+    // A short viewport need not mount the completion and the earlier reply together.
+    await expect(await scrollToMessage(page, answer.sequence)).toContainText(answer.content)
+  }
+  await assertOutcome()
+  await page.reload()
+  await assertOutcome()
   expect(fixture.unexpected).toEqual([])
 })
 
