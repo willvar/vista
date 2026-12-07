@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"vista/internal/resources"
@@ -151,6 +152,27 @@ func TestResourceMetadataIsScopedAndDoesNotReadOriginal(t *testing.T) {
 	app.sessionResource(missing, query, other, ref.Hash)
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("foreign metadata: %d", missing.Code)
+	}
+
+	batch := func(session, query string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		app.sessionResource(w, httptest.NewRequest(http.MethodGet, "/resources/metadata"+query, nil), session, "metadata")
+		return w
+	}
+	ownedBatch := batch(owner, "?hash="+ref.Hash+"&hash="+strings.Repeat("f", 64)+"&hash="+ref.Hash)
+	var refs []resources.Ref
+	if ownedBatch.Code != http.StatusOK || ownedBatch.Header().Get("Cache-Control") != "no-store" ||
+		json.Unmarshal(ownedBatch.Body.Bytes(), &refs) != nil || len(refs) != 1 || refs[0] != got {
+		t.Fatalf("owned batch metadata: %d %s", ownedBatch.Code, ownedBatch.Body.String())
+	}
+	foreignBatch := batch(other, "?hash="+ref.Hash)
+	if foreignBatch.Code != http.StatusOK || strings.TrimSpace(foreignBatch.Body.String()) != "[]" {
+		t.Fatalf("foreign batch metadata: %d %s", foreignBatch.Code, foreignBatch.Body.String())
+	}
+	for _, query := range []string{"", "?hash=invalid", "?hash=" + ref.Hash + strings.Repeat("&hash="+ref.Hash, 64)} {
+		if invalid := batch(owner, query); invalid.Code != http.StatusBadRequest {
+			t.Fatalf("invalid metadata batch accepted: %d", invalid.Code)
+		}
 	}
 }
 

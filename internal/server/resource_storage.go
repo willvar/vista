@@ -212,7 +212,15 @@ func (a *App) syncResourceStorage() {
 }
 
 func (a *App) sessionResource(w http.ResponseWriter, r *http.Request, sessionID, hash string) {
-	if r.Method != http.MethodGet || !resources.ValidHash(hash) {
+	if r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	if hash == "metadata" {
+		a.sessionResourcesMetadata(w, r, sessionID)
+		return
+	}
+	if !resources.ValidHash(hash) {
 		http.NotFound(w, r)
 		return
 	}
@@ -226,4 +234,25 @@ func (a *App) sessionResource(w http.ResponseWriter, r *http.Request, sessionID,
 		return
 	}
 	a.serveResource(w, r, ref)
+}
+
+func (a *App) sessionResourcesMetadata(w http.ResponseWriter, r *http.Request, sessionID string) {
+	hashes := r.URL.Query()["hash"]
+	if len(hashes) == 0 || len(hashes) > 64 {
+		http.Error(w, "expected 1 to 64 resource hashes", http.StatusBadRequest)
+		return
+	}
+	for _, hash := range hashes {
+		if !resources.ValidHash(hash) {
+			http.Error(w, "invalid resource hash", http.StatusBadRequest)
+			return
+		}
+	}
+	refs, err := a.store.SessionResourcesByHash(r.Context(), sessionID, hashes)
+	if err != nil {
+		http.Error(w, "could not read resource references", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	jsonOut(w, refs)
 }

@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { DialogDescription } from '@ark-ui/vue/dialog'
 import type { ImageRef } from '@vista/client'
 import { IconChevronLeft, IconChevronRight, IconCode, IconDownload } from '@tabler/icons-vue'
 import { Button, Modal } from './ui'
@@ -23,7 +24,13 @@ const client = computed(() => createWorkspaceClient(() => document.documentEleme
 const topLayer = computed(() => layerTokens(route).at(-1))
 const imageKey = computed(() => topLayer.value === `image-preview:${imageLayer.current.value}` ? imageLayer.current.value : undefined)
 
-type Target = { href: string; path?: string; image: boolean }
+type Target = { href: string; path?: string; image: boolean; caption?: string }
+function markdownCaption(key: string) {
+  if (!key.startsWith('markdown/')) return
+  const state = router.options.history.state
+  if (state.vistaImageKey === key && typeof state.vistaImageCaption === 'string') return state.vistaImageCaption
+  return document.querySelector<HTMLImageElement>(`[data-image-preview="${CSS.escape(key)}"][data-image-resource] img`)?.alt.trim()
+}
 function imageURL(session: string, key: string) {
   const attachment = readMessageImageKey(key)
   if (attachment) return imageSource(client.value.url(messageImagePath(session, attachment.messageId, attachment.index)))
@@ -44,7 +51,8 @@ const requested = computed<Target | undefined>(() => {
     if (!url) return
     const scope = new URL(client.value.url(`/sessions/${encodeURIComponent(session)}/`), location.href)
     const key = filePreviewKey(url.href, scope, location.href)
-    return { href: url.href, path: key ? filePreviewPath(session, key) : undefined, image: true }
+    return { href: url.href, path: key ? filePreviewPath(session, key) : undefined, image: true,
+      caption: key?.startsWith('resource/') ? markdownCaption(imageKey.value) : undefined }
   }
   const key = fileLayer.current.value
   if (!key || topLayer.value !== `file-preview:${key}`) return
@@ -67,6 +75,7 @@ const type = computed(() => file.value && filePreviewType(file.value.mediaType))
 const image = computed(() => shown.value?.image === true || (type.value === 'image' && !failed.value))
 const markdown = computed(() => !image.value && type.value === 'text' && !!file.value && isMarkdownFile(file.value.name, file.value.mediaType))
 const title = computed(() => file.value?.name || t(image.value ? 'imagePreviewTitle' : 'filePreviewTitle'))
+const caption = computed(() => image.value && file.value?.name && shown.value?.caption !== file.value.name ? shown.value?.caption : undefined)
 const downloadLabel = computed(() => t(image.value ? 'imageDownloadOriginal' : 'downloadOriginalFile'))
 const downloadable = computed(() => {
   if (!image.value) return !!href.value
@@ -162,9 +171,13 @@ watch(media, (element, _, onCleanup) => {
         <IconDownload aria-hidden="true" />
       </Button>
     </template>
-    <div v-if="image" class="message-image-stage" @click.self="close">
-      <img :key="href" :src="href" :alt="title" class="message-image-full" @load="imageReady = true" @error="imageFailed" @click="close" />
-    </div>
+    <template v-if="image">
+      <!-- The dialog captures description IDs on open, before file metadata arrives. -->
+      <DialogDescription v-if="shown?.caption" :hidden="!caption" class="message-image-caption" tabindex="0">{{ caption }}</DialogDescription>
+      <div class="message-image-stage" @click.self="close">
+        <img :key="href" :src="href" :alt="title" class="message-image-full" @load="imageReady = true" @error="imageFailed" @click="close" />
+      </div>
+    </template>
     <p v-else-if="loading" role="status">{{ t('uiLoading') }}</p>
     <p v-else-if="failed || !type" role="status">{{ t('filePreviewUnavailable') }}</p>
     <video v-else-if="type === 'video'" :key="href" ref="media" :src="href" controls playsinline preload="metadata" @error="failed = true" />
@@ -187,6 +200,12 @@ watch(media, (element, _, onCleanup) => {
 }
 :global(.message-image-viewer .ui-modal-title) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 :global(.message-image-viewer .ui-modal-body) { display: flex; flex: 1; min-height: 0; }
+:global(.message-image-viewer .ui-modal-body:has(.message-image-caption:not([hidden]))) { flex-direction: column; }
+:global(.message-image-viewer .ui-modal-container:has(.message-image-caption:not([hidden])) .ui-modal-header) { margin-bottom: 4px; }
+.message-image-caption {
+  flex: none; max-height: min(25vh, 7em); overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap;
+  margin: 0 0 8px; color: var(--muted); font-size: var(--font-size-small);
+}
 .message-image-stage { display: flex; flex: 1; min-width: 0; min-height: 0; align-items: center; justify-content: center; }
 .message-image-full { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-out; }
 .message-file-preview :deep(.ui-modal-body) { overflow: auto; max-height: calc(var(--viewport-height) - 9rem); }

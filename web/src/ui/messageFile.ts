@@ -20,14 +20,14 @@ export function playableVideo(name: string, mediaType?: string) {
   return mediaType ? mediaType === 'video/mp4' || mediaType === 'video/webm' : /\.(mp4|webm)$/i.test(name.trim())
 }
 
-// Model tool links omit the Profile prefix. Resolve only the current
-// conversation's exact resource path against its active Profile client.
+// Model tool links omit the workspace prefix. Resolve only the current
+// conversation's exact resource path against its active workspace client.
 export function conversationResourceLink(href: string, resources: URL, base: string): URL | undefined {
   try {
     const url = new URL(href, base)
     if (url.origin !== resources.origin || url.username || url.password) return
     const scoped = resources.pathname
-    const unscoped = scoped.replace(/^\/profiles\/[^/]+(?=\/api\/)/, '')
+    const unscoped = scoped.replace(/^\/(?:workspaces|profiles)\/[^/]+(?=\/api\/)/, '')
     const prefix = url.pathname.startsWith(scoped) ? scoped : unscoped
     if (!url.pathname.startsWith(prefix)) return
     const hash = url.pathname.slice(prefix.length)

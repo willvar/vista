@@ -52,13 +52,19 @@ markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
     if (token.type === 'link_open' || token.type === 'link_close') { linked = token.type === 'link_open'; break }
   }
   const token = tokens[index]!
+  const src = token.attrGet('src'), files = env?.files, base = env?.base
+  const resource = typeof src === 'string' && files instanceof URL && typeof base === 'string'
+    ? conversationResourceLink(src, files, base) : undefined
+  const hash = resource && files instanceof URL ? resource.pathname.slice(files.pathname.length) : undefined
+  if (resource) token.attrSet('src', resource.pathname + resource.search + resource.hash)
   token.attrJoin('class', 'message-file-thumbnail')
   token.attrSet('loading', 'lazy')
   token.attrSet('decoding', 'async')
   const image = renderImage(tokens, index, options, env, renderer)
   const escape = markdown.utils.escapeHtml
-  const name = escape(String(token.attrGet('alt') || '').trim() || preview.name)
-  const attrs = `class="message-file" data-file-kind="image" data-file-action="preview" title="${name}" data-image-preview="${escape(preview.key)}"`
+  const name = escape((hash ? '' : String(token.attrGet('alt') || '').trim()) || preview.name)
+  const stored = hash ? ` data-image-resource="${hash}"` : ''
+  const attrs = `class="message-file" data-file-kind="image" data-file-action="preview" title="${name}" data-image-preview="${escape(preview.key)}"${stored}`
   const content = `<span class="message-file-thumb">${image}</span><span class="message-file-name">${name}</span>`
   return linked ? `<span ${attrs}>${content}</span>` :
     `<button type="button" ${attrs} aria-label="${escape(preview.label)}">${content}</button>`
@@ -73,12 +79,8 @@ export function markdownResourceImages(content: string, resources: URL, base: st
     if (token.type !== 'image') continue
     const src = token.attrGet('src')
     if (typeof src !== 'string' || !src) continue
-    try {
-      const url = new URL(src, base)
-      if (url.origin !== resources.origin || url.username || url.password || !url.pathname.startsWith(resources.pathname)) continue
-      const hash = url.pathname.slice(resources.pathname.length)
-      if (/^[a-f0-9]{64}$/.test(hash)) images.push(hash)
-    } catch { /* Invalid URLs are not conversation resources. */ }
+    const url = conversationResourceLink(src, resources, base)
+    if (url) images.push(url.pathname.slice(resources.pathname.length))
   }
   return images
 }

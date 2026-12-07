@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { imageSource, markdownImageKey, useMessageImageRoute } from './composables/useMessageImageRoute'
 import { useWorkspace } from './composables/useWorkspace'
+import type { ReplyImageNames } from './composables/useReplyImageNames'
 import { useMessageFileRoute } from './composables/useMessageFileRoute'
 import { renderMarkdown } from './ui/markdown'
 import './ui/messageFile.css'
-const props = defineProps<{ content: string; role: string; previewId?: string; sessionId?: string }>()
+const props = defineProps<{ content: string; role: string; previewId?: string; sessionId?: string; imageNames?: ReplyImageNames }>()
 const emit = defineEmits<{ failure: [error: unknown] }>()
 const { t } = useI18n()
 const { client } = useWorkspace()
@@ -26,7 +27,8 @@ function openMedia(event: MouseEvent) {
   // The URL stays in this history entry, never in the conversation URL. Large data images use the mounted image.
   const key = trigger.dataset.imagePreview
   const src = url.href.length <= 8192 ? url.href : undefined
-  void preview.open(key, false, { vistaImageKey: key, vistaImageSource: src })
+  const caption = trigger.dataset.imageResource ? image?.alt.trim() : undefined
+  void preview.open(key, false, { vistaImageKey: key, vistaImageSource: src, vistaImageCaption: caption && caption.length <= 8192 ? caption : undefined })
 }
 const rendered = computed(() => {
   const files = props.role === 'assistant' && props.sessionId
@@ -36,11 +38,29 @@ const rendered = computed(() => {
   }) : undefined, files), failed: false } }
   catch (error) { emit('failure', error); return { html: '', failed: true } }
 })
+const body = ref<HTMLElement>()
+watchPostEffect(() => {
+  const names = props.imageNames
+  if (!body.value || !names || rendered.value.failed) return
+  const pending: string[] = []
+  for (const card of body.value.querySelectorAll<HTMLElement>('[data-image-resource]')) {
+    const hash = card.dataset.imageResource!
+    const name = names.byHash.get(hash)
+    if (name === undefined) { pending.push(hash); continue }
+    const label = card.querySelector('.message-file-name')
+    if (!label) continue
+    const text = name || card.querySelector('img')?.alt.trim() || t('attachedImage')
+    // Updating the label must not replace the lazy image and fetch its bytes again.
+    if (label.textContent !== text) label.textContent = text
+    card.title = text
+  }
+  names.load(pending)
+})
 </script>
 
 <template>
   <template v-if="rendered.failed"><small role="status">{{ t('messagePlainTextFallback') }}</small><div class="markdown message-plain-text" :data-quote-role="role">{{ content }}</div></template>
-  <div v-else class="markdown" :data-quote-role="role" @click="openMedia" v-html="rendered.html"></div>
+  <div v-else ref="body" class="markdown" :data-quote-role="role" @click="openMedia" v-html="rendered.html"></div>
 </template>
 
 <style scoped>.message-plain-text{white-space:pre-wrap;overflow-wrap:anywhere}</style>

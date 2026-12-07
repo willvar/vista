@@ -406,14 +406,35 @@ test('reply images open the shared viewer and save the original bytes', async ({
   await vista.api(`/sessions/${session.id}/messages`, {
     method: 'POST', body: JSON.stringify({ content: `Display retained image ${ref.hash}` }),
   })
-  await page.goto(`${vista.origin}/sessions/${session.id}`)
+  const path = `/sessions/${session.id}`
+  await expect.poll(async () => ((await vista.api(path + '/messages')) as Message[]).some(message =>
+    message.role === 'assistant' && message.content.includes('![Original image]('))).toBe(true)
+  const url = `/api${path}/resources/${ref.hash}`
+  const metadataPath = `/api${path}/resources/metadata`
+  const metadataReads: string[][] = []
+  let thumbnailReads = 0
+  page.on('request', request => {
+    const requested = new URL(request.url())
+    if (requested.pathname === metadataPath) metadataReads.push(requested.searchParams.getAll('hash'))
+    if (requested.pathname === url && !requested.search) thumbnailReads++
+  })
+  let resolveMetadata!: () => void
+  const metadataReady = new Promise<void>(resolve => { resolveMetadata = resolve })
+  await page.route(requested => requested.pathname === metadataPath, async route => {
+    await metadataReady
+    await route.continue()
+  })
+  await page.goto(vista.origin + path)
   const imageCard = page.locator('article.assistant .markdown button.message-file[data-file-kind="image"]')
-  await expect(imageCard.locator('.message-file-name')).toHaveText('Original image')
   const image = imageCard.locator('img.message-file-thumbnail[alt="Original image"]')
-  const url = `/api/sessions/${session.id}/resources/${ref.hash}`
   await expect(image).toHaveAttribute('src', url)
+  try { await expect.poll(() => image.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(480) }
+  finally { resolveMetadata() }
+  await expect(imageCard.locator('.message-file-name')).toHaveText('original.png')
+  await expect(imageCard).toHaveAttribute('title', 'original.png')
   await expect(page.locator('.messages a[download]')).toHaveCount(0)
-  await expect.poll(() => image.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(480)
+  expect(metadataReads).toEqual([[ref.hash]])
+  expect(thumbnailReads).toBe(1)
   const response = await page.request.get(vista.origin + url)
   expect(response.status()).toBe(200)
   expect(await response.body()).toEqual(original)
@@ -425,7 +446,13 @@ test('reply images open the shared viewer and save the original bytes', async ({
   else await imageCard.click()
   const viewer = await expectOriginalRatio(page, 480, 320, 'original.png')
   await expect(page.locator('html')).toHaveAttribute('data-preview-open-motion', 'ui-dialog-in')
-  await expect(viewer.getByRole('heading', { name: 'original.png', exact: true })).toBeVisible()
+  const heading = viewer.getByRole('heading', { name: 'original.png', exact: true })
+  const description = viewer.getByText('Original image', { exact: true })
+  await expect(heading).toBeVisible()
+  await expect(description).toBeVisible()
+  await expect(viewer).toHaveAccessibleDescription('Original image')
+  expect((await description.boundingBox())!.y).toBeGreaterThan((await heading.boundingBox())!.y)
+  await expectNoPageOverflow(page)
   const save = viewer.getByRole('link', { name: 'Download original image' })
   await expect(save).toHaveAttribute('href', vista.origin + url)
   await expect(save).toHaveAttribute('download', 'original.png')
@@ -438,6 +465,9 @@ test('reply images open the shared viewer and save the original bytes', async ({
     expect(accepted.suggestedFilename()).toBe('original.png')
     expect(await readFile((await accepted.path())!)).toEqual(original)
   }
+  await page.reload()
+  await expect(viewer).toHaveAccessibleDescription('Original image')
+  await expectOriginalRatio(page, 480, 320, 'original.png')
   await recordPreviewExit(page, 'img.message-image-full')
   await viewer.getByRole('button', { name: 'Close' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-preview-exit-title', 'original.png')
