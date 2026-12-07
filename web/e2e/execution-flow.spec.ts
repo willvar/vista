@@ -822,7 +822,106 @@ const nativeScrollbarTest = test.extend({ launchOptions: {
   ignoreDefaultArgs: ['--hide-scrollbars'],
   args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking'],
 } })
+function visibleDestination(list: Locator, selector: string) {
+  return list.evaluate((el, selector) => {
+    const view = el.getBoundingClientRect()
+    return [...el.querySelectorAll(selector)].some(node => {
+      const rect = node.getBoundingClientRect()
+      return rect.top < view.bottom && rect.bottom > view.top && /Target row [67]\d/.test(node.textContent || '')
+    })
+  }, selector)
+}
+
 nativeScrollbarTest.describe('native conversation scrollbar', () => {
+  nativeScrollbarTest('a fast thumb drag has a prepainted fallback and shows the destination preview', { tag: '@desktop-only' }, async ({ page, mockOrigin }) => {
+    test.setTimeout(60_000)
+    const runId = 'fast-thumb', createdAt = '2026-01-01T12:00:00Z'
+    const messages: Message[] = Array.from({ length: 84 }, (_, index) => ({ id: `thumb-fast-${index}`, sequence: index + 1,
+      runId, role: index ? 'assistant' : 'user', createdAt, content: `Target row ${index + 1}.\n\n` + 'Some saved text to read.\n\n'.repeat(1 + index % 4) }))
+    const events: StreamEvent[] = messages.map(data => ({ sequence: data.sequence, kind: 'message', createdAt, data }))
+    events.push({ sequence: 85, kind: 'run_finished', createdAt, data: { runId, status: 'succeeded' } })
+    const fixture = await mockExecution(page, mockOrigin, events, { messages })
+    await scrollToConversationEntry(page, '.message-row[data-timeline-sequence="1"]', 1)
+    const list = page.locator('.messages')
+    await scrollConversationTo(page, .16)
+    await expect.poll(() => scrollPosition(page)).toBeGreaterThan(1000)
+    // Do not let the virtualizer's scroll-idle read from the previous move
+    // deliver the next offset while this test is deliberately holding it.
+    await expect(list.locator('.timeline-seek-preview')).toHaveCount(0)
+    await settleLayout(page)
+    const before = await list.evaluate(el => {
+      const rect = el.getBoundingClientRect(), gutter = (el as HTMLElement).offsetWidth - el.clientWidth
+      const track = el.clientHeight - 2 * gutter, span = el.scrollHeight - el.clientHeight
+      const thumb = Math.max(gutter, track * el.clientHeight / el.scrollHeight)
+      return { offset: el.scrollTop, span, gutter, x: rect.right - gutter / 2,
+        start: rect.top + gutter + thumb / 2 + (track - thumb) * el.scrollTop / span,
+        end: rect.top + gutter + thumb / 2 + (track - thumb) * .85 }
+    })
+    expect(before.gutter).toBeGreaterThan(0)
+    const reads = fixture.historyPages.length
+    await page.mouse.move(before.x, before.start)
+    await page.mouse.down()
+    try {
+      // Hold notification, not the actual browser input. The backdrop must
+      // already be paintable when the thumb moves past every mounted row.
+      await list.evaluate(el => {
+        const hold = (event: Event) => { if (event.target === el) event.stopImmediatePropagation() }
+        window.addEventListener('scroll', hold, true)
+        Object.assign(el, { releaseScroll: () => {
+          window.removeEventListener('scroll', hold, true)
+          delete (el as unknown as { releaseScroll?: () => void }).releaseScroll
+          el.dispatchEvent(new Event('scroll'))
+        } })
+      })
+      await page.mouse.move(before.x, before.end)
+      await expect.poll(() => scrollPosition(page)).toBeGreaterThan(before.offset + before.span / 2)
+      const gap = await list.evaluate(el => {
+        const box = el.getBoundingClientRect()
+        const visible = [...el.querySelectorAll('.timeline-row')].some(row => {
+          const rect = row.getBoundingClientRect(); return rect.bottom > box.top && rect.top < box.bottom
+        })
+        const backdrop = el.parentElement?.querySelector('.history-seek-backdrop')
+        return { visible, backdrop: backdrop && getComputedStyle(backdrop).backgroundImage }
+      })
+      expect(gap.visible).toBe(false)
+      expect(gap.backdrop).toContain('repeating-linear-gradient')
+      await settleLayout(page)
+      expect(await list.evaluate(el => {
+        const bounds = el.getBoundingClientRect()
+        return [...el.querySelectorAll('.timeline-row')].some(row => {
+          const rect = row.getBoundingClientRect(); return rect.bottom > bounds.top && rect.top < bounds.bottom
+        })
+      }), 'The screenshot must still be in the induced coverage gap').toBe(false)
+      // Check pixels from the compositor, not just CSS. Exclude the rail,
+      // edges and the floating latest button from the sample.
+      const box = (await list.boundingBox())!
+      const png = await page.screenshot({ clip: { x: box.x + box.width * .35, y: box.y + 8, width: box.width * .3, height: box.height * .6 }, scale: 'css' })
+      expect(await page.evaluate(async encoded => {
+        const bytes = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0))
+        const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+        const canvas = new OffscreenCanvas(image.width, image.height)
+        const ctx = canvas.getContext('2d')!
+        ctx.drawImage(image, 0, 0)
+        const x = Math.floor(image.width / 2), { data } = ctx.getImageData(x, 0, 1, image.height)
+        return new Set(Array.from({ length: image.height }, (_, row) => data[row * 4])).size
+      }, png.toString('base64')), 'The actual message area must not be a flat blank frame').toBeGreaterThan(1)
+      await list.evaluate(el => (el as unknown as { releaseScroll: () => void }).releaseScroll())
+      // Overscan is mounted but deliberately not on screen. Check the visible
+      // content rather than the first matching node in that wider DOM window.
+      await expect.poll(() => visibleDestination(list, '.timeline-seek-preview')).toBe(true)
+      await expect(list.locator('article')).toHaveCount(0)
+      expect(Math.abs((await scrollPosition(page)) / before.span - .85)).toBeLessThan(.06)
+    } finally {
+      await list.evaluate(el => (el as unknown as { releaseScroll?: () => void }).releaseScroll?.())
+      await page.mouse.up()
+    }
+    await expect(list.locator('.timeline-seek-preview')).toHaveCount(0)
+    await expect.poll(() => visibleDestination(list, 'article.assistant')).toBe(true)
+    expect(fixture.historyPages).toHaveLength(reads)
+    expect(fixture.outputReads).toEqual([])
+    expect(fixture.unexpected).toEqual([])
+  })
+
   for (const delayed of [false, true]) nativeScrollbarTest(`keeps the native scrollbar usable while a cold row loads (${delayed ? 'delayed scroll event' : 'native scroll events'})`, { tag: '@desktop-only' }, async ({ page, mockOrigin }, testInfo) => {
     const runId = 'thumb-cold-history', createdAt = '2026-01-01T12:00:00Z'
     const full = fullOutputText('Earlier reply')
@@ -1727,11 +1826,22 @@ test('jump to latest skips unrelated off-page executions @responsive', async ({ 
   }))
   const fixture = await mockExecution(page, mockOrigin, events, { messages: [...history('Earlier', 1), user, ...history('Latest', 1000)] })
   await expect(page.getByText('Latest reply 30.', { exact: true })).toBeVisible()
-  await scrollConversationTo(page, 0)
-  await page.waitForTimeout(250)
-  await page.getByRole('button', { name: 'Jump to latest', exact: true }).click()
+  // A complete saved reply may start with a one-row opening window. Browse
+  // enough of the latest page to get a real scroll range before jumping.
+  const list = page.locator('.messages')
+  for (let i = 0; i < 8; i++) {
+    const previous = await list.getAttribute('data-render-start')
+    const span = await list.evaluate(el => el.scrollHeight - el.clientHeight)
+    await scrollConversationTo(page, 0)
+    if (span > 30) break
+    await expect.poll(() => list.getAttribute('data-render-start')).not.toBe(previous)
+  }
+  const jump = page.getByRole('button', { name: 'Jump to latest', exact: true })
+  await expect(jump).toBeVisible()
+  await jump.click()
   await expect(page.getByText('Latest reply 30.', { exact: true })).toBeVisible()
   await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
+  expect(fixture.overviewReads.some(path => path.includes('/runs/off-page-execution/'))).toBe(false)
   expect(fixture.unexpected).toEqual([])
 })
 
@@ -1805,6 +1915,131 @@ test('receiving a new reply retains the continuous history and reading position'
   const top = await scroller.evaluate((element, key) => [...element.querySelectorAll<HTMLElement>('.message-row')].find(row => row.dataset.displayKey === key)!.getBoundingClientRect().top, anchor.key)
   expect(Math.abs(top - anchor.top), 'A new reply must preserve the history page being read').toBeLessThanOrEqual(3)
   expect(fixture.unexpected).toEqual([])
+})
+
+for (const count of [20, 64]) for (const sliver of [false, true]) test(`a late body does not displace its reading row between paints (${count} rows, ${sliver ? 'loader partly visible' : 'above viewport'})`, { tag: '@responsive' }, async ({ page, mockOrigin }) => {
+  const runId = 'late-reading-body', createdAt = '2026-01-01T12:00:00Z', cold = 5
+  const full = 'Expanded earlier reply.\n\n' + ('A full saved paragraph. '.repeat(10) + '\n\n').repeat(16)
+  const path = `/sessions/execution-session/runs/${runId}/model-output?turn=1`
+  const messages: Message[] = Array.from({ length: count }, (_, index) => ({
+    id: `reading-${index+1}`, sequence: index+1, runId, role: index ? 'assistant' : 'user', createdAt,
+    ...(index+1 === cold ? { outputTurn: 1, outputBytes: Buffer.byteLength(full), content: 'Preview of the earlier reply.' }
+      : { content: `Saved reading row ${index+1}.\n\n` + 'Read the rest of this short paragraph.\n\n'.repeat(index % 4 + 2) }),
+  }))
+  const events: StreamEvent[] = messages.map(data => ({ sequence: data.sequence, kind: 'message', data, createdAt }))
+  events.push({ sequence: count+1, kind: 'run_finished', createdAt, data: { runId, status: 'succeeded' } })
+  let release!: () => void
+  const held = new Promise<void>(ok => { release = ok })
+  const fixture = await mockExecution(page, mockOrigin, events, { messages, outputContents: { [path]: full }, outputGates: { [path]: held } })
+  const list = page.locator('.messages')
+  let report
+  try {
+    if (count > 32) await scrollToConversationEntry(page, '.message-row[data-timeline-sequence="1"]', 1)
+    await scrollToConversationEntry(page, `.message-row[data-timeline-sequence="${cold}"]`, cold)
+    await expect.poll(() => fixture.outputReads.some(read => read.startsWith(path))).toBe(true)
+    await expect(list.locator('.message-space-windowed')).toHaveCount(count > 32 ? 1 : 0)
+    await list.evaluate((el, { seq, sliver }) => {
+      const below = el.querySelector(`[data-timeline-sequence="${seq+1}"]`)!.getBoundingClientRect()
+      const offset = el.scrollTop + below.top - el.getBoundingClientRect().top + (sliver ? -14 : 13)
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: 1 }))
+      el.scrollTop = offset
+      el.dispatchEvent(new Event('scroll'))
+    }, { seq: cold, sliver })
+    // Let the ownership timer settle before injecting a background response.
+    // This waits for the row to release the controller's measured height.
+    await expect.poll(() => list.locator(`[data-timeline-sequence="${cold+1}"]`).evaluate(el => (el as HTMLElement).style.height)).toBe('')
+    const bounds = await list.evaluate((el, seq) => ({
+      top: el.getBoundingClientRect().top, precedingBottom: el.querySelector(`[data-timeline-sequence="${seq}"]`)!.getBoundingClientRect().bottom,
+    }), cold)
+    expect(bounds.precedingBottom > bounds.top).toBe(sliver)
+    await list.evaluate((el, seq) => {
+      const rect = (offset: number) => el.querySelector(`[data-timeline-sequence="${seq+offset}"]`)?.getBoundingClientRect()
+      const before = rect(1)!.top - el.getBoundingClientRect().top
+      const height = rect(0)!.height
+      let finished = false, resized = false, worst = 0, lost = 0
+      const sample = () => {
+        if (finished) return
+        const below = rect(1), above = rect(0)
+        resized ||= !!above && above.height > height+40
+        if (!below) lost++
+        else worst = Math.max(worst, Math.abs(below.top - el.getBoundingClientRect().top - before))
+        requestAnimationFrame(sample)
+      }
+      requestAnimationFrame(sample)
+      Object.assign(el, { stopReadingProbe: () => { finished = true; return { worst, lost, resized } } })
+    }, cold)
+    release()
+    await expect(list).toHaveAttribute('data-history-loading', 'false')
+    await settleLayout(page)
+    report = await list.evaluate(el => (el as unknown as { stopReadingProbe(): { worst:number; lost:number; resized:boolean } }).stopReadingProbe())
+  } finally { release() }
+  expect(report).toMatchObject({ resized: true, lost: 0 })
+  expect(report!.worst, 'Keep the same row at the same offset throughout remeasurement').toBeLessThanOrEqual(3)
+  expect(fixture.unexpected).toEqual([])
+})
+
+test('fast touch scroll previews the destination and restores its full rows', { tag: ['@responsive', '@mobile-only'] }, async ({ page, mockOrigin }) => {
+  const runId = 'fast-touch', createdAt = '2026-01-01T12:00:00Z'
+  const messages: Message[] = Array.from({ length: 64 }, (_, index) => ({ id: `touch-fast-${index}`, sequence: index + 1, runId,
+    role: index ? 'assistant' : 'user', createdAt, content: `Swipe marker ${index + 1}.\n\n` + 'A paragraph to read after slowing down.\n\n'.repeat(3) }))
+  await mockExecution(page, mockOrigin, messages.map(data => ({ sequence: data.sequence, kind: 'message', createdAt, data })), { messages })
+  await scrollToConversationEntry(page, '.message-row[data-timeline-sequence="1"]', 1)
+  const list = page.locator('.messages')
+  await scrollConversationTo(page, .35)
+  await expect(list.locator('.timeline-seek-preview')).toHaveCount(0)
+  const view = (await list.boundingBox())!, before = await scrollPosition(page)
+  await list.evaluate(el => {
+    // Keep native scrolling, but give each delivered scroll sample a fixed
+    // frame time so the runner's CDP latency does not set the swipe speed.
+    const ownNow = Object.getOwnPropertyDescriptor(performance, 'now')
+    let frameTime = performance.now(), offset = el.scrollTop, samples = 0
+    const moved = (event: Event) => {
+      if (!event.isTrusted || offset === el.scrollTop) return
+      offset = el.scrollTop
+      frameTime += 16
+      el.setAttribute('data-touch-scroll-samples', String(++samples))
+    }
+    Object.defineProperty(performance, 'now', { value: () => frameTime, configurable: true })
+    el.addEventListener('scroll', moved, true)
+    Object.assign(el, { finishSwipeCheck: () => {
+      el.removeEventListener('scroll', moved, true)
+      if (ownNow) Object.defineProperty(performance, 'now', ownNow)
+      else Reflect.deleteProperty(performance, 'now')
+    } })
+
+    const watch = new MutationObserver(() => {
+      const view = el.getBoundingClientRect()
+      if ([...el.querySelectorAll('.timeline-seek-preview')].some(row => {
+        const rect = row.getBoundingClientRect()
+        return rect.top < view.bottom && rect.bottom > view.top && row.textContent?.includes('Swipe marker')
+      })) {
+        el.setAttribute('data-touch-preview-seen', '')
+        watch.disconnect()
+      }
+    })
+    watch.observe(el, { childList: true, subtree: true })
+  })
+  const cdp = await page.context().newCDPSession(page)
+  const point = (fraction: number) => [{ x: view.x + view.width / 2, y: view.y + view.height * fraction }]
+  try {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(.91) })
+    // Chromium can consume the first move to recognize a pan, before it emits a scroll sample.
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(.78) })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(.57) })
+    await expect(list).toHaveAttribute('data-touch-scroll-samples', /^[1-9]\d*$/)
+    const first = await scrollPosition(page)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(.07) })
+    await expect.poll(() => scrollPosition(page)).toBeGreaterThan(Math.max(first + view.height / 4, before + view.height / 3))
+    await expect(list).toHaveAttribute('data-touch-preview-seen', '')
+  } finally {
+    try { await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }) }
+    finally { await list.evaluate(el => (el as unknown as { finishSwipeCheck(): void }).finishSwipeCheck()) }
+  }
+  await expect(list.locator('.timeline-seek-preview')).toHaveCount(0)
+  await expect.poll(() => list.evaluate(el => [...el.querySelectorAll('.message-row article')].some(row => {
+    const view = el.getBoundingClientRect(), box = row.getBoundingClientRect()
+    return box.bottom > view.top && box.top < view.bottom && row.textContent?.includes('Swipe marker')
+  }))).toBe(true)
 })
 
 test('rapid scrolling remains usable while a cold body and a new reply arrive @responsive', async ({ page, mockOrigin }, testInfo) => {

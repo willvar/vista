@@ -220,9 +220,11 @@ test('same-run generated images appear once after generation, including on reloa
     await sender.fill('Fixture image inline')
     await sender.press('Control+Enter')
     const source = await mediaSourceSequence(page, vista, 'Fixture image inline')
-    await reachMediaSource(page, source)
-    const pending = page.locator('[data-generation-kind="image"][data-generation-status="started"]')
+    // A saved prompt does not make its generation row available yet. Let the
+    // following viewport publish the pending card before taking scroll control.
+    const pending = page.locator(`[data-generation-source="${source}"] [data-generation-kind="image"][data-generation-status="started"]`)
     await expect(pending).toContainText('Generating image')
+    await reachMediaSource(page, source)
     const activity = pending.locator('.generation-activity')
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await expect.poll(() => activity.evaluate(el => getComputedStyle(el, '::after').animationName)).toContain('generation-indeterminate')
