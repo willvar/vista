@@ -882,8 +882,14 @@ export function useConversationScroll(options: {
     if ((!windowReady.value && !location.value) || !readable && options.openingReady &&
       (!options.openingReady.value || viewport.value.some(item => options.missing.value.has(String(item.key))))) return
     refitWhenOpeningReady = !!readable && options.openingReady?.value === false
+    // A complete seed can run out before covering a tall viewport. Readiness
+    // may already be true, so there is no later transition to resume fitting.
+    const view = element.value
+    const space = view?.querySelector('.message-space')
+    refit = !!(options.viewportBudget && readable && !refitWhenOpeningReady && range.value.start > 0
+      && view && space && space.getBoundingClientRect().height < view.clientHeight - 1)
     presented.value = true
-    refit = false
+    if (refit) queueMeasure()
     readingAnchor = anchorAt(element.value?.scrollTop || 0)
   }
   watch([options.prepared, () => options.openingReady?.value, options.missing, windowReady, fittingSeed], () => { void present() }, { immediate: true, flush: 'post' })

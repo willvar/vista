@@ -1239,6 +1239,42 @@ test('a complete opening seed lays out saved text and tool rows without per-run 
   expect(fixture.unexpected).toEqual([])
 })
 
+test('a short opening seed fills a tall viewport from saved history without scrolling', { tag: '@desktop-only' }, async ({ page, mockOrigin }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  const runId = 'short-seed', createdAt = '2026-01-01T12:00:00Z'
+  const earlier: Message[] = Array.from({ length: 10 }, (_, index) => ({ id: `earlier-${index}`, runId: 'earlier-run',
+    sequence: index + 1, role: 'assistant', createdAt, content: `Saved reply ${index + 1}.\n\nFirst paragraph.\n\nSecond paragraph.` }))
+  const user: Message = { id: 'short-seed-user', runId, sequence: 11, role: 'user', content: 'Review this.', createdAt }
+  const reply: Message = { id: 'short-seed-reply', runId, sequence: 21, role: 'assistant', content: 'Review complete.', createdAt }
+  const seed: StreamEvent[] = [{ sequence: user.sequence, kind: 'message', data: user, createdAt }]
+  for (let sequence = 12; sequence < reply.sequence; sequence++) {
+    seed.push({ sequence, kind: 'tool', data: { runId, status: 'succeeded',
+      tool: { callId: `short-seed-${sequence}`, name: 'read_file', summary: 'Read source' }, content: '{}' }, createdAt })
+  }
+  seed.push({ sequence: reply.sequence, kind: 'run_finished', data: { runId, status: 'succeeded', message: reply }, createdAt })
+  const source: StreamEvent[] = [...earlier.map(data => ({ sequence: data.sequence, kind: 'message', data, createdAt })), ...seed]
+  const fixture = await mockExecution(page, mockOrigin, source, { messages: [...earlier, user, reply], openingRuns: [{ runId, events: seed }] })
+  const list = page.locator('.messages')
+  const answer = list.locator(`[data-reply-sequence="${reply.sequence}"]`)
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect(answer).toBeInViewport()
+  await expect.poll(() => list.evaluate((element, sequence) => {
+    const space = element.querySelector('.message-space')!
+    const last = space.querySelector(`.message-row[data-timeline-sequence="${sequence}"]`)
+    if (!last) return Infinity
+    // scrollHeight is floored to clientHeight even if content falls short.
+    // Measure the position of the actual last row, less the fixed bottom inset.
+    return Math.abs(element.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom
+      - parseFloat(getComputedStyle(space).paddingBottom))
+  }, reply.sequence), { message: 'The latest reply should reach its normal bottom inset without user input' }).toBeLessThanOrEqual(3)
+  await expect(list.getByText('Saved reply 10.', { exact: true })).toBeInViewport()
+  await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
+  expect(fixture.historyPages).toEqual([''])
+  expect(fixture.overviewReads.filter(path => path.includes(`/runs/${runId}/`))).toEqual([])
+  expect(fixture.outputReads).toEqual([])
+  expect(fixture.unexpected).toEqual([])
+})
+
 test('long chronological execution uses native rows and loads full outputs only on request', async ({ page, mockOrigin }, testInfo) => {
   // Includes travelling from the tail to the beginning of a 500-step run.
   test.setTimeout(180_000)
