@@ -1043,6 +1043,7 @@ export default {
   "sources": "Источники",
   "executing": "Выполняется",
   "backgroundRunning": "Работает в фоне",
+  "waitingForProcessResult": "Ожидание результата процесса",
   "backgroundProcessCount": "Фоновых процессов: {count}",
   "backgroundProcesses": "Фоновые процессы",
   "noBackgroundProcesses": "Нет фоновых процессов",

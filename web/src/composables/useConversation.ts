@@ -249,7 +249,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       const separator = ['traceOpTool', 'traceOpSearchMessages'].includes(operation) ? ': ' : ' · '
       return [t(operation), summary].filter(Boolean).join(separator)
     }
-    if (progress?.phase === 'waiting-background') return ''
+    if (progress?.phase === 'waiting-background') return t('waitingForProcessResult')
     if (progress?.phase === 'processing') return t('executing')
     const key = { model: 'agentWaitingModel', reasoning: 'agentReasoning', response: 'agentResponding' }[progress?.phase as 'model' | 'reasoning' | 'response']
     return t(key || 'agentStarting')

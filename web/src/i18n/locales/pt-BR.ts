@@ -1043,6 +1043,7 @@ export default {
   "sources": "Fontes",
   "executing": "Executando",
   "backgroundRunning": "Em segundo plano",
+  "waitingForProcessResult": "Aguardando resultado do processo",
   "backgroundProcessCount": "Processos em segundo plano {count}",
   "backgroundProcesses": "Processos em segundo plano",
   "noBackgroundProcesses": "Nenhum processo em segundo plano",

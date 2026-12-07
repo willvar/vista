@@ -1043,6 +1043,7 @@ export default {
   "sources": "출처",
   "executing": "실행 중",
   "backgroundRunning": "백그라운드 실행 중",
+  "waitingForProcessResult": "실행 결과 대기 중",
   "backgroundProcessCount": "백그라운드 프로세스 {count}개",
   "backgroundProcesses": "백그라운드 프로세스",
   "noBackgroundProcesses": "백그라운드 프로세스 없음",

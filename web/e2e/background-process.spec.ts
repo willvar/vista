@@ -2,44 +2,69 @@ import { test, expect } from './fixtures'
 
 test.use({ backgroundProcess: true })
 
-test('the session badge shows background running only while the run waits for its process', async ({ page, vista }) => {
+test('the session badge and sender distinguish waiting for a process result', { tag: '@responsive' }, async ({ page, vista, isMobile }) => {
   await page.reload()
   const composer = page.locator('.sender-card textarea')
   await composer.fill('Wait for process')
   await composer.press('Control+Enter')
   const row = page.getByRole('button', { name: /Open session/ }).first()
   const badge = row.locator('.session-indicator.running')
-  await expect(badge).toHaveText('Background running')
-  await expect(row.locator('.session-execution-loading')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Stop current execution', exact: true })).toBeVisible()
-  await expect(page.locator('.sender-card .conversation-execution')).toHaveCount(0)
-  const conversationURL = page.url()
+  const status = page.locator('.sender-status').getByRole('status')
+  const stop = page.getByRole('button', { name: 'Stop current execution', exact: true })
+  const openSessions = async () => {
+    if (isMobile && !await page.locator('#sessions-panel.mobile-open').count()) {
+      await page.getByRole('button', { name: 'Open sessions', exact: true }).tap()
+    }
+  }
+  const closeSessions = async () => {
+    if (isMobile) {
+      await page.locator('#sessions-panel .mobile-sessions-close').click()
+      await expect(page.locator('#sessions-panel.mobile-open')).toHaveCount(0)
+    }
+  }
+  const expectWaiting = async () => {
+    await expect(status).toHaveText('Waiting for process result')
+    await expect(stop).toBeVisible()
+    await openSessions()
+    await expect(badge).toHaveText('Waiting for process result')
+    await expect(row.locator('.session-execution-loading')).toHaveCount(0)
+  }
+  await expectWaiting()
+  const conversationURL = new URL(page.url())
+  conversationURL.searchParams.delete('layer')
   await page.getByRole('button', { name: 'Vista', exact: true }).click()
   await expect(page).toHaveURL(`${vista.origin}/`)
-  await expect(badge).toHaveText('Background running')
+  await openSessions()
+  await expect(badge).toHaveText('Waiting for process result')
   await row.click()
-  await expect(page).toHaveURL(conversationURL)
-  await expect(page.locator('article.user')).toContainText('Wait for process')
-  await expect(page.getByRole('button', { name: 'Stop current execution', exact: true })).toBeVisible()
-  await expect(badge).toHaveText('Background running')
-  await expect(row.locator('.session-execution-loading')).toHaveCount(0)
+  await expect(page).toHaveURL(conversationURL.href)
+  const sent = page.locator('article.user').filter({ hasText: 'Wait for process' })
+  const recent = page.locator('.recent-sent-trigger[aria-description="Wait for process"]')
+  await expect(sent.or(recent).first()).toBeVisible()
+  await expectWaiting()
+  await closeSessions()
   await page.reload()
-  await expect(badge).toHaveText('Background running')
-  await expect(page.getByRole('button', { name: 'Stop current execution', exact: true })).toBeVisible()
-  await expect(page.locator('.sender-status')).toHaveCount(0)
+  await expectWaiting()
+  await closeSessions()
 
   const resumeModel = vista.pauseModelReplies()
   try {
     await page.getByRole('button', { name: 'Background processes 1', exact: true }).click()
     await page.getByRole('dialog', { name: 'Background processes', exact: true }).getByRole('button', { name: 'Stop process', exact: true }).click()
     await page.keyboard.press('Escape')
+    await expect(status).toContainText('Waiting for model response')
+    await expect(stop).toBeVisible()
+    await openSessions()
     await expect(badge).toHaveText('Executing')
     await expect(row.locator('.session-execution-loading')).toBeVisible()
-    await expect(page.locator('.sender-card .conversation-execution')).toContainText('Waiting for model response')
+    await closeSessions()
   } finally {
     resumeModel()
   }
   await expect(page.locator('article.assistant').last()).toContainText('Processed the background result.')
+  await expect(page.locator('.sender-status')).toHaveCount(0)
+  await expect(stop).toHaveCount(0)
+  await openSessions()
   await expect(badge).toHaveCount(0)
 })
 
@@ -87,6 +112,7 @@ test('real process survives foreground completion, persists metadata and logs, a
   expect(snapshot.session).toMatchObject({ running: true, executing: false })
   expect(snapshot.openingRuns?.map((run: { runId: string }) => run.runId)).toContain(job.runId)
   await expect(page.locator('article.assistant').last()).toContainText('Process started.')
+  await expect(page.locator('.sender-status')).toHaveCount(0)
   await page.getByRole('button', { name: 'Background processes 1', exact: true }).click()
   await expect(output).toContainText('live tick')
   await expect(dialog.locator('.process-details')).not.toContainText('Expires')

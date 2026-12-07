@@ -1043,6 +1043,7 @@ export default {
   "sources": "Quellen",
   "executing": "Wird ausgeführt",
   "backgroundRunning": "Läuft im Hintergrund",
+  "waitingForProcessResult": "Wartet auf Prozessergebnis",
   "backgroundProcessCount": "Hintergrundprozesse {count}",
   "backgroundProcesses": "Hintergrundprozesse",
   "noBackgroundProcesses": "Keine Hintergrundprozesse",

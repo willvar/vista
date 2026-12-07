@@ -3170,7 +3170,7 @@ test('background process monitor reads bounded live ranges and leaves trace as a
   await expect(page.getByRole('button', { name: 'Stop current execution', exact: true })).toBeVisible()
   await expect(execution).toContainText('Executing')
   fixture.append('run_background_wait', { status: 'waiting' })
-  await expect(execution).toHaveCount(0)
+  await expect(execution).toContainText('Waiting for process result')
   fixture.append('run_background_wait', { status: 'resumed' })
   fixture.append('model_request', { turn: 2, taskId: 'main', provider: 'openai-chat', id: 'gpt-6-astra' })
   await expect(execution).toContainText('Waiting for model response')

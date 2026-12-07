@@ -687,27 +687,40 @@ test('snapshot restores root execution while preserving recent child tokens and 
   assert.equal(conversation.modelDrafts.value[0]?.content, 'Preserve recent tokens and live tokens')
 })
 
-test('search progress has an explicit colon label and normal processing stays visible until background wait', async t => {
+test('an active run has a status through tool work, background waits and model activity', async t => {
   const { conversation, streams } = fixture(t)
   await conversation.selectSession(session('a'))
   const stream = streams.get('a')!
   const runId = 'wait-run'
   let sequence = 1
   const emit = (kind: string, data: object = {}) => stream.onEvent({ sequence: ++sequence, kind, data: { runId, ...data } })
+  const check = (label: string) => {
+    assert.equal(conversation.agentWorking.value, true)
+    assert.equal(conversation.agentStatus.value, label)
+  }
   emit('run_started')
+  check('agentStarting')
   emit('tool', { status: 'started', tool: { callId: 'search', name: 'search_messages', summary: '拖动滚动条' } })
-  assert.equal(conversation.agentStatus.value, 'traceOpSearchMessages: 拖动滚动条')
+  check('traceOpSearchMessages: 拖动滚动条')
   emit('tool', { status: 'succeeded', tool: { callId: 'search', name: 'search_messages' } })
-  assert.equal(conversation.agentStatus.value, 'executing')
+  check('executing')
   emit('model_result')
-  assert.equal(conversation.agentStatus.value, 'executing')
+  check('executing')
   emit('run_background_wait', { status: 'waiting' })
-  assert.equal(conversation.agentStatus.value, '')
-  assert.equal(conversation.agentWorking.value, true)
+  check('waitingForProcessResult')
   emit('run_background_wait', { status: 'resumed' })
-  assert.equal(conversation.agentStatus.value, 'executing')
+  check('executing')
   emit('model_request')
-  assert.equal(conversation.agentStatus.value, 'agentWaitingModel')
+  check('agentWaitingModel')
+  emit('model_retry', { status: 'waiting', modelRetry: { attempt: 2, maxRetries: 3, retryAt: '2026-01-01T00:00:01Z' } })
+  check('modelRetryWaiting')
+  emit('model_request')
+  emit('model_reasoning_delta', { turn: 1, content: 'Checking the result' })
+  check('agentReasoning')
+  emit('model_delta', { turn: 1, content: 'The process has finished.' })
+  check('agentResponding')
+  emit('run_finished', { status: 'succeeded' })
+  assert.equal(conversation.agentWorking.value, false)
 })
 
 test('active skill progress uses the skill name while canonical progress keeps the full path', async t => {

@@ -1043,6 +1043,7 @@ export default {
   "sources": "来源",
   "executing": "执行中",
   "backgroundRunning": "后台运行中",
+  "waitingForProcessResult": "等待运行结果",
   "backgroundProcessCount": "后台进程 {count}",
   "backgroundProcesses": "后台进程",
   "noBackgroundProcesses": "暂无后台进程",

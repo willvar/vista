@@ -463,6 +463,7 @@ export default { ...base, ...{
   "modelTTFTHelp": "從模型請求開始到收到首段正文或可見推理的等待時間。消息尾部顯示首個有計時記錄的主會話請求，不計工具執行時間。",
   "modelTTFTUnavailableHelp": "這條回覆沒有可用的首詞元計時。歷史消息或無文字輸出的請求不按零計算。",
   "backgroundRunning": "後台運行中",
+  "waitingForProcessResult": "等待運行結果",
   "backgroundProcessCount": "後台進程 {count}",
   "backgroundProcesses": "後台進程",
   "noBackgroundProcesses": "暫無後台進程",

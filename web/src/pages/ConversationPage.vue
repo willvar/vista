@@ -112,7 +112,8 @@ watch([() => selected.value?.id, () => route.params.id], ([id, routed]) => {
   if (target.message) void locateSource(target.message, t('outputLoadFailed'), false)
 })
 const runningJobs = computed(() => jobs.value.filter(jobActive).length)
-const showExecution = computed(() => (agentWorking.value && !!agentStatus.value) || compacting.value || !!compactionResult.value)
+// An active run can show Stop, so it always supplies a sender status.
+const showExecution = computed(() => agentWorking.value || compacting.value || !!compactionResult.value)
 const executionClock = computed(() => manualCompacting.value || compactionRequestPending.value || compactionResult.value ? null : runClock.value)
 const withdrawTarget = ref<{ message: Message; preview: MessageDraft } | null>(null)
 watch(() => selected.value?.id, () => { withdrawTarget.value = null })

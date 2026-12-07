@@ -11,13 +11,14 @@ const badges = computed(() => {
   const state = sessionListActivity(session)
   const target = (id?: string) => links && session.branchGroup ? id : undefined
   const running = session.branchGroup || workerAvailable !== false ? state.executingId || state.runningId : undefined
+  const runningLabel = !state.executingId ? 'backgroundRunning' : state.waitingForBackground ? 'waitingForProcessResult' : 'executing'
   return [
     { key: 'unreadReply', kind: 'unread', show: !!state.unreadId, target: target(state.unreadId) },
     { key: 'awaitingAnswer', kind: 'waiting', show: !!state.awaitingId, target: target(state.awaitingId) },
     { key: 'queuePaused', kind: 'waiting', show: !!state.pausedId, target: target(state.pausedId) },
     { key: 'workerUnavailable', kind: 'unavailable', show: session.open && workerAvailable === false, target: undefined },
     { key: 'executionFailed', kind: 'failed', show: !!state.failedId, target: target(state.failedId) },
-    { key: state.executingId && !state.waitingForBackground ? 'executing' : 'backgroundRunning', kind: 'running', show: !!running, target: target(running) },
+    { key: runningLabel, kind: 'running', show: !!running, target: target(running) },
   ].filter(badge => badge.show)
 })
 function open(event: Event, target?: string) {

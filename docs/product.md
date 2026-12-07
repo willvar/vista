@@ -70,7 +70,8 @@ Recent update uses the latest persisted conversation event, including messages, 
 Select enters bulk selection mode, where clicking a row selects it and the action bar shows operations applicable to the selected sessions.
 Changing the search, status filter, sort, page, or page size clears the selection; Done exits selection mode.
 
-When the agent is only waiting for a required background process, the session list shows **Background running**. Process progress stays in **Background processes** rather than appearing above the composer. The list switches back to **Executing** when the agent resumes.
+When the agent is only waiting for a required background process, the session list and the status above the composer show **Waiting for process result**. The list switches back to **Executing** when the agent resumes, and shows **Background running** when only independent background work remains. Process progress is available in **Background processes**.
+Whenever the composer shows **Stop**, the status above it describes the current run. During a background wait, **Stop** cancels the run, not the background process.
 
 About Vista → Advanced settings → Memory and capacity offers Background processes per conversation, default 4, range 1–1024. Saves reach resident Workers; new Workers use the current limit. Lowering it preserves existing jobs and only restricts new starts. Excess starts fail without queuing. This is not a CPU or memory quota. Background jobs optionally specify a total runtime and an advance warning. Omitting both means no deadline; specifying only a timeout disables warnings. A warning never extends the hard deadline. Within authorization, the model can explicitly adjust it or stop the job, but cannot override a user-imposed hard deadline.
 
