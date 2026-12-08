@@ -27,21 +27,23 @@ const frozenEventVisible = `e.kind NOT GLOB 'input_*'
 
 // Seek the last visible event in each range by (session_id, sequence).
 // Sorting just those candidates avoids building a transient index over history_events.
-const latestVisibleEventTime = `(SELECT created_at FROM (
+func latestVisibleEventTime(sessionIDSQL string) string {
+	return `(SELECT created_at FROM (
  SELECT sequence, created_at FROM (
-   SELECT e.sequence,e.created_at FROM events e WHERE e.session_id=sessions.id
-    AND e.sequence>=COALESCE((SELECT l.from_sequence FROM live_history_starts l WHERE l.session_id=sessions.id),1)
+   SELECT e.sequence,e.created_at FROM events e WHERE e.session_id=` + sessionIDSQL + `
+    AND e.sequence>=COALESCE((SELECT l.from_sequence FROM live_history_starts l WHERE l.session_id=` + sessionIDSQL + `),1)
    ORDER BY e.sequence DESC LIMIT 1
  )
  UNION ALL
  SELECT picked.sequence,picked.created_at
  FROM frozen_history_ranges b CROSS JOIN events picked
- WHERE b.branch_id=sessions.id AND picked.session_id=b.source_id AND picked.sequence=(
+ WHERE b.branch_id=` + sessionIDSQL + ` AND picked.session_id=b.source_id AND picked.sequence=(
    SELECT e.sequence FROM events e
    WHERE ` + frozenEventRange + ` AND (` + frozenEventVisible + `)
    ORDER BY e.sequence DESC LIMIT 1
  )
 ) ORDER BY sequence DESC LIMIT 1)`
+}
 
 var branchHistorySchema = []string{
 	`CREATE TABLE IF NOT EXISTS branch_history_spans (

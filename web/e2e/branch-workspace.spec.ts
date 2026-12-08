@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { scrollToMessage } from './conversation-scroll'
 import { test, expect } from './fixtures'
 import { selectSessions } from './session-manager-actions'
@@ -8,6 +8,45 @@ test.use({ questionTool: true, replyWithPrompt: true })
 // These cases specifically exercise the independent branch path.
 test.beforeEach(async ({ vista }) => {
   await vista.api('/preferences', { method: 'PATCH', body: JSON.stringify({ branching: true }) })
+})
+
+test('activity in another branch reorders both session lists without a reload', async ({ page, vista }) => {
+  const post = (path: string, body: object = {}) => vista.api(path, { method: 'POST', body: JSON.stringify(body) })
+  const root = await post('/sessions', { title: 'Branched conversation' })
+  const { message: original } = await post(`/sessions/${root.id}/messages`, { content: 'Original message' })
+  await expect.poll(async () => (await vista.api(`/sessions/${root.id}/checkpoint`)).session.executing).toBe(false)
+  const { session: child } = await post(`/sessions/${root.id}/messages/${original.id}/revert`)
+  const peer = await post('/sessions', { title: 'Peer conversation' })
+  await vista.api(`/sessions/${peer.id}`, { method: 'PATCH', body: JSON.stringify({ title: 'Newer peer' }) })
+
+  const sortByUpdate = async (tab: Page, panel: Locator) => {
+    await panel.getByRole('button', { name: 'Sort sessions', exact: true }).click()
+    await tab.getByRole('menuitemradio', { name: 'Updated: newest first', exact: true }).click()
+  }
+  const manager = await page.context().newPage()
+  try {
+    await Promise.all([page.goto(vista.origin + '/'), manager.goto(vista.origin + '/sessions')])
+    const sidebar = page.locator('.sessions-panel')
+    const managerList = manager.locator('.session-manager-page')
+    const sidebarRows = sidebar.locator('.session-card')
+    const managedRows = managerList.locator('.managed-session')
+    await Promise.all([sortByUpdate(page, sidebar), sortByUpdate(manager, managerList)])
+    await expect(sidebarRows.first()).toHaveAttribute('data-session-id', peer.id)
+    await expect(managedRows.first()).toHaveAttribute('data-session-id', peer.id)
+
+    // Keep the reply paused to verify that the committed user message alone
+    // moves the group in both existing views.
+    const release = vista.pauseModelReplies()
+    try {
+      const { message } = await post(`/sessions/${child.id}/messages`, { content: 'Continue only in the child' })
+      await expect(sidebarRows.first()).toHaveAttribute('data-session-id', root.id)
+      await expect(managedRows.first()).toHaveAttribute('data-session-id', root.id)
+      await expect(sidebarRows).toHaveCount(2)
+      await expect(managedRows).toHaveCount(2)
+      await expect.poll(async () => Date.parse((await managedRows.first().locator('time').getAttribute('datetime')) ?? ''))
+        .toBeGreaterThanOrEqual(Date.parse(message.createdAt))
+    } finally { release() }
+  } finally { await manager.close() }
 })
 
 test('a saved branch preference follows the Profile while group activity opens its own branch', { tag: '@responsive' }, async ({ page, browser, vista }, info) => {

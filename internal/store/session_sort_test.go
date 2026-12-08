@@ -157,3 +157,83 @@ func TestSessionUpdateSortUsesVisibleHistory(t *testing.T) {
 	}
 	check([]string{"restored", "peer"}, []string{"2026-01-05T00:00:00Z", "2026-01-04T00:00:00Z"})
 }
+
+func TestSessionUpdateSortUsesGroupActivityBeforePagination(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "vista.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	const (
+		rootCreated = "2026-01-01T00:00:00Z"
+		peerCreated = "2026-01-02T00:00:00Z"
+		rootTime    = "2026-01-04T00:00:00Z"
+		peerTime    = "2026-01-05T00:00:00Z"
+		branchTime  = "2026-01-05T00:00:00.100000001Z"
+	)
+	db := s.orm.WithContext(ctx)
+	for id, created := range map[string]string{
+		"root": rootCreated, "peer": peerCreated,
+		"preferred": "2026-01-03T00:00:00Z", "active": "2026-01-03T00:01:00Z",
+	} {
+		if _, err := s.Create(ctx, id, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Exec(`UPDATE sessions SET created_at=? WHERE id=?`, created, id).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Exec(`INSERT INTO conversation_branches(branch_id,root_id,parent_id,fork_message_id,fork_before) VALUES
+ ('preferred','root','root','fork',1), ('active','root','preferred','fork',1)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := s.PreferBranch(ctx, "preferred"); err != nil || !changed {
+		t.Fatalf("set preferred branch: changed=%t err=%v", changed, err)
+	}
+	checkPage := func(sort SessionSort, open bool, number, total int, id, updated, entry string) {
+		t.Helper()
+		page, err := s.SessionPage(ctx, Pagination{Page: number, PageSize: 1}, SessionSearch{Sort: sort}, open)
+		if err != nil || page.Page != number || page.Total != total || len(page.Items) != 1 {
+			t.Fatalf("%s (open=%t), page %d: %+v, %v", sort, open, number, page, err)
+		}
+		item := page.Items[0]
+		var entryID string
+		if item.BranchGroup != nil {
+			entryID = item.BranchGroup.EntryID
+		}
+		if item.ID != id || item.UpdatedAt != updated || entryID != entry {
+			t.Fatalf("%s page %d: got %s at %s (entry %q), want %s at %s (entry %q)",
+				sort, number, item.ID, item.UpdatedAt, entryID, id, updated, entry)
+		}
+	}
+	checkPage(SessionUpdatedNewest, true, 2, 2, "root", rootCreated, "preferred")
+	if err := db.Exec(`INSERT INTO events(session_id,sequence,kind,data,created_at) VALUES
+ ('root',90,'message','{}',?), ('peer',1,'message','{}',?)`, rootTime, peerTime).Error; err != nil {
+		t.Fatal(err)
+	}
+	checkPage(SessionUpdatedNewest, true, 2, 2, "root", rootTime, "preferred")
+	// The nested branch is newer even though SQLite date precision ties its
+	// timestamp with the preferred branch's and its sequence is below the root's.
+	if err := db.Exec(`INSERT INTO events(session_id,sequence,kind,data,created_at) VALUES
+ ('preferred',1,'message','{}','2026-01-05T00:00:00.1Z'),
+ ('active',2,'message','{}',?), ('active',3,'message','{}','2026-01-06T00:00:00Z')`, branchTime).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO conversation_history_ranges(session_id,version,source_id,from_sequence,before_sequence) VALUES
+ ('active',0,'active',1,3), ('active',0,'active',4,` + openHistoryEnd + `)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	checkPage(SessionUpdatedNewest, true, 1, 2, "root", branchTime, "preferred")
+	checkPage(SessionUpdatedNewest, true, 2, 2, "peer", peerTime, "")
+	checkPage(SessionUpdatedOldest, true, 2, 2, "root", branchTime, "preferred")
+	for _, id := range []string{"active", "root", "preferred"} {
+		if err := s.SetOpen(ctx, id, false); err != nil {
+			t.Fatal(err)
+		}
+		if id == "active" {
+			checkPage(SessionUpdatedNewest, true, 1, 2, "root", branchTime, "preferred")
+		}
+	}
+	checkPage(SessionUpdatedNewest, false, 1, 1, "root", branchTime, "")
+}

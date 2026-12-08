@@ -309,7 +309,7 @@ func (s *Store) list(ctx context.Context, open ...bool) ([]Session, error) {
 
 func (s *Store) RuntimeSessions(ctx context.Context) ([]Session, error) {
 	db := s.orm.WithContext(ctx)
-	return readSessions(db, db.Table("sessions").Where("sessions.is_open=1"), -1, 0, SessionSearch{Sort: SessionCreatedNewest})
+	return readSessions(db, db.Table("sessions").Where("sessions.is_open=1"), -1, 0, SessionSearch{Sort: SessionCreatedNewest}, latestVisibleEventTime("sessions.id"))
 }
 
 // Apply only to the currently active run (r). Ended or reverted runs cannot
@@ -318,7 +318,7 @@ const runBackgroundWait = `COALESCE((SELECT json_extract(e.data,'$.status') FROM
  WHERE e.session_id=r.session_id AND json_extract(e.data,'$.runId')=r.id AND e.kind='run_background_wait'
  ORDER BY e.sequence DESC LIMIT 1),'')='waiting'`
 
-func readSessions(db, query *gorm.DB, limit, offset int, search SessionSearch) ([]Session, error) {
+func readSessions(db, query *gorm.DB, limit, offset int, search SessionSearch, eventTimeSQL string) ([]Session, error) {
 	var rows []struct {
 		View                titledSessionRow `gorm:"embedded"`
 		UpdatedAt           string
@@ -332,7 +332,7 @@ func readSessions(db, query *gorm.DB, limit, offset int, search SessionSearch) (
   (SELECT COUNT(*) FROM queued_inputs WHERE session_id=sessions.id AND status IN ('queued','paused')) AS pending_input_count`
 	if search.Sort.byUpdate() {
 		// Read markers, pins and open/closed state do not append content events.
-		columns += `, COALESCE(` + latestVisibleEventTime + `,sessions.created_at) AS updated_at`
+		columns += `, COALESCE(` + eventTimeSQL + `,sessions.created_at) AS updated_at`
 	}
 	if err := withSessionTitle(query).Select(columns).
 		Order(search.order()).Limit(limit).Offset(offset).Find(&rows).Error; err != nil {

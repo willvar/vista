@@ -58,8 +58,19 @@ func sessionGroupQuery(db *gorm.DB, open []bool) *gorm.DB {
 	return query
 }
 
+// Include closed branches so closing a branch does not change the last activity
+// time. Compare timestamps, not sequences, across branches. SQLite dates round
+// to milliseconds; the normalized UTC event text breaks sub-millisecond ties.
+var latestGroupEventTime = `(SELECT ` + latestVisibleEventTime("member.id") + ` AS event_at
+ FROM (
+  SELECT sessions.id AS id
+  UNION ALL
+  SELECT branch_id FROM conversation_branches WHERE root_id=sessions.id
+ ) AS member
+ ORDER BY julianday(event_at) DESC, rtrim(event_at,'Z') DESC LIMIT 1)`
+
 func readSessionGroups(db, query *gorm.DB, limit, offset int, search SessionSearch) ([]Session, error) {
-	items, err := readSessions(db, query, limit, offset, search)
+	items, err := readSessions(db, query, limit, offset, search, latestGroupEventTime)
 	if err != nil || len(items) == 0 {
 		return items, err
 	}

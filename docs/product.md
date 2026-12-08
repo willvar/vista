@@ -80,7 +80,10 @@ Manage sessions searches and filters the entire saved session list, loading one 
 Status filters include the total, open, and closed counts; search, filters, and pagination stay visible while the list scrolls.
 Click a row’s title or information area to enter the conversation; closed sessions reopen before navigation. Pinning and the row menu remain separate actions; the menu offers renaming, closing, retrying an unavailable Worker, or confirmed deletion.
 The list toolbar offers Select, sorting by creation time or recent update in either direction, and Title: A–Z. Newest creation first is the default. Sorting applies to all matching sessions before pagination, with pinned sessions first.
-Recent update uses the latest persisted conversation event, including messages, execution records and title changes, or creation time for an empty session; reading, pinning, opening and closing do not change it. Row timestamps show the selected time field.
+In both lists, recent update uses the latest saved activity across the visible history of all branches, including closed branches.
+Messages, execution records, and title changes count; a conversation with no events uses its original creation time.
+Reading, pinning, switching branches, opening, and closing do not change this time.
+Row timestamps show the selected time field.
 Select enters bulk selection mode, where clicking a row selects it and the action bar shows operations applicable to the selected sessions.
 Changing the search, status filter, sort, page, or page size clears the selection; Done exits selection mode.
 
