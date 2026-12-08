@@ -15,7 +15,7 @@ test('reply cache ratios and call statuses use measured usage and plain outcomes
     { id: 'known', title: 'Cache telemetry measured', usages: [
       { ...usage, cacheReadKnown: true, cacheWriteTokens: 0 },
       { ...usage, inputTokens: 150, cacheReadTokens: 90, cacheReadKnown: true, cacheWriteTokens: 30 },
-    ], read: '90', rate: '33.3%', write: '30' },
+    ], read: '90', rate: '33.3%', write: '30', runDurationMs: 3_725_542, firstTokenMs: [125, 2_500] },
     { id: 'mixed', title: 'Cache telemetry partially available', usages: [
       usage, { ...usage, cacheReadTokens: 40, cacheReadKnown: true, cacheWriteTokens: 0 },
     ], read: '—', write: '—' },
@@ -29,10 +29,11 @@ test('reply cache ratios and call statuses use measured usage and plain outcomes
   const messages = scenarios.map((scenario, index) => ({
     id: scenario.id, sequence: 25 + index * 10, role: 'assistant', content: scenario.title,
     runId: scenario.id, createdAt: new Date().toISOString(), outputTurn: scenario.usages.length,
-    provider: 'openai-chat', modelId: vista.modelId, modelKey: 'test',
+    provider: 'openai-chat', modelId: vista.modelId, modelKey: 'test', runDurationMs: scenario.runDurationMs,
     modelResults: scenario.usages.map((reported, turn) => ({
       provider: 'openai-chat', id: vista.modelId, depth: 0, runId: scenario.id,
       actualProcessingTier: 'standard',
+      firstTokenMs: scenario.firstTokenMs?.[turn],
       sequence: 20 + index * 10 + turn, turn: turn + 1, finishReason: 'completed', usage: reported,
     })),
   }))
@@ -64,6 +65,13 @@ test('reply cache ratios and call statuses use measured usage and plain outcomes
     await trigger.scrollIntoViewIfNeeded()
     await trigger.click()
     const details = page.locator('.usage-popover:visible .usage-details')
+    if (scenario.id === 'known') {
+      await expect(reply.locator('.model-duration')).toHaveText('· 本轮耗时 1小时2分钟5秒')
+      await expect(reply.locator('.model-ttft')).toHaveText('· TTFT 125毫秒')
+      await expect(details.locator('.usage-summary')).toContainText('本轮耗时 1小时2分钟5秒')
+      await expect(details.locator('.usage-summary')).toContainText('TTFT 125毫秒')
+      await expect(details.getByRole('cell', { name: '2.50秒', exact: true })).toBeVisible()
+    }
     const totals = details.locator('.usage-summary dl > div')
     await expect(totals.filter({ has: page.locator('dt', { hasText: /^缓存$/ }) }).locator('dd')).toHaveText(scenario.read)
     const cacheHitRate = totals.filter({ has: page.locator('dt', { hasText: /^缓存命中率$/ }) })

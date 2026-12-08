@@ -21,14 +21,27 @@ function ttft(result?: Result) {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return null
   return shortDuration(ms)
 }
-function shortDuration(ms: number) { return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s` }
+function durationUnit(value: number, unit: 'millisecond' | 'second' | 'minute' | 'hour', fractionDigits = 0) {
+  return value.toLocaleString(locale.value, {
+    style: 'unit', unit, useGrouping: false,
+    // Keep compact English notation; short units use local names in languages such as Chinese and Japanese.
+    unitDisplay: locale.value.split('-')[0] === 'en' ? 'narrow' : 'short',
+    minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits,
+  })
+}
+function shortDuration(ms: number) {
+  if (ms < 1000) return durationUnit(Math.round(ms) || 0, 'millisecond')
+  return durationUnit(Number((ms / 1000).toFixed(2)), 'second', 2)
+}
 const runDuration = computed(() => {
   const ms = props.runDurationMs
   if (ms === undefined || !Number.isSafeInteger(ms) || ms < 0) return ''
   if (ms < 60_000) return shortDuration(ms)
   const seconds = Math.floor(ms / 1000)
   const hours = Math.floor(seconds / 3600)
-  return `${hours ? `${hours}h ` : ''}${Math.floor(seconds / 60) % 60}m ${seconds % 60}s`
+  const units = [durationUnit(Math.floor(seconds / 60) % 60, 'minute'), durationUnit(seconds % 60, 'second')]
+  if (hours) units.unshift(durationUnit(hours, 'hour'))
+  return new Intl.ListFormat(locale.value, { type: 'unit', style: 'narrow' }).format(units)
 })
 function isChild(result: Result) { return result.taskId ? result.taskId !== 'main' : !!result.depth }
 function isFailure(result: Result) { return /failed|error|cancel|interrupted|blocked|content_filter/i.test(result.finishReason) }
