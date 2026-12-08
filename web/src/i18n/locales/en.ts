@@ -537,6 +537,8 @@ export default {
   "continueConversation": "Continue",
   "modelRetryWaiting": "Provider temporarily unavailable; waiting for retry {attempt}/{maxRetries}…",
   "modelRetryRequesting": "Retrying request {attempt}/{maxRetries}…",
+  "modelRetryOutputResumed": "Output resumed on retry {attempt}/{maxRetries}.",
+  "modelRetryOutputInterrupted": "Output was interrupted on retry {attempt}/{maxRetries}.",
   "modelRetryRecovered": "Request recovered after retry {attempt}/{maxRetries}.",
   "modelRetryFailed": "Recovery stopped after retry {attempt}/{maxRetries}.",
   "modelRequestRecovery": "Model request recovery",

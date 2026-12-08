@@ -540,6 +540,8 @@ export default {
   "continueConversation": "Fortsetzen",
   "modelRetryWaiting": "Anbieter vorübergehend nicht verfügbar; warte auf Versuch {attempt}/{maxRetries}…",
   "modelRetryRequesting": "Anfrage wird erneut gesendet: {attempt}/{maxRetries}…",
+  "modelRetryOutputResumed": "Die Ausgabe wird bei Versuch {attempt}/{maxRetries} fortgesetzt.",
+  "modelRetryOutputInterrupted": "Die Ausgabe wurde bei Versuch {attempt}/{maxRetries} unterbrochen.",
   "modelRetryRecovered": "Anfrage nach Versuch {attempt}/{maxRetries} wiederhergestellt.",
   "modelRetryFailed": "Wiederherstellung nach Versuch {attempt}/{maxRetries} beendet.",
   "modelRequestRecovery": "Modellanfrage wiederherstellen",

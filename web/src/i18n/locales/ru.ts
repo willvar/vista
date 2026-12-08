@@ -540,6 +540,8 @@ export default {
   "continueConversation": "Продолжить",
   "modelRetryWaiting": "Провайдер временно недоступен; ожидание повтора {attempt}/{maxRetries}…",
   "modelRetryRequesting": "Повтор запроса {attempt}/{maxRetries}…",
+  "modelRetryOutputResumed": "Вывод возобновился при повторе {attempt}/{maxRetries}.",
+  "modelRetryOutputInterrupted": "Вывод прервался при повторе {attempt}/{maxRetries}.",
   "modelRetryRecovered": "Запрос восстановлен после повтора {attempt}/{maxRetries}.",
   "modelRetryFailed": "Восстановление остановлено после повтора {attempt}/{maxRetries}.",
   "modelRequestRecovery": "Восстановление запроса к модели",

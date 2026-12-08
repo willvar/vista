@@ -540,6 +540,8 @@ export default {
   "continueConversation": "Continuar",
   "modelRetryWaiting": "Proveedor temporalmente no disponible; esperando el reintento {attempt}/{maxRetries}…",
   "modelRetryRequesting": "Reintentando la solicitud {attempt}/{maxRetries}…",
+  "modelRetryOutputResumed": "La respuesta se reanudó en el reintento {attempt}/{maxRetries}.",
+  "modelRetryOutputInterrupted": "La respuesta se interrumpió en el reintento {attempt}/{maxRetries}.",
   "modelRetryRecovered": "Solicitud recuperada tras el reintento {attempt}/{maxRetries}.",
   "modelRetryFailed": "Recuperación detenida tras el reintento {attempt}/{maxRetries}.",
   "modelRequestRecovery": "Recuperación de la solicitud al modelo",

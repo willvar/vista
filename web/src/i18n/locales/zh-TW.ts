@@ -496,6 +496,8 @@ export default { ...base, ...{
   "continueConversation": "繼續",
   "modelRetryWaiting": "服務商暫時不可用，等待第 {attempt}/{maxRetries} 次重試…",
   "modelRetryRequesting": "正在進行第 {attempt}/{maxRetries} 次重試…",
+  "modelRetryOutputResumed": "第 {attempt}/{maxRetries} 次重試已恢復輸出。",
+  "modelRetryOutputInterrupted": "第 {attempt}/{maxRetries} 次重試的輸出已中斷。",
   "modelRetryRecovered": "第 {attempt}/{maxRetries} 次重試後已恢復。",
   "modelRetryFailed": "第 {attempt}/{maxRetries} 次重試後恢復未成功。",
   "modelRequestRecovery": "模型請求恢復",

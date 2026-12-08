@@ -540,6 +540,8 @@ export default {
   "continueConversation": "続けて",
   "modelRetryWaiting": "サービスが一時的に利用できません。再試行 {attempt}/{maxRetries} を待機中…",
   "modelRetryRequesting": "リクエストを再試行中 {attempt}/{maxRetries}…",
+  "modelRetryOutputResumed": "再試行 {attempt}/{maxRetries} で出力が再開しました。",
+  "modelRetryOutputInterrupted": "再試行 {attempt}/{maxRetries} の途中で出力が中断しました。",
   "modelRetryRecovered": "再試行 {attempt}/{maxRetries} でリクエストが復旧しました。",
   "modelRetryFailed": "再試行 {attempt}/{maxRetries} 後に復旧を終了しました。",
   "modelRequestRecovery": "モデルリクエストの復旧",

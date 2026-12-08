@@ -60,7 +60,7 @@ function modelCatalogFixture() {
   return catalogFixture = JSON.stringify(catalog)
 }
 
-type NativeOptions = { installedCatalog: boolean; configuredProvider: boolean; additionalModelIDs: string[]; advertisedReasoningEfforts: string[] | undefined; imageModel: boolean; budgetModel: boolean; replyWithPrompt: boolean; followUpTool: boolean; questionTool: boolean; instructionTool: boolean; sessionActionTool: boolean; progressCalls: number; longProgress: boolean; terminalReasoning: boolean; interleavedOutput: boolean; emptyReply: boolean; detachedTask: boolean; backgroundProcess: boolean; fileChanges: boolean; providerOutput: ProviderOutput | undefined; modelFailure: ModelFailure | undefined }
+type NativeOptions = { installedCatalog: boolean; configuredProvider: boolean; additionalModelIDs: string[]; advertisedReasoningEfforts: string[] | undefined; imageModel: boolean; budgetModel: boolean; replyWithPrompt: boolean; followUpTool: boolean; questionTool: boolean; instructionTool: boolean; sessionActionTool: boolean; progressCalls: number; longProgress: boolean; terminalReasoning: boolean; interleavedOutput: boolean; emptyReply: boolean; detachedTask: boolean; backgroundProcess: boolean; fileChanges: boolean; providerOutput: ProviderOutput | undefined; modelFailure: ModelFailure | { sequence: ModelFailure[] } | undefined }
 
 const nativeDefaults: NativeOptions = {
   installedCatalog: true,
@@ -124,6 +124,7 @@ export const nativeFixture = {
       replyGate = new Promise<void>(done => { releaseReplies = done })
       return () => { releaseReplies(); replyGate = undefined }
     }
+    const failures = !modelFailure ? [] : 'sequence' in modelFailure ? modelFailure.sequence : [modelFailure]
     const upstream = createServer(async (request, response) => {
       const path = new URL(request.url || '/', 'http://127.0.0.1').pathname
       if (request.method === 'GET' && path === '/v1/models') {
@@ -161,18 +162,24 @@ export const nativeFixture = {
       // Timing checks need measurable latency on loopback; bulk progress
       // history only needs the real request, tool and persistence path.
       if (progressCalls <= 6) await new Promise<void>(done => setTimeout(done, 40))
-      if (!titleRequest && modelFailure && modelRequests.length > (modelFailure.skipAttempts ?? 0)
-        && modelRequests.length <= (modelFailure.skipAttempts ?? 0) + (modelFailure.attempts ?? Infinity)) {
-        if (modelFailure.disconnect) {
-          const partial = `data: ${JSON.stringify(modelFailure.body)}\n\n`
-          response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Content-Length': Buffer.byteLength(partial) + 1024 }).end(partial)
-        } else if (modelFailure.stream) {
-          const event = providerOutput === 'responses' ? { type: 'response.failed', response: modelFailure.body } : modelFailure.body
+      const failure = !titleRequest && failures.find(item => modelRequests.length > (item.skipAttempts ?? 0)
+        && modelRequests.length <= (item.skipAttempts ?? 0) + (item.attempts ?? Infinity))
+      if (failure) {
+        if (failure.disconnect) {
+          const partial = `data: ${JSON.stringify(failure.body)}\n\n`
+          response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Content-Length': Buffer.byteLength(partial) + 1024 })
+          if (gate && streamBeforeGate) {
+            response.write(partial)
+            await gate
+            response.destroy()
+          } else response.end(partial)
+        } else if (failure.stream) {
+          const event = providerOutput === 'responses' ? { type: 'response.failed', response: failure.body } : failure.body
           response.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(`data: ${JSON.stringify(event)}\n\n`)
         } else {
-          response.writeHead(modelFailure.status, { 'Content-Type': 'application/json',
-            ...(modelFailure.retryAfterMs ? { 'Retry-After-Ms': String(modelFailure.retryAfterMs) } : {}),
-          }).end(JSON.stringify(modelFailure.body))
+          response.writeHead(failure.status, { 'Content-Type': 'application/json',
+            ...(failure.retryAfterMs ? { 'Retry-After-Ms': String(failure.retryAfterMs) } : {}),
+          }).end(JSON.stringify(failure.body))
         }
         return
       }

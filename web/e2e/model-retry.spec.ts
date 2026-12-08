@@ -1,5 +1,11 @@
 import { test, expect } from './fixtures'
+import type { Locator } from '@playwright/test'
 import type { MainOutput, Message, ModelDiagnosticSummary, StreamEvent } from '@vista/client'
+
+async function expectResumed(retry: Locator) {
+  await expect(retry).toContainText('Output resumed on retry 1/3.')
+  await expect(retry.locator('.ui-loading-icon, .tabler-icon-circle-check')).toHaveCount(0)
+}
 
 test.describe('transient model failure', () => {
   test.use({ replyWithPrompt: true, modelFailure: { status: 502, attempts: 1, retryAfterMs: 8000,
@@ -13,6 +19,7 @@ test.describe('transient model failure', () => {
     // suffix for the worker to flush after reporting successful recovery.
     const before = 'Keep this reply in one row. '.repeat(90).slice(0, 2048 - Buffer.byteLength(lead + fragment)) + fragment
     const reply = page.locator('article.assistant .markdown')
+    const retry = page.locator('[data-step-key^="retry/"]')
     const release = vista.pauseModelReplies(true)
     let sessionPath: string
     try {
@@ -23,8 +30,14 @@ test.describe('transient model failure', () => {
       sessionPath = new URL(page.url()).pathname
       await page.reload()
       await expect(status).toContainText('waiting for retry 1/3')
+      await expect(retry.locator('.ui-loading-icon')).toBeVisible()
       expect(vista.modelRequests).toHaveLength(1)
       await expect(reply).toHaveText([lead + before], { timeout: 15_000 })
+      await expectResumed(retry)
+      await page.reload()
+      await expectResumed(retry)
+      const pending = await vista.api(`${sessionPath}/event-page`) as StreamEvent[]
+      expect(pending.filter(event => event.kind === 'model_retry').map(event => event.data.status)).toEqual(['waiting'])
     } finally {
       release()
     }
@@ -48,14 +61,41 @@ test.describe('transient model failure', () => {
       .filter(call => call.purpose === 'conversation')
     expect(calls).toHaveLength(2)
     expect(calls.filter(call => call.error).map(call => call.error)).toEqual([expect.stringContaining('[redacted]')])
-    const retry = page.locator('[data-step-key^="retry/"]')
     await expect(retry).toHaveCount(1)
     await expect(retry).toContainText('Request recovered after retry 1/3')
+    await expect(retry.locator('.tabler-icon-circle-check')).toBeVisible()
     await expect(retry).toContainText('Synthetic upstream request error: [redacted]')
     await expect(retry).not.toContainText('test-key')
     await page.reload()
     await expect(reply).toHaveText([lead + before + tail])
     await expect(retry).toContainText('Request recovered after retry 1/3')
+  })
+})
+
+test.describe('retry with interrupted output', () => {
+  test.use({ modelFailure: { sequence: [
+    { status: 502, attempts: 1, body: { error: { message: 'Try again' } } },
+    { status: 200, skipAttempts: 1, attempts: 1, disconnect: true,
+      body: { choices: [{ delta: { reasoning_content: 'Checking the partial response.' } }] } },
+  ] } })
+
+  test('resumed reasoning stops the spinner but a subsequent disconnect is not success', async ({ page, vista }) => {
+    const retry = page.locator('[data-step-key^="retry/"]')
+    const release = vista.pauseModelReplies(true)
+    try {
+      await page.locator('.sender-card textarea').fill('Finish the original task')
+      await page.locator('.sender-card textarea').press('Enter')
+      await expect(page.locator('.trace-reasoning')).toContainText('Checking the partial response.')
+      await expectResumed(retry)
+    } finally {
+      release()
+    }
+    await expect(retry).toContainText('Output was interrupted on retry 1/3.')
+    await expect(retry.locator('.tabler-icon-circle-x')).toBeVisible()
+    const events = await vista.api(`${new URL(page.url()).pathname}/event-page`) as StreamEvent[]
+    expect(events.filter(event => event.kind === 'model_retry').map(event => event.data.status)).toEqual(['waiting', 'failed'])
+    await page.reload()
+    await expect(retry).toContainText('Output was interrupted on retry 1/3.')
   })
 })
 

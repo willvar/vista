@@ -313,6 +313,7 @@ Each HTTP attempt has its own diagnostic record and usage observation; failed at
 Conversation retries persist bounded `model_retry` events before notifying the durable conversation stream; each additional attempt records a `model_request` with the same logical turn ID.
 The snapshot retains root retry progress even when child activity exceeds the recent event page.
 The UI coalesces the retry lifecycle into one recovery step per turn and restores waiting state after reload or reconnection.
+The first visible text or reasoning from the retried turn stops its spinner and shows that output has resumed. Only the final request outcome confirms recovery; an interrupted response is not a success.
 
 For the latest failed execution in an open, idle conversation, Continue execution sends an explicit localized continuation through the existing message endpoint, with the currently selected model.
 It retains tool history, unsent drafts, quotes and attachments; it neither withdraws the original message nor resends its entire request automatically.

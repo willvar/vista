@@ -2,7 +2,7 @@ import { agentFailureReason, isTimelineEvent } from '@vista/client'
 import type { AgentTaskView, ModelResultView, StreamEvent, ToolOutputRef } from '@vista/client'
 import { inRunTraceRange, type RunTraceRange } from './runTraceRange.ts'
 
-export type TraceStatus = 'loading' | 'success' | 'error' | 'abort'
+export type TraceStatus = 'loading' | 'streaming' | 'success' | 'error' | 'abort'
 export type TraceSearchOutput = { matches: { path: string; line?: number; text: string; context?: boolean }[]; paths?: string[]; count?: number; filesScanned?: number; truncated: boolean; warnings?: { path: string; error: string }[] }
 type TraceMessageSearchHit = { sessionId: string; title: string; sequence: number; role: string; snippet: string }
 type TraceMessageSearchOutput = { matches: TraceMessageSearchHit[]; hasMore: boolean }
@@ -288,7 +288,8 @@ export function buildRunTrace(events: readonly StreamEvent[], options: RunTraceR
       nodes.set(key, { key, sequence: previous?.sequence ?? event.sequence, lastSequence: event.sequence, kind: 'retry',
         taskId: id, turn: data.turn, title: '', body: data.status === 'failed' ? reason : '', retryReasons: reasons,
         status: data.status === 'waiting' ? 'loading' : traceStatus(data.status),
-        resultSummaryKey: data.status === 'waiting' ? 'modelRetryWaiting' : data.status === 'succeeded' ? 'modelRetryRecovered' : 'modelRetryFailed',
+        resultSummaryKey: data.status === 'waiting' ? 'modelRetryWaiting' : data.status === 'succeeded' ? 'modelRetryRecovered'
+          : previous?.status === 'streaming' ? 'modelRetryOutputInterrupted' : 'modelRetryFailed',
         resultSummaryParams: { attempt, maxRetries },
         artifactIds: [], jobIds: [], eventData: data })
       task(id, event)
@@ -327,6 +328,13 @@ export function buildRunTrace(events: readonly StreamEvent[], options: RunTraceR
       nodes.set(key, node)
       task(id, event)
     } else if (['model_delta', 'model_reasoning_delta'].includes(event.kind) && !data.purpose && data.turn > 0 && typeof data.content === 'string' && data.content) {
+      const retry = nodes.get(`retry/${turn}`)
+      if (retry?.status === 'loading' && data.content.trim()) {
+        // Output has resumed, but only the request outcome confirms success.
+        retry.status = 'streaming'
+        retry.resultSummaryKey = 'modelRetryOutputResumed'
+        retry.lastSequence = event.sequence
+      }
       const reasoning = event.kind === 'model_reasoning_delta'
       const group = `${reasoning ? 'reasoning' : 'text'}/${turn}`
       const key = activeTextGroup === group ? activeTextKey : nodes.has(group) ? `${group}/${event.sequence}` : group
@@ -364,12 +372,13 @@ export function buildRunTrace(events: readonly StreamEvent[], options: RunTraceR
   }
   for (const node of allNodes) {
     const owner = tasks.get(node.taskId)!
-    if (node.status === 'loading' && ((!owner.background && (finished || !options.active)) || ['succeeded', 'failed', 'canceled', 'interrupted'].includes(owner.status))) {
+    if ((node.status === 'loading' || node.status === 'streaming') && ((!owner.background && (finished || !options.active)) || ['succeeded', 'failed', 'canceled', 'interrupted'].includes(owner.status))) {
+      const hadOutput = node.status === 'streaming'
       node.status = owner.status === 'canceled' || finished?.data.status === 'canceled' ? 'abort' : undefined
       if (node.kind === 'retry') {
         const stopped = node.status === 'abort' || owner.status === 'interrupted' || finished?.data.status === 'interrupted'
-        node.status = stopped ? 'abort' : undefined
-        node.resultSummaryKey = stopped ? 'statusInterrupted' : 'modelRetryFailed'
+        node.status = stopped ? 'abort' : 'error'
+        node.resultSummaryKey = stopped ? 'statusInterrupted' : hadOutput ? 'modelRetryOutputInterrupted' : 'modelRetryFailed'
       }
     }
     owner.nodes.push(node)

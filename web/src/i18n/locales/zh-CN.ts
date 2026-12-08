@@ -540,6 +540,8 @@ export default {
   "continueConversation": "继续",
   "modelRetryWaiting": "服务商暂时不可用，等待第 {attempt}/{maxRetries} 次重试…",
   "modelRetryRequesting": "正在进行第 {attempt}/{maxRetries} 次重试…",
+  "modelRetryOutputResumed": "第 {attempt}/{maxRetries} 次重试已恢复输出。",
+  "modelRetryOutputInterrupted": "第 {attempt}/{maxRetries} 次重试的输出已中断。",
   "modelRetryRecovered": "第 {attempt}/{maxRetries} 次重试后已恢复。",
   "modelRetryFailed": "第 {attempt}/{maxRetries} 次重试后恢复未成功。",
   "modelRequestRecovery": "模型请求恢复",

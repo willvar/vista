@@ -540,6 +540,8 @@ export default {
   "continueConversation": "계속",
   "modelRetryWaiting": "서비스를 일시적으로 사용할 수 없습니다. 재시도 {attempt}/{maxRetries} 대기 중…",
   "modelRetryRequesting": "요청 재시도 중 {attempt}/{maxRetries}…",
+  "modelRetryOutputResumed": "재시도 {attempt}/{maxRetries}에서 출력이 재개되었습니다.",
+  "modelRetryOutputInterrupted": "재시도 {attempt}/{maxRetries} 중 출력이 중단되었습니다.",
   "modelRetryRecovered": "재시도 {attempt}/{maxRetries} 후 요청이 복구되었습니다.",
   "modelRetryFailed": "재시도 {attempt}/{maxRetries} 후 복구가 중단되었습니다.",
   "modelRequestRecovery": "모델 요청 복구",

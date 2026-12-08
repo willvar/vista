@@ -156,6 +156,47 @@ test('retry history shows recovery without duplicating reasoning or tools', () =
   assert.equal(failed.body, 'HTTP 429: quota exhausted')
 })
 
+test('only visible output from the retried turn stops its spinner; terminal events own the outcome', () => {
+  const modelRetry = { attempt: 1, maxRetries: 3, error: 'HTTP 502' }
+  for (const [kind, taskId] of [['model_delta', 'main'], ['model_reasoning_delta', 'main'], ['model_delta', 'child']] as const) {
+    const turn = { turn: 2, taskId }
+    const lifecycle = (sequence: number, status: string) => event(sequence, 'model_retry', { ...turn, status, modelRetry })
+    const waiting = [lifecycle(1, 'waiting'), event(2, 'model_request', turn)]
+    const row = (events: StreamEvent[]) => buildRunTrace(events, options).nodes.find(node => node.kind === 'retry')!
+    const unrelated = [
+      { ...turn, content: '' }, { ...turn, content: ' \n' }, { ...turn, purpose: 'summary', content: 'summary' },
+      { ...turn, turn: 3, content: 'another turn' }, { ...turn, taskId: taskId === 'main' ? 'child' : 'main', content: 'another task' },
+      { ...turn, runId: 'other', content: 'another run' },
+    ].map((data, i) => event(3 + i, kind, data))
+    assert.equal(row([...waiting, ...unrelated]).status, 'loading')
+    const output = [...waiting, ...unrelated, event(10, kind, { ...turn, content: 'First visible words' })]
+    const resumed = row(output)
+    assert.equal(resumed.status, 'streaming')
+    assert.equal(resumed.resultSummaryKey, 'modelRetryOutputResumed')
+    assert.deepEqual(resumed.retryReasons, [{ attempt: 1, reason: 'HTTP 502' }])
+    for (const [status, icon, summary] of [['succeeded', 'success', 'modelRetryRecovered'], ['failed', 'error', 'modelRetryOutputInterrupted']] as const) {
+      const final = row([...output, lifecycle(11, status), event(12, kind, { ...turn, content: 'Buffered tail' })])
+      assert.equal(final.status, icon)
+      assert.equal(final.resultSummaryKey, summary)
+    }
+    const stopped = row([...output, event(11, 'agent_task', { task: { id: taskId, status: 'canceled' } })])
+    assert.equal(stopped.status, 'abort')
+    assert.equal(stopped.resultSummaryKey, 'statusInterrupted')
+    const failed = row([...output, event(11, 'run_finished', { status: 'failed' })])
+    assert.equal(failed.status, 'error')
+    assert.equal(failed.resultSummaryKey, 'modelRetryOutputInterrupted')
+  }
+})
+
+test('a tool-only retry stops on the request outcome without waiting for tool execution', () => {
+  const data = { turn: 1, modelRetry: { attempt: 1, maxRetries: 3, error: 'HTTP 502' } }
+  const events = [event(1, 'model_retry', { ...data, status: 'waiting' }), event(2, 'model_request', { turn: 1 })]
+  assert.equal(buildRunTrace(events, options).nodes[0]?.status, 'loading')
+  events.push(event(3, 'model_retry', { ...data, status: 'succeeded' }),
+    event(4, 'model_result', { turn: 1, modelResult: { finishReason: 'tool_calls' } }))
+  assert.equal(buildRunTrace(events, options).nodes[0]?.status, 'success')
+})
+
 test('memory operations identify their changes and show saved preferences without IDs', () => {
   assert.equal(toolOperationLabelKey('memory'), 'traceOpMemory')
   for (const [action, summary] of [['add', 'memoryAdded'], ['update', 'memoryUpdated'], ['remove', 'memoryRemoved']]) {
