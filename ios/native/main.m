@@ -20,12 +20,16 @@ static BOOL vistaScrollTest(void) {
 @end
 #endif
 
-@interface VistaController : UIViewController <WKNavigationDelegate, WKUIDelegate>
+@interface VistaController : UIViewController <WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, UIDocumentPickerDelegate>
 @property(nonatomic, strong) WKWebView *web;
 @property(nonatomic, strong) NSURL *origin;
 @property(nonatomic, strong) UIView *startupCover;
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, strong) UIButton *retry;
+@property(nonatomic, strong) NSURLRequest *originalRequest;
+@property(nonatomic, strong) WKDownload *originalDownload;
+@property(nonatomic, strong) NSURL *originalDirectory;
+@property(nonatomic, strong) NSURL *originalFile;
 @property(nonatomic) BOOL preparing;
 @property(nonatomic) NSUInteger preparation;
 @property(nonatomic) BOOL backgrounded;
@@ -33,16 +37,18 @@ static BOOL vistaScrollTest(void) {
 @property(nonatomic) BOOL awaitingFirstScreen;
 - (void)showFirstScreen:(NSUInteger)attempt;
 - (void)showStartupLoadFailure;
+- (void)startOriginalDownload:(NSString *)path;
+- (void)showOriginalDownloadFailure;
 - (void)prepareVista;
 - (void)setVistaForeground:(BOOL)foreground;
 - (BOOL)isLocal:(NSURL *)url;
 @end
 
 // The content controller retains its handler; do not retain the view in return.
-@interface VistaReconnectHandler : NSObject <WKScriptMessageHandler>
+@interface VistaPageHandler : NSObject <WKScriptMessageHandler>
 @property(nonatomic, weak) VistaController *controller;
 @end
-@implementation VistaReconnectHandler
+@implementation VistaPageHandler
 - (void)userContentController:(WKUserContentController *)content didReceiveScriptMessage:(WKScriptMessage *)message {
     VistaController *controller = self.controller;
     if (!message.frameInfo.isMainFrame || message.webView != controller.web
@@ -51,6 +57,8 @@ static BOOL vistaScrollTest(void) {
         [controller showFirstScreen:[(NSNumber *)message.body unsignedIntegerValue]];
     } else if ([message.name isEqualToString:@"vistaReconnect"] && !controller.awaitingFirstScreen) {
         [controller prepareVista];
+    } else if ([message.name isEqualToString:@"vistaDownloadOriginal"] && [message.body isKindOfClass:NSString.class]) {
+        [controller startOriginalDownload:message.body];
     }
 }
 @end
@@ -173,6 +181,9 @@ static BOOL vistaScrollTest(void) {
             if (!target) target = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
             target.path = @"/assets/ios-scroll-ci/index.html";
             target.query = @"native-conversation-scroll=1";
+        } else if ([NSProcessInfo.processInfo.environment[@"VISTA_IOS_DOWNLOAD_TEST"] isEqualToString:@"1"]) {
+            if (!target) target = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+            target.query = @"native-original-download=1";
         }
 #endif
         [web loadRequest:[NSURLRequest requestWithURL:target.URL ?: url]];
@@ -181,10 +192,11 @@ static BOOL vistaScrollTest(void) {
 
 - (void)createWebView {
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
-    VistaReconnectHandler *handler = [[VistaReconnectHandler alloc] init];
+    VistaPageHandler *handler = [[VistaPageHandler alloc] init];
     handler.controller = self;
     [config.userContentController addScriptMessageHandler:handler name:@"vistaReconnect"];
     [config.userContentController addScriptMessageHandler:handler name:@"vistaPageReady"];
+    [config.userContentController addScriptMessageHandler:handler name:@"vistaDownloadOriginal"];
     [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:
         @"window._vistaIOSApp = true;"
         "document.addEventListener('DOMContentLoaded', () => {"
@@ -223,7 +235,10 @@ static BOOL vistaScrollTest(void) {
     [web addObserver:self forKeyPath:@"themeColor" options:0 context:NULL];
 }
 
-- (void)dealloc { [self.web removeObserver:self forKeyPath:@"themeColor"]; }
+- (void)dealloc {
+    [self.web removeObserver:self forKeyPath:@"themeColor"];
+    if (self.originalDirectory) [NSFileManager.defaultManager removeItemAtURL:self.originalDirectory error:nil];
+}
 
 - (UIStatusBarStyle)preferredStatusBarStyle {
     CGFloat red, green, blue, alpha;
@@ -243,11 +258,19 @@ static BOOL vistaScrollTest(void) {
         && [url.host isEqualToString:self.origin.host] && [url.port isEqualToNumber:self.origin.port];
 }
 
+- (BOOL)isOriginalDownload:(NSURL *)url {
+    if (![self isLocal:url] || ![url.query isEqualToString:@"download=1"] || url.fragment) return NO;
+    NSString *path = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].percentEncodedPath;
+    if (!path.length) return NO;
+    return [path rangeOfString:@"^(?:/(?:workspaces|profiles)/[a-f0-9-]{36})?/api/sessions/[A-Za-z0-9_-]{1,128}/(?:resources/[a-f0-9]{64}|messages/[A-Za-z0-9_-]{1,128}/images/[0-9]{1,6})$"
+                       options:NSRegularExpressionSearch].location != NSNotFound;
+}
+
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action
     decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     NSURL *url = action.request.URL;
     if ([self isLocal:url]) {
-        decide(WKNavigationActionPolicyAllow);
+        decide([self isOriginalDownload:url] ? WKNavigationActionPolicyCancel : WKNavigationActionPolicyAllow);
         return;
     }
     decide(WKNavigationActionPolicyCancel);
@@ -260,14 +283,122 @@ static BOOL vistaScrollTest(void) {
 
 - (void)webView:(WKWebView *)web decidePolicyForNavigationResponse:(WKNavigationResponse *)response
     decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
-    BOOL local = [self isLocal:response.response.URL];
-    if (web == self.web && self.awaitingFirstScreen && response.isForMainFrame && local
+    NSURL *url = response.response.URL;
+    if (web != self.web || ![self isLocal:url]) {
+        decide(WKNavigationResponsePolicyCancel);
+        return;
+    }
+    if (self.awaitingFirstScreen && response.isForMainFrame
         && [response.response isKindOfClass:NSHTTPURLResponse.class]
         && ((NSHTTPURLResponse *)response.response).statusCode >= 400) {
         [self showStartupLoadFailure];
         decide(WKNavigationResponsePolicyCancel);
-    } else decide(local ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
+        return;
+    }
+    decide(WKNavigationResponsePolicyAllow);
 }
+
+- (void)startOriginalDownload:(NSString *)path {
+    if (self.originalRequest || self.backgrounded || !self.startupCover.hidden || self.presentedViewController
+        || path.length > 512 || ![path hasPrefix:@"/"] || [path hasPrefix:@"//"]) return;
+    WKWebView *web = self.web;
+    NSURL *url = [NSURL URLWithString:path relativeToURL:self.origin].absoluteURL;
+    if (![self isLocal:web.URL] || ![self isOriginalDownload:url]) return;
+    NSURLRequest *request = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30];
+    self.originalRequest = request;
+    // Use the displayed page's authenticated WebKit session, not a private URL sent to Files.
+    [web startDownloadUsingRequest:request completionHandler:^(WKDownload *download) {
+        if (web != self.web || request != self.originalRequest) {
+            [download cancel:nil];
+            return;
+        }
+        self.originalDownload = download;
+        download.delegate = self;
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (request == self.originalRequest && !self.originalDownload && !self.originalFile) [self showOriginalDownloadFailure];
+    });
+}
+
+- (void)download:(WKDownload *)download willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+      newRequest:(NSURLRequest *)request decisionHandler:(void (^)(WKDownloadRedirectPolicy))decide {
+    decide(WKDownloadRedirectPolicyCancel);
+    if (download == self.originalDownload) [self showOriginalDownloadFailure];
+}
+
+- (void)download:(WKDownload *)download decideDestinationUsingResponse:(NSURLResponse *)response
+ suggestedFilename:(NSString *)filename completionHandler:(void (^)(NSURL *))complete {
+    if (download != self.originalDownload || ![response.URL isEqual:self.originalRequest.URL]
+        || ![response isKindOfClass:NSHTTPURLResponse.class] || ((NSHTTPURLResponse *)response).statusCode != 200) {
+        complete(nil);
+        if (download == self.originalDownload) [self showOriginalDownloadFailure];
+        return;
+    }
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *dir = [files.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+    if (![files createDirectoryAtURL:dir withIntermediateDirectories:NO attributes:nil error:nil]) {
+        complete(nil);
+        [self showOriginalDownloadFailure];
+        return;
+    }
+    NSString *name = [[[filename lastPathComponent] componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@"_"];
+    if (!name.length || [name isEqualToString:@"."] || [name isEqualToString:@".."] || [name isEqualToString:@"/"]
+        || [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 255) name = @"attachment";
+    self.originalDirectory = dir;
+    self.originalFile = [dir URLByAppendingPathComponent:name isDirectory:NO];
+    complete(self.originalFile);
+}
+
+- (void)clearOriginalDownload {
+    self.originalRequest = nil;
+    self.originalDownload = nil;
+    if (self.originalDirectory) [NSFileManager.defaultManager removeItemAtURL:self.originalDirectory error:nil];
+    self.originalDirectory = nil;
+    self.originalFile = nil;
+}
+
+- (void)showOriginalDownloadFailure {
+    [self clearOriginalDownload];
+    if (self.backgrounded || !self.view.window || self.presentedViewController) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"Could not save the original file.", nil)
+        message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", nil) style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)download:(WKDownload *)download didFailWithError:(NSError *)error resumeData:(NSData *)data {
+    if (download == self.originalDownload) [self showOriginalDownloadFailure];
+}
+
+- (void)downloadDidFinish:(WKDownload *)download {
+    if (download != self.originalDownload) return;
+    self.originalDownload = nil;
+    if (!self.originalFile || self.backgrounded || !self.view.window || self.presentedViewController) {
+        [self showOriginalDownloadFailure];
+        return;
+    }
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[self.originalFile] asCopy:YES];
+    picker.delegate = self;
+    // Keep the WebView out of the system picker's compact sheet layout.
+    picker.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)finishOriginalPicker:(UIDocumentPickerViewController *)picker {
+    [self clearOriginalDownload];
+    // Let the system begin its usual dismissal, and close only this picker if it remains presented.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.presentedViewController == picker && !picker.isBeingDismissed) {
+            [picker dismissViewControllerAnimated:YES completion:nil];
+        }
+    });
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    [self finishOriginalPicker:picker];
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)picker { [self finishOriginalPicker:picker]; }
 
 - (WKWebView *)webView:(WKWebView *)web createWebViewWithConfiguration:(WKWebViewConfiguration *)config
     forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {

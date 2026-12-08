@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { filePresentation } from './ui/messageFile'
 import { filePreviewType } from './ui/filePreview'
+import { downloadOriginal, originalDownloadURL } from './ui/imageDownload'
 import { useMessageFileRoute } from './composables/useMessageFileRoute'
 import './ui/messageFile.css'
 
@@ -15,14 +16,18 @@ const file = computed(() => filePresentation(props.name, props.mediaType, props.
 const action = computed(() => props.play || filePreviewType(props.mediaType || '') === 'video' ? 'play' : 'preview')
 
 function activate(event: MouseEvent) {
-  if (!props.image) { openFile(event, props.href); return }
+  if (!props.image) {
+    if (!openFile(event, props.href) && props.download) downloadOriginal(event)
+    return
+  }
   event.stopPropagation()
   emit('openImage')
 }
 </script>
 
 <template>
-  <component :is="image ? 'button' : 'a'" class="message-file" :type="image ? 'button' : undefined" :href="image ? undefined : href"
+  <component :is="image ? 'button' : 'a'" class="message-file" :type="image ? 'button' : undefined"
+    :href="image ? undefined : download ? originalDownloadURL(href) : href"
     :download="!image && download ? name : undefined" :target="image || download ? undefined : '_blank'"
     :rel="image || download ? undefined : 'noopener noreferrer'" :title="name" :data-file-kind="image ? 'image' : file.kind"
     :data-image-preview="image?.key" :aria-label="image?.label" :data-file-action="action" @click="activate">

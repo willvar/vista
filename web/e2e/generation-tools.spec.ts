@@ -140,7 +140,7 @@ test('chooses classified media and decision models by name from saved connection
     await image.getByRole('button', { name: 'Enlarge image 1' }).click()
     const preview = page.getByRole('dialog', { name: 'generated.png', exact: true })
     await expect(preview.getByRole('img')).toBeVisible()
-    await expect(preview.getByRole('link', { name: 'Download original image' })).toHaveAttribute('href', vista.origin + imageURL!)
+    await expect(preview.getByRole('link', { name: 'Download original image' })).toHaveAttribute('href', imageURL! + '?download=1')
     await expect(preview.locator('a[target="_blank"]')).toHaveCount(0)
     await preview.getByRole('button', { name: 'Close' }).click()
     await expect(preview).toBeHidden()

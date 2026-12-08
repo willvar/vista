@@ -6,6 +6,29 @@ import type { Message } from '@vista/client'
 
 test.use({ imageModel: true })
 
+test('iOS hands the original application resource to its native download handler', { tag: '@mobile-only' }, async ({ page, vista }) => {
+  const { id } = await vista.api('/sessions', { method: 'POST', body: '{}' })
+  const path = `/sessions/${id}`
+  const file = await vista.api(path + '/resources?attachment=1&name=original.txt', {
+    method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: Buffer.from('Keep the original bytes'),
+  })
+  await page.addInitScript(() => {
+    Object.assign(window, { _vistaIOSApp: true, webkit: { messageHandlers: { vistaDownloadOriginal: {
+      postMessage(path: string) { document.documentElement.dataset.originalRequest = path },
+    } } } })
+  })
+  const url = vista.origin + path + '?' + new URLSearchParams({ layer: `file-preview:resource/${file.hash}` })
+  await page.goto(url)
+  const preview = page.getByRole('dialog', { name: 'original.txt' })
+  await expect(preview.locator('pre')).toHaveText('Keep the original bytes')
+  await preview.getByRole('link', { name: 'Download original file' }).tap()
+  await expect(page.locator('html')).toHaveAttribute('data-original-request', `/api${path}/resources/${file.hash}?download=1`)
+  await expect(preview).toBeVisible()
+  await expect(page).toHaveURL(url)
+  await preview.getByRole('button', { name: 'Close', exact: true }).tap()
+  await expect(preview).toHaveCount(0)
+})
+
 async function imageFiles(page: Page, count: number, mimeType: 'image/png' | 'image/jpeg' = 'image/png') {
   const images = await page.evaluate(({ count, mimeType }) => Array.from({ length: count }, (_, index) => {
     const canvas = document.createElement('canvas')
@@ -454,7 +477,7 @@ test('reply images open the shared viewer and save the original bytes', async ({
   expect((await description.boundingBox())!.y).toBeGreaterThan((await heading.boundingBox())!.y)
   await expectNoPageOverflow(page)
   const save = viewer.getByRole('link', { name: 'Download original image' })
-  await expect(save).toHaveAttribute('href', vista.origin + url)
+  await expect(save).toHaveAttribute('href', url + '?download=1')
   await expect(save).toHaveAttribute('download', 'original.png')
   await expect(save).toHaveText('')
   await expect(save.locator('svg[aria-hidden="true"]')).toBeVisible()
@@ -522,7 +545,7 @@ test('a plain reply link opens a stored JPEG using its metadata', async ({ page,
   await page.route(vista.origin + resource, route => route.fulfill({ contentType: 'image/jpeg', body: 'unreadable' }))
   await page.reload()
   await expect(viewer.getByRole('status')).toContainText('This file cannot be previewed.')
-  await expect(viewer.getByRole('link', { name: 'Download original file' })).toHaveJSProperty('href', vista.origin + resource)
+  await expect(viewer.getByRole('link', { name: 'Download original file' })).toHaveJSProperty('href', vista.origin + resource + '?download=1')
 })
 
 test('multiple images send once with the shortcut and no text and open previews at their original proportions', async ({ page, vista, hasTouch }, testInfo) => {

@@ -73,7 +73,8 @@ func (a *App) uploadResource(w http.ResponseWriter, r *http.Request, sessionID s
 // Resource responses use bounded hashing/copying. Holding the library lock
 // protects files from manual cleanup while a response is in progress.
 func (a *App) serveResource(w http.ResponseWriter, r *http.Request, ref resources.Ref) {
-	if r.URL.Query().Get("metadata") == "1" {
+	query := r.URL.Query()
+	if query.Get("metadata") == "1" {
 		// The route already checked ownership. Choose a preview without
 		// opening or hashing the original solely to read metadata.
 		w.Header().Set("Cache-Control", "no-store")
@@ -93,7 +94,8 @@ func (a *App) serveResource(w http.ResponseWriter, r *http.Request, ref resource
 		return
 	}
 	defer file.Close()
-	if !resources.ValidImageType(ref.MediaType) && ref.MediaType != "video/mp4" && ref.MediaType != "video/webm" {
+	if query.Get("download") == "1" ||
+		!resources.ValidImageType(ref.MediaType) && ref.MediaType != "video/mp4" && ref.MediaType != "video/webm" {
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": ref.Name}))
 	}
 	w.Header().Set("Content-Type", ref.MediaType)

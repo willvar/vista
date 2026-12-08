@@ -417,12 +417,16 @@ jobs:
     if: github.event_name == 'pull_request' && needs.scope.outputs.mobile == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: ${{ matrix.developer_dir }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: iOS
             runner: macos-15-intel
+            # Match the iOS 26.2 runtime instead of the image's Xcode 16 default.
+            developer_dir: /Applications/Xcode_26.2.app/Contents/Developer
           - target: Android
             runner: ubuntu-24.04
     steps:
@@ -437,17 +441,18 @@ jobs:
           node-version: ${{ env.CI_NODE_VERSION }}
           cache: npm
           cache-dependency-path: web/package-lock.json
+      # Compile the device app even if a later simulator assertion fails.
+      - name: Build unprovisioned ARM64 iOS app for signing
+        if: matrix.target == 'iOS'
+        run: |
+          IOS_SDK=iphoneos bash ios/build.sh dev
+          ditto -c -k --keepParent .vista/ios/iphoneos/Vista.app .vista/ios/Vista-iOS-unsigned.zip
       - name: Build and run Vista in iOS Simulator
         if: matrix.target == 'iOS'
         run: |
           xcodebuild -version
           make ios-app IOS_SMOKE=1
           bash ios/smoke.sh
-      - name: Build unprovisioned ARM64 iOS app for signing
-        if: matrix.target == 'iOS'
-        run: |
-          IOS_SDK=iphoneos bash ios/build.sh dev
-          ditto -c -k --keepParent .vista/ios/iphoneos/Vista.app .vista/ios/Vista-iOS-unsigned.zip
       - name: Retain unsigned iOS preview
         if: matrix.target == 'iOS'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

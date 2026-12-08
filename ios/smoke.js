@@ -1,5 +1,8 @@
 // Loaded only into the CI simulator build, on its authenticated main page.
 (async () => {
+  const params = new URLSearchParams(location.search)
+  const download = params.has('native-original-download')
+  if (download && params.has('layer')) return
   const report = text => window.webkit.messageHandlers.vistaSmoke.postMessage(text)
   const require = (ok, reason) => { if (!ok) throw new Error(reason) }
   async function api(path, init) {
@@ -63,6 +66,17 @@
     const status = await api('/status')
     require(status.hostOS.startsWith('iOS · '), 'incorrect host OS')
     require(status.workerMetrics.some(w => w.sessionId === session.id && w.pid === 0), 'in-process Worker not ready')
+    if (download) {
+      const filename = 'Vista CI original.txt'
+      const ref = await api(`/sessions/${session.id}/resources?attachment=1&name=${encodeURIComponent(filename)}`, {
+        method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'Exact original for the native picker.'
+      })
+      require(ref.name === filename && /^[a-f0-9]{64}$/.test(ref.hash), 'original download fixture unavailable')
+      params.set('layer', `file-preview:resource/${ref.hash}`)
+      // The UI test taps the production preview control in the real WebView.
+      location.replace(`/sessions/${session.id}?${params}`)
+      return
+    }
     // Exercise the actual modal with the app's CSP, not a direct API shortcut.
     ;(await element('.mobile-sessions-trigger')).click()
     ;(await element('.sessions-panel.mobile-open .settings-trigger')).click()

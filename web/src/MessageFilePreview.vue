@@ -11,7 +11,7 @@ import { useMessageFileRoute } from './composables/useMessageFileRoute'
 import { imageSource, readMessageImageKey, useMessageImageRoute } from './composables/useMessageImageRoute'
 import { layerTokens } from './composables/routeLayers'
 import { filePreviewKey, filePreviewPath, filePreviewType, isMarkdownFile } from './ui/filePreview'
-import { downloadImage, isStoredImage, messageImagePath } from './ui/imageDownload'
+import { downloadOriginal, isStoredImage, messageImagePath, originalDownloadURL } from './ui/imageDownload'
 
 const FilePdfPreview = defineAsyncComponent(() => import('./FilePdfPreview.vue'))
 const FileTextPreview = defineAsyncComponent(() => import('./FileTextPreview.vue'))
@@ -127,10 +127,6 @@ function imageFailed() {
   if (shown.value?.image) imageLayer.drop()
   else failed.value = true
 }
-function download(event: MouseEvent) {
-  if (image.value) downloadImage(event)
-}
-
 watch(image, active => document.documentElement.toggleAttribute('data-vista-image-preview', active), { immediate: true })
 onScopeDispose(() => document.documentElement.removeAttribute('data-vista-image-preview'))
 watch(media, (element, _, onCleanup) => {
@@ -166,8 +162,8 @@ watch(media, (element, _, onCleanup) => {
         :aria-label="t('filePreviewSource')" :title="t('filePreviewSource')" :aria-pressed="source" @click="source = !source">
         <IconCode aria-hidden="true" />
       </Button>
-      <Button v-if="downloadable" :href="href" :download="file?.name || ''" variant="text" class="icon-button"
-        :data-vista-image-download="image ? '' : undefined" :aria-label="downloadLabel" :title="downloadLabel" @click="download">
+      <Button v-if="downloadable && href" :href="originalDownloadURL(href)" :download="file?.name || ''" variant="text" class="icon-button"
+        :data-vista-image-download="image ? '' : undefined" :aria-label="downloadLabel" :title="downloadLabel" @click="downloadOriginal">
         <IconDownload aria-hidden="true" />
       </Button>
     </template>

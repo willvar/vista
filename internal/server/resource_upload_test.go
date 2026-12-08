@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -179,3 +181,54 @@ func TestResourceMetadataIsScopedAndDoesNotReadOriginal(t *testing.T) {
 type zeroImageReader struct{}
 
 func (zeroImageReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+func TestDownloadOriginalKeepsPreviewInlineAndChecksOwnership(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "vista.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	owner, other := "00000000-0000-4000-8000-000000000080", "00000000-0000-4000-8000-000000000081"
+	for _, id := range []string{owner, other} {
+		if _, err := db.Create(ctx, id, "download"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	original, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPQDmj8DwADogH8oe96jAAAAABJRU5ErkJggg==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "source.png")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	lib := resources.Library{StateDir: dir}
+	const filename = "原件.png"
+	ref, err := lib.ImportAttachment(ctx, path, filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AttachResource(ctx, owner, ref, nil); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{store: db, dir: dir}
+	fetch := func(session, query string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		app.sessionResource(w, httptest.NewRequest(http.MethodGet, "/resources/"+ref.Hash+query, nil), session, ref.Hash)
+		return w
+	}
+	preview := fetch(owner, "")
+	if preview.Code != 200 || preview.Header().Get("Content-Disposition") != "" || !bytes.Equal(preview.Body.Bytes(), original) {
+		t.Fatalf("image preview changed: code %d, disposition %q", preview.Code, preview.Header().Get("Content-Disposition"))
+	}
+	saved := fetch(owner, "?download=1")
+	typ, args, err := mime.ParseMediaType(saved.Header().Get("Content-Disposition"))
+	if saved.Code != 200 || err != nil || typ != "attachment" || args["filename"] != filename || !bytes.Equal(saved.Body.Bytes(), original) {
+		t.Fatalf("wrong original download: code %d, disposition %q", saved.Code, saved.Header().Get("Content-Disposition"))
+	}
+	if foreign := fetch(other, "?download=1"); foreign.Code != 404 {
+		t.Fatalf("foreign download: %d", foreign.Code)
+	}
+}
