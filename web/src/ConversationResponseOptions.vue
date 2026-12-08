@@ -4,12 +4,11 @@ import { useI18n } from 'vue-i18n'
 import { IconAdjustmentsHorizontal } from '@tabler/icons-vue'
 import { Button as VButton, Popover as VPopover, Select as VSelect } from './ui'
 import { useWorkspace } from './composables/useWorkspace'
-import { displayModelName } from './composables/usePresentation'
 import { visibleModels } from './state/modelVisibility'
 
 const { t } = useI18n({ useScope: 'global' })
 const { conversation, busy, senderDisabled, route, mobileSessionsOpen, modelCatalog, modelChoices, modelsReady } = useWorkspace()
-const { selectedModel, selectedModelInfo, selectedReasoning, reasoningChoices, selectedProcessingTier, processingTiers, chooseProcessingTier,
+const { selectedModel, selectedReasoning, reasoningChoices, selectedProcessingTier, processingTiers, chooseProcessingTier,
   modelOverrideKey, chooseModelOverride, canChooseModel, pendingModelLocked, agentWorking } = conversation
 const open = ref(false)
 const modelID = useId()
@@ -28,7 +27,6 @@ const modelOptions = computed(() => [
   { value: '', label: t('followDefaultModel') }, ...modelChoices.value,
   ...(modelOverrideKey.value && !selectedModel.value ? [{ value: modelOverrideKey.value, label: t('modelUnavailable'), disabled: true }] : []),
 ])
-const modelName = computed(() => modelOverrideKey.value && selectedModelInfo.value ? displayModelName(selectedModelInfo.value) : '')
 const modelHint = computed(() => pendingModelLocked.value ? t('modelSelectionPendingInputs') : agentWorking.value ? t('modelSelectionNextRun') : '')
 const tierIsAvailable = computed(() => processingTiers.value.includes(selectedProcessingTier.value))
 const effortOptions = computed(() => [
@@ -79,17 +77,16 @@ watch([() => route.fullPath, mobileSessionsOpen, hasResponseOptions], () => { op
         </p>
       </div>
     </template>
-    <v-button variant="text" class="icon-button header-status-trigger response-options-trigger" :class="{ 'has-label': modelName || tierBadge }"
-      :aria-label="t('responseOptions')" :aria-describedby="tierBadge ? badgeID : undefined" :title="modelName || t('responseOptions')">
+    <v-button variant="text" class="icon-button header-status-trigger response-options-trigger" :class="{ 'has-badge': tierBadge }"
+      :aria-label="t('responseOptions')" :aria-describedby="tierBadge ? badgeID : undefined" :title="t('responseOptions')">
       <IconAdjustmentsHorizontal aria-hidden="true" />
-      <span v-if="modelName" class="response-options-model-name" aria-hidden="true">{{ modelName }}</span><span v-if="tierBadge" :id="badgeID" class="response-options-badge" :title="tierBadge">{{ tierBadge }}</span>
+      <span v-if="tierBadge" :id="badgeID" class="response-options-badge" :title="tierBadge">{{ tierBadge }}</span>
     </v-button>
   </v-popover>
 </template>
 
 <style scoped>
-.response-options-trigger.ui-btn.has-label{width:auto;min-width:0;gap:.25rem;padding-inline:.35rem}
-.response-options-model-name{max-inline-size:clamp(4rem,16vw,10rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.75rem}
+.response-options-trigger.ui-btn.has-badge{width:auto;min-width:0;gap:.25rem;padding-inline:.35rem}
 .response-options-badge{max-inline-size:6rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent);font-size:.75rem}
 .response-options-panel{display:grid;gap:.55rem}
 .response-options-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:.65rem}
