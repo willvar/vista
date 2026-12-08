@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'vue'
+import type { Component, CSSProperties } from 'vue'
 
 export interface TextAreaRef {
   focus: (options?: FocusOptions & { cursor?: 'start' | 'end' }) => void
@@ -11,6 +11,7 @@ export interface ModalProps {
   width?: string | number
   footer?: null
   centered?: boolean
+  mobilePage?: boolean
   closable?: boolean
   closeLabel?: string
   closeDisabled?: boolean
@@ -27,10 +28,11 @@ export interface ModalProps {
   cancelButtonProps?: { disabled?: boolean }
   afterClose?: () => void
   initialFocusEl?: () => HTMLElement | null | false
+  finalFocusEl?: () => HTMLElement | null
   styles?: Partial<Record<'container' | 'body' | 'mask' | 'root', CSSProperties>>
 }
 
 export interface SelectOption { value: string | number; label: string; searchText?: string; fullLabel?: string; disabled?: boolean; action?: () => void }
-export interface TabItem { value: string; label: string; invalid?: boolean; disabled?: boolean }
+export interface TabItem { value: string; label: string; icon?: Component; invalid?: boolean; disabled?: boolean }
 export interface SelectGroup { key?: string; label: string; options: SelectOption[] }
 export interface TreeNode { value: string; label: string; children?: TreeNode[]; modified?: boolean }

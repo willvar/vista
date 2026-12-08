@@ -24,6 +24,18 @@ Use these principles when changing the product:
 - Describe Vista through tasks and collaboration without assuming it runs on the user's own computer.
 - More advanced users retain configuration room. Technical ability and willingness to study configuration are separate; assess desktop and phone use separately.
 
+### Dialogs and full-screen pages on narrow viewports
+
+Choose the presentation by what the user needs to do, not by dialog depth, routing, or the number of fields.
+
+- Use a centered dialog to make a decision or quickly update one setting without losing the context below. Examples: confirming deletion or discarding a draft, editing an Exa API key, or changing delegation depth. Status hints, validation, saving, and deleting a saved value do not by themselves make it a full-screen task.
+- Use a full-screen page for sustained editing, browsing, or management that needs its own space. Examples: adding or editing a proxy, editing a skill, importing configuration, advanced settings, and managing sessions.
+- When in doubt, start with a centered dialog. Try the normal workflow on a narrow screen: can the user read what they need, enter a value, and reach Save and Cancel? Sustained scrolling, several related groups of controls, or multiple steps may justify a page. Temporary errors or opening the keyboard do not change the presentation of an entry point.
+
+At viewport widths of 830 px or less, full-screen pages enter and return directly, without a dialog animation or backdrop. Back returns one layer and preserves the parent scroll position. Centered dialogs keep their existing motion and backdrop. Desktop presentation and unsaved-change checks are not changed by this distinction.
+
+On narrow viewports, About Vista → Advanced settings opens a single-column directory. User-Agent, Memory and capacity, and Service configuration each have a full-width page; Debug mode uses a matching directory row with its state. It opens a centered dialog with the recording notice; **Done** changes the draft but does not save it. Returning to the directory keeps drafts, and **Save changes** still saves them together. Desktop keeps the sidebar tabs.
+
 ## Workspaces
 
 Choose the current workspace below **Manage sessions** in the sidebar to open the workspace switcher. Select a name to switch in the same tab without reloading, or use that row’s action to open the workspace in a new tab.

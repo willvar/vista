@@ -137,6 +137,19 @@ async function controlAppearance(control: Locator) {
   return { ...appearance, alignment: undefined, hover }
 }
 
+async function expectPageFrame(dialog: Locator, full: boolean) {
+  await expect(dialog).toBeVisible()
+  await dialog.evaluate(async element => { await Promise.allSettled(element.getAnimations().map(animation => animation.finished)) })
+  const viewport = dialog.page().viewportSize()!
+  const bounds = (await dialog.boundingBox())!
+  if (full) {
+    expect([bounds.x, bounds.y, bounds.width, bounds.height]).toEqual([0, 0, viewport.width, viewport.height])
+  } else {
+    expect(bounds.width).toBeLessThan(viewport.width)
+    expect(bounds.x).toBeGreaterThan(0)
+  }
+}
+
 test('workspace and secondary dialogs share header controls and keep actions out of their accessible titles', async ({ page, vista }, info) => {
   await page.goto(vista.origin + '/settings/models')
   const mobile = page.viewportSize()!.width <= 830
@@ -158,7 +171,8 @@ test('workspace and secondary dialogs share header controls and keep actions out
   const closeProvider = provider.getByRole('button', { name: 'Close', exact: true })
   await expect(provider.getByRole('heading')).toHaveText('Connect provider')
   expect(await controlAppearance(closeProvider)).toEqual(expectedAppearance)
-  const closeIcon = await closeProvider.locator('svg').innerHTML()
+  await expect(closeProvider.locator('svg')).toHaveClass(mobile ? /tabler-icon-arrow-left/ : /tabler-icon-x/)
+  await expectPageFrame(provider, mobile)
   await closeProvider.click()
   await expect(provider).toHaveCount(0)
   await expect(settings).toBeVisible()
@@ -173,7 +187,7 @@ test('workspace and secondary dialogs share header controls and keep actions out
   await expect(network).toContainText('No proxy profiles yet. Use + in the upper right to add one.')
   await addProxy.click()
   const profile = page.getByRole('dialog', { name: 'Add proxy profile', exact: true })
-  await expect(profile).toBeVisible()
+  await expectPageFrame(profile, mobile)
   await profile.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(profile).toHaveCount(0)
   await expect(network).toBeVisible()
@@ -183,7 +197,8 @@ test('workspace and secondary dialogs share header controls and keep actions out
   const delegation = page.getByRole('dialog', { name: 'Delegation depth', exact: true })
   const closeDelegation = delegation.getByRole('button', { name: 'Close', exact: true })
   expect(await controlAppearance(closeDelegation)).toEqual(expectedAppearance)
-  expect(await closeDelegation.locator('svg').innerHTML()).toBe(closeIcon)
+  await expect(closeDelegation.locator('svg')).toHaveClass(/tabler-icon-x/)
+  await expectPageFrame(delegation, false)
   await page.screenshot({ path: info.outputPath('shared-delegation-header.png'), animations: 'disabled' })
   await closeDelegation.click()
   await expect(delegation).toBeHidden()
@@ -194,4 +209,47 @@ test('workspace and secondary dialogs share header controls and keep actions out
   await page.screenshot({ path: info.outputPath('shared-session-header.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')
   await expect(sessions).toHaveCount(0)
+})
+
+test('the proxy editor adapts to the visible viewport and Back respects the draft', async ({ page, vista }) => {
+  const url = vista.origin + '/settings/network'
+  await page.goto(url)
+  const parent = page.getByRole('dialog', { name: 'Network configuration', exact: true })
+  await parent.getByRole('button', { name: 'Add proxy profile', exact: true }).click()
+  const editor = page.getByRole('dialog', { name: 'Add proxy profile', exact: true })
+  const narrow = page.viewportSize()!.width <= 830
+  await expect(editor).toHaveCSS('animation-name', narrow ? 'none' : 'ui-dialog-in')
+  if (narrow) await expect(page.locator('.ui-modal-mask:visible')).toHaveCount(0)
+  const name = editor.getByLabel(/^Profile name/)
+  await name.fill('Unsaved proxy')
+
+  if (narrow) {
+    // Simulate the software keyboard changing only the visual viewport.
+    await page.evaluate(() => {
+      const viewport = window.visualViewport!
+      Object.defineProperties(viewport, { height: { value: 220 }, offsetTop: { value: 20 } })
+      viewport.dispatchEvent(new Event('resize'))
+    })
+    await expect.poll(async () => {
+      const bounds = (await editor.boundingBox())!
+      return [bounds.y, bounds.height]
+    }).toEqual([20, 220])
+    const save = editor.getByRole('button', { name: 'Save changes', exact: true })
+    await save.scrollIntoViewIfNeeded()
+    const bounds = (await save.boundingBox())!
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(240)
+  }
+
+  await editor.locator('header').getByRole('button', { name: 'Close', exact: true }).click()
+  const discard = page.getByRole('dialog', { name: 'Discard unsaved changes', exact: true })
+  await expectPageFrame(discard, false)
+  await expect(discard).toHaveCSS('animation-name', 'ui-dialog-in')
+  await discard.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(name).toHaveValue('Unsaved proxy')
+  await expect(page).toHaveURL(url => url.searchParams.has('layer'))
+  await page.goBack()
+  await discard.getByRole('button', { name: 'Discard unsaved changes', exact: true }).click()
+  await expect(page).toHaveURL(url)
+  await expect(editor).toBeHidden()
+  await expect(parent).toBeVisible()
 })

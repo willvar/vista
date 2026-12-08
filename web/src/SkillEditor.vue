@@ -129,7 +129,7 @@ onUnmounted(() => controller.abort())
 </script>
 
 <template>
-  <Modal :open="true" :title="t(skill.source === 'system' ? 'skillView' : 'skillEdit')" :footer="null" :z-index="1200" width="min(1080px, calc(100vw - 2rem))" root-class="skill-editor-modal" :close-disabled="saving" :keyboard="!saving && !discardOpen" :mask-closable="!saving && !discardOpen" @cancel="close">
+  <Modal mobile-page :open="true" :title="t(skill.source === 'system' ? 'skillView' : 'skillEdit')" :footer="null" :z-index="1200" width="min(1080px, calc(100vw - 2rem))" root-class="skill-editor-modal" :close-disabled="saving" :keyboard="!saving && !discardOpen" :mask-closable="!saving && !discardOpen" @cancel="close">
     <Alert v-if="error && !initialized" type="error" role="alert" :message="error" />
     <Button v-if="error && !initialized" @click="initialize">{{ t('retry') }}</Button>
     <p v-if="loading && !initialized" role="status">{{ t('skillsLoading') }}</p>
@@ -166,6 +166,7 @@ onUnmounted(() => controller.abort())
 .skill-files-back{display:none}.skill-dirty-mark{color:var(--accent)}
 .skills-hint{color:var(--muted);font-size:var(--font-size-body);line-height:1.6;margin:0}
 .skill-form-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.8rem;margin-top:1rem}.skill-form-actions{display:flex;gap:.5rem;margin-inline-start:auto}
-@media(max-width:830px){.skill-browser{display:block;height:calc(var(--viewport-height) * .6)}.skill-file-tree{height:100%;padding:0;border:0}.skill-file-content{display:none;height:100%}.skill-file-open .skill-file-tree{display:none}.skill-file-open .skill-file-content{display:flex}.skill-files-back{display:inline-flex}.skill-form-footer{gap:.5rem}}
-@media(max-height:520px){.skill-browser{height:calc(var(--viewport-height) * .48)}.skill-form-footer{margin-top:.5rem}.skill-content-input{min-height:70px!important}}
+@media(max-width:830px){:global(.skill-editor-modal .ui-modal-body){display:flex;flex-direction:column}.skill-browser{display:block;flex:1;height:auto;min-height:0}.skill-form-footer{flex:none}.skill-file-tree{height:100%;padding:0;border:0}.skill-file-content{display:none;height:100%}.skill-file-open .skill-file-tree{display:none}.skill-file-open .skill-file-content{display:flex}.skill-files-back{display:inline-flex}.skill-form-footer{gap:.5rem}}
+@media(min-width:831px) and (max-height:520px){.skill-browser{height:calc(var(--viewport-height) * .48)}}
+@media(max-height:520px){.skill-form-footer{margin-top:.5rem}.skill-content-input{min-height:70px!important}}
 </style>

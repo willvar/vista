@@ -25,10 +25,20 @@ for (const kind of ['providers', 'mcp', 'skills'] as const) {
     }
     const title = kind === 'providers' ? 'Import connections' : kind === 'mcp' ? 'Import MCP services' : 'Import skills'
     const endpoint = kind === 'providers' ? '/api/provider-import' : '/api/extension-import'
-    await page.goto(`${vista.origin}/settings/${kind === 'providers' ? 'models' : kind}`)
-    await page.getByRole('button', { name: title, exact: true }).click()
+    const parentURL = `${vista.origin}/settings/${kind === 'providers' ? 'models' : kind}`
+    await page.goto(parentURL)
+    const openImport = page.getByRole('button', { name: title, exact: true })
+    await openImport.click()
     const modal = page.locator('.provider-import-modal')
     const dialog = modal.getByRole('dialog', { name: title, exact: true })
+    if (page.viewportSize()!.width <= 830) {
+      const { width, height } = page.viewportSize()!
+      await expect(dialog.locator('.ui-modal-back')).toBeVisible()
+      await expect.poll(async () => {
+        const bounds = await dialog.boundingBox()
+        return bounds && [bounds.x, bounds.y, bounds.width, bounds.height]
+      }).toEqual([0, 0, width, height])
+    }
     await dialog.getByRole('button', { name: 'Read configuration', exact: true }).click()
     const confirm = dialog.getByRole('button', { name: 'Import (2)', exact: true })
     await expect(confirm).toBeEnabled()
@@ -69,8 +79,9 @@ for (const kind of ['providers', 'mcp', 'skills'] as const) {
       expect(imports).toBe(1)
       await page.screenshot({ path: info.outputPath(`${kind}-batch-progress.png`), animations: 'disabled' })
       release()
-      await expect(modal).toBeHidden()
-      await expect(page.locator('.settings-page')).toBeVisible()
+      await expect(modal.locator('[role="dialog"]')).toBeHidden()
+      await expect(page).toHaveURL(parentURL)
+      await openImport.click({ trial: true })
       expect(imports).toBe(1)
       expect(streams, 'Import retains the shared state stream').toBe(0)
       if (kind === 'providers') expect((await vista.api('/model-config')).models.map((model: { name: string }) => model.name)).toContain('Batch gateway')

@@ -5,20 +5,25 @@ for (const modal of [
   { route: '/settings/general', page: '.settings-page', close: 'Close settings' },
   { route: '/sessions', page: '.session-manager-page', close: 'Close session manager' },
 ]) {
-  test(`${modal.route} keeps the modal mounted for its normal closing animation`, async ({ page, vista }) => {
+  test(`${modal.route} switches directly on narrow screens and keeps the desktop leave animation`, async ({ page, vista }) => {
     await page.goto(vista.origin + modal.route)
     const modalPage = page.locator(modal.page)
     await expect(modalPage).toBeVisible()
-    // Wait until the library's opening motion has completed before closing.
-    await page.locator('.workspace-modal .ui-modal-container').evaluate(async element => { await Promise.allSettled(element.getAnimations().map(animation => animation.finished)) })
+    const narrow = page.viewportSize()!.width <= 830
+    const frame = page.locator('.workspace-modal .ui-modal-container')
+    await expect(frame).toHaveCSS('animation-name', narrow ? 'none' : 'ui-dialog-in')
+    await expect(page.locator('.ui-modal-mask:visible')).toHaveCount(narrow ? 0 : 1)
+    // Finish any opening motion before checking how the open frame leaves.
+    await frame.evaluate(async element => { await Promise.allSettled(element.getAnimations().map(animation => animation.finished)) })
     await page.evaluate(() => {
       const modal = document.querySelector('.workspace-modal .ui-modal-container')!
-      const observed = { leave: false, removedDuringLeave: false }
+      const observed = { leave: false, removedDuringLeave: false, animation: 'none' }
       ;(window as any).__modalMotion = observed
       const observer = new MutationObserver(() => {
         if (modal.getAttribute('data-state') === 'closed') {
           observed.leave = true
           observed.removedDuringLeave ||= !modal.isConnected
+          if (modal.isConnected) observed.animation = getComputedStyle(modal).animationName
         }
       })
       observer.observe(modal, { attributes: true, attributeFilter: ['data-state'] })
@@ -27,11 +32,13 @@ for (const modal of [
     else await modalPage.getByRole('button', { name: new RegExp(`^(?:${modal.close}|Back to conversation)$`) }).click()
     await expect(page).toHaveURL(vista.origin + '/')
     await expect(page.locator('.workspace-modal')).toHaveCount(0)
-    expect(await page.evaluate(() => (window as any).__modalMotion)).toEqual({ leave: true, removedDuringLeave: false })
+    const observed = await page.evaluate(() => (window as any).__modalMotion)
+    if (narrow) expect(observed.animation).toBe('none')
+    else expect(observed).toEqual({ leave: true, removedDuringLeave: false, animation: 'ui-dialog-out' })
   })
 }
 
-test('settings navigation reuses the open modal and browser Back closes with normal motion', async ({ page, vista }) => {
+test('settings navigation reuses the open frame and browser Back returns to the parent', async ({ page, vista }) => {
   await page.goto(vista.origin + '/')
   await page.locator('.settings-trigger').evaluate((button: HTMLButtonElement) => button.click())
   await expect(page.locator('.settings-page')).toBeVisible()
@@ -56,5 +63,5 @@ test('settings navigation reuses the open modal and browser Back closes with nor
   await page.goBack()
   await expect(page).toHaveURL(vista.origin + '/')
   await expect(page.locator('.workspace-modal')).toHaveCount(0)
-  expect(await page.evaluate(() => (window as any).__modalLeaveCount)).toBeGreaterThan(0)
+  if (page.viewportSize()!.width > 830) expect(await page.evaluate(() => (window as any).__modalLeaveCount)).toBeGreaterThan(0)
 })

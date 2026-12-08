@@ -182,7 +182,11 @@ test('workspace controls stay reachable on short screens and long names have roo
   await expect(add).toBeEnabled()
   await expect(add).toHaveText('')
   await expect(add.locator('svg')).toHaveClass(/tabler-icon-plus/)
-  expect(await add.evaluate(el => el.nextElementSibling?.classList.contains('ui-modal-close'))).toBe(true)
+  const close = manager.locator('header').getByRole('button', { name: 'Close', exact: true })
+  const mobile = page.viewportSize()!.width <= 830
+  await expect(close.locator('svg')).toHaveClass(mobile ? /tabler-icon-arrow-left/ : /tabler-icon-x/)
+  const closeBounds = (await close.boundingBox())!, addBounds = (await add.boundingBox())!
+  expect(mobile ? closeBounds.x < addBounds.x : closeBounds.x > addBounds.x).toBe(true)
   const body = manager.locator('.ui-modal-body')
   expect(await body.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   const lastEntry = entries.last().getByRole('button', { name: 'Edit Workspace 8', exact: true })

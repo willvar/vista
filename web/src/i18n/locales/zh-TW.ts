@@ -444,6 +444,8 @@ export default { ...base, ...{
   "serverConfigSaved": "服務配置已儲存，執行中的服務未改變。",
   "serverConfigLoading": "正在讀取服務配置…",
   "debugMode": "除錯模式",
+  "settingOn": "開啟",
+  "settingOff": "關閉",
   "debugModeHint": "顯示執行除錯詳情、工作程序記憶體及程序數。新模型請求還會記錄 HTTP 請求頭、提示詞和響應，認證資訊會脫敏。",
   "resetVistaHint": "刪除所有會話、資源和配置，恢復首次使用狀態。",
   "resetVistaConfirm": "永久刪除並重置",

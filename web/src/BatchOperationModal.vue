@@ -11,6 +11,7 @@ const props = withDefaults(defineProps<{
   completed?: number
   progressLabel?: string
   width?: string | number
+  mobilePage?: boolean
   confirmation?: string
   confirmText?: string
   confirmDisabled?: boolean
@@ -28,7 +29,7 @@ function dismiss() {
 </script>
 
 <template>
-  <Modal :open="open" :title="title" centered :z-index="1200" :width="width"
+  <Modal :open="open" :title="title" centered :z-index="1200" :width="width" :mobile-page="mobilePage"
     class="batch-operation-modal" :footer="running ? null : undefined"
     :styles="{ container: { display: 'flex', flexDirection: 'column', maxHeight: 'calc(var(--viewport-height) - 2rem)' }, body: { minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' } }"
     :closable="!running" :keyboard="!running" :mask-closable="!running" @cancel="dismiss">

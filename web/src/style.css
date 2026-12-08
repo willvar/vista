@@ -1289,7 +1289,10 @@ body {
   border-right: 1px solid var(--border-subtle);
   background: var(--sidebar);
 }
-.settings-nav a {
+button.settings-directory-row { border: 0; background: transparent; font-family: inherit; font-weight: inherit; text-align: start; cursor: pointer; touch-action: manipulation; }
+button.settings-directory-row:disabled { color: var(--faint); cursor: not-allowed; }
+button.settings-directory-row:focus-visible { outline: var(--focus-outline, 2px solid var(--accent)); outline-offset: 2px; }
+.settings-nav a, .settings-directory-row {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -1302,13 +1305,13 @@ body {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.settings-nav a>.tabler-icon {
+.settings-nav a>.tabler-icon, .settings-directory-row>.tabler-icon {
   flex: none;
 }
 .settings-nav a>.settings-nav-chevron {
   display: none;
 }
-.settings-nav a.active,.settings-nav a:hover {
+.settings-nav a.active,.settings-nav a:hover,.settings-nav .settings-directory-row[data-selected],button.settings-directory-row:not(:disabled):hover {
   color: var(--accent);
   background: var(--selected);
 }
@@ -2331,8 +2334,13 @@ body {
   .settings-nav {
     display: none;
   }
-  .settings-index .settings-nav {
+  .settings-directory, .settings-directory-list {
     display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .settings-directory {
     flex: 1;
     width: 100%;
     min-width: 0;
@@ -2343,16 +2351,16 @@ body {
     border-right: 0;
     background: var(--surface);
   }
-  .settings-index .settings-nav a {
+  .settings-directory .settings-directory-row {
     flex: none;
     min-height: 56px;
     padding: 14px 12px;
     gap: 14px;
   }
-  .settings-index .settings-nav a>span:not(.tabler-icon) {
+  .settings-directory .settings-directory-row>span:not(.tabler-icon) {
     flex: 1;
   }
-  .settings-index .settings-nav a>.settings-nav-chevron {
+  .settings-directory .settings-directory-row>.settings-nav-chevron {
     display: inline-flex;
     color: var(--muted);
     font-size: 12px;

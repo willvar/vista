@@ -45,17 +45,16 @@ const stopMotionGuard = router.beforeResolve((to, from) => {
   return closing
 })
 onUnmounted(() => { stopMotionGuard(); afterClose() })
-// The library's container owns the outer padding, not its body.
 const styles = {
-  container: { padding: 0, overflow: 'hidden', border: 'var(--workspace-modal-border, 1px solid var(--border))', background: 'var(--surface)', boxShadow: 'var(--modal-shadow)' },
-  body: { padding: 0 },
+  container: { overflow: 'hidden' },
+  body: { padding: 0, overflow: 'hidden' },
   mask: { backgroundColor: 'var(--scrim)', backdropFilter: 'blur(2px)' },
 } satisfies ModalProps['styles']
 </script>
 
 <template>
-  <Modal :open="visible" centered :width="width" :footer="null" :keyboard="keyboard" :after-close="afterClose"
-    :styles="styles" class="workspace-modal" wrap-class-name="workspace-modal-wrap" @cancel="emit('cancel')">
+  <Modal :open="visible" mobile-page centered :width="width" :footer="null" :keyboard="keyboard" :after-close="afterClose"
+    :styles="styles" class="workspace-modal workspace-page-shell" wrap-class-name="workspace-modal-wrap" @cancel="emit('cancel')">
     <template #header />
     <section class="workspace modal-page" :class="pageClass">
       <ModalHeader ref="header" class="workspace-modal-header" :title="title" :close-label="closeLabel" :close-disabled="closeDisabled" :back-label="backLabel" @back="emit('back')">
@@ -83,37 +82,10 @@ const styles = {
   width: 626px;
   flex: 0 0 626px;
 }
-/* Like the desktop caption, the close button and shared padding size this row. */
-.workspace-modal .workspace-modal-header { margin: 0; padding: var(--modal-header-padding-block) var(--modal-header-padding-inline); border-bottom: 1px solid var(--border-subtle); }
-.workspace-modal .workspace-modal-header > .ui-modal-back { display: none; }
 @media (max-width: 830px) {
-  .workspace-modal-wrap { overflow: hidden; }
-  .workspace-modal-wrap::before { display: none; }
-  .workspace-modal.ui-modal {
-    --workspace-modal-border: 0;
-    width: 100% !important;
-    max-width: 100%;
-    top: 0;
-    margin: 0;
-    padding: 0;
-    vertical-align: top;
-  }
-  .workspace-modal .ui-modal-container { border-radius: 0; box-shadow: none; }
-  .workspace-modal .modal-page {
-    height: var(--viewport-height);
-    padding: var(--vista-safe-top) var(--vista-safe-right) var(--vista-safe-bottom) var(--vista-safe-left);
-  }
-  .workspace-modal .modal-page.settings-page {
-    height: var(--viewport-height);
-    max-height: none;
-  }
-  .workspace-modal .workspace-modal-header { min-height: 72px; padding: .4rem .6rem; gap: .5rem; }
-  .workspace-modal .workspace-modal-header > .ui-modal-back { display: inline-flex; }
-  .workspace-modal .workspace-modal-header > .ui-modal-header-actions > .ui-modal-close { display: none; }
+  .workspace-modal .modal-page,
+  .workspace-modal .modal-page.settings-page { height: 100%; max-height: none; }
   .workspace-modal .settings-content, .workspace-modal .session-manager-content { overscroll-behavior: contain; }
   .workspace-modal .settings-page .settings-content { width: auto; flex: 1 1 auto; }
-}
-@media (max-width: 830px) and (max-height: 520px) {
-  .workspace-modal .workspace-modal-header { min-height: 0; }
 }
 </style>

@@ -121,6 +121,50 @@ a.ui-btn { text-decoration: none; }
 .ui-modal-header .icon-button:not(:disabled) { color: var(--muted); }
 .ui-modal-body { min-width: 0; line-height: 1.6; }
 .ui-modal-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.ui-modal-header > .ui-modal-back { display: none; }
+.workspace-page-shell { --ui-page-header-min-height: 72px; }
+.workspace-page-shell > .ui-modal-container { padding: 0; }
+/* Match the desktop caption; narrow pages set their own header height. */
+.workspace-page-shell .ui-modal-header { margin: 0; padding: var(--modal-header-padding-block) var(--modal-header-padding-inline); border-bottom: 1px solid var(--border-subtle); }
+@media (max-width: 830px) and (max-height: 520px) {
+  .workspace-page-shell { --ui-page-header-min-height: 0px; }
+}
+@media (max-width: 830px) {
+  .ui-modal-mask.ui-modal-page-mask { display: none; }
+  .ui-modal-wrap.ui-modal-page {
+    inset: var(--ui-modal-page-top, 0px) 0 auto;
+    height: var(--ui-modal-page-height, var(--viewport-height));
+    padding: 0;
+    overflow: hidden;
+  }
+  /* The page frame takes precedence over the dialog's desktop dimensions. */
+  .ui-modal-page > .ui-modal { width: 100% !important; max-width: 100% !important; height: 100%; margin: 0; }
+  .ui-modal-page > .ui-modal > .ui-modal-container {
+    display: flex;
+    flex-direction: column;
+    height: 100% !important;
+    max-height: none !important;
+    padding: var(--vista-safe-top) var(--vista-safe-right) var(--vista-safe-bottom) var(--vista-safe-left) !important;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    overflow: hidden;
+    animation: none;
+  }
+  .ui-modal-page .ui-modal-header { min-height: var(--ui-page-header-min-height, auto); margin: 0; padding: .4rem .6rem; gap: .5rem; border-bottom: 1px solid var(--border-subtle); }
+  .ui-modal-page .ui-modal-header > .ui-modal-back { display: inline-flex; }
+  /* Hide the close button, not the wrapper: actions can arrive after mounting. */
+  .ui-modal-page .ui-modal-header-actions > .ui-modal-close { display: none; }
+  .ui-modal-page > .ui-modal > .ui-modal-container > .ui-modal-body {
+    flex: 1;
+    min-height: 0;
+    max-height: none !important;
+    padding: .75rem 1rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .ui-modal-page .ui-modal-footer { flex: none; margin: 0; padding: .5rem 1rem; border-top: 1px solid var(--border-subtle); }
+}
 .ui-modal-container[data-state=open] { animation: ui-dialog-in .18s ease both; }
 .ui-modal-container[data-state=closed] { animation: ui-dialog-out .14s ease both; }
 .ui-modal-mask[data-state=open] { animation: ui-fade-in .18s ease both; }

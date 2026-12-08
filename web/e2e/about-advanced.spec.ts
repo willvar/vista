@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect } from './fixtures'
-import { openAboutAdvanced } from './settings-navigation'
+import { confirmAdvancedDebugDraft, openAboutAdvanced } from './settings-navigation'
 
 test('About lists the client runtime separately from the host OS @responsive', async ({ page, vista }) => {
   await page.goto(vista.origin + '/settings/about')
@@ -87,9 +87,16 @@ for (const host of ['android', 'ios'] as const) {
       host === 'ios' ? 'iOS app · WKWebView' : 'Android app · Test WebView 14.0',
     )
     await expect(page.locator('.restart-vista-setting')).toHaveCount(0)
+    await page.goto(`${vista.origin}/settings/about?layer=advanced:&layer=advanced-section:server`)
+    await expect(page).toHaveURL(url => url.searchParams.getAll('layer').join(',') === 'advanced:')
     const dialog = await openAboutAdvanced(page)
-    await expect(dialog.getByRole('tab', { name: 'Service configuration', exact: true })).toHaveCount(0)
-    await expect(dialog.getByRole('tab', { name: 'Debug mode', exact: true })).toBeVisible()
+    if (page.viewportSize()!.width <= 830) {
+      await expect(dialog.getByRole('button', { name: 'Service configuration', exact: true })).toHaveCount(0)
+      await expect(dialog.getByRole('button', { name: 'Debug mode', exact: true })).toBeVisible()
+    } else {
+      await expect(dialog.getByRole('tab', { name: 'Service configuration', exact: true })).toHaveCount(0)
+      await expect(dialog.getByRole('tab', { name: 'Debug mode', exact: true })).toBeVisible()
+    }
   })
 }
 
@@ -111,38 +118,70 @@ test('advanced tabs retain shared drafts and one save applies all tabs @responsi
   })
   await page.goto(vista.origin + '/settings/about')
   expect(reads).toEqual([])
+  const narrow = page.viewportSize()!.width <= 830
+  const menuStyle = (menu: import('@playwright/test').Locator) => menu.evaluate(element => {
+    const selected = element.querySelector('.settings-directory-row.active, .settings-directory-row[data-selected]')!
+    const rail = getComputedStyle(element), row = getComputedStyle(selected)
+    const frame = element.closest('.ui-modal-container')!
+    const rect = frame.getBoundingClientRect(), header = frame.querySelector('.ui-modal-header')!.getBoundingClientRect(), sidebar = element.getBoundingClientRect()
+    return { frame: { headerLeft: Math.round(header.left - rect.left), headerTop: Math.round(header.top - rect.top),
+      headerRight: Math.round(rect.right - header.right), headerHeight: Math.round(header.height),
+      sidebarLeft: Math.round(sidebar.left - rect.left), sidebarGap: Math.round(sidebar.top - header.bottom) },
+      rail: { padding: rail.padding, gap: rail.gap, background: rail.backgroundColor, border: rail.borderRight },
+      row: { padding: row.padding, gap: row.gap, radius: row.borderRadius, color: row.color, background: row.backgroundColor,
+        font: row.fontSize, lineHeight: row.lineHeight, icons: [...selected.querySelectorAll(':scope > svg')].filter(icon => icon.getBoundingClientRect().width > 0).length } }
+  })
+  const outerStyle = narrow ? null : await menuStyle(page.locator('.settings-page .settings-nav'))
+  const outerTopPadding = narrow ? null : await page.locator('.settings-page .settings-content').evaluate(el => getComputedStyle(el).paddingTop)
   const dialog = await openAboutAdvanced(page)
   const save = footer(page).getByRole('button', { name: 'Save changes', exact: true })
-  await expect(dialog.getByRole('tab')).toHaveCount(4)
   const nav = dialog.getByRole('tablist', { name: 'Advanced settings', exact: true })
-  await expect(nav).toHaveAttribute('aria-orientation', 'vertical')
-  const tabs = await dialog.getByRole('tab').all()
-  const positions = await Promise.all(tabs.map(tab => tab.boundingBox()))
-  for (let i = 1; i < positions.length; i++) {
-    expect(Math.abs(positions[i]!.x - positions[0]!.x)).toBeLessThanOrEqual(1)
-    expect(positions[i]!.y).toBeGreaterThanOrEqual(positions[i - 1]!.y + positions[i - 1]!.height)
+  if (narrow) {
+    await expect(nav).toBeHidden()
+    await expect(dialog.locator('.advanced-settings-directory button')).toHaveCount(4)
+    await expect(dialog.getByRole('button', { name: 'Debug mode', exact: true })).toBeVisible()
+  } else {
+    await expect(dialog.getByRole('tab')).toHaveCount(4)
+    await expect(nav).toHaveAttribute('aria-orientation', 'vertical')
+    await expect(dialog.getByRole('tab', { name: 'User-Agent', exact: true })).toHaveAttribute('aria-selected', 'true')
+    expect(await menuStyle(nav)).toEqual(outerStyle)
+    expect(outerStyle?.row.icons).toBe(1)
+    const tabs = await dialog.getByRole('tab').all()
+    const positions = await Promise.all(tabs.map(tab => tab.boundingBox()))
+    for (let i = 1; i < positions.length; i++) {
+      expect(Math.abs(positions[i]!.x - positions[0]!.x)).toBeLessThanOrEqual(1)
+      expect(positions[i]!.y).toBeGreaterThanOrEqual(positions[i - 1]!.y + positions[i - 1]!.height)
+    }
+    const panel = dialog.getByRole('tabpanel', { name: 'User-Agent', exact: true })
+    await expect(panel).toHaveCSS('padding-top', outerTopPadding!)
+    expect((await panel.boundingBox())!.x).toBeGreaterThan((await nav.boundingBox())!.x + (await nav.boundingBox())!.width)
+    const address = page.url()
+    const historyLength = await page.evaluate(() => history.length)
+    await tabs[0]!.press('ArrowDown')
+    await expect(tabs[1]!).toBeFocused()
+    await expect(tabs[1]!).toHaveAttribute('aria-selected', 'true')
+    await expect(page).toHaveURL(address)
+    expect(await page.evaluate(() => history.length)).toBe(historyLength)
+    await tabs[1]!.press('ArrowUp')
+    await expect(tabs[0]!).toBeFocused()
+    await expect(tabs[0]!).toHaveAttribute('aria-selected', 'true')
   }
-  const panel = dialog.getByRole('tabpanel', { name: 'User-Agent', exact: true })
-  expect((await panel.boundingBox())!.x).toBeGreaterThan((await nav.boundingBox())!.x + (await nav.boundingBox())!.width)
-  await tabs[0]!.press('ArrowDown')
-  await expect(tabs[1]!).toBeFocused()
-  await expect(tabs[1]!).toHaveAttribute('aria-selected', 'true')
-  await tabs[1]!.press('ArrowUp')
-  await expect(tabs[0]!).toBeFocused()
-  await expect(tabs[0]!).toHaveAttribute('aria-selected', 'true')
   await expect.poll(() => [...reads].sort()).toEqual(['/api/server-config', '/api/user-agent'])
-  await tabs[2]!.click()
+  await openAboutAdvanced(page, 'Service configuration')
   await expect(dialog.getByRole('spinbutton', { name: 'Listening port', exact: true })).toHaveValue(runningPort)
   await expect(dialog.getByText(/^Current listening port:/)).toHaveCount(0)
   await expect(save).toBeDisabled()
-  await tabs[0]!.click()
+  await openAboutAdvanced(page, 'User-Agent')
   await dialog.getByRole('combobox', { name: 'Preset', exact: true }).click()
   await page.getByRole('option', { name: 'Custom', exact: true }).click()
   await dialog.getByRole('textbox', { name: 'Custom UA', exact: true }).fill('TabbedClient/1')
   const bounds: number[] = []
   for (const label of ['Memory and capacity', 'Service configuration', 'Debug mode', 'User-Agent']) {
-    await dialog.getByRole('tab', { name: label, exact: true }).click()
-    await expect(dialog.getByRole('tab', { name: label, exact: true })).toHaveAttribute('aria-selected', 'true')
+    const opened = await openAboutAdvanced(page, label)
+    if (label === 'Debug mode') {
+      await opened.getByRole('switch', { name: 'Debug mode', exact: true }).check()
+      await confirmAdvancedDebugDraft(page)
+    }
     bounds.push((await dialog.boundingBox())!.height)
     const button = await save.boundingBox()
     expect(button!.y).toBeGreaterThanOrEqual(0)
@@ -150,7 +189,7 @@ test('advanced tabs retain shared drafts and one save applies all tabs @responsi
     if (label === 'Memory and capacity') {
       await dialog.getByRole('combobox', { name: 'Capacity preset', exact: true }).click()
       await page.getByRole('option', { name: '1 GiB', exact: true }).click()
-    } else if (label === 'Debug mode') await dialog.getByRole('switch', { name: 'Debug mode', exact: true }).check()
+    }
   }
   expect(Math.max(...bounds) - Math.min(...bounds)).toBeLessThanOrEqual(1)
   await expect(dialog.getByRole('textbox', { name: 'Custom UA', exact: true })).toHaveValue('TabbedClient/1')
@@ -158,7 +197,10 @@ test('advanced tabs retain shared drafts and one save applies all tabs @responsi
   expect((await vista.api('/user-agent')).preset).toBe('vista')
   expect((await vista.api('/memory-config')).budgetMiB).toBe(2048)
   expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBeNull()
-  await dialog.getByRole('tab', { name: 'Debug mode', exact: true }).click()
+  if (narrow) {
+    await dialog.locator('.ui-modal-back').click()
+    await expect(dialog.locator('.advanced-settings-directory')).toBeVisible()
+  } else await openAboutAdvanced(page, 'Debug mode')
   await save.click()
   await expect(save).not.toHaveAttribute('aria-busy', 'true')
   await expect(save).toBeDisabled()
@@ -168,12 +210,17 @@ test('advanced tabs retain shared drafts and one save applies all tabs @responsi
   expect((await vista.api('/server-config')).config.port).toBe(savedPort)
   expect(writes).toEqual(['/api/user-agent', '/api/memory-config'])
   expect([...reads].sort()).toEqual(['/api/server-config', '/api/user-agent'])
-  await dialog.getByRole('tab', { name: 'Memory and capacity', exact: true }).click()
+  await openAboutAdvanced(page, 'Memory and capacity')
   await expect(dialog.getByRole('spinbutton', { name: 'Memory budget (MiB)', exact: true })).toHaveValue('1024')
   const memoryPanel = dialog.getByRole('tabpanel', { name: 'Memory and capacity', exact: true })
   expect(await memoryPanel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
   await memoryPanel.evaluate(element => { element.scrollTop = element.scrollHeight })
-  await expect(nav).toBeInViewport()
+  if (narrow) {
+    const panel = (await memoryPanel.boundingBox())!
+    const dialogBox = (await dialog.boundingBox())!
+    expect(panel.width).toBeGreaterThanOrEqual(dialogBox.width - 36)
+    await expect(nav).toBeHidden()
+  } else await expect(nav).toBeInViewport()
   await expect(save).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(testInfo.project.use.viewport!.width + 2)
   await page.screenshot({ path: testInfo.outputPath('advanced-tabs.png'), animations: 'disabled' })
@@ -185,45 +232,169 @@ test('invalid drafts lock other tabs and dismissal confirms discarding all tabs 
     if (request.method() === 'PUT' && /^\/api\/(user-agent|memory-config|server-config)$/.test(new URL(request.url()).pathname)) writes.push(request.url())
   })
   await page.goto(vista.origin + '/settings/about')
-  const dialog = await openAboutAdvanced(page)
+  const narrow = page.viewportSize()!.width <= 830
+  const dialog = await openAboutAdvanced(page, 'User-Agent')
   await dialog.getByRole('combobox', { name: 'Preset', exact: true }).click()
   await page.getByRole('option', { name: 'Custom', exact: true }).click()
   const input = dialog.getByRole('textbox', { name: 'Custom UA', exact: true })
   await input.fill('无效的 UA')
-  for (const label of ['Memory and capacity', 'Service configuration', 'Debug mode']) {
-    const other = dialog.getByRole('tab', { name: label, exact: true })
-    await expect(other).toBeDisabled()
-    await expect(other).toHaveCSS('cursor', 'not-allowed')
-    await other.click({ force: true })
+  if (narrow) {
+    await dialog.locator('.ui-modal-back').click()
+    await expect(dialog.locator('.advanced-settings-directory')).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Memory and capacity', exact: true })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: 'Service configuration', exact: true })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: 'Debug mode', exact: true })).toBeDisabled()
+    await openAboutAdvanced(page, 'User-Agent')
+    await expect(input).toHaveValue('无效的 UA')
+  } else {
+    for (const label of ['Memory and capacity', 'Service configuration', 'Debug mode']) {
+      const other = dialog.getByRole('tab', { name: label, exact: true })
+      await expect(other).toBeDisabled()
+      await expect(other).toHaveCSS('cursor', 'not-allowed')
+      await other.click({ force: true })
+    }
+    const current = dialog.getByRole('tab', { name: 'User-Agent', exact: true })
+    await current.focus()
+    await current.press('ArrowDown')
+    await expect(current).toHaveAttribute('aria-selected', 'true')
   }
-  const current = dialog.getByRole('tab', { name: 'User-Agent', exact: true })
-  await current.focus()
-  await current.press('ArrowDown')
-  await expect(current).toHaveAttribute('aria-selected', 'true')
   await footer(page).getByRole('button', { name: 'Save changes', exact: true }).click()
-  await expect(dialog.getByRole('tab', { name: 'User-Agent', exact: true })).toHaveAttribute('aria-selected', 'true')
+  if (!narrow) await expect(dialog.getByRole('tab', { name: 'User-Agent', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(input).toBeFocused()
   expect(writes).toEqual([])
   expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBeNull()
   await input.fill('KeptDraft/1')
-  const debugTab = dialog.getByRole('tab', { name: 'Debug mode', exact: true })
-  await expect(debugTab).toBeEnabled()
-  await debugTab.click()
-  await dialog.getByRole('switch', { name: 'Debug mode', exact: true }).check()
-  await current.click()
+  const debug = await openAboutAdvanced(page, 'Debug mode')
+  await debug.getByRole('switch', { name: 'Debug mode', exact: true }).check()
+  await confirmAdvancedDebugDraft(page)
+  await openAboutAdvanced(page, 'User-Agent')
   await page.keyboard.press('Escape')
+  if (narrow) {
+    await expect(dialog.locator('.advanced-settings-directory')).toBeVisible()
+    await expect(page.getByRole('dialog', { name: 'Discard unsaved changes', exact: true })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+  }
   const discard = page.getByRole('dialog', { name: 'Discard unsaved changes', exact: true })
   await expect(discard).toBeVisible()
   await discard.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(discard).toBeHidden()
+  await openAboutAdvanced(page, 'User-Agent')
   await expect(input).toHaveValue('KeptDraft/1')
-  await page.locator('.ui-modal-wrap').filter({ has: dialog }).click({ position: { x: 5, y: 5 } })
+  if (narrow) {
+    await dialog.locator('.ui-modal-back').click()
+    await expect(dialog.locator('.advanced-settings-directory')).toBeVisible()
+    await dialog.locator('.ui-modal-back').click()
+  } else await page.locator('.ui-modal-wrap').filter({ has: dialog }).click({ position: { x: 5, y: 5 } })
   await expect(discard).toBeVisible()
   await discard.getByRole('button', { name: 'Discard unsaved changes', exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  await openAboutAdvanced(page, 'Debug mode')
-  await expect(dialog.getByRole('switch', { name: 'Debug mode', exact: true })).not.toBeChecked()
+  const reopened = await openAboutAdvanced(page, 'Debug mode')
+  await expect(reopened.getByRole('switch', { name: 'Debug mode', exact: true })).not.toBeChecked()
   expect(writes).toEqual([])
+})
+
+test('narrow Debug editor restores as a small dialog and commits only to the shared draft', { tag: ['@responsive', '@mobile-only'] }, async ({ page, vista }) => {
+  const directoryURL = `${vista.origin}/settings/about?layer=advanced:`
+  const debugURL = `${directoryURL}&layer=advanced-section:debug`
+  await page.goto(debugURL)
+  const popup = page.getByRole('dialog', { name: 'Debug mode', exact: true })
+  const toggle = popup.getByRole('switch', { name: 'Debug mode', exact: true })
+  const cancel = popup.getByRole('button', { name: 'Cancel', exact: true })
+  await expect(toggle).toBeEnabled()
+  const bounds = (await popup.boundingBox())!
+  expect(bounds.width).toBeLessThan(page.viewportSize()!.width)
+  expect(bounds.height).toBeLessThan(page.viewportSize()!.height)
+  await expect(toggle).toHaveAccessibleDescription(/record HTTP headers, prompts and responses, with credentials redacted/)
+  await page.reload()
+  await expect(toggle).not.toBeChecked()
+  await expect.poll(() => popup.evaluate(el => el.contains(document.activeElement))).toBe(true)
+  await cancel.click()
+  await expect(page).toHaveURL(directoryURL)
+  const directory = page.getByRole('dialog', { name: 'Advanced settings', exact: true })
+  const entry = directory.getByRole('button', { name: 'Debug mode', exact: true })
+  await expect(entry).toBeFocused()
+  await expect(entry).toHaveAccessibleDescription('Off')
+  await entry.click()
+  await toggle.check()
+  await page.goBack()
+  await expect(page).toHaveURL(directoryURL)
+  await expect(entry).toHaveAccessibleDescription('Off')
+  await page.goForward()
+  await expect(page).toHaveURL(debugURL)
+  await expect(toggle).not.toBeChecked()
+  await toggle.check()
+  await confirmAdvancedDebugDraft(page)
+  await expect(entry).toBeFocused()
+  await expect(popup).toBeHidden()
+  await expect(entry).toHaveAccessibleDescription('On')
+  expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBeNull()
+  await footer(page).getByRole('button', { name: 'Save changes', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBe('true')
+})
+
+test('narrow advanced sections restore from links, return to the directory and preserve drafts', { tag: ['@responsive', '@mobile-only'] }, async ({ page, vista }) => {
+  const about = `${vista.origin}/settings/about`
+  const directoryURL = `${about}?layer=advanced:`
+  const viewport = page.viewportSize()!
+  const headerHeight = (dialog: import('@playwright/test').Locator) =>
+    dialog.locator('.ui-modal-header').evaluate(el => Math.round(el.getBoundingClientRect().height))
+  const rowStyle = (row: import('@playwright/test').Locator) => row.evaluate(el => {
+    const rect = el.getBoundingClientRect(), style = getComputedStyle(el)
+    return { height: Math.round(rect.height), left: Math.round(rect.left), padding: style.padding, gap: style.gap,
+      radius: style.borderRadius, borderBottom: style.borderBottomWidth, fontSize: style.fontSize, lineHeight: style.lineHeight,
+      icons: el.querySelectorAll(':scope > svg').length }
+  })
+  await page.goto(`${vista.origin}/settings`)
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const settingsRow = settings.locator('.settings-directory-row').first()
+  await expect(settingsRow).toBeVisible()
+  const expectedHeader = await headerHeight(settings)
+  const expectedRow = await rowStyle(settingsRow)
+
+  await page.goto(`${directoryURL}&layer=advanced-section:capacity`)
+  const memory = page.getByRole('dialog', { name: 'Memory and capacity', exact: true })
+  await expect(memory.getByRole('spinbutton', { name: 'Memory budget (MiB)', exact: true })).toBeEnabled()
+  await expect(memory.getByRole('tablist')).toHaveCount(0)
+  expect(await headerHeight(memory)).toBe(expectedHeader)
+  await page.reload()
+  await expect(memory.getByRole('spinbutton', { name: 'Memory budget (MiB)', exact: true })).toBeEnabled()
+  await expect.poll(() => memory.evaluate(el => el.contains(document.activeElement))).toBe(true)
+  await memory.locator('.ui-modal-back').click()
+  await expect(page).toHaveURL(directoryURL)
+  const directory = page.getByRole('dialog', { name: 'Advanced settings', exact: true })
+  await expect(directory.getByRole('button', { name: 'Memory and capacity', exact: true })).toBeFocused()
+  expect(await headerHeight(directory)).toBe(expectedHeader)
+  expect(await rowStyle(directory.locator('.settings-directory-row').first())).toEqual(expectedRow)
+
+  const editor = await openAboutAdvanced(page, 'User-Agent')
+  const sectionURL = page.url()
+  await expect(page).toHaveURL(url => url.searchParams.getAll('layer').join(',') === 'advanced:,advanced-section:user-agent')
+  await editor.getByRole('combobox', { name: 'Preset', exact: true }).click()
+  await page.getByRole('option', { name: 'Custom', exact: true }).click()
+  const input = editor.getByRole('textbox', { name: 'Custom UA', exact: true })
+  await input.fill('DraftAcrossLayouts/1')
+  await page.goBack()
+  await expect(page).toHaveURL(directoryURL)
+  await expect(directory).toBeVisible()
+  await expect(footer(page).getByRole('button', { name: 'Save changes', exact: true })).toBeEnabled()
+  expect((await vista.api('/user-agent')).preset).toBe('vista')
+  await page.goForward()
+  await expect(page).toHaveURL(sectionURL)
+  await expect(input).toHaveValue('DraftAcrossLayouts/1')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(editor.getByRole('tab', { name: 'User-Agent', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(input).toHaveValue('DraftAcrossLayouts/1')
+  await expect(page).toHaveURL(sectionURL)
+  await editor.getByRole('tab', { name: 'Debug mode', exact: true }).click()
+  await expect(page).toHaveURL(directoryURL)
+  await expect(editor.getByRole('tab', { name: 'Debug mode', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await page.goForward()
+  await expect(page).toHaveURL(sectionURL)
+  await expect(input).toHaveValue('DraftAcrossLayouts/1')
+  await page.setViewportSize(viewport)
+  await expect(editor.getByRole('tablist')).toHaveCount(0)
+  await expect(input).toHaveValue('DraftAcrossLayouts/1')
+  await expect(page).toHaveURL(sectionURL)
 })
 
 test('port confirmation precedes every tab save and port changes are sent last', async ({ page, vista }) => {

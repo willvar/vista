@@ -140,7 +140,7 @@ watch(media, (element, _, onCleanup) => {
 </script>
 
 <template>
-  <Modal :open="!!requested" :title="title" :width="image ? '100%' : 960" centered destroy-on-hidden
+  <Modal :open="!!requested" :mobile-page="!image" :title="title" :width="image ? '100%' : 960" centered destroy-on-hidden
     :footer="null" :z-index="1700" class="message-file-preview" :class="{ 'message-image-viewer': image }"
     :root-class="image ? 'message-image-preview-layer' : undefined" :after-close="afterClose" @cancel="close">
     <template #header-actions>

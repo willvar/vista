@@ -103,7 +103,7 @@ defineExpose({ show })
 </script>
 
 <template>
-  <BatchOperationModal :open="open" :phase="phase" width="min(580px, calc(100vw - 2rem))"
+  <BatchOperationModal mobile-page :open="open" :phase="phase" width="min(580px, calc(100vw - 2rem))"
     class="provider-import-modal" :title="t(titleKey)" :confirm-text="t('providerImportConfirm', { count: selected.length })"
     :total="selected.length" :confirm-disabled="busy"
     :progress-label="t(props.kind === 'providers' ? 'providerImportProgress' : 'extensionImportProgress')"

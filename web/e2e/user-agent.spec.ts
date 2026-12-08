@@ -14,7 +14,7 @@ test('the built version is sent in the default Worker User-Agent', { tag: ['@rel
 
 test('a long User-Agent preview fits the phone settings panel', { tag: '@mobile-only' }, async ({ page, vista }, info) => {
   await page.goto(vista.origin + '/settings/about')
-  await openAboutAdvanced(page)
+  await openAboutAdvanced(page, 'User-Agent')
   const region = page.getByRole('region', { name: 'User-Agent', exact: true })
   await region.getByRole('combobox', { name: 'Preset', exact: true }).click()
   await page.getByRole('option', { name: 'Custom', exact: true }).click()
@@ -120,7 +120,7 @@ test('UA save errors retain the draft and allow retry', { tag: '@responsive' }, 
     } else await route.continue()
   })
   await page.goto(vista.origin + '/settings/about')
-  await openAboutAdvanced(page)
+  await openAboutAdvanced(page, 'User-Agent')
   const region = page.getByRole('region', { name: 'User-Agent', exact: true })
   await region.getByRole('combobox', { name: 'Preset', exact: true }).click()
   await page.getByRole('option', { name: 'Custom', exact: true }).click()
@@ -135,7 +135,7 @@ test('UA save errors retain the draft and allow retry', { tag: '@responsive' }, 
   try {
     await save.click()
     await expect(region).toHaveAttribute('aria-busy', 'true')
-    await expect(page.locator('.about-advanced-modal .ui-modal-close')).toBeDisabled()
+    await expect(page.locator('.about-advanced-modal .ui-modal-close:visible, .about-advanced-modal .ui-modal-back:visible')).toBeDisabled()
     if (!isMobile) releaseFrames = await deferPointerDownFrames(page.locator('.ui-modal-wrap:visible').last())
     await page.locator('.ui-modal-wrap:visible').last().click({ position: { x: 5, y: 5 } })
     await page.keyboard.press('Escape')
@@ -151,7 +151,12 @@ test('UA save errors retain the draft and allow retry', { tag: '@responsive' }, 
   await expect(input).toHaveValue('RetainedClient/1')
   await expect(region.getByRole('alert')).toHaveCount(0)
   expect((await vista.api('/user-agent')).value).toBe('RetainedClient/1')
-  await page.locator('.ui-modal-wrap:visible').last().click({ position: { x: 5, y: 5 } })
+  if (page.viewportSize()!.width <= 830) {
+    const back = page.locator('.about-advanced-modal .ui-modal-back')
+    await back.click()
+    await expect(page.locator('.advanced-settings-directory')).toBeVisible()
+    await back.click()
+  } else await page.locator('.ui-modal-wrap:visible').last().click({ position: { x: 5, y: 5 } })
   await expect(page.locator('.about-advanced-modal')).toHaveCount(0)
   await expect(page).toHaveURL(/\/settings\/about$/)
   await expect(page.locator('.settings-page').getByRole('button', { name: 'Advanced settings', exact: true })).toBeFocused()

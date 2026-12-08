@@ -238,7 +238,7 @@ defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
       </ul>
     </template>
   </section>
-  <Modal :open="editorLayer.current.value !== undefined" class="schedule-editor-modal" :z-index="1100" :title="t(editorTitle)"
+  <Modal mobile-page :open="editorLayer.current.value !== undefined" class="schedule-editor-modal" :z-index="1100" :title="t(editorTitle)"
     :mask-closable="false" :keyboard="!saving" :close-disabled="saving" destroy-on-hidden @cancel="editorLayer.close">
     <Alert v-if="editorError || editorStale" type="error" :message="editorError || t('scheduleConflict')" />
     <p v-if="editorLoading" role="status">{{ t('uiLoading') }}</p>

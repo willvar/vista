@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { DialogPositioner, DialogBackdrop, DialogContent, DialogRoot, type DialogInteractOutsideEvent } from '@ark-ui/vue/dialog'
-import { ref, watchEffect } from 'vue'
+import { computed, inject, onMounted, provide, ref, shallowRef, watchEffect, type CSSProperties, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Button from './Button.vue'
 import ModalHeader from './ModalHeader.vue'
@@ -9,6 +9,33 @@ defineOptions({ inheritAttrs: false })
 const props = withDefaults(defineProps<ModalProps>(), { closable: true, keyboard: true, maskClosable: true, width: 520, zIndex: 1000 })
 const emit = defineEmits<{ 'update:open': [open: boolean]; cancel: []; ok: [] }>()
 const { t } = useI18n()
+// Vue mounts descendants first. If a URL restores both dialogs, let the parent
+// start Ark's dialog effects before a descendant joins its focus/dismissal stack.
+const modalMountedKey = 'vista:modal-mounted'
+const parentMounted = inject<Ref<boolean> | undefined>(modalMountedKey, undefined)
+const mounted = ref(false)
+provide(modalMountedKey, mounted)
+onMounted(() => { mounted.value = true })
+const dialogOpen = computed(() => !!props.open && (parentMounted?.value ?? true))
+const pageViewport = shallowRef<CSSProperties>()
+watchEffect(onCleanup => {
+  if (!props.mobilePage || !props.open) return
+  const viewport = window.visualViewport
+  if (!viewport) return
+  // A browser keyboard can resize or pan only the visual viewport. Do not
+  // chase pinch zoom; zoomed users must still be able to pan the page.
+  const update = () => {
+    pageViewport.value = viewport.scale === 1 && viewport.height > 0 ? {
+      '--ui-modal-page-height': `${viewport.height}px`,
+      '--ui-modal-page-top': `${viewport.offsetTop}px`,
+    } : undefined
+  }
+  update()
+  const listeners = new AbortController()
+  viewport.addEventListener('resize', update, { signal: listeners.signal })
+  viewport.addEventListener('scroll', update, { signal: listeners.signal })
+  onCleanup(() => listeners.abort())
+})
 const content = ref<{ $el: HTMLElement }>()
 // Outside detection is deferred. An interaction that started while locked
 // must not inherit a later unlock before Ark delivers its outside callback.
@@ -56,15 +83,16 @@ function exitComplete() { props.afterClose?.() }
 </script>
 
 <template>
-  <DialogRoot :open="!!open" :close-on-escape="keyboard" :close-on-interact-outside="maskClosable" lazy-mount :unmount-on-exit="destroyOnHidden"
-    :initial-focus-el="initialFocus" @interact-outside="interactOutside" @open-change="!$event.open && close()" @exit-complete="exitComplete">
+  <DialogRoot :open="dialogOpen" :close-on-escape="keyboard" :close-on-interact-outside="maskClosable" lazy-mount :unmount-on-exit="destroyOnHidden"
+    :initial-focus-el="initialFocus" :final-focus-el="finalFocusEl" @interact-outside="interactOutside" @open-change="!$event.open && close()" @exit-complete="exitComplete">
     <Teleport to="body">
-      <DialogBackdrop class="ui-modal-mask" :class="rootClass" :style="[{ zIndex }, styles?.mask]" />
-      <DialogPositioner class="ui-modal-wrap" :class="[wrapClassName, rootClass]" :style="{ zIndex }">
+      <DialogBackdrop class="ui-modal-mask" :class="[rootClass, { 'ui-modal-page-mask': mobilePage }]" :style="[{ zIndex }, styles?.mask]" />
+      <DialogPositioner class="ui-modal-wrap" :class="[wrapClassName, rootClass, { 'ui-modal-page': mobilePage }]" :style="[{ zIndex }, pageViewport]">
         <div v-bind="$attrs" class="ui-modal" :style="[{ width: typeof width === 'number' ? `${width}px` : width }, $attrs.style]">
           <DialogContent ref="content" class="ui-modal-container" :style="styles?.container">
             <slot v-if="$slots.header" name="header" />
-            <ModalHeader v-else :title="title" :closable="closable" :close-label="closeLabel" :close-disabled="closeDisabled">
+            <ModalHeader v-else :title="title" :closable="closable" :close-label="closeLabel" :close-disabled="closeDisabled"
+              :back-label="mobilePage && closable ? closeLabel || t('close') : undefined" @back="close">
               <template v-if="$slots.title" #title><slot name="title" /></template>
               <template v-if="$slots['header-actions']" #actions><slot name="header-actions" /></template>
             </ModalHeader>

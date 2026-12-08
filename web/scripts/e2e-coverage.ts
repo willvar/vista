@@ -38,7 +38,7 @@ export const responsiveGrep = new RegExp([
 ].join('|'))
 
 const groups: Record<string, string[]> = {
-  navigation: ['layer-navigation', 'settings-navigation', 'modal-motion', 'drawer-swipe', 'images', 'follow-up'],
+  navigation: ['layer-navigation', 'settings-navigation', 'modal-header', 'modal-motion', 'drawer-swipe', 'images', 'follow-up'],
   conversation: ['service-drafts', 'generation-tools', 'background-process', 'compaction', 'composer-sizing', 'conversation-sync', 'detached', 'empty-reply', 'execution-flow', 'failure-analysis', 'follow-up', 'images', 'interjection', 'iteration', 'layout', 'main-outputs', 'message-revert', 'conversation-history-versions', 'model-diagnostics', 'model-retry', 'provider-output', 'question', 'quoted-reply', 'usage', 'worker-status'],
   sessions: ['background-process', 'workspaces', 'branch-workspace', 'management-pagination', 'session-actions', 'agent-session-tools', 'session-batch', 'session-bulk', 'session-close', 'session-flow', 'session-manager', 'session-sidebar', 'session-reminders', 'session-scope', 'state-sync'],
   models: ['generation-tools', 'codex-login', 'model-catalog', 'model-names', 'model-visibility', 'onboarding', 'provider-errors', 'provider-import', 'provider-setup', 'selection-flow', 'selection-stats'],
@@ -48,7 +48,7 @@ const groups: Record<string, string[]> = {
   search: ['search-settings'],
   network: ['network-settings', 'provider-setup', 'codex-login', 'search-settings', 'mcp-settings', 'settings-navigation', 'state-sync', 'modal-header'],
   controls: ['controls'],
-  about: ['about-advanced', 'capacity-settings', 'environment-check', 'model-catalog', 'reset-settings', 'resource-destination', 'resource-storage', 'user-agent', 'ui-contracts', 'onboarding', 'execution-flow'],
+  about: ['about-advanced', 'settings-navigation', 'capacity-settings', 'environment-check', 'model-catalog', 'reset-settings', 'resource-destination', 'resource-storage', 'user-agent', 'ui-contracts', 'onboarding', 'execution-flow'],
   statistics: ['statistics'],
   replyUsage: ['usage', 'appearance'],
   operationProgress: ['environment-check', 'resource-storage', 'session-batch', 'settings-batch'],
@@ -90,6 +90,7 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/ui\/Sender\.vue$/, ['conversation', 'models', 'sessions']],
   [/^web\/src\/ui\/LoadingIcon\.vue$/, ['conversation', 'sessions']],
   [/^web\/src\/(?:ui\/ProgressBar|BatchOperationModal)\.vue$/, ['operationProgress']],
+  [/^web\/src\/ConfigurationImport\.vue$/, ['operationProgress', 'models', 'skills', 'mcp']],
   [/^web\/src\/ui\/Collapsible\.vue$/, ['conversation', 'models', 'skills', 'mcp']],
   [/^internal\/(?:network|codexauth|copilotauth|useragent)\/|^internal\/server\/(?:network_config|provider_network)|^web\/src\/(?:Network|ProxySelection|client\/network|composables\/useNetwork)/, ['network', 'models', 'search', 'mcp', 'conversation']],
   [/^web\/src\/(?:pages\/ConversationPage|Conversation|Message|Run|Trace|FullTraceOutput|TimelineItem|Context|PendingInputs|QuestionForm|BackgroundProcesses|WorkerStatus)|^web\/src\/(?:client\/queries|state\/(?:conversationTimeline|runTrace|quotedReply|jobs|failureAnalysis)|composables\/use(?:Conversation|Presentation|FullOutput|RunHistory|ScrollbarDrag))|^internal\/(?:agent|worker|workerproto|provider|modeltrace|tool)\//, ['conversation']],

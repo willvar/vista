@@ -150,7 +150,7 @@ async function submit(event?: SubmitEvent) {
 </script>
 
 <template>
-  <v-modal :open="open" :title="title" centered :z-index="1200" destroy-on-hidden
+  <v-modal :open="open" :mobile-page="!confirmingDelete" :title="title" centered :z-index="1200" destroy-on-hidden
     width="min(520px, calc(100vw - 32px))" class="workspace-manager" :close-label="t('close')"
     :close-disabled="busy" :keyboard="!busy" :mask-closable="!busy && !action" :footer="editorOpen ? undefined : null"
     :after-close="() => emit('closed')" @cancel="back">

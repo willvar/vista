@@ -224,6 +224,7 @@ export default { ...base, ...{
   "serverConfigStartupHint": "修改端口並確認後，將預留新端口並重啓 Vista；預留失敗時當前實例繼續運行。",
   "serverConfigSaved": "服務配置已保存，運行中的服務未改變。",
   "debugMode": "調試模式",
+  "settingOn": "開啓",
   "debugModeHint": "顯示執行調試詳情、工作進程內存及進程數。新模型請求還會記錄 HTTP 請求頭、提示詞和響應，認證信息會脱敏。",
   "resetVistaWarning": "此操作無法撤銷。將停止所有正在執行的任務和後台進程，並永久刪除：",
   "resetVistaConversations": "所有會話、消息及附加資源",

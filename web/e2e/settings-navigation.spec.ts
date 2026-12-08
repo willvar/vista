@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures'
-import { closeSettings } from './settings-navigation'
+import { openAboutAdvanced, closeSettings, confirmAdvancedDebugDraft } from './settings-navigation'
 
 const sections = [
   ['general', 'General'], ['personalization', 'Personalization'],
@@ -128,11 +128,12 @@ test('cancelling a guarded history jump keeps the whole workspace visible', asyn
   await page.locator('.settings-trigger').click()
   await page.getByRole('link', { name: 'About Vista', exact: true }).click()
   await page.getByRole('button', { name: 'Advanced settings', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Advanced settings', exact: true })
-  await dialog.getByRole('tab', { name: 'Debug mode', exact: true }).click()
-  const debug = dialog.getByRole('switch', { name: 'Debug mode', exact: true })
+  const debugEditor = await openAboutAdvanced(page, 'Debug mode')
+  const debug = debugEditor.getByRole('switch', { name: 'Debug mode', exact: true })
   await debug.click()
   await expect(debug).toBeChecked()
+  await confirmAdvancedDebugDraft(page)
+  const dialog = await openAboutAdvanced(page)
   const address = page.url()
   await page.evaluate(steps => history.go(-steps), mobile ? 3 : 2)
   const discard = page.getByRole('dialog', { name: 'Discard unsaved changes', exact: true })
@@ -140,7 +141,8 @@ test('cancelling a guarded history jump keeps the whole workspace visible', asyn
   await discard.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(page).toHaveURL(address)
   await expect(dialog).toBeVisible()
-  await expect(debug).toBeChecked()
+  const reopened = await openAboutAdvanced(page, 'Debug mode')
+  await expect(reopened.getByRole('switch', { name: 'Debug mode', exact: true })).toBeChecked()
   await expect(page.locator('.settings-page')).toBeVisible()
 })
 
@@ -157,6 +159,32 @@ test('a directly opened settings layer has an in-app parent after refresh', asyn
   await page.goto(`${vista.origin}/settings/general?layer=advanced:`)
   await expect(page).toHaveURL(`${vista.origin}/settings/general`)
   await expect(dialog).toHaveCount(0)
+})
+
+test('restored settings dialogs own focus and pointer input on first load and refresh', async ({ page, vista }) => {
+  for (const [path, token, title] of [
+    ['/settings/search', 'search-key:exa', 'Edit Exa API key'],
+    ['/settings/models', 'import:', 'Import connections'],
+    ['/settings/mcp', 'import:', 'Import MCP services'],
+    ['/settings/about', 'catalog-history:', 'Update history'],
+  ]) {
+    const parent = vista.origin + path
+    const dialog = page.getByRole('dialog', { name: title, exact: true })
+    const close = dialog.getByRole('button', { name: 'Close', exact: true })
+    async function expectTopLayer() {
+      await expect(dialog).toBeVisible()
+      await expect.poll(() => dialog.evaluate(el => el.contains(document.activeElement))).toBe(true)
+      await close.click({ trial: true })
+    }
+    await page.goto(`${parent}?layer=${token}`)
+    await expectTopLayer()
+    await page.reload()
+    await expectTopLayer()
+    await close.click()
+    await expect(page).toHaveURL(parent)
+    await expect(dialog).toBeHidden()
+    await expect(page.locator('.settings-page')).toBeVisible()
+  }
 })
 
 test('the header compaction icon exposes the context estimate without taking composer space', async ({ page, vista }, testInfo) => {

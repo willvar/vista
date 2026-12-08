@@ -206,12 +206,20 @@ test('uploaded files and published reply files share one card without changing e
   expect(await published.evaluate(node => getComputedStyle(node).display)).toBe('inline-grid')
   expect(await published.locator('.message-file-icon').evaluate(node => getComputedStyle(node, '::before').maskImage)).toMatch(/^url\(/)
   const initialURL = page.url()
+  const viewport = page.viewportSize()!
+  const narrow = viewport.width <= 830
+  const html = page.locator('html')
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await recordPreviewOpening(page)
   await published.click()
   const preview = page.getByRole('dialog', { name: 'source.txt' })
   await expect(preview.locator('pre')).toHaveText('original')
-  await expect(page.locator('html')).toHaveAttribute('data-preview-open-motion', 'ui-dialog-in')
+  if (narrow) {
+    expect(await preview.boundingBox()).toEqual({ x: 0, y: 0, width: viewport.width, height: viewport.height })
+    await expect(preview).toHaveCSS('animation-name', 'none')
+    await expect(page.locator('.ui-modal-page-mask')).toBeHidden()
+    await expect(html).not.toHaveAttribute('data-preview-open-motion')
+  } else await expect(html).toHaveAttribute('data-preview-open-motion', 'ui-dialog-in')
   if (!hasTouch) {
     const [download] = await Promise.all([page.waitForEvent('download'), preview.getByRole('link', { name: 'Download original file' }).click()])
     expect(download.suggestedFilename()).toBe('source.txt')
@@ -221,9 +229,10 @@ test('uploaded files and published reply files share one card without changing e
   await expect(preview.locator('pre')).toHaveText('original')
   await recordPreviewExit(page, 'pre')
   await page.goBack()
-  await expect(page.locator('html')).toHaveAttribute('data-preview-exit-title', 'source.txt')
   await expect(preview).toHaveCount(0)
   await expect(page).toHaveURL(initialURL)
+  if (narrow) await expect(html).not.toHaveAttribute('data-preview-exit-title')
+  else await expect(html).toHaveAttribute('data-preview-exit-title', 'source.txt')
   const messages: Message[] = await vista.api(path + '/messages')
   const sent = messages.find(message => message.role === 'user')!
   const enteredPath = `.message-row[data-timeline-sequence="${sent.sequence}"] .message-file`

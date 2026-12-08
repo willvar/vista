@@ -154,7 +154,8 @@ test.describe('first launch without a provider', () => {
     const advanced = await openAboutAdvanced(page, 'Debug mode')
     await advanced.getByRole('switch', { name: 'Debug mode', exact: true }).click()
     await saveAboutAdvanced(page)
-    await expect(advanced.getByRole('switch', { name: 'Debug mode', exact: true })).toBeChecked()
+    const savedDebug = await openAboutAdvanced(page, 'Debug mode')
+    await expect(savedDebug.getByRole('switch', { name: 'Debug mode', exact: true })).toBeChecked()
     await openSettingsSection(page, 'models')
     await expect(page).toHaveURL(/\/settings\/models(?:\?.*)?$/)
 

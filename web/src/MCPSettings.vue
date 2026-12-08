@@ -486,7 +486,7 @@ defineExpose({ imported: () => { saved.value = true }, headerAction: computed(()
     <p v-if="servers.length >= maxServers" class="mcp-hint">{{ t('mcpServerLimit', { count: maxServers }) }}</p>
   </div>
 
-  <v-modal :open="editorOpen" centered :z-index="1200" width="min(560px, calc(100vw - 2rem))" :title="t(editing ? 'mcpEdit' : 'mcpAdd')" :footer="null" :closable="!busy" :keyboard="!busy && !discardOpen" :mask-closable="!busy && !discardOpen" destroy-on-hidden :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }" @cancel="editorLayer.close">
+  <v-modal mobile-page :open="editorOpen" centered :z-index="1200" width="min(560px, calc(100vw - 2rem))" :title="t(editing ? 'mcpEdit' : 'mcpAdd')" :footer="null" :closable="!busy" :keyboard="!busy && !discardOpen" :mask-closable="!busy && !discardOpen" destroy-on-hidden :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }" @cancel="editorLayer.close">
     <form v-if="editorOpen" class="mcp-form" @submit.prevent="save">
       <v-alert v-if="formError" type="error" role="alert" :message="formError" />
       <p id="mcp-public-config-hint" class="mcp-hint">{{ t('configEditorPrivateHint') }}</p>

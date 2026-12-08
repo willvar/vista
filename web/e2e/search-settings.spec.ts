@@ -487,6 +487,13 @@ test('search settings remain readable and reachable in English and Chinese', asy
     for (const name of ['Jina Reader', 'Firecrawl', 'Parallel', 'Tavily', 'Exa']) {
       const title = language === 'en' ? `Edit ${name} API key` : `编辑 ${name} API Key`
       const form = await editKey(page, name, title)
+      await expect(form.locator('.ui-modal-close')).toBeVisible()
+      const margins = await form.evaluate(element => {
+        const rect = element.getBoundingClientRect()
+        return [rect.left, innerWidth - rect.right]
+      })
+      expect(Math.min(...margins)).toBeGreaterThan(0)
+      expect(Math.max(...margins) - Math.min(...margins)).toBeLessThanOrEqual(1)
       const input = form.getByLabel('API Key', { exact: true })
       await input.fill('check-layout')
       const save = form.getByRole('button', { name: language === 'en' ? 'Save changes' : '保存更改', exact: true })
@@ -504,10 +511,12 @@ test('search settings remain readable and reachable in English and Chinese', asy
       expect(bounds.uncovered).toBe(true)
       await save.click({ trial: true })
       if (name === 'Jina Reader') await page.screenshot({ path: testInfo.outputPath(`reader-key-dialog-${language}.png`), animations: 'disabled' })
-      await form.getByRole('button', { name: language === 'en' ? 'Cancel' : /^取\s*消$/, exact: true }).click()
+      if (name === 'Exa') await page.goBack()
+      else await form.getByRole('button', { name: language === 'en' ? 'Cancel' : /^取\s*消$/, exact: true }).click()
       const discard = language === 'en' ? 'Discard unsaved changes' : '放弃未保存的更改'
       await page.getByRole('dialog', { name: discard, exact: true }).getByRole('button', { name: discard, exact: true }).click()
       await expect(form).toBeHidden()
+      await expect(page).toHaveURL(url => url.pathname.endsWith('/settings/search') && !url.searchParams.has('layer'))
     }
     const overflow = await settings.evaluate(section => {
       const elements = [document.documentElement, section.closest('.ui-modal-container')!, section.querySelector('.settings-content')!, ...section.querySelectorAll('form, .schema-array-row')]

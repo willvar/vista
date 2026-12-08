@@ -112,6 +112,7 @@ watch([() => route.name, () => route.query.layer], ([name, raw]) => {
   const valid = first && (allowed.some(kind => first.startsWith(kind + ':'))
     || (importKind.value && first.startsWith('import:'))) ? [first] : []
   if (valid[0]?.startsWith('skill:') && tokens[1]?.startsWith('skill-file:')) valid.push(tokens[1])
+  if (valid[0] === 'advanced:' && tokens[1]?.startsWith('advanced-section:')) valid.push(tokens[1])
   const count = Array.isArray(raw) ? raw.length : 1
   if (valid.length !== count) void workspace.router.replace(withLayers(route, valid))
 }, { immediate: true })
@@ -305,8 +306,8 @@ watch([() => route.name, () => route.query.session], () => {
             </v-button>
         </template>
         <div class="settings-body">
-        <nav class="settings-nav" :aria-label="t('settings')">
-          <router-link v-for="section in sections" :key="section.name" :to="{ name: section.name, query: sessionQuery }" :replace="!mobile" :class="{ active: route.name === section.name }" :aria-current="route.name === section.name ? 'page' : undefined"><component :is="section.icon" aria-hidden="true" /><span>{{ t(section.label) }}</span><IconChevronRight class="settings-nav-chevron" aria-hidden="true" /></router-link>
+        <nav class="settings-nav" :class="{ 'settings-directory': settingsIndex }" :aria-label="t('settings')">
+          <router-link v-for="section in sections" :key="section.name" class="settings-directory-row" :to="{ name: section.name, query: sessionQuery }" :replace="!mobile" :class="{ active: route.name === section.name }" :aria-current="route.name === section.name ? 'page' : undefined"><component :is="section.icon" aria-hidden="true" /><span>{{ t(section.label) }}</span><IconChevronRight class="settings-nav-chevron" aria-hidden="true" /></router-link>
         </nav>
         <NetworkSettings ref="sectionActions" v-if="route.name === 'settings-network'" @modal-open="networkModalOpen = $event" />
         <SearchSettings v-if="route.name === 'settings-search'" @modal-open="searchModalOpen = $event" />
@@ -487,7 +488,7 @@ watch([() => route.name, () => route.query.session], () => {
         </div>
         </div>
       </WorkspaceModal>
-  <AboutAdvancedSettings :fixed-listener="fixedListener" :open="aboutAdvancedOpen" :client="workspace.client" :status="serverStatus" v-model:debug-mode="debugMode" />
+  <AboutAdvancedSettings :narrow="mobile" :fixed-listener="fixedListener" :open="aboutAdvancedOpen" :client="workspace.client" :status="serverStatus" v-model:debug-mode="debugMode" />
   <v-modal :open="instructionsEditorOpen" :title="t('globalInstructions')" :closable="false" :close-disabled="agentSettingsBusy" :keyboard="!agentSettingsBusy && !instructionsReloadOpen" :mask-closable="!agentSettingsBusy && !instructionsReloadOpen" :z-index="1200" width="100%"
     class="instructions-editor-modal" wrap-class-name="instructions-editor-wrap" destroy-on-hidden :initial-focus-el="instructionsFocus"
     @cancel="instructionsLayer.close()">
@@ -509,7 +510,7 @@ watch([() => route.name, () => route.query.session], () => {
       <div class="agent-instructions-footer"><v-button type="submit" variant="primary" :loading="agentSettingsBusy" :disabled="!agentFieldValidity.delegationDepth || !canSaveAgentField('delegationDepth')">{{ t('saveChanges') }}</v-button></div>
     </form>
   </v-modal>
-  <v-modal :open="modelFormOpen" centered :z-index="1200" width="min(640px, calc(100vw - 2rem))"
+  <v-modal mobile-page :open="modelFormOpen" centered :z-index="1200" width="min(640px, calc(100vw - 2rem))"
     class="provider-connection-modal" :title="editingProvider ? t('editProviderConnection') : t('connectProvider')"
     :footer="null" :close-disabled="settingsBusy" :keyboard="!settingsBusy && !providerDiscardOpen" :mask-closable="!settingsBusy && !providerDiscardOpen" destroy-on-hidden
     :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }"
@@ -556,7 +557,7 @@ watch([() => route.name, () => route.query.session], () => {
       <div class="actions"><v-button type="button" :disabled="settingsBusy" @click="providerLayer.close">{{ t('cancel') }}</v-button><v-button v-if="modelDraft.kind && (modelDraft.credentialMode !== 'oauth' || editingProvider)" type="submit" variant="primary" :loading="settingsBusy" :disabled="settingsBusy || loginBusy || !canSaveProvider || !providerProxyValid || !networkConfigData.value.value">{{ editingProvider ? t('saveChanges') : t('connectProvider') }}</v-button></div>
     </form>
   </v-modal>
-  <v-modal :open="!!usageConnection" :title="t('connectionUsageTitle', { name: usageConnection?.name || '' })" :footer="null"
+  <v-modal mobile-page :open="!!usageConnection" :title="t('connectionUsageTitle', { name: usageConnection?.name || '' })" :footer="null"
     class="connection-usage-modal" :width="860" :z-index="1200" destroy-on-hidden @cancel="usageLayer.close()">
     <template #header-actions>
       <v-select v-model:value="usageDays" class="connection-usage-period" :options="usagePeriods" :aria-label="t('statisticsPeriod')" />

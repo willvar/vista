@@ -83,7 +83,7 @@ defineExpose({ headerAction: computed(() => ({ label: checking.value ? 'modelCat
     <small v-else-if="catalog?.updatedAt" class="omp-catalog-updated">{{ t('modelCatalogUpdatedAt', { time: updatedAt(catalog.updatedAt) }) }}</small>
     <v-alert v-if="error" type="error" role="alert" :message="error" />
   </section>
-  <v-modal :open="historyOpen" @cancel="history.close" centered :z-index="1200" width="min(640px, calc(100vw - 2rem))" :title="t('modelCatalogHistory')" :footer="null" :styles="{ body: { maxHeight: 'calc(var(--viewport-height) * .7)', overflowY: 'auto' } }">
+  <v-modal mobile-page :open="historyOpen" @cancel="history.close" centered :z-index="1200" width="min(640px, calc(100vw - 2rem))" :title="t('modelCatalogHistory')" :footer="null" :styles="{ body: { maxHeight: 'calc(var(--viewport-height) * .7)', overflowY: 'auto' } }">
     <div class="omp-catalog-history">
       <div class="omp-catalog-history-summary">
         <p>{{ t('modelCatalogHint') }}</p>
