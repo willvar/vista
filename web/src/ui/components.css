@@ -20,6 +20,11 @@
 .ui-btn:is(:disabled, [aria-disabled=true]) { color: var(--faint); background: var(--surface-subtle); border-color: var(--border-subtle); cursor: not-allowed; }
 .ui-btn-text:is(:disabled, [aria-disabled=true]), .ui-btn-link:is(:disabled, [aria-disabled=true]) { background: transparent; border-color: transparent; }
 a.ui-btn { text-decoration: none; }
+
+[data-touch-pressed]:not(:disabled, [aria-disabled=true], [data-disabled]) {
+  --press-layer: color-mix(in srgb, currentColor 14%, transparent);
+  background-image: linear-gradient(var(--press-layer), var(--press-layer)) !important;
+}
 .ui-btn:focus-visible, .ui-input:focus-visible, .ui-menu-item:focus-visible { outline: var(--focus-outline, 2px solid var(--accent)); outline-offset: 2px; }
 .ui-spinner { display: inline-block; flex: none; width: 1em; height: 1em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: ui-spin .8s linear infinite; }
 .ui-spin { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); }

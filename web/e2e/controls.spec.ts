@@ -17,6 +17,24 @@ test.beforeEach(async ({ page, controlsOrigin }) => {
   await expect(page.getByRole('heading', { name: 'Buttons', exact: true })).toBeVisible()
 })
 
+test('touch holds show the press layer without activating the control', { tag: '@mobile-only' }, async ({ page }) => {
+  const enabled = page.getByTestId('buttons').getByRole('button', { name: 'Ordinary', exact: true })
+  const disabled = page.getByTestId('buttons').getByRole('button', { name: 'Disabled', exact: true })
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    for (const button of [enabled, disabled]) {
+      await button.scrollIntoViewIfNeeded()
+      await expect(button).toHaveCSS('background-image', 'none')
+      const box = (await button.boundingBox())!
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] })
+      await expect(button).toHaveCSS('background-image', button === enabled ? /linear-gradient/ : 'none')
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+      await expect(button).toHaveCSS('background-image', 'none')
+    }
+    await expect(page.getByTestId('clicks')).toHaveText('0')
+  } finally { await cdp.detach() }
+})
+
 async function tapDisabledPopupItem(item: Locator) {
   await expect(item).toHaveAttribute('aria-disabled', 'true')
   // Wait for popup placement before a forced action can scroll the page to

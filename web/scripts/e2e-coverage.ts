@@ -58,6 +58,7 @@ const groups: Record<string, string[]> = {
   desktopCaption: ['modal-header'],
 }
 const consumers: [RegExp, string[]][] = [
+  [/^web\/src\/AppProvider\.vue$/, ['controls']],
   [/^web\/src\/composables\/serviceDrafts\.ts$/, ['conversation']],
   [/^web\/src\/DesktopTitlebar\.vue$/, ['desktopCaption']],
   [/^web\/src\/(?:MessageUsage\.vue|ui\/replyUsagePreferences\.ts|pages\/SettingsPage\.vue)$|^internal\/store\/reply_timing\.go$/, ['replyUsage']],
