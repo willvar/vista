@@ -26,10 +26,9 @@ let readGeneration = 0, probeGeneration = 0, probeTimer: ReturnType<typeof setTi
 const uischema = computed<ControlElement>(() => ({ type: 'Control', scope: '#/properties/port', label: t('serverConfigPort') }))
 const dirty = computed(() => !!base.value && (editorDirty.value || JSON.stringify(draft.value) !== JSON.stringify(base.value)))
 const conflict = computed(() => !!settings.value && !!baseRevision.value && settings.value.revision !== baseRevision.value)
-const pending = computed(() => settings.value?.source === 'file' && !!settings.value.runningPort && settings.value.config.port !== settings.value.runningPort)
 const portChanges = computed(() => !!settings.value?.runningPort && draft.value.port !== settings.value.runningPort)
-const canSave = computed(() => !!settings.value && (dirty.value || pending.value) && editorValid.value && !conflict.value && !saving.value && !loading.value && phase.value === 'editing')
-function resetDraft(value: ServerConfig) { base.value = { ...value.config }; baseRevision.value = value.revision; draft.value = { ...value.config }; editorEpoch.value++ }
+const canSave = computed(() => !!settings.value && dirty.value && editorValid.value && !conflict.value && !saving.value && !loading.value && phase.value === 'editing')
+function resetDraft(value: ServerConfig) { base.value = { port: value.runningPort }; baseRevision.value = value.revision; draft.value = { ...base.value }; editorEpoch.value++ }
 function receive(value: ServerConfig, reset = false) {
   const [epoch, revision] = value.version.split(':'), [currentEpoch, currentRevision] = settings.value?.version.split(':') ?? []
   if (epoch === currentEpoch && Number(revision) < Number(currentRevision)) return
@@ -84,7 +83,7 @@ function localError(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause)
 }
 async function save() {
-  if (!dirty.value && !pending.value) return true
+  if (!dirty.value) return true
   if (!canSave.value) return false
   const switching = portChanges.value, port = Number(draft.value.port)
   saving.value = true; error.value = ''; saved.value = false
@@ -114,7 +113,7 @@ async function save() {
     return false
   } finally { saving.value = false; confirmOpen.value = false; emit('modal-open', false) }
 }
-defineExpose({ dirty: computed(() => dirty.value || pending.value), valid: computed(() => editorValid.value && !conflict.value), ready: computed(() => !!settings.value && !loading.value && phase.value === 'editing'), save, confirmSave })
+defineExpose({ dirty, valid: computed(() => editorValid.value && !conflict.value), ready: computed(() => !!settings.value && !loading.value && phase.value === 'editing'), save, confirmSave })
 </script>
 <template>
   <section class="server-config-setting" aria-labelledby="server-config-heading" :aria-busy="loading || saving">
@@ -128,14 +127,12 @@ defineExpose({ dirty: computed(() => dirty.value || pending.value), valid: compu
     <template v-else>
       <p v-if="loading && !settings" role="status">{{ t('serverConfigLoading') }}</p>
       <form v-if="settings" @submit.prevent="emit('submit')">
-        <div v-if="settings.runningPort" class="server-config-status">{{ t('serverConfigRunning', { port: settings.runningPort }) }}</div>
         <SchemaForm id="server-config" v-model="draft" :schema="settings.schema" :uischema="uischema" :disabled="saving || loading || props.disabled" :reset-key="editorEpoch" @validity="editorValid = $event" @dirty="editorDirty = $event; $event && (saved = false)" />
-        <v-alert v-if="conflict" type="warning" role="alert" :message="t('serverConfigConflict')" />
-        <div class="server-config-actions">
-          <ConfirmPopover v-if="dirty || conflict" :show="discardOpen" :message="t('serverConfigDiscard')" :cancel-text="t('cancel')" :confirm-text="t('serverConfigReload')" :busy="saving" popover-class="server-config-discard" @update:show="discardOpen = $event" @confirm="discard"><template #trigger><v-button type="button" :disabled="saving || props.disabled">{{ t('serverConfigReload') }}</v-button></template></ConfirmPopover>
+        <v-alert v-if="conflict" type="warning" role="alert" :message="t('configEditorChanged')" />
+        <div v-if="dirty || conflict" class="server-config-actions">
+          <ConfirmPopover :show="discardOpen" :message="t('configEditorDiscard')" :cancel-text="t('cancel')" :confirm-text="t('configEditorReload')" :busy="saving" popover-class="server-config-discard" @update:show="discardOpen = $event" @confirm="discard"><template #trigger><v-button type="button" :disabled="saving || props.disabled">{{ t('configEditorReload') }}</v-button></template></ConfirmPopover>
         </div>
         <v-alert v-if="saved" type="success" role="status" :message="t('serverConfigSaved')" />
-        <p v-if="pending" role="status">{{ t('serverConfigPending', { port: settings.config.port }) }}</p>
         <p class="server-config-startup">{{ t('serverConfigStartupHint') }}</p>
       </form>
     </template>
@@ -154,7 +151,6 @@ defineExpose({ dirty: computed(() => dirty.value || pending.value), valid: compu
 .server-config-setting h3 { margin: 0 0 .5rem; font-size: 1rem; }
 .server-config-setting p { margin: .5rem 0 .75rem; color: var(--muted); line-height: 1.6; }
 .server-config-setting form { display: flex; flex-direction: column; gap: .5rem; min-width: 0; }
-.server-config-status { color: var(--muted); font-size: var(--font-size-small); }
 .server-config-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .25rem 0; }
 .server-config-startup { font-size: var(--font-size-small); }
 .port-change-open { display: inline-flex; margin: .75rem .5rem .5rem 0; text-decoration: none; }

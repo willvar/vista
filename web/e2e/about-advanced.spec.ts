@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test, expect } from './fixtures'
 import { openAboutAdvanced } from './settings-navigation'
 
@@ -94,6 +96,12 @@ for (const host of ['android', 'ios'] as const) {
 const footer = (page: import('@playwright/test').Page) => page.locator('.about-advanced-modal .ui-modal-footer')
 
 test('advanced tabs retain shared drafts and one save applies all tabs @responsive', async ({ page, vista }, testInfo) => {
+  const runningPort = new URL(vista.origin).port
+  const savedPort = runningPort === '5186' ? 5187 : 5186
+  // The fixture starts with a port override. Seed a different saved port.
+  const configPath = join(vista.stateDirectory, '..', 'config.json')
+  const config = JSON.parse(readFileSync(configPath, 'utf8'))
+  writeFileSync(configPath, JSON.stringify({ ...config, server: { port: savedPort } }))
   const reads: string[] = [], writes: string[] = []
   page.on('request', request => {
     const path = new URL(request.url()).pathname
@@ -122,8 +130,12 @@ test('advanced tabs retain shared drafts and one save applies all tabs @responsi
   await tabs[1]!.press('ArrowUp')
   await expect(tabs[0]!).toBeFocused()
   await expect(tabs[0]!).toHaveAttribute('aria-selected', 'true')
-  await expect(save).toBeDisabled()
   await expect.poll(() => [...reads].sort()).toEqual(['/api/server-config', '/api/user-agent'])
+  await tabs[2]!.click()
+  await expect(dialog.getByRole('spinbutton', { name: 'Listening port', exact: true })).toHaveValue(runningPort)
+  await expect(dialog.getByText(/^Current listening port:/)).toHaveCount(0)
+  await expect(save).toBeDisabled()
+  await tabs[0]!.click()
   await dialog.getByRole('combobox', { name: 'Preset', exact: true }).click()
   await page.getByRole('option', { name: 'Custom', exact: true }).click()
   await dialog.getByRole('textbox', { name: 'Custom UA', exact: true }).fill('TabbedClient/1')
@@ -153,6 +165,7 @@ test('advanced tabs retain shared drafts and one save applies all tabs @responsi
   await expect.poll(async () => (await vista.api('/user-agent')).value).toBe('TabbedClient/1')
   expect((await vista.api('/memory-config')).budgetMiB).toBe(1024)
   expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBe('true')
+  expect((await vista.api('/server-config')).config.port).toBe(savedPort)
   expect(writes).toEqual(['/api/user-agent', '/api/memory-config'])
   expect([...reads].sort()).toEqual(['/api/server-config', '/api/user-agent'])
   await dialog.getByRole('tab', { name: 'Memory and capacity', exact: true }).click()
@@ -236,7 +249,9 @@ test('port confirmation precedes every tab save and port changes are sent last',
   await page.getByRole('option', { name: '1 GiB', exact: true }).click()
   await dialog.getByRole('tab', { name: 'Service configuration', exact: true }).click()
   const port = dialog.getByRole('spinbutton', { name: 'Listening port', exact: true })
-  const next = String(Number(await port.inputValue()) === 65535 ? 65534 : Number(await port.inputValue()) + 1)
+  const runningPort = Number(new URL(vista.origin).port)
+  await expect(port).toHaveValue(String(runningPort))
+  const next = String(runningPort === 65535 ? 65534 : runningPort + 1)
   await port.fill(next)
   await dialog.getByRole('tab', { name: 'Debug mode', exact: true }).click()
   await dialog.getByRole('switch', { name: 'Debug mode', exact: true }).check()
