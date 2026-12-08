@@ -26,6 +26,58 @@ import (
 	"vista/internal/provider"
 )
 
+func TestModelSettingsOrderByConnectionDisplayName(t *testing.T) {
+	row := func(key, connection, name string) configuredModel {
+		return configuredModel{Key: key, ConnectionID: connection, Name: name, Provider: "openai-chat", ProviderID: "custom", ID: key}
+	}
+	raw := modelCatalog{Default: "z", Models: []configuredModel{
+		row("z", "z", "Zulu"), row("wide", "tie-2", "ＡＰＰＬＥ"), row("bj-z", "beijing", "北京"),
+		row("unnamed", "custom", ""), row("alpha", "tie-1", "apple"), row("beta", "b", "Beta"),
+		row("bj-a", "beijing", "Another model on the same connection"), row("custom-m", "m", "Custom mirror"),
+	}}
+	raw.Models[4].Disabled = true
+	app := &App{configDir: t.TempDir()}
+	if err := os.Chmod(app.configDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := configstore.Write(app.configDir, configstore.Models, data); err != nil {
+		t.Fatal(err)
+	}
+	before, _, err := configstore.Read(app.configDir, configstore.Models)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	app.modelSettings(w, httptest.NewRequest(http.MethodGet, "/api/model-config", nil))
+	var got struct {
+		Default string
+		Models  []modelSetting
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("settings: %d, %v", w.Code, err)
+	}
+	var keys []string
+	for _, model := range got.Models {
+		keys = append(keys, model.Key)
+		if model.ConnectionID == "beijing" && model.ConnectionKey != "bj-z" {
+			t.Fatalf("sorting changed the connection anchor: %q", model.ConnectionKey)
+		}
+	}
+	// Empty names use the displayed setup label (Custom provider), not its ID.
+	want := []string{"alpha", "wide", "bj-z", "bj-a", "beta", "custom-m", "unnamed", "z"}
+	if !slices.Equal(keys, want) || got.Default != raw.Default {
+		t.Fatalf("got %v (default %q); want %v (default %q)", keys, got.Default, want, raw.Default)
+	}
+	after, _, err := configstore.Read(app.configDir, configstore.Models)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("reading the ordered view changed the saved configuration: %v", err)
+	}
+}
+
 func TestCustomDiscoveryUsesSavedConnectionProxy(t *testing.T) {
 	var proxyRequests, directAttempts atomic.Int32
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

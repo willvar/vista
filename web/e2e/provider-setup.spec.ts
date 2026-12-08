@@ -26,6 +26,26 @@ async function azureConnection(page: Page, vista: VistaFixture) {
   }
 }
 
+test('connected providers follow display names on load, creation and rename', async ({ page, vista }) => {
+  const input = { provider: 'openai-chat', providerId: 'custom', credentialMode: 'none', baseUrl: vista.modelEndpoint }
+  const add = (name: string) => vista.api('/provider-config', { method: 'POST', body: JSON.stringify({ ...input, name }) })
+  await add('Zulu')
+  await add('北京')
+  await page.goto(vista.origin + '/settings/models')
+  const titles = page.locator('.configured-provider .provider-title strong')
+  await expect(titles).toHaveText(['北京', 'Layout test', 'Zulu'])
+  await add('alpha')
+  await expect(titles).toHaveText(['alpha', '北京', 'Layout test', 'Zulu'])
+
+  await page.locator('.configured-provider').filter({ hasText: 'Zulu' }).getByRole('button', { name: 'Edit', exact: true }).click()
+  const form = page.locator('.provider-connection-modal .model-form')
+  await form.getByLabel(/^Provider name/).fill('Atlas')
+  await form.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await expect(titles).toHaveText(['alpha', 'Atlas', '北京', 'Layout test'])
+  await page.reload()
+  await expect(titles).toHaveText(['alpha', 'Atlas', '北京', 'Layout test'])
+})
+
 test('model-only drafts require confirmation and reset after reverting, discarding or saving', async ({ page, vista }) => {
   const connection = await azureConnection(page, vista)
   const { dialog, form, picker, discard, label } = connection
@@ -648,7 +668,7 @@ test('custom connection supports anonymous access and advanced headers through s
     await page.screenshot({ path: testInfo.outputPath('custom-advanced-dark.png'), animations: 'disabled' })
     await page.emulateMedia({ colorScheme: 'light' })
     await form.getByRole('button', { name: 'Connect provider', exact: true }).click()
-    const connection = modal.locator('.configured-provider').filter({ hasText: '127.0.0.1' }).last()
+    const connection = modal.locator('.configured-provider').filter({ has: page.getByText('127.0.0.1', { exact: true }) })
     await expect(form).toHaveCount(0)
     const settings = await vista.api('/model-config')
     const model = settings.models.find((item: { headerNames?: string[] }) => item.headerNames?.includes('X-Access'))

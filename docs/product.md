@@ -47,6 +47,7 @@ Workspaces have separate conversations, model connections, proxy preferences, sk
 ## Conversation behavior
 
 - First use connects a model provider in Settings. Built-in connections encapsulate provider setup; a custom connection explicitly selects its API format and authentication. Model availability depends on the connected service and account.
+- Connected providers are listed A–Z by the name on each card, using the same case-insensitive Pinyin order as conversation titles. Renaming a connection updates its position without changing the default model.
 - The first sent message creates a conversation and Worker. Open conversations have resident Workers, subject to admission and health checks. Navigating away or closing the browser leaves work running. Closing a conversation from the sidebar or Manage sessions closes all its branches, stops their managed work, and keeps their history. Confirmed deletion removes the entire conversation, including all branches and their history.
 - On touch-first devices, Enter inserts a new line; tap Send or use Ctrl/Cmd + Enter with a keyboard to send. Message actions such as Copy are always visible on touch-first devices. On desktop, Enter sends and Shift + Enter inserts a new line.
 - The sidebar session menu offers renaming, confirmed closing, and confirmed deletion. Sidebar, conversation-header, and session-manager titles save inline when the editor loses focus. Branches share the conversation title; editing it from any branch renames the same conversation without changing its history.

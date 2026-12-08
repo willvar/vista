@@ -7,14 +7,12 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
-	"github.com/mozillazg/go-pinyin"
-	"golang.org/x/text/unicode/norm"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"vista/internal/namesort"
 	"vista/internal/sqliteconn"
 )
 
@@ -32,27 +30,8 @@ func init() {
 	})
 	sqliteconn.RegisterDeterministic("vista_title_key", 1, func(args []driver.Value) (driver.Value, error) {
 		title, _ := args[0].(string)
-		return sessionTitleKey(title), nil
+		return namesort.Key(title), nil
 	})
-}
-
-func sessionTitleKey(title string) string {
-	title = strings.ToLower(norm.NFKC.String(strings.TrimSpace(title)))
-	var key strings.Builder
-	key.Grow(len(title))
-	// Use the dictionary's primary reading for polyphonic characters. This
-	// keeps the order deterministic without carting a phrase model into SQLite.
-	args := pinyin.Args{Style: pinyin.Normal}
-	for _, r := range title {
-		if unicode.Is(unicode.Han, r) {
-			if reading := pinyin.SinglePinyin(r, args); len(reading) != 0 {
-				key.WriteString(reading[0])
-				continue
-			}
-		}
-		key.WriteRune(r)
-	}
-	return key.String()
 }
 
 type SessionPage struct {

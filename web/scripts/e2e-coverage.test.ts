@@ -23,6 +23,10 @@ test('local coverage includes consumers, staged/new specs and core smoke', () =>
   assert.ok(selection.test('desktop compaction.spec.ts scoped summary usage'))
   assert.equal(selection.test('desktop statistics.spec.ts unrelated totals'), false)
 })
+test('shared name ordering covers both session lists and connected providers', () => {
+  const available = ['provider-setup.spec.ts', 'session-manager.spec.ts', 'session-sidebar.spec.ts', 'statistics.spec.ts']
+  assert.deepEqual(browserScope(['internal/namesort/key.go'], available), { full: false, files: available.slice(0, 3) })
+})
 test('shared or unknown source changes conservatively select the whole browser suite', () => {
   for (const path of ['web/src/main.ts', 'web/src/ui/Select.vue', 'web/src/style.css', 'internal/server/routes.go', 'Makefile', 'web/playwright.config.ts', 'web/e2e/fixtures.ts']) {
     assert.deepEqual(browserScope([path], files), { full: true, files: [...files].sort() }, path)

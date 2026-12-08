@@ -1,6 +1,7 @@
 package modelcatalog
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 	"net/url"
@@ -84,6 +85,18 @@ func setupFor(id string) (ProviderSetup, bool) {
 		}
 	}
 	return ProviderSetup{}, false
+}
+
+// ConnectionDisplayName matches the connected-provider card, including
+// file- and environment-configured connections without a saved name.
+func (m Configured) ConnectionDisplayName() string {
+	if m.Name != "" {
+		return m.Name
+	}
+	if setup, ok := setupFor(m.ProviderID); ok {
+		return setup.Name
+	}
+	return cmp.Or(m.ProviderID, m.Provider)
 }
 
 func supportedSetup(id string) bool {

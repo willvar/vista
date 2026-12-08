@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"vista/internal/generation"
 	modelcfg "vista/internal/model"
 	"vista/internal/modelcatalog"
+	"vista/internal/namesort"
 	"vista/internal/network"
 	"vista/internal/provider"
 )
@@ -52,6 +54,9 @@ func (a *App) writeModelSettings(w http.ResponseWriter) {
 		settingsHTTPError(w, err, 500)
 		return
 	}
+	// Sort the settings response, never the catalog used for defaults and edits.
+	type connectionOrder struct{ nameKey, id string }
+	order := make(map[string]connectionOrder)
 	items := make([]modelSetting, 0, len(catalog.Models))
 	for _, model := range catalog.Models {
 		if model.Generation != nil {
@@ -86,6 +91,10 @@ func (a *App) writeModelSettings(w http.ResponseWriter) {
 				}
 			}
 		}
+		anchor := cmp.Or(connectionKey, model.Key)
+		if _, ok := order[anchor]; !ok {
+			order[anchor] = connectionOrder{namesort.Key(model.ConnectionDisplayName()), cmp.Or(model.ConnectionID, anchor)}
+		}
 		adapters := map[string][]string{}
 		if connectionKey == model.Key {
 			for _, kind := range []string{modelcfg.ImageOutput, modelcfg.VideoOutput, modelcfg.DecisionOutput} {
@@ -97,6 +106,15 @@ func (a *App) writeModelSettings(w http.ResponseWriter) {
 		items = append(items, modelSetting{GenerationAdapters: adapters, ConnectionKey: connectionKey, Disabled: model.Disabled, PromptCaching: model.PromptCaching, ResponsesRoute: model.ResponsesRoute, ProxyID: model.ProxyID, Kind: modelcatalog.SetupID(model), Key: model.Key, ConnectionID: model.ConnectionID, Name: model.Name, Provider: model.Provider, ProviderID: model.ProviderID, ID: model.ID, BaseURL: model.BaseURL, HasAPIKey: model.APIKey != "", Editable: exists && modelcatalog.Editable(model),
 			HeaderNames: headerNames, CopilotAuth: model.CopilotAuth, HasAccessToken: model.AccessToken != "", CredentialMode: mode, Region: model.Region, Project: model.Project, Location: model.Location, ResourceName: model.ResourceName, DeploymentID: model.DeploymentID, APIVersion: model.APIVersion})
 	}
+	// Stable within each connection: its first row is still the action anchor.
+	sort.SliceStable(items, func(i, j int) bool {
+		a := order[cmp.Or(items[i].ConnectionKey, items[i].Key)]
+		b := order[cmp.Or(items[j].ConnectionKey, items[j].Key)]
+		if a.nameKey != b.nameKey {
+			return a.nameKey < b.nameKey
+		}
+		return a.id < b.id
+	})
 	jsonOut(w, map[string]any{"default": catalog.Default, "models": items, "settingsRevision": a.modelSettingsVersion(snapshot.revision), "generation": catalog.GenerationSettings(), "generationAdapters": generation.Specs()})
 }
 
