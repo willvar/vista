@@ -76,6 +76,7 @@ type App struct {
 	environmentCheck       environmentCheck
 	listenerPort           func() int
 	listenerHost           string
+	mobileApp              bool
 	portChange             func(http.ResponseWriter, *http.Request, RuntimeConfig, string, bool)
 	storageConfigMu        sync.Mutex
 	storageMigrationMu     sync.Mutex
@@ -215,6 +216,7 @@ func Run(portOverride int, startRestart func(port int) (wait func() error, err e
 		app.workspaces.bindActivity(app)
 		app.listenerPort = func() int { return listener.Addr().(*net.TCPAddr).Port }
 		app.listenerHost = listener.Addr().(*net.TCPAddr).IP.String()
+		app.mobileApp = localAddress != ""
 		if err := app.start(); err != nil {
 			app.closeContext()
 			app.stopAll()
@@ -1324,12 +1326,12 @@ func (a *App) root(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	serveFrontendFile(w, r, "index.html", false)
+	a.serveFrontendFile(w, r, "index.html", false)
 }
 func (a *App) asset(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" && r.Method != "HEAD" {
 		http.Error(w, "method", 405)
 		return
 	}
-	serveFrontendFile(w, r, strings.TrimPrefix(r.URL.Path, "/"), true)
+	a.serveFrontendFile(w, r, strings.TrimPrefix(r.URL.Path, "/"), true)
 }

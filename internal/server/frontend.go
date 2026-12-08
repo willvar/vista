@@ -18,7 +18,7 @@ import (
 //go:embed assets
 var webAssets embed.FS
 
-func serveFrontendFile(w http.ResponseWriter, r *http.Request, name string, immutable bool) {
+func (a *App) serveFrontendFile(w http.ResponseWriter, r *http.Request, name string, immutable bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !fs.ValidPath(name) {
 		http.NotFound(w, r)
@@ -42,6 +42,10 @@ func serveFrontendFile(w http.ResponseWriter, r *http.Request, name string, immu
 	if err != nil {
 		http.Error(w, "asset unavailable", http.StatusInternalServerError)
 		return
+	}
+	if name == "index.html" && a.mobileApp {
+		// Describe the server hosting the page before the WebUI or native bridge runs.
+		data = bytes.Replace(data, []byte(`data-vista-host="service"`), []byte(`data-vista-host="mobile-app"`), 1)
 	}
 	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))

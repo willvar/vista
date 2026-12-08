@@ -32,6 +32,37 @@ function savedModels(path: string) {
   return config.models
 }
 
+test('OpenCode import follows the serving host rather than the viewport @responsive', async ({ page, vista }) => {
+  const sections = [
+    ['models', 'Service connections', 'Import connections'],
+    ['mcp', 'MCP', 'Import MCP services'],
+    ['skills', 'Skill library', 'Import skills'],
+  ] as const
+  for (const [path, , label] of sections) {
+    await page.goto(`${vista.origin}/settings/${path}`)
+    await page.getByRole('button', { name: label, exact: true }).click()
+    await expect(page.getByRole('dialog', { name: label, exact: true })).toBeVisible()
+  }
+  // Substitute only the boot document's host marker. The settings still use
+  // the real Vista service; no UA, WebView globals or media query changes.
+  await page.route(`${vista.origin}/settings/**`, async route => {
+    const response = await route.fetch()
+    const html = (await response.text()).replace('data-vista-host="service"', 'data-vista-host="mobile-app"')
+    await route.fulfill({ status: response.status(), contentType: 'text/html', body: html })
+  })
+  for (const [path, heading, label] of sections) {
+    const parent = `${vista.origin}/settings/${path}`
+    await page.goto(`${parent}?layer=import:`)
+    await expect(page.locator('.settings-page').getByRole('heading', { name: heading, exact: true })).toBeVisible()
+    await expect(page).toHaveURL(parent)
+    await expect(page.getByRole('button', { name: label, exact: true })).toHaveCount(0)
+    await expect(page.locator('.provider-import-modal')).toHaveCount(0)
+  }
+  await page.goto(`${vista.origin}/settings/models`)
+  await page.getByRole('button', { name: 'Connect provider', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Connect provider', exact: true })).toBeVisible()
+})
+
 test.describe('provider import', () => {
   test.use({ configuredProvider: false })
 

@@ -69,6 +69,7 @@ const consumers: [RegExp, string[]][] = [
   [/^internal\/(?:server\/resource_storage|store\/images)\.go$/, ['about', 'conversation']],
   [/^internal\/(?:schedule\/|(?:server|store)\/schedules\.go$)|^web\/src\/(?:Schedule(?:Settings|ClockInput|DateTimeInput)\.vue|state\/scheduleTiming\.ts|pages\/(?:Schedules|Settings)Page\.vue)$/, ['schedules']],
   [/^web\/src\/state\/clientRuntime\.ts$/, ['about']],
+  [/^web\/(?:index\.html|src\/(?:state\/hostCapabilities\.ts|pages\/SettingsPage\.vue))$|^internal\/server\/frontend\.go$/, ['provider-import', 'extension-import', 'layer-navigation']],
   [/^web\/src\/(?:App|WorkspaceMenu|WorkspaceManager)\.vue$/, ['sidebar']],
   [/^web\/src\/(?:SessionSortMenu\.vue|composables\/useSidebarSessions\.ts)$|^sdk\/src\/sessionPages\.ts$/, ['sessions', 'sidebar']],
   [/^internal\/server\/(?:workspaces|workspace_delete)\.go$|^web\/src\/(?:Workspace(?:Menu|Manager)\.vue|client\/workspaceScope\.|ui\/workspaceIcons\.ts)/, ['sessions', 'models', 'about', 'navigation']],

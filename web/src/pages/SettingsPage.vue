@@ -33,6 +33,7 @@ import { useProviderSettings } from '../composables/useProviderSettings'
 import { useAppearance } from '../ui/appearance'
 import { replyUsageFields, setReplyUsage, showsReplyUsage } from '../ui/replyUsagePreferences'
 import { readClientRuntime } from '../state/clientRuntime'
+import { hostCapabilities } from '../state/hostCapabilities'
 
 const ScheduleSettings = defineAsyncComponent(() => import('../ScheduleSettings.vue'))
 const StatisticsSettings = defineAsyncComponent({
@@ -88,12 +89,16 @@ const sections = [
 const sessionQuery = computed(() => route.query.session ? { session: route.query.session } : {})
 const hasLayer = computed(() => layerTokens(route).length > 0)
 const settingsIndex = computed(() => route.name === 'settings-index')
+const importKinds: Partial<Record<string, 'providers' | 'mcp' | 'skills'>> = {
+  settings: 'providers', 'settings-mcp': 'mcp', 'settings-skills': 'skills',
+}
+const importKind = computed(() => hostCapabilities.openCodeImport ? importKinds[String(route.name)] : undefined)
 const settingsLayerKinds: Record<string, string[]> = {
   'settings-about': ['advanced', 'catalog-history'],
-  settings: ['connection', 'connection-usage', 'import'],
+  settings: ['connection', 'connection-usage'],
   'settings-personalization': ['instructions', 'delegation'],
-  'settings-skills': ['skill', 'import'],
-  'settings-mcp': ['mcp-editor', 'import'],
+  'settings-skills': ['skill'],
+  'settings-mcp': ['mcp-editor'],
   'settings-network': ['proxy-profile'],
   'settings-storage': ['storage-config'],
   'settings-search': ['search-key'],
@@ -104,7 +109,8 @@ watch([() => route.name, () => route.query.layer], ([name, raw]) => {
   const tokens = layerTokens(route)
   const first = tokens[0]
   const allowed = settingsLayerKinds[String(name)] || []
-  const valid = first && allowed.some(kind => first.startsWith(kind + ':')) ? [first] : []
+  const valid = first && (allowed.some(kind => first.startsWith(kind + ':'))
+    || (importKind.value && first.startsWith('import:'))) ? [first] : []
   if (valid[0]?.startsWith('skill:') && tokens[1]?.startsWith('skill-file:')) valid.push(tokens[1])
   const count = Array.isArray(raw) ? raw.length : 1
   if (valid.length !== count) void workspace.router.replace(withLayers(route, valid))
@@ -259,9 +265,7 @@ const titlesDocument = computed<Record<string, unknown>>({ get: () => ({ automat
 
 type HeaderAction = { label: string; run: () => unknown; disabled: boolean; loading: boolean }
 const sectionActions = ref<{ headerAction?: HeaderAction; imported?: () => unknown } | null>(null)
-const importKind = computed(() => route.name === 'settings-mcp' ? 'mcp' : route.name === 'settings-skills' ? 'skills' : 'providers')
 const importTitleKey = computed(() => importKind.value === 'providers' ? 'providerImport' : importKind.value === 'mcp' ? 'mcpImport' : 'skillsImport')
-const canImport = computed(() => ['settings', 'settings-mcp', 'settings-skills'].includes(String(route.name)))
 function onImported(count: number) {
   importedCount.value = count
   if (importKind.value !== 'providers') void sectionActions.value?.imported?.()
@@ -295,7 +299,7 @@ watch([() => route.name, () => route.query.session], () => {
         <template #header-actions>
             <v-button v-if="route.name === 'settings-about'" variant="text" class="icon-button" :aria-label="t('advancedSettings')" :title="t('advancedSettings')" @click="advancedLayer.open()"><template #icon><IconAdjustments aria-hidden="true" /></template></v-button>
             <EnvironmentCheckSettings v-if="route.name === 'settings-about'" :client="workspace.client" @modal-open="environmentCheckOpen = $event" />
-            <v-button v-if="canImport" variant="text" class="icon-button" :aria-label="t(importTitleKey)" :title="t(importTitleKey)" :disabled="importKind === 'providers' ? settingsBusy : headerAction?.disabled" @click="importedCount = 0; providerImport?.show()"><template #icon><IconFileImport aria-hidden="true" /></template></v-button>
+            <v-button v-if="importKind" variant="text" class="icon-button" :aria-label="t(importTitleKey)" :title="t(importTitleKey)" :disabled="importKind === 'providers' ? settingsBusy : headerAction?.disabled" @click="importedCount = 0; providerImport?.show()"><template #icon><IconFileImport aria-hidden="true" /></template></v-button>
             <v-button v-if="headerAction" variant="text" class="icon-button" :aria-label="t(headerAction.label)" :title="t(headerAction.label)" :disabled="headerAction.disabled" :loading="headerAction.loading" @click="headerAction.run()">
               <template #icon><IconPlus v-if="route.name === 'settings' || route.name === 'settings-mcp' || route.name === 'settings-network' || route.name === 'settings-schedules'" aria-hidden="true" /><IconReload v-else-if="route.name === 'settings-statistics'" aria-hidden="true" /><IconRefresh v-else aria-hidden="true" /></template>
             </v-button>
@@ -311,7 +315,7 @@ watch([() => route.name, () => route.query.session], () => {
         <MCPSettings ref="sectionActions" v-if="route.name === 'settings-mcp'" @modal-open="mcpModalOpen = $event" />
         <SkillsSettings ref="sectionActions" v-if="route.name === 'settings-skills'" @modal-open="skillModalOpen = $event" />
         <ResourceStorageSettings ref="sectionActions" v-if="route.name === 'settings-storage'" @modal-open="storageModalOpen = $event" />
-        <ConfigurationImport v-if="canImport" :key="importKind" ref="providerImport" :kind="importKind" @modal-open="providerImportOpen = $event" @imported="onImported" />
+        <ConfigurationImport v-if="importKind" :key="importKind" ref="providerImport" :kind="importKind" @modal-open="providerImportOpen = $event" @imported="onImported" />
         <div v-if="route.name === 'settings-general'" class="settings-content appearance-settings-content">
           <div class="general-setting appearance-setting"><label id="appearance-label">{{ t('colorMode') }}</label><div class="appearance-options" role="group" aria-labelledby="appearance-label"><button v-for="mode in appearances" :key="mode.value" type="button" class="appearance-option" :class="{ selected: appearance === mode.value }" :aria-pressed="appearance === mode.value" @click="setAppearance(mode.value)"><span class="appearance-preview" :data-mode="mode.value"><i></i><span><b></b><b></b><b></b></span></span><span class="appearance-option-label"><component :is="mode.icon" aria-hidden="true" />{{ t(`appearance${mode.value[0]!.toUpperCase()}${mode.value.slice(1)}`) }}</span></button></div></div>
           <div class="locale-settings general-setting" :class="{ 'locale-settings-auto': regionOptions.length <= 1 }">

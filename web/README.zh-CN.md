@@ -52,6 +52,7 @@ VISTA_DEV_BACKEND=http://127.0.0.1:5186 npm run dev
 `index.html` 是 Vite 应用入口，产物是 `internal/server/assets/` 中的完整静态站点，由 Go 整目录内嵌。
 同一份产物也可由静态服务器托管，配合页面路由回退及同源 `/api`、`/licenses` 反向代理；后端接受任意 Host 和 Origin，并提供允许携带凭据的 CORS。部署访问限制由运行环境或反向代理承担。
 浏览器通过同源 `/api` 请求后端。
+初始 HTML 用 `data-vista-host` 声明服务运行模式：普通 Vista 部署为 `service`，Android/iOS 应用私有服务为 `mobile-app`。[宿主能力](./src/state/hostCapabilities.ts)同时约束界面入口和路由恢复，与窗口宽度及原生客户端环境无关。
 设置和会话管理按路由加载，统计图表在打开使用情况时加载。
 首次挂载前加载实际语言及英文回退词条，后续切换在加载完成后生效，并拒绝被新选择取代的旧结果。
 `src/i18n/catalogs.ts` 仅供检查和测试整合全部词条，浏览器使用 `loaders.ts`。

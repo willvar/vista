@@ -52,6 +52,7 @@ Multi-page workflows activate the page receiving input; peer-page assertions sti
 `index.html` is the Vite application entry; output is a complete static site in `internal/server/assets/`, embedded as a directory by Go.
 The same output can be served by a static host with SPA route fallback and same-origin proxies for `/api` and `/licenses`; the backend accepts any Host and Origin and provides credentialed CORS. Deployment access restrictions belong to the environment or reverse proxy.
 Browser API requests use the same-origin `/api` endpoint.
+The initial HTML declares the serving mode as `data-vista-host`: `service` for an ordinary Vista deployment and `mobile-app` for the private Android/iOS service. [Host capabilities](./src/state/hostCapabilities.ts) apply to both UI entries and restored routes, independently of the viewport and native client runtime.
 Settings and session management use lazy routes; statistics loads its charts only when that section opens.
 The initial language load requests the effective catalog and English fallback before mounting; later switches apply only after loading and reject superseded selections.
 `src/i18n/catalogs.ts` eagerly assembles all catalogs for checks and tests only; browser code uses `loaders.ts`.
