@@ -9,4 +9,8 @@
     <string name="start">启动 Vista</string>
     <string name="retry">重试</string>
     <string name="stop">停止</string>
+    <string name="share_pending">请先处理上一次分享。</string>
+    <string name="share_unavailable">无法读取分享的文字或文件。</string>
+    <string name="download_saved">原件已保存。</string>
+    <string name="download_failed">无法保存原件。</string>
 </resources>

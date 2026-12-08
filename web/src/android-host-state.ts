@@ -1,10 +1,49 @@
-// The local Android host receives composer focus, appearance and first-page readiness hints.
+import { shallowRef } from 'vue'
+
+export type AndroidShare = { id: string; text: string; files: number }
+export const androidShare = shallowRef<AndroidShare>()
+let sharePort: MessagePort | undefined
+
+export function finishAndroidShare(share: AndroidShare) {
+  if (androidShare.value !== share) return
+  sharePort?.postMessage(`share-done:${share.id}`)
+  androidShare.value = undefined
+}
+
+export async function readAndroidShareFiles(share: AndroidShare, signal: AbortSignal) {
+  const files: File[] = []
+  for (let i = 0; i < share.files; i++) {
+    const response = await fetch(`/__vista_android_share/${share.id}/${i}`, { signal })
+    if (!response.ok) throw new Error('Shared attachment unavailable')
+    const name = response.headers.get('X-Vista-Filename')
+    const type = response.headers.get('X-Vista-Media-Type') || 'application/octet-stream'
+    if (!name) throw new Error('Shared attachment metadata unavailable')
+    const blob = await response.blob()
+    const size = Number(response.headers.get('X-Vista-File-Size') ?? -1)
+    if (blob.size > 50 * 1048576 || size >= 0 && size !== blob.size) throw new Error('Shared attachment is incomplete or too large')
+    files.push(new File([blob], decodeURIComponent(name), { type }))
+  }
+  return files
+}
+
+// Only the authenticated Android page receives this port.
 let release: (() => void) | undefined
 window.addEventListener('message', event => {
   if (window !== window.top || (window as Window & { _vistaAndroidApp?: boolean })._vistaAndroidApp !== true
     || event.data !== 'vista:android-host-state' || event.ports.length !== 1) return
   release?.()
-  const port = event.ports[0]!
+  const port = sharePort = event.ports[0]!
+  port.onmessage = ({ data }) => {
+    if (typeof data !== 'string' || data.length > 65536) return
+    try {
+      const item = JSON.parse(data)
+      if (item?.type !== 'share' || typeof item.id !== 'string' || !/^[a-f0-9-]{36}$/.test(item.id)
+        || typeof item.text !== 'string' || item.text.length > 8192 || !Number.isInteger(item.files)
+        || item.files < 0 || item.files > 32 || (!item.text && !item.files) || androidShare.value?.id === item.id) return
+      androidShare.value = { id: item.id, text: item.text, files: item.files }
+    } catch { /* Ignore invalid host messages. */ }
+  }
+  port.postMessage('share-ready')
   let active = true, last: boolean | undefined
   const report = () => {
     if (!active) return
@@ -37,6 +76,7 @@ window.addEventListener('message', event => {
     document.removeEventListener('focusin', report)
     document.removeEventListener('focusout', blur)
     view.disconnect()
+    sharePort = undefined
     port.close()
   }
   report()

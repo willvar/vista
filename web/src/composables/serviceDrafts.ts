@@ -157,12 +157,11 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
     const pending = !e.current ? readPending(pendingDraftKey(key)) : undefined
     if (pending) {
       apply(key, { text: pending.text, quote: pending.quote || null, files: (pending.paths ?? []).map(nativeAttachment) })
-      void refresh(key, signal)
-      return
+      return refresh(key, signal)
     }
     if (legacy && (legacy.text || legacy.files.length || legacy.quote?.items.length) && !e.saved && !e.dirty) {
       const loadSignal = readSignal(signal)
-      void serialize(e, async () => {
+      return serialize(e, async () => {
         if (loadSignal.aborted || e.dirty) return
         try {
           const value = await get(key, loadSignal)
@@ -176,7 +175,8 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
           if (!loadSignal.aborted && !e.dirty) status(key, 'loadFailed')
         }
       }).then(() => { if (!loadSignal.aborted) return refresh(key, signal) })
-    } else void refresh(key, signal)
+    }
+    return refresh(key, signal)
   }
   async function save(key: string, input: DraftInput, caller?: AbortSignal): Promise<{ key: string; revision: number; images: DraftImage[] }> {
     const e = entry(key)

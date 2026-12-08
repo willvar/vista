@@ -37,6 +37,7 @@ import MessageQuoteSelection from '../MessageQuoteSelection.vue'
 import PendingInputs from '../PendingInputs.vue'
 import WorkerStatus from '../WorkerStatus.vue'
 import { useWorkspace } from '../composables/useWorkspace'
+import { androidShare, finishAndroidShare, readAndroidShareFiles, type AndroidShare } from '../android-host-state'
 import { messageModelIdentity } from '../composables/usePresentation'
 import { sentMessageBody, type QuotedExcerpt, type QuoteSource } from '../state/quotedReply'
 
@@ -58,6 +59,39 @@ const { synchronization, snapshotReady, openingSessionId, viewRevision, resynchr
   modelByRun,
   hasOlder, hasNewer, lastEvent, loadOlder, openingRuns, readOutputIndexes, readDisplayOutput, releaseDisplayOutput, modelOutputLoading, modelOutputFailure,
   fullMessageText, resultsForMessage, resultsForTrace, traceSegment, trailingTrace, runReplyTurns, runActivityAnchor, firstRunSequence, setFollowLatest } = workspace.conversation
+const shareBusy = ref(false)
+const shareError = ref<AndroidShare>()
+const sharePrompt = computed(() => !!androidShare.value && (route.name !== 'home' || shareError.value === androidShare.value))
+const shareLife = new AbortController()
+onUnmounted(() => shareLife.abort())
+async function addSharedContent(destination: 'home' | 'current') {
+  const share = androidShare.value
+  if (!share || shareBusy.value || busy.value) return
+  const selectedId = destination === 'current' ? selected.value?.id : undefined
+  if (destination === 'current' && (!selectedId || !selected.value?.open || editingMessage.value)) return
+  shareBusy.value = true
+  shareError.value = undefined
+  const current = () => workspace.scopeActive() && !shareLife.signal.aborted && androidShare.value === share
+    && (destination === 'home' ? route.name === 'home' && !selected.value
+      : route.name === 'session' && route.params.id === selectedId && selected.value?.id === selectedId && selected.value?.open === true)
+  try {
+    if (destination === 'home' && route.name !== 'home') await workspace.create()
+    if (destination === 'current' && route.name !== 'session') await workspace.router.push(workspace.pathInWorkspace(`/sessions/${selectedId}`))
+    if (!current()) throw new Error('Shared draft destination changed')
+    const files = await readAndroidShareFiles(share, shareLife.signal)
+    if (!await workspace.conversation.appendSharedDraft(share.text, files, current)) throw new Error('Shared draft unavailable')
+    finishAndroidShare(share)
+  } catch {
+    if (!shareLife.signal.aborted && androidShare.value === share) shareError.value = share
+  } finally { shareBusy.value = false }
+}
+function discardSharedContent() {
+  if (!shareBusy.value && androidShare.value) finishAndroidShare(androidShare.value)
+}
+watch([androidShare, () => route.name, selected, busy], ([share, name, session, busy]) => {
+  if (share && name === 'home' && !session && !busy && shareError.value !== share) void addSharedContent('home')
+}, { immediate: true })
+
 const branches = shallowRef<ConversationBranch[]>([])
 watch(() => selected.value?.id, (id, _, cleanup) => {
   if (!branches.value.some(branch => branch.id === id)) branches.value = []
@@ -568,6 +602,17 @@ onUnmounted(() => {
           <p v-if="modelsReady && !needsProvider" class="composer-hint"><kbd>Enter</kbd> {{ t('enterToSend') }}<span>·</span><kbd>Shift + Enter</kbd> {{ t('newLine') }}</p>
         </div>
       </section>
+
+      <v-modal v-if="androidShare" :open="sharePrompt" :title="t('androidShareTitle')" :width="450" :z-index="1800"
+        :mask-closable="false" :close-disabled="shareBusy" :keyboard="!shareBusy" @cancel="discardSharedContent">
+        <p v-if="shareError === androidShare" role="alert">{{ t('androidShareFailed') }}</p>
+        <template #footer>
+          <v-button :disabled="shareBusy" @click="discardSharedContent">{{ t('cancel') }}</v-button>
+          <v-button :disabled="shareBusy || busy" @click="addSharedContent('home')">{{ t('newConversation') }}</v-button>
+          <v-button v-if="selected?.open" variant="primary" :disabled="shareBusy || busy || !!editingMessage"
+            @click="addSharedContent('current')">{{ t('androidShareCurrent') }}</v-button>
+        </template>
+      </v-modal>
 
       <BackgroundProcesses v-if="selected" :key="selected.id" ref="processes" :session-id="selected.id" :jobs="jobs" />
       <v-modal :open="!!withdrawTarget" centered :width="480" :title="t('withdrawMessageTitle')" :confirm-loading="busy" :ok-text="t('withdrawMessage')" :cancel-text="t('cancel')" :mask-closable="!busy" :closable="!busy" :keyboard="!busy" :cancel-button-props="{ disabled: busy }" @cancel="withdrawTarget = null" @ok="confirmWithdrawal">

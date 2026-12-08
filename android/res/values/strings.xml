@@ -9,4 +9,8 @@
     <string name="start">Start Vista</string>
     <string name="retry">Retry</string>
     <string name="stop">Stop</string>
+    <string name="share_pending">Finish adding the other share first.</string>
+    <string name="share_unavailable">Could not open the shared text or files.</string>
+    <string name="download_saved">Original file saved.</string>
+    <string name="download_failed">Could not save the original file.</string>
 </resources>

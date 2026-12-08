@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -45,7 +46,7 @@ func Start(cmd *exec.Cmd) error { return cmd.Start() }
 func PrepareCommand(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 }
-func Terminate(p *os.Process) error { return p.Signal(syscall.SIGTERM) }
+func Terminate(p *os.Process) error        { return p.Signal(syscall.SIGTERM) }
 func KillProcessGroup(p *os.Process) error { return syscall.Kill(-p.Pid, syscall.SIGKILL) }
 
 func ProcessSignal(state *os.ProcessState) string {
@@ -242,6 +243,9 @@ func cgroupAvailable(root, current string) (uint64, bool, error) {
 	path := filepath.Join(root, strings.TrimPrefix(filepath.Clean("/"+current), "/"))
 	var available uint64
 	limited := false
+	// Android may expose app cgroup paths but deny access to memory.max.
+	// The caller still checks device MemAvailable and the app's RSS budget.
+	allowHiddenLimits := runtime.GOOS == "android"
 	for {
 		maxBytes, err := os.ReadFile(filepath.Join(path, "memory.max"))
 		if err == nil && strings.TrimSpace(string(maxBytes)) != "max" {
@@ -265,7 +269,8 @@ func cgroupAvailable(root, current string) (uint64, bool, error) {
 				available = remaining
 			}
 			limited = true
-		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) &&
+			!(allowHiddenLimits && errors.Is(err, os.ErrPermission)) {
 			return 0, false, fmt.Errorf("read cgroup memory.max: %w", err)
 		}
 		if path == root {

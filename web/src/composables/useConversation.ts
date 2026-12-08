@@ -138,12 +138,13 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     restoringDraft = false
   }, workspaceId) : undefined
   let loadedDraftKey: string | undefined
+  let draftLoad: Promise<void> | undefined
   function selectDraft() {
     if (!persisted) return
     const key = loadedDraftKey = draftKey()
     const textKey = key === 'home' ? welcomeKey : draftPrefix + key
     const oldText = draft.value, oldQuote = quotedReply.value
-    persisted.select(key, inputs(), () => {
+    draftLoad = persisted.select(key, inputs(), () => {
       try {
         if (localStorage.getItem(textKey) === oldText) localStorage.removeItem(textKey)
         if (oldQuote && JSON.stringify(readQuotedReply(key, workspaceId)) === JSON.stringify(oldQuote)) localStorage.removeItem(quotePrefix + key)
@@ -970,11 +971,24 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     input.value = ''
   }
   function addImages(files: File[]) {
-    if (!files.length) return
+    if (!files.length) return true
     const next = [...attachedImages.value, ...files]
-    if (persisted ? next.length > 32 || next.some(file => file.size > 50 * 1048576) : next.some(file => file.size < 1 || file.size > 50 * 1048576 || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type))) { error.value = t('imageLimit'); return }
+    if (persisted ? next.length > 32 || next.some(file => file.size > 50 * 1048576) : next.some(file => file.size < 1 || file.size > 50 * 1048576 || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type))) { error.value = t('imageLimit'); return false }
     attachedImages.value = next
     error.value = ''
+    return true
+  }
+  async function appendSharedDraft(text: string, files: File[], active: () => boolean) {
+    const key = draftKey()
+    if (!persisted || !active() || editingMessage.value || busy.value) return false
+    if (loadedDraftKey !== key) selectDraft()
+    await draftLoad
+    if (!active() || loadedDraftKey !== key || draftKey() !== key || editingMessage.value || busy.value) return false
+    if (persisted.phase.value !== 'idle') return false
+    const nextText = text ? [draft.value, text].filter(Boolean).join('\n\n') : draft.value
+    if (new TextEncoder().encode(nextText).byteLength > 128 * 1024 || !addImages(files)) return false
+    draft.value = nextText
+    return true
   }
   function addLocalAttachments(paths: string[]) { addImages(paths.map(nativeAttachment)) }
   function pasteImages(event: ClipboardEvent) {
@@ -1374,6 +1388,6 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     selectSession, clearSession, refreshConversation, loadOlderActivity, showRecentActivity, loadOlder, loadNewer, loadLatest, markRead,
     send, submitMessage, analyzingFailure, canAnalyzeFailure, analyzeFailure, canRetryFailure, retryFailure, submitQuestion, cancelExecution, readModelOutput, modelOutputLoading, modelOutputFailure,
     fullMessageText, resultsForMessage, resultsForRun, resultsForTrace, traceSegment, trailingTrace, runStartedAt, runReplyTurns, runActivityAnchor, firstRunSequence, liveDrafts,
-    hasVisibleRun, chooseImages, addImages, addLocalAttachments, pasteImages, dropImages, removeImage,
+    hasVisibleRun, chooseImages, addImages, addLocalAttachments, appendSharedDraft, pasteImages, dropImages, removeImage,
   }
 }

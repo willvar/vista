@@ -4,6 +4,68 @@ const original = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADU
 
 test.use({ imageModel: true })
 
+async function androidShare(page: import('@playwright/test').Page, id: string, text: string, files: number) {
+  await page.evaluate(share => {
+    const channel = new MessageChannel()
+    const host = window as Window & { _vistaAndroidApp?: boolean }
+    host._vistaAndroidApp = true
+    channel.port1.onmessage = ({ data }) => {
+      if (data === `share-done:${share.id}`) document.documentElement.dataset.testShareDone = share.id
+    }
+    window.postMessage('vista:android-host-state', location.origin, [channel.port2])
+    channel.port1.postMessage(JSON.stringify({ type: 'share', ...share }))
+  }, { id, text, files })
+}
+
+test('Android share waits for the saved draft and appends the original without sending', { tag: '@mobile-only' }, async ({ page, vista }) => {
+  const share = '11111111-1111-4111-8111-111111111111'
+  await vista.api('/drafts/home', { method: 'PUT', body: JSON.stringify({ revision: 0, text: 'Keep this', images: [] }) })
+  await page.route(`**/__vista_android_share/${share}/0`, route => route.fulfill({
+    body: original, contentType: 'application/octet-stream',
+    headers: { 'X-Vista-Filename': 'shared.png', 'X-Vista-Media-Type': 'image/png', 'X-Vista-File-Size': String(original.length) },
+  }))
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/drafts/home', async route => {
+    if (route.request().method() === 'GET') await held
+    await route.continue()
+  })
+  try {
+    await page.goto(vista.origin)
+    await expect(page.locator('.app-shell')).toBeVisible()
+    await androidShare(page, share, 'https://example.test/notes', 1)
+  } finally { release() }
+  await expect(page.locator('html')).toHaveAttribute('data-test-share-done', share)
+  await expect.poll(() => vista.api('/drafts/home')).toMatchObject({
+    text: 'Keep this\n\nhttps://example.test/notes', images: [{ name: 'shared.png', bytes: original.length }],
+  })
+  const draft = await vista.api('/drafts/home')
+  const bytes = await page.request.get(`${vista.origin}/api/drafts/home/images/${draft.images[0].hash}`)
+  expect(await bytes.body()).toEqual(original)
+  expect(await vista.api('/sessions')).toEqual([])
+})
+
+test('Android share lets the user choose the current draft or home without overwriting either', { tag: '@mobile-only' }, async ({ page, vista }) => {
+  const session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Open conversation' }) })
+  const key = `/drafts/${session.id}`
+  const saved = { revision: 0, text: 'Session notes', images: [] }
+  await vista.api(key, { method: 'PUT', body: JSON.stringify(saved) })
+  await vista.api('/drafts/home', { method: 'PUT', body: JSON.stringify({ ...saved, text: 'Home notes' }) })
+  await page.goto(`${vista.origin}/sessions/${session.id}`)
+  await expect(page.locator('.sender-card textarea')).toHaveValue('Session notes')
+  await androidShare(page, '11111111-1111-4111-8111-111111111112', 'Shared text', 0)
+  const choice = page.getByRole('dialog', { name: 'Add shared content' })
+  await expect(choice).toBeVisible()
+  expect((await vista.api(key)).text).toBe('Session notes')
+  await choice.getByRole('button', { name: 'Add to current draft' }).tap()
+  await expect(page.locator('.sender-card textarea')).toHaveValue('Session notes\n\nShared text')
+  await androidShare(page, '11111111-1111-4111-8111-111111111113', 'Another share', 0)
+  await choice.getByRole('button', { name: 'Start a new conversation' }).tap()
+  await expect(page.locator('.sender-card textarea')).toHaveValue('Home notes\n\nAnother share')
+  await expect.poll(() => vista.api(key)).toMatchObject({ text: 'Session notes\n\nShared text' })
+  expect((await vista.api('/sessions'))).toHaveLength(1)
+})
+
 test('home draft and its original survive another tab and send without creating an early session', { tag:'@responsive' }, async ({ page, context, vista }) => {
   await page.goto(vista.origin)
   const sender=page.locator('.sender-card textarea')

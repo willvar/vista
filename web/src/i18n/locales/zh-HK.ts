@@ -214,6 +214,8 @@ export default { ...base, ...{
   "desktopLaunchAtLogin": "登錄後啓動 Vista",
   "desktopLaunchAtLoginHint": "登錄系統後自動啓動本機 Vista 服務，不打開窗口。",
   "desktopLoginFailed": "無法更改登錄啓動設置。",
+  "androidShareTitle": "添加分享內容",
+  "androidShareFailed": "無法添加分享內容，未覆蓋原有草稿。",
   "enterToSend": "發送",
   "resizeSessionListHint": "拖動調整寬度，雙擊恢復默認。",
   "configEditorChanged": "這些值已在編輯器外部更改。你的草稿已保留，請重新載入當前值後再保存。",

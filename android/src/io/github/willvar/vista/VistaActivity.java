@@ -43,6 +43,7 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import java.io.ByteArrayInputStream;
@@ -62,6 +63,8 @@ public final class VistaActivity extends Activity {
     private OnBackInvokedCallback backCallback;
     private WebMessagePort hostStatePort;
     private int startupPage;
+    private volatile AndroidShare shared;
+    private final AndroidDownload downloads = new AndroidDownload(this);
     private Insets webSafeArea = Insets.NONE;
     private boolean composerFocused;
     private boolean pickerOpen;
@@ -83,6 +86,8 @@ public final class VistaActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        shared = (AndroidShare) getLastNonConfigurationInstance();
+        if (state == null && shared == null) receiveShare(getIntent());
         if (Build.VERSION.SDK_INT >= 33) {
             backCallback = this::onBackPressed;
             // Default priority leaves Back available to the input method first.
@@ -132,6 +137,34 @@ public final class VistaActivity extends Activity {
             getPreferences(0).edit().putBoolean("asked_notifications", true).apply();
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (AndroidShare.isShare(intent)) {
+            receiveShare(intent);
+            if (displayed == null) startVista();
+        }
+    }
+
+    @Override public Object onRetainNonConfigurationInstance() { return shared; }
+
+    private void receiveShare(Intent intent) {
+        if (!AndroidShare.isShare(intent)) return;
+        if (shared != null) {
+            Toast.makeText(this, R.string.share_pending, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            shared = AndroidShare.read(this, intent);
+            publishShare();
+        } catch (RuntimeException invalid) {
+            Toast.makeText(this, R.string.share_unavailable, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void publishShare() {
+        if (hostStatePort != null && shared != null) hostStatePort.postMessage(shared.message());
     }
 
     @Override protected void onStart() {
@@ -193,11 +226,17 @@ public final class VistaActivity extends Activity {
                 return true;
             }
         });
+        view.setDownloadListener((url, agent, disposition, type, length) -> {
+            if (view == web && displayed == endpoint && !pickerOpen) downloads.offer(endpoint, url, disposition, type);
+        });
         view.setWebViewClient(new WebViewClient() {
 
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri url = request.getUrl();
-                if (local.test(url)) return false;
+                if (local.test(url)) {
+                    String path = url.getEncodedPath();
+                    return path != null && path.startsWith(AndroidShare.PATH);
+                }
                 if (request.isForMainFrame() && request.hasGesture() && !"127.0.0.1".equals(url.getHost())
                         && ("https".equals(url.getScheme()) || "http".equals(url.getScheme()))) {
                     try {
@@ -208,7 +247,12 @@ public final class VistaActivity extends Activity {
             }
 
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                if (local.test(request.getUrl())) return null;
+                if (local.test(request.getUrl())) {
+                    String path = request.getUrl().getEncodedPath();
+                    if (path == null || !path.startsWith(AndroidShare.PATH)) return null;
+                    AndroidShare share = shared;
+                    return share == null ? AndroidShare.unavailable() : share.file(VistaActivity.this, request);
+                }
                 // The session cookie must never be sent to another local port.
                 return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", Map.of(),
                         new ByteArrayInputStream(new byte[0]));
@@ -264,6 +308,10 @@ public final class VistaActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == AndroidDownload.CREATE_DOCUMENT) {
+            downloads.result(result, data);
+            return;
+        }
         if (request != PICK_FILES) return;
         pickerOpen = false;
         if (pendingFiles != null) finishFileSelection(result == RESULT_OK ? selectedFiles(data) : null);
@@ -314,7 +362,7 @@ public final class VistaActivity extends Activity {
 
     private void bindHostState(WebView view, Uri origin) {
         clearHostState();
-        // Only presentation metadata from the local main page, never input contents.
+        // The authenticated main page owns this channel; only the current share can be imported.
         WebMessagePort[] ports = view.createWebMessageChannel();
         hostStatePort = ports[0];
         ports[0].setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
@@ -325,6 +373,10 @@ public final class VistaActivity extends Activity {
                     composerFocused = "focused".equals(hint);
                 } else if ("light".equals(hint) || "dark".equals(hint)) {
                     setBarIconAppearance("light".equals(hint));
+                } else if ("share-ready".equals(hint)) {
+                    publishShare();
+                } else if (shared != null && ("share-done:" + shared.id).equals(hint)) {
+                    shared = null;
                 } else if ("page-ready".equals(hint) && view.getVisibility() != View.VISIBLE) {
                     // Visibility changes only when WebView confirms a drawable frame.
                     view.postVisualStateCallback(startupPage, new WebView.VisualStateCallback() {
@@ -400,6 +452,7 @@ public final class VistaActivity extends Activity {
     }
 
     private void releaseWebView() {
+        downloads.cancel();
         finishFileSelection(null);
         clearHostState();
         displayed = null;
