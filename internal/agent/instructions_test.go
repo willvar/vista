@@ -72,9 +72,11 @@ func TestGlobalInstructionsApplyOnNextRun(t *testing.T) {
 		for _, rule := range []string{
 			"For Git edits, default to a task-owned worktree and branch even for one agent.",
 			"Read-only work needs none.",
+			"Use simple diagrams, charts or annotated real screenshots if they clarify structure, flow, UI or trends.",
+			"State the conclusion in text; skip visuals if text suffices.",
 		} {
 			if !strings.Contains(prompt, rule) {
-				t.Errorf("model request omitted the built-in Git policy: %q", rule)
+				t.Errorf("model request omitted built-in guidance: %q", rule)
 			}
 		}
 		if strings.Contains(prompt, "Obsolete state-directory instructions.") {
