@@ -69,6 +69,14 @@ func TestGlobalInstructionsApplyOnNextRun(t *testing.T) {
 		t.Fatalf("instructions were not applied on the next run: %+v", seen)
 	}
 	for _, prompt := range seen {
+		for _, rule := range []string{
+			"For Git edits, default to a task-owned worktree and branch even for one agent.",
+			"Read-only work needs none.",
+		} {
+			if !strings.Contains(prompt, rule) {
+				t.Errorf("model request omitted the built-in Git policy: %q", rule)
+			}
+		}
 		if strings.Contains(prompt, "Obsolete state-directory instructions.") {
 			t.Fatal("instructions were loaded from the state directory")
 		}
