@@ -83,7 +83,8 @@ const styles = {
   width: 626px;
   flex: 0 0 626px;
 }
-.workspace-modal .workspace-modal-header { min-height: 72px; margin: 0; padding: 20px 24px; border-bottom: 1px solid var(--border-subtle); }
+/* Like the desktop caption, the close button and shared padding size this row. */
+.workspace-modal .workspace-modal-header { margin: 0; padding: var(--modal-header-padding-block) var(--modal-header-padding-inline); border-bottom: 1px solid var(--border-subtle); }
 .workspace-modal .workspace-modal-header > .ui-modal-back { display: none; }
 @media (max-width: 830px) {
   .workspace-modal-wrap { overflow: hidden; }
@@ -106,13 +107,13 @@ const styles = {
     height: var(--viewport-height);
     max-height: none;
   }
-  .workspace-modal .workspace-modal-header { padding: .4rem .6rem; gap: .5rem; }
+  .workspace-modal .workspace-modal-header { min-height: 72px; padding: .4rem .6rem; gap: .5rem; }
   .workspace-modal .workspace-modal-header > .ui-modal-back { display: inline-flex; }
   .workspace-modal .workspace-modal-header > .ui-modal-header-actions > .ui-modal-close { display: none; }
   .workspace-modal .settings-content, .workspace-modal .session-manager-content { overscroll-behavior: contain; }
   .workspace-modal .settings-page .settings-content { width: auto; flex: 1 1 auto; }
 }
-@media (max-height: 520px) {
+@media (max-width: 830px) and (max-height: 520px) {
   .workspace-modal .workspace-modal-header { min-height: 0; }
 }
 </style>

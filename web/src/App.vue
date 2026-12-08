@@ -10,6 +10,7 @@ import { provideWorkspace } from './composables/useWorkspace'
 import { useSidebarWidth } from './composables/useSidebarWidth'
 import { useDrawerSwipe } from './composables/useDrawerSwipe'
 import VistaMark from './VistaMark.vue'
+import { animateVistaMark } from './state/vistaActivity'
 import VistaStartupMark from './VistaStartupMark.vue'
 import WorkspaceMenu from './WorkspaceMenu.vue'
 import SessionIndicators from './SessionIndicators.vue'
@@ -171,7 +172,7 @@ function isExecuting(item: Session) {
       <aside id="sessions-panel" ref="sessionsPanel" class="sessions-panel" :class="{ 'mobile-open': mobileSessionsOpen }"
         @pointerdown.capture="drawerSwipe.start" @pointermove="drawerSwipe.move" @pointerup="drawerSwipe.end"
         @pointercancel="drawerSwipe.cancel" @lostpointercapture="drawerSwipe.lostCapture" @click.capture="drawerSwipe.click">
-        <div class="sidebar-brand"><button class="brand-home" aria-label="Vista" :disabled="busy" @click="create"><VistaMark /><span>Vista</span></button><v-button variant="text" class="icon-button mobile-sessions-close icon-close" :aria-label="t('closeSessionDrawer')" @click="closeMobileSessions"><IconX /></v-button></div>
+        <div class="sidebar-brand"><button class="brand-home" aria-label="Vista" :disabled="busy" @click="create"><VistaMark :animated="animateVistaMark" /><span>Vista</span></button><v-button variant="text" class="icon-button mobile-sessions-close icon-close" :aria-label="t('closeSessionDrawer')" @click="closeMobileSessions"><IconX /></v-button></div>
         <v-button variant="text" class="sidebar-new-conversation" :disabled="busy" @click="create"><IconPlus aria-hidden="true" /><span>{{ t('newConversation') }}</span></v-button>
         <div class="sidebar-section-label"><span>{{ t('recentConversations') }}</span><small>{{ openTotal || '' }}</small>
           <SessionSortMenu v-model="sidebarSort" :disabled="busy || !!renamingSession || !openTotal" />

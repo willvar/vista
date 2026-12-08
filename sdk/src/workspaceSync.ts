@@ -6,6 +6,7 @@ export const stateTopics = ['sessions', 'status', 'models', 'catalog', 'provider
 export type StateTopic = typeof stateTopics[number]
 export type StateConnection = { phase: 'connecting' | 'ready' | 'error' | 'stopped'; error?: string }
 export type WorkspaceSnapshots = {
+  activity?: boolean // Activity in any loaded workspace on this service.
   sessionWindow?: SessionWindowSnapshot
   sessions?: SessionListSnapshot; status?: ServerStatus; models?: ModelCatalog; catalog?: OMPCatalogInfo
   providerLogins?: LoginUpdate[]; mcp?: MCPState; storage?: ResourceStorageStatus
@@ -27,6 +28,7 @@ type Options = {
   client: Pick<VistaClient, 'openWorkspaceEvents' | 'request'>
   status: (status: StateConnection) => void
   metrics: (status: ServerStatus) => void
+  activity?: (active: boolean) => void
   reconnectDelayMs?: number
   idleTimeoutMs?: number
   pagedSessions?: boolean
@@ -178,6 +180,7 @@ export function createWorkspaceSync(options: Options) {
             if (key && point[key] === undefined && latest!.point.revisions[topic] === point.revisions[topic]) Object.assign(point, { [key]: latest!.point[key] })
           })
         }
+        if (typeof point.activity === 'boolean') options.activity?.(point.activity)
         latest = { point, signal, attempt }
         await Promise.all([...listeners].map(listener => deliver(listener, latest!)))
         if (current()) options.status({ phase: 'ready' })

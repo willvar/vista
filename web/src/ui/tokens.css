@@ -6,7 +6,12 @@
   --vista-safe-left: env(safe-area-inset-left, 0px);
   --font-size-body: 16px;
   --font-size-small: 14px;
+  --modal-title-size: 18px;
+  --modal-title-weight: 600;
+  --modal-header-padding-block: 15px;
+  --modal-header-padding-inline: 24px;
   --button-icon-size: 32px;
+  --button-icon-glyph-size: 18px;
   --control-height: 36px;
   --control-radius: 8px;
   --canvas: #ffffff;

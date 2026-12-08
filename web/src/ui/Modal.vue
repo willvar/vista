@@ -39,7 +39,9 @@ watchEffect(onCleanup => {
   onCleanup(() => controller.abort())
 })
 function interactOutside(event: DialogInteractOutsideEvent) {
-  if (blockedInteractions.has(event.detail.originalEvent)) event.preventDefault()
+  const original = event.detail.originalEvent
+  const target = original.target
+  if (blockedInteractions.has(original) || (target instanceof Element && target.closest('.vista-desktop-titlebar'))) event.preventDefault()
 }
 function initialFocus() {
   if (props.initialFocusEl) return props.initialFocusEl()

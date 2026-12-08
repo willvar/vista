@@ -65,6 +65,33 @@ test('appearance updates in another open tab without reloading it', async ({ pag
   await other.close()
 })
 
+test('native titlebar reports appearance and replaces only the wide sidebar brand @desktop-only', async ({ page, vista }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto(vista.origin)
+  const brand = page.locator('.sidebar-brand')
+  await expect(brand).toBeVisible()
+  // The actual shell consumes the navigation; a 204 leaves the test document in place.
+  await page.route('**/__vista_desktop_locale/**', route => route.fulfill({ status: 204 }))
+  const reported = (appearance: string) => page.waitForRequest(request => {
+    const url = new URL(request.url())
+    return url.pathname.startsWith('/__vista_desktop_locale/') && url.search === `?appearance=${appearance}`
+  })
+  const dark = reported('dark')
+  await page.evaluate(() => {
+    Reflect.set(window, '_wails', { flags: { vistaDesktopLocaleOrigin: location.origin } })
+    document.documentElement.setAttribute('data-vista-quiet-titlebar', '')
+    window.dispatchEvent(new Event('vista:quiet-titlebar-ready'))
+  })
+  await dark
+  await expect(brand).toBeHidden()
+  const light = reported('light')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await light
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await page.setViewportSize({ width: 760, height: 700 })
+  await expect(brand).toHaveCSS('display', 'flex')
+})
+
 test.describe('appearance during execution', () => {
   test.use({ progressCalls: 1 })
 

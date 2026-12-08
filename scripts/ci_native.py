@@ -280,10 +280,10 @@ def main():
         run([sys.executable, "desktop/build.py", "--test", "--output", str(test)], env)
         test_env = dict(env, VISTA_TEST_DESKTOP=str(packed))
         platform_tests = {
-            "windows": ["TestNativeWindowsTray", "TestWindowsLoginEntry"],
+            "windows": ["TestNativeWindowsTray", "TestWindowsLoginEntry", "TestNativeDesktopCaptionOriginHop"],
             "linux": ["TestNativeLinuxTray", "TestLinuxLoginSetting", "TestDesktopExecEscapesFieldCodes",
                       "TestNativeLinuxWindowRecovery", "TestNativeLinuxDesktopNoCGO"],
-            "darwin": ["TestNativeDarwinDesktop", "TestNativeMacEarlyActivation", "TestNativeMacNavigation", "TestMacLoginSetting"],
+            "darwin": ["TestNativeDarwinDesktop", "TestNativeMacEarlyActivation", "TestNativeMacNavigation", "TestMacLoginSetting", "TestNativeDesktopCaptionOriginHop"],
         }[system]
         required = ["TestDesktopInstanceID", "TestLoginFileOwnsOnlyItsEntry", *platform_tests]
         pattern = "^(" + "|".join(required) + ")$"

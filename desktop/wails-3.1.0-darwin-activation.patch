@@ -14,11 +14,26 @@
 -	cls := registerAppDelegateClass()
 -	appDelegate = cls.send("new")
 +	ensureAppDelegate()
-@@ -465,3 +463,0 @@
+@@ -315,0 +315,14 @@
++			if get[uint](win, "styleMask")&(1<<14) != 0 { // AppKit fullscreen.
++				return event
++			}
++			// Leave AppKit's titlebar buttons to their normal native dispatch.
++			for _, kind := range []uint{0, 1, 2} {
++				button := win.send("standardWindowButton:", kind)
++				if button.isNil() || get[bool](button, "isHiddenOrHasHiddenAncestor") {
++					continue
++				}
++				r := get[NSRect](button, "convertRect:toView:", get[NSRect](button, "bounds"), objc.ID(0))
++				if loc.X >= r.Origin.X && loc.X < r.Origin.X+r.Size.Width && loc.Y >= r.Origin.Y && loc.Y < r.Origin.Y+r.Size.Height {
++					return event
++				}
++			}
+@@ -465,3 +477,0 @@
 -	if m.parent.options.SingleInstance != nil {
 -		startSingleInstanceListener(m.parent.options.SingleInstance.UniqueID)
 -	}
-@@ -500,0 +497,16 @@
+@@ -500,0 +511,16 @@
 +}
 +
 +func ensureAppDelegate() {

@@ -244,6 +244,13 @@ const macNavigationProbe = "VISTA_TEST_WK_NAVIGATION_CHILD"
 const macActivationProbe = "VISTA_TEST_MAC_ACTIVATION_ID"
 
 func TestMain(m *testing.M) {
+	if os.Getenv(captionOriginProbe) == "1" {
+		if err := checkDesktopCaptionOriginHop(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if id := os.Getenv(macActivationProbe); id != "" {
 		if err := checkMacEarlyActivation(id); err != nil {
 			fmt.Fprintln(os.Stderr, err)

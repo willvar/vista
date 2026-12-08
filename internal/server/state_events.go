@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ type stateHub struct {
 	revisions   map[string]uint64
 	clients     map[chan struct{}]*stateSubscriber
 	diagnostics []diagnosticRevision
+	onStatus    func() // Set before the workspace starts publishing.
 }
 
 const maxStateEventStreams = maxEventStreams
@@ -36,7 +38,7 @@ const maxStateEventStreams = maxEventStreams
 const maxStateFrameBytes = 512 << 10
 const maxStateSnapshotBytes = maxStateFrameBytes - len("event: state\ndata: \n\n")
 
-var stateTopics = []string{"sessions", "status", "models", "catalog", "provider-login", "mcp", "storage", "diagnostics", "statistics", "connection-statistics", "skills", "server-config", "network", "workspaces", legacyWorkspaceTopic, "drafts", "schedules"}
+var stateTopics = []string{"sessions", "status", "activity", "models", "catalog", "provider-login", "mcp", "storage", "diagnostics", "statistics", "connection-statistics", "skills", "server-config", "network", "workspaces", legacyWorkspaceTopic, "drafts", "schedules"}
 
 type stateSessionWindow struct {
 	store.SessionPage
@@ -50,6 +52,7 @@ type stateCheckpoint struct {
 	Schedules      *scheduleSnapshot          `json:"schedules,omitempty"`
 	Network        *networkConfigView         `json:"network,omitempty"`
 	SubscriptionID string                     `json:"subscriptionId,omitempty"`
+	Activity       *bool                      `json:"activity,omitempty"`
 	Epoch          string                     `json:"epoch"`
 	Revisions      map[string]uint64          `json:"revisions"`
 	Sessions       *store.SessionListSnapshot `json:"sessions,omitempty"`
@@ -85,6 +88,14 @@ func (a *App) stateUpdateScoped(ctx context.Context, host string, previous state
 			return stateCheckpoint{}, err
 		}
 		point.Sessions = &sessions
+	}
+	if (topics == nil || topics["status"] || topics["activity"]) &&
+		(point.Epoch != previous.Epoch || point.Revisions["activity"] != previous.Revisions["activity"]) {
+		// An optional activity hint must not suppress this workspace's state
+		// if another workspace is temporarily unavailable.
+		if active, err := a.hasSessionActivity(ctx); err == nil {
+			point.Activity = &active
+		}
 	}
 	if point.Revisions["status"] != previous.Revisions["status"] {
 		status, err := a.statusSnapshot(ctx, host)
@@ -126,9 +137,18 @@ func (h *stateHub) snapshot() stateCheckpoint {
 }
 
 func (h *stateHub) notify(topics ...string) {
+	status := slices.Contains(topics, "status")
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.notifyLocked(topics...)
+	var onStatus func()
+	if status {
+		h.revisions["activity"]++
+		onStatus = h.onStatus
+	}
+	h.mu.Unlock()
+	if onStatus != nil {
+		onStatus()
+	}
 }
 
 func (h *stateHub) notifyLocked(topics ...string) {

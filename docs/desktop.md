@@ -24,6 +24,8 @@ Release notes identify downloads that are signed ad hoc and not notarized by App
 
 ## Window and service lifetime
 
+On macOS, Windows, and Linux Wayland, the main window uses the same title size, padding, and colors as the WebUI workspace dialog header. The mark is sized with the title text, and the window buttons match the dialog close button. Modal backdrops dim the title bar without changing window controls. Drag the empty part to move the window; use the buttons on the right to minimize, maximize or restore, and close. On Windows, the maximize button is a native non-client target for Snap Layouts, and the system title bar remains available until the WebUI reports its caption layout. On macOS the system traffic lights remain on the left, in the same row as the Vista mark. Other windows and platforms retain their existing decorations.
+
 Vista remembers the main window’s normal size and maximized state. Minimized or hidden windows reopen like normal windows, and the window manager places them. The tray menu and its dialogs follow the language selected in the desktop window, not a separate browser tab.
 
 Open `vista` without a command to show the window, or `vista web` to open the browser. `vista serve` runs the service in the foreground without opening a window. In a graphical session with tray support, starting the local service also creates a tray icon; a headless service is unaffected. `vista status` only reads the service state.

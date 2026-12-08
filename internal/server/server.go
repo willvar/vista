@@ -212,6 +212,7 @@ func Run(portOverride int, startRestart func(port int) (wait func() error, err e
 			_ = app.store.Close()
 			return nil, err
 		}
+		app.workspaces.bindActivity(app)
 		app.listenerPort = func() int { return listener.Addr().(*net.TCPAddr).Port }
 		app.listenerHost = listener.Addr().(*net.TCPAddr).IP.String()
 		if err := app.start(); err != nil {
@@ -380,6 +381,7 @@ func loadApp(parent context.Context, cancel context.CancelFunc, configDir, dir s
 	app := &App{memoryConfig: memorySettings, workers: map[string]*worker{}, workerFailures: map[string]workerFailureWindow{}, store: st, dir: dir, configDir: configDir, started: time.Now(), buildInfo: build, hostOS: platform.HostOS(), ctx: ctx, cancel: cancel, closeContext: closeContext, models: models, baseModels: models, localModels: map[string][]modelcatalog.InventoryModel{}, customInventories: map[string][]modelcatalog.InventoryModel{}, mcpServers: mcpServers, searchProviders: searchConfigs, searchConfig: searchSettings}
 	if len(scoped) > 0 {
 		app.workspaces = scoped[0]
+		app.workspaces.bindActivity(app)
 		app.namedWorkspace = true
 	}
 	app.initCatalogUpdates()

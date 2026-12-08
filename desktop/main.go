@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -113,6 +114,9 @@ func registered(dir string, base *url.URL, pid int) bool {
 	return err == nil && entry.PID == pid && instance.IsAlive(pid) && strings.TrimRight(entry.Address, "/") == strings.TrimRight(base.String(), "/")
 }
 
+// More than this many identical scrims are visually indistinguishable.
+const maxChromeScrims = 16
+
 type desktop struct {
 	app                             *application.App
 	base                            *url.URL // Read and updated on the native UI thread.
@@ -126,6 +130,7 @@ type desktop struct {
 	loginExecutable                 string
 	presentation, savedPresentation presentation
 	presentationPath                string
+	setChromeAppearance             func(dark bool, scrims int, moving bool) // Optional, native UI thread only.
 	desktopState
 }
 
@@ -137,6 +142,19 @@ func windowOptions() application.WebviewWindowOptions {
 			application.PermissionMicrophone: application.PermissionDeny,
 		},
 	}
+}
+
+// Publish only into the top-level document at the host's verified origin.
+// A canceled private navigation can also report completion; do not remount
+// an already initialized document merely because a control sent a command.
+func desktopCaptionScript(key, origin string, state map[string]any) string {
+	state["origin"] = origin
+	data, err := json.Marshal(state)
+	if err != nil {
+		return ""
+	}
+	name, _ := json.Marshal(key)
+	return `(()=>{const caption=` + string(data) + `,key=` + string(name) + `;if(window!==window.top||location.origin!==caption.origin)return;const previous=window[key];if(previous?.origin===caption.origin&&previous?.token===caption.token)return;window[key]=caption;window.dispatchEvent(new Event('vista:desktop-caption-ready'))})()`
 }
 
 func (d *desktop) internal(target *url.URL) bool {
@@ -169,9 +187,29 @@ func (d *desktop) navigate(raw string, popup, clicked bool) bool {
 		return false
 	}
 	if strings.HasPrefix(target.Path, localePath) {
-		if d.base != nil && target.Scheme == d.base.Scheme && target.Host == d.base.Host && !popup && target.RawQuery == "" && target.Fragment == "" {
-			// Only the local WebView can report a locale; this never executes a command.
-			application.InvokeAsync(func() { d.setTrayLanguage(target.Path) })
+		presentation, working, reportsWork := strings.Cut(target.RawQuery, "&working=")
+		if reportsWork && (presentation == "" || working != "0" && working != "1") {
+			return false
+		}
+		appearance, layers, stacked := strings.Cut(presentation, "&scrims=")
+		depth := 0
+		if stacked {
+			n, err := strconv.Atoi(layers)
+			if err != nil || n < 0 || n > maxChromeScrims || strconv.Itoa(n) != layers || appearance == "" {
+				return false
+			}
+			depth = n
+		}
+		if d.base != nil && target.Scheme == d.base.Scheme && target.Host == d.base.Host && !popup && target.Fragment == "" &&
+			(appearance == "" || appearance == "appearance=dark" || appearance == "appearance=light") &&
+			trayLanguage(strings.TrimPrefix(target.Path, localePath)) != "" {
+			// The local WebView may report presentation preferences, not window commands.
+			application.InvokeAsync(func() {
+				d.setTrayLanguage(target.Path)
+				if d.setChromeAppearance != nil && appearance != "" {
+					d.setChromeAppearance(appearance == "appearance=dark", depth, working == "1")
+				}
+			})
 		}
 		return false
 	}

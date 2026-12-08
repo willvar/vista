@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import lightMark from './brand/mark-light.svg'
 import darkMark from './brand/mark-dark.svg'
+import activity from './brand/activity.svg?no-inline'
+defineProps<{ animated?: boolean }>()
 </script>
 
 <template>
   <span class="vista-mark" aria-hidden="true">
-    <img class="vista-mark-light" :src="lightMark" alt="" />
-    <img class="vista-mark-dark" :src="darkMark" alt="" />
+    <img v-if="animated" class="vista-mark-activity" :src="activity" alt="" />
+    <template v-else>
+      <img class="vista-mark-light" :src="lightMark" alt="" />
+      <img class="vista-mark-dark" :src="darkMark" alt="" />
+    </template>
   </span>
 </template>
 

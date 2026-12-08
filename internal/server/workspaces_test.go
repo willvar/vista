@@ -182,6 +182,9 @@ func TestDeleteWorkspaceClosesOnlyIdleTargetAndPublishesRegistry(t *testing.T) {
 	if !slices.Equal(point.Workspaces, want) || point.Revisions["workspaces"] != before.Revisions["workspaces"]+1 || point.Revisions[legacyWorkspaceTopic] != point.Revisions["workspaces"] {
 		t.Fatalf("wrong committed workspace event: %#v", point)
 	}
+	if point.Activity != nil {
+		t.Fatal("a registry-only snapshot should not read execution activity")
+	}
 	offscreen, err := app.stateUpdateScoped(ctx, "localhost", before, map[string]bool{}, nil)
 	must(err)
 	if offscreen.Workspaces != nil || offscreen.Revisions["workspaces"] != point.Revisions["workspaces"] {

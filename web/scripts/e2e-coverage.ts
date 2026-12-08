@@ -55,8 +55,10 @@ const groups: Record<string, string[]> = {
   contextHeader: ['resource-storage', 'settings-navigation'],
   schedules: ['schedules'],
   sidebar: ['schedules', 'workspaces', 'drawer-swipe', 'sidebar-width', 'settings-navigation'],
+  desktopCaption: ['modal-header'],
 }
 const consumers: [RegExp, string[]][] = [
+  [/^web\/src\/DesktopTitlebar\.vue$/, ['desktopCaption']],
   [/^web\/src\/(?:MessageUsage\.vue|ui\/replyUsagePreferences\.ts|pages\/SettingsPage\.vue)$|^internal\/store\/reply_timing\.go$/, ['replyUsage']],
   [/^web\/(?:index\.html|src\/(?:VistaMark\.vue|VistaStartupMark\.vue|brand\/))/, ['state-sync', 'appearance', 'about']],
   [/^web\/src\/(?:pages\/ConversationPage\.vue|composables\/useWorkspace\.ts)$/, ['conversation', 'sessions', 'sidebar']],

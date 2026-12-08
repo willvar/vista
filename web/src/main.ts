@@ -6,6 +6,7 @@ import { createApp, defineComponent, h } from 'vue'
 import { createRouter, createWebHistory, RouterView, useRoute, type RouteRecordRaw } from 'vue-router'
 import App from './App.vue'
 import AppProvider from './AppProvider.vue'
+import DesktopTitlebar from './DesktopTitlebar.vue'
 import { workspaceHome, workspaceIdPattern, routeWorkspaceId } from './client/workspaceScope'
 import MessageFilePreview from './MessageFilePreview.vue'
 import ConversationPage from './pages/ConversationPage.vue'
@@ -53,5 +54,5 @@ const router = createRouter({ history: createWebHistory(), routes: [{
 // Reject a partially matched or noncanonical prefix.
 router.beforeEach(to => !(to.params.workspacePrefix || to.params.workspaceId) || routeWorkspaceId(to.params) !== 'default' || '/')
 installAssetRecovery(router)
-const Root = { render: () => h(AppProvider, null, { default: () => [h(RouterView), h(MessageFilePreview)] }) }
+const Root = { render: () => h(AppProvider, null, { default: () => [h(DesktopTitlebar), h(RouterView), h(MessageFilePreview)] }) }
 initializeLanguage().then(() => createApp(Root).use(router).use(i18n).mount('#app')).catch(showBootFailure)

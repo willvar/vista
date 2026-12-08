@@ -67,8 +67,8 @@ a {
   min-width: var(--button-icon-size);
   height: var(--button-icon-size);
   padding: 0;
-  border-radius: 8px;
-  font-size: 18px;
+  border-radius: var(--control-radius);
+  font-size: var(--button-icon-glyph-size);
   line-height: 1;
 }
 .conversation-header small,.welcome-intro>small {
@@ -1614,6 +1614,9 @@ body {
   min-height: 40px;
   padding: 0 8px;
   margin-bottom: 20px;
+}
+@media (min-width: 831px) {
+  :root[data-vista-quiet-titlebar] .sidebar-brand { display: none; }
 }
 .brand-home {
   display: flex;

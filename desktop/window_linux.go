@@ -72,6 +72,7 @@ func (d *desktop) open(address string) *application.WebviewWindow {
 	})
 	w.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) { d.hideOnClose(w, event) })
 	var once sync.Once
+	var hasTitlebar bool // Native UI thread only.
 	w.OnWindowEvent(events.Linux.WindowLoadFinished, func(_ *application.WindowEvent) {
 		once.Do(func() {
 			application.InvokeSync(func() {
@@ -84,11 +85,30 @@ func (d *desktop) open(address string) *application.WebviewWindow {
 				if !d.appearanceInitialized {
 					d.syncSystemAppearance()
 				}
+				if w == d.home && owner.pending == nil {
+					g, _ := linuxGTK() // attachNavigation already loaded GTK.
+					hasTitlebar = g.installTitlebar(w.NativeWindow(), d.app.Env.IsDarkMode())
+					if hasTitlebar {
+						d.setChromeAppearance = func(dark bool, depth int, moving bool) {
+							if window := w.NativeWindow(); window != nil {
+								g.titlebar.updateAppearance(window, dark, depth)
+								g.titlebar.updateLoading(moving)
+							}
+						}
+					}
+				}
 				w.SetURL(address)
 				if owner.pending == nil && (w != d.home || !d.startInTray) {
 					w.Show()
 				}
 			})
+		})
+		application.InvokeSync(func() {
+			if !hasTitlebar || d.base == nil {
+				return
+			}
+			origin, _ := json.Marshal(d.base.Scheme + "://" + d.base.Host)
+			w.ExecHostJS(`if(location.origin===` + string(origin) + `){document.documentElement.setAttribute('data-vista-quiet-titlebar','activity');window.dispatchEvent(new Event('vista:quiet-titlebar-ready'));}`)
 		})
 	})
 	return w

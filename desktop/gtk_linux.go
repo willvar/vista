@@ -42,6 +42,7 @@ type linuxGTKAPI struct {
 	decide, release uintptr
 	views           sync.Map // native WebKit view -> *linuxView; removed by the signal closure's destroy callback
 	linuxDownloads
+	titlebar *linuxTitlebar
 }
 
 // GLib's GList and GValue layouts. The value is used only for a gboolean, and
@@ -97,6 +98,7 @@ func loadLinuxGTK() (*linuxGTKAPI, error) {
 		_ = purego.Dlclose(lib)
 		return nil, err
 	}
+	g.titlebar = bindLinuxTitlebar(lib)
 	return g, nil
 }
 

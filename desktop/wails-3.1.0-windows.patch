@@ -9,7 +9,7 @@
 @@ -356,0 +357,4 @@
 +	// Enforce the host navigation policy before the first document and on controller recovery.
 +	// Setting a policy also disables the WebView2 page message channel.
-+	NavigationPolicy func(uri string, popup, userInitiated bool) bool
++	NavigationPolicy func(uri string, popup, userInitiated, mainFrame bool) bool
 +
 --- a/pkg/application/webview_window_windows.go
 +++ b/pkg/application/webview_window_windows.go
@@ -21,6 +21,12 @@
 +		if err := installNavigationPolicy(chromium.GetController(), opts.NavigationPolicy); err != nil {
 +			return w.setupChromiumConfigError(recovering, err)
 +		}
++	}
+@@ -2879 +2887,4 @@
+-	w.setNonClientHitTestRegions(nil)
++	// The host policy clears regions only for an accepted document load.
++	if w.parent.options.Windows.NavigationPolicy == nil {
++		w.setNonClientHitTestRegions(nil)
 +	}
 --- a/pkg/application/systemtray_windows.go
 +++ b/pkg/application/systemtray_windows.go
@@ -88,7 +94,7 @@
 +
 +// Both Wails bindings describe the same ICoreWebView2 ABI. The controller's
 +// owning STA registers the policy and the event sources retain the callbacks.
-+func installNavigationPolicy(controller *edge.ICoreWebView2Controller, policy func(string, bool, bool) bool) error {
++func installNavigationPolicy(controller *edge.ICoreWebView2Controller, policy func(string, bool, bool, bool) bool) error {
 +	if controller == nil {
 +		return errors.New("missing WebView2 controller")
 +	}
@@ -111,7 +117,7 @@
 +			uri, err := a.GetUri()
 +			clicked, clickErr := a.GetIsUserInitiated()
 +			redirected, redirectErr := a.GetIsRedirected()
-+			if err != nil || !policy(uri, false, mainFrame && clickErr == nil && redirectErr == nil && clicked && !redirected) {
++			if err != nil || !policy(uri, false, mainFrame && clickErr == nil && redirectErr == nil && clicked && !redirected, mainFrame && redirectErr == nil && !redirected) {
 +				if a.PutCancel(true) != nil {
 +					return 0x80004005
 +				}
@@ -129,7 +135,7 @@
 +		uri, err := a.GetUri()
 +		clicked, clickErr := a.GetIsUserInitiated()
 +		if err == nil && clickErr == nil && clicked {
-+			policy(uri, true, true)
++			policy(uri, true, true, false)
 +		}
 +		return 0
 +	}))
@@ -147,4 +153,28 @@
 +		return err
 +	}
 +	return nil
++}
+--- /dev/null
++++ b/pkg/application/vista_caption_windows.go
+@@ -0,0 +1,21 @@
++//go:build windows && !server
++
++package application
++
++// SetVistaCaptionRegions installs host-validated client-pixel rectangles
++// without accepting general WebView-to-host messages.
++func (w *WebviewWindow) SetVistaCaptionRegions(drag, maximize [4]int) {
++	InvokeSync(func() {
++		if w.impl == nil || w.isDestroyed() {
++			return
++		}
++		if drag == [4]int{} || maximize == [4]int{} {
++			w.impl.setNonClientHitTestRegions(nil)
++			return
++		}
++		w.impl.setNonClientHitTestRegions([]nonClientHitTestRegion{
++			{Kind: nonClientHitTestKindCaption, Left: drag[0], Top: drag[1], Right: drag[2], Bottom: drag[3]},
++			{Kind: nonClientHitTestKindMaximize, Left: maximize[0], Top: maximize[1], Right: maximize[2], Bottom: maximize[3]},
++		})
++	})
 +}

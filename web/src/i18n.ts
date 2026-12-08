@@ -1,4 +1,7 @@
+import { ref, watch } from 'vue'
 import { createI18n } from 'vue-i18n'
+import { resolvedAppearance } from './ui/appearance'
+import { animateVistaMark } from './state/vistaActivity'
 import { loadLocaleMessages } from './i18n/loaders.ts'
 import { pluralRules } from './i18n/plurals.ts'
 import { browserLanguage, isLanguagePreference, languageInfo, type LanguagePreference } from './i18n/languages.ts'
@@ -22,19 +25,40 @@ function effectiveLanguage(preference: LanguagePreference) {
 
 export const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: {}, pluralRules })
 let languageRevision = 0
-let trayLocaleURL = ''
+let desktopPresentationURL = ''
 let currentCatalog = ''
+let scrimObserver: MutationObserver | undefined
+export const desktopChromeScrims = ref(0)
 
-function syncDesktopLanguage() {
+// Modal renders its backdrops directly in body. Observe those nodes only, not
+// the chat subtree, and count the open layers while their fade runs natively.
+function desktopScrimDepth() {
+  const masks = Array.from(document.body.children).filter(node => node.classList.contains('ui-modal-mask'))
+  scrimObserver ??= new MutationObserver(syncDesktopPresentation)
+  scrimObserver.disconnect()
+  scrimObserver.observe(document.body, { childList: true })
+  for (const mask of masks) scrimObserver.observe(mask, { attributes: true, attributeFilter: ['data-state'] })
+  return Math.min(16, masks.filter(mask => mask.getAttribute('data-state') === 'open').length)
+}
+
+function syncDesktopPresentation() {
   const wails = (window as Window & { _wails?: { flags?: { vistaDesktopLocaleOrigin?: unknown } } })._wails
   if (wails?.flags?.vistaDesktopLocaleOrigin !== window.location.origin || !currentCatalog) return
-  const url = `${window.location.origin}/__vista_desktop_locale/${currentCatalog}`
-  if (url === trayLocaleURL) return
-  trayLocaleURL = url
+  const chrome = document.documentElement.getAttribute('data-vista-quiet-titlebar')
+  const webCaption = chrome === 'windows' || chrome === 'macos'
+  if (webCaption) desktopChromeScrims.value = desktopScrimDepth()
+  const appearance = chrome === null || webCaption ? '' : `?appearance=${resolvedAppearance.value}`
+  const scrims = chrome === 'scrim' || chrome === 'activity' ? `&scrims=${desktopScrimDepth()}` : ''
+  const working = chrome === 'activity' ? `&working=${animateVistaMark.value ? 1 : 0}` : ''
+  const url = `${window.location.origin}/__vista_desktop_locale/${currentCatalog}${appearance}${scrims}${working}`
+  if (url === desktopPresentationURL) return
+  desktopPresentationURL = url
   // The desktop's existing navigation policy consumes this; there is no native bridge.
   window.location.assign(url)
 }
-window.addEventListener('wails:runtime-config-ready', syncDesktopLanguage)
+window.addEventListener('wails:runtime-config-ready', syncDesktopPresentation)
+window.addEventListener('vista:quiet-titlebar-ready', syncDesktopPresentation)
+watch([resolvedAppearance, animateVistaMark], syncDesktopPresentation)
 
 async function applyLanguage(preference: LanguagePreference, persist: boolean) {
   const revision = ++languageRevision
@@ -52,7 +76,7 @@ async function applyLanguage(preference: LanguagePreference, persist: boolean) {
   i18n.global.locale.value = language
   currentCatalog = languageInfo(language).catalog
   document.documentElement.lang = language
-  syncDesktopLanguage()
+  syncDesktopPresentation()
 }
 
 export function initializeLanguage() { return applyLanguage(readLanguagePreference(), false) }

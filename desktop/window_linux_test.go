@@ -18,8 +18,10 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/ebitengine/purego"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"vista/web"
 )
 
 const windowRecoveryChild = "VISTA_TEST_WINDOW_RECOVERY_CHILD"
@@ -148,16 +150,17 @@ func checkGTKWindowRecovery() error {
 let requested = false;
 function update() {
   const flags = window._wails?.flags;
-  if (!flags || flags.vistaLoginToken !== 'native-test') return;
+  if (!flags || flags.vistaLoginToken !== 'native-test' || !document.documentElement.hasAttribute('data-vista-quiet-titlebar')) return;
   const bridge = Boolean(window.webkit?.messageHandlers?.external);
   if (flags.vistaLoginEnabled === true) {
-    fetch('/login-feedback?enabled=true&bridge='+bridge).then(()=>location.assign('/__vista_desktop_locale/zh-CN'));
+    fetch('/login-feedback?enabled=true&bridge='+bridge).then(()=>location.assign('/__vista_desktop_locale/zh-CN?appearance=dark'));
   } else if (!requested) {
     requested = true;
     fetch('/ready?bridge='+bridge+'&dark='+matchMedia('(prefers-color-scheme:dark)').matches).then(()=>location.assign('/__vista_desktop_login/native-test/enable'));
   }
 }
 window.addEventListener('wails:runtime-config-ready', update);
+window.addEventListener('vista:quiet-titlebar-ready', update);
 update();
 </script>`)
 	}))
@@ -266,6 +269,233 @@ func verifyGTKNavigation(d *desktop, loaded, loginFeedback <-chan string, foreig
 	}
 }
 
+// Exercise GTK's actual caption buttons in the existing Wayland fixture.
+func gtkTitlebarActions(d *desktop) (func(string) bool, func(), error) {
+	lib, err := purego.Dlopen("libgtk-3.so.0", purego.RTLD_NOW|purego.RTLD_LOCAL)
+	if err != nil {
+		return nil, nil, err
+	}
+	release := func() { _ = purego.Dlclose(lib) }
+	g, err := linuxGTK()
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	var titlebar, style func(unsafe.Pointer) unsafe.Pointer
+	var height func(unsafe.Pointer) int32
+	var allocation func(unsafe.Pointer, *[4]int32)
+	var hasClass func(unsafe.Pointer, string) int32
+	var hasInputWindow, focusOnClick, canFocus func(unsafe.Pointer) int32
+	var overlayPassThrough func(unsafe.Pointer, unsafe.Pointer) int32
+	var each func(unsafe.Pointer, uintptr, unsafe.Pointer)
+	var click func(unsafe.Pointer)
+	var imageType func() uintptr
+	var imagePixbuf func(unsafe.Pointer) unsafe.Pointer
+	var pixbufWidth, pixbufHeight func(unsafe.Pointer) int32
+	for name, fn := range map[string]any{
+		"gtk_window_get_titlebar": &titlebar, "gtk_widget_get_style_context": &style,
+		"gtk_widget_get_allocated_height": &height, "gtk_style_context_has_class": &hasClass,
+		"gtk_container_forall": &each, "gtk_button_clicked": &click,
+		"gtk_widget_get_allocation": &allocation,
+		"gtk_widget_get_has_window": &hasInputWindow, "gtk_overlay_get_overlay_pass_through": &overlayPassThrough,
+		"gtk_widget_get_focus_on_click": &focusOnClick, "gtk_widget_get_can_focus": &canFocus,
+		"gtk_image_get_type": &imageType, "gtk_image_get_pixbuf": &imagePixbuf,
+		"gdk_pixbuf_get_width": &pixbufWidth, "gdk_pixbuf_get_height": &pixbufHeight,
+	} {
+		purego.RegisterLibFunc(fn, lib, name)
+	}
+	var bar unsafe.Pointer
+	var barHeight int32
+	var dark bool
+	application.InvokeSync(func() {
+		bar = titlebar(d.home.NativeWindow())
+		if bar != nil && hasClass(style(bar), "vista-titlebar") != 0 {
+			barHeight = height(bar)
+			dark = hasClass(style(bar), "vista-dark") != 0
+		}
+	})
+	tokens, err := web.WindowCaptionStyle()
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	wantHeight := int32(tokens.Button + 2*tokens.PaddingBlock + 1)
+	if barHeight != wantHeight || !dark {
+		release()
+		return nil, nil, fmt.Errorf("expected a %dpx Modal-height titlebar with the WebView's dark appearance, got height=%d dark=%t", wantHeight, barHeight, dark)
+	}
+	if err := verifyGTKTitlebarScrims(d, lib, bar); err != nil {
+		release()
+		return nil, nil, err
+	}
+	if err := verifyGTKTitlebarMotion(d, lib, g.titlebar); err != nil {
+		release()
+		return nil, nil, err
+	}
+	var buttons map[string]unsafe.Pointer
+	var mark [2]int32
+	var scrim unsafe.Pointer
+	var visit uintptr
+	visit = purego.NewCallback(func(widget, _ unsafe.Pointer) {
+		ctx := style(widget)
+		if hasClass(ctx, "vista-titlebar-scrim") != 0 {
+			scrim = widget
+		} else if hasClass(ctx, "vista-caption") != 0 {
+			buttons[g.titlebar.widgetName(widget)] = widget
+		} else if g.isA(widget, imageType()) != 0 {
+			if pixbuf := imagePixbuf(widget); pixbuf != nil {
+				mark = [2]int32{pixbufWidth(pixbuf), pixbufHeight(pixbuf)}
+			}
+		} else if g.isA(widget, g.containerType()) != 0 {
+			each(widget, visit, nil)
+		}
+	})
+	var clickThrough bool
+	var unexpectedFocus string
+	application.InvokeSync(func() {
+		buttons = make(map[string]unsafe.Pointer)
+		each(bar, visit, nil)
+		clickThrough = scrim != nil && hasInputWindow(scrim) == 0 && overlayPassThrough(bar, scrim) != 0
+		for name, button := range buttons {
+			if focusOnClick(button) != 0 || canFocus(button) == 0 {
+				unexpectedFocus = name
+				break
+			}
+		}
+	})
+	if unexpectedFocus != "" {
+		release()
+		return nil, nil, fmt.Errorf("caption %s must support keyboard focus without grabbing focus on pointer clicks", unexpectedFocus)
+	}
+	if !clickThrough {
+		release()
+		return nil, nil, errors.New("the titlebar scrim must be windowless and pass pointer input to the controls below")
+	}
+	if mark != [2]int32{18, 15} {
+		release()
+		return nil, nil, fmt.Errorf("expected a tight, proportional Vista mark with longest edge 18, got %v", mark)
+	}
+	press := func(name string) (found bool) {
+		application.InvokeSync(func() {
+			buttons = make(map[string]unsafe.Pointer)
+			each(bar, visit, nil)
+			if len(buttons) != 3 || buttons[name] == nil {
+				return
+			}
+			var previous [4]int32
+			for i, key := range []string{"minimize", "maximize", "close"} {
+				var box [4]int32
+				if buttons[key] == nil {
+					return
+				}
+				allocation(buttons[key], &box)
+				if box[2] != 32 || box[3] != 32 || i > 0 && (box[0]-previous[0] != 36 || box[1] != previous[1]) {
+					return
+				}
+				previous = box
+			}
+			found = true
+			click(buttons[name])
+		})
+		return
+	}
+	return press, release, nil
+}
+
+// Sample the real GTK titlebar, including its child layers, after WebKit's
+// protected presentation navigation. A class assertion alone cannot prove dimming.
+func verifyGTKTitlebarScrims(d *desktop, lib uintptr, bar unsafe.Pointer) error {
+	var surface func(int32, int32, int32) unsafe.Pointer
+	var context func(unsafe.Pointer) unsafe.Pointer
+	var draw func(unsafe.Pointer, unsafe.Pointer)
+	var translate func(unsafe.Pointer, float64, float64)
+	var flush, destroy, destroySurface func(unsafe.Pointer)
+	var data func(unsafe.Pointer) *uint32
+	for name, fn := range map[string]any{
+		"cairo_image_surface_create": &surface, "cairo_create": &context,
+		"gtk_widget_draw": &draw, "cairo_translate": &translate,
+		"cairo_surface_flush": &flush, "cairo_destroy": &destroy,
+		"cairo_surface_destroy": &destroySurface, "cairo_image_surface_get_data": &data,
+	} {
+		purego.RegisterLibFunc(fn, lib, name)
+	}
+	g, err := linuxGTK()
+	if err != nil {
+		return err
+	}
+	sample := func() (pixel uint32) {
+		application.InvokeSync(func() {
+			s := surface(0, 1, 1) // CAIRO_FORMAT_ARGB32
+			defer destroySurface(s)
+			cr := context(s)
+			defer destroy(cr)
+			translate(cr, -float64(g.titlebar.width(bar)/2), -float64(g.titlebar.height(bar)/2))
+			draw(bar, cr)
+			flush(s)
+			pixel = *data(s)
+		})
+		return pixel
+	}
+	near := func(got, want uint32) bool {
+		for shift := 0; shift < 32; shift += 8 {
+			diff := int(got>>shift&255) - int(want>>shift&255)
+			if diff < -1 || diff > 1 {
+				return false
+			}
+		}
+		return true
+	}
+	for _, frame := range []struct {
+		theme string
+		depth int
+		color uint32
+	}{
+		{"dark", 0, 0xff2c2c2e}, {"dark", 1, 0xff1d1d1e}, {"dark", 2, 0xff131313},
+		{"dark", 1, 0xff1d1d1e}, {"dark", 0, 0xff2c2c2e},
+		{"light", 1, 0xffcfd5dd}, {"dark", 0, 0xff2c2c2e},
+	} {
+		path := fmt.Sprintf("%szh-CN?appearance=%s&scrims=%d", localePath, frame.theme, frame.depth)
+		d.home.ExecHostJS(fmt.Sprintf("location.assign(%q)", path))
+		for until := time.Now().Add(2 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			got := sample()
+			if near(got, frame.color) {
+				break
+			}
+			if time.Now().After(until) {
+				return fmt.Errorf("native %s titlebar at scrim depth %d: pixel %08x, want %08x", frame.theme, frame.depth, got, frame.color)
+			}
+		}
+	}
+	return nil
+}
+
+func verifyGTKTitlebarMotion(d *desktop, lib uintptr, caption *linuxTitlebar) error {
+	var selected func(unsafe.Pointer) unsafe.Pointer
+	purego.RegisterLibFunc(&selected, lib, "gtk_stack_get_visible_child")
+	for _, moving := range []bool{true, false} {
+		path := fmt.Sprintf("%szh-CN?appearance=dark&scrims=0&working=%d", localePath, map[bool]int{false: 0, true: 1}[moving])
+		d.home.ExecHostJS(fmt.Sprintf("location.assign(%q)", path))
+		for until := time.Now().Add(2 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			var correct bool
+			application.InvokeSync(func() {
+				child := selected(caption.markStack)
+				if moving {
+					correct = child == caption.markMotion && caption.markTick != 0 && caption.markFrame > 0 && caption.motion.period == 3_360_000
+				} else {
+					correct = child == caption.markIdle && caption.markTick == 0
+				}
+			})
+			if correct {
+				break
+			}
+			if time.Now().After(until) {
+				return fmt.Errorf("native loading mark did not reach moving=%t", moving)
+			}
+		}
+	}
+	return nil
+}
+
 func exerciseGTKWindow(d *desktop) error {
 	visible := func(want bool) bool {
 		for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(25 * time.Millisecond) {
@@ -279,8 +509,15 @@ func exerciseGTKWindow(d *desktop) error {
 	if !visible(true) {
 		return errors.New("the desktop window did not show")
 	}
+	press, release, err := gtkTitlebarActions(d)
+	if err != nil {
+		return err
+	}
+	defer release()
 	application.InvokeSync(func() { d.trayAvailability(true) })
-	d.home.Close()
+	if !press("close") {
+		return errors.New("the Vista titlebar did not provide all three window controls")
+	}
 	if !visible(false) {
 		return errors.New("closing with a tray did not hide the desktop window")
 	}
@@ -300,8 +537,10 @@ func exerciseGTKWindow(d *desktop) error {
 	application.InvokeSync(func() {
 		d.recordWindow(d.home)
 		width, height = d.presentation.Width, d.presentation.Height
-		d.home.Maximise()
 	})
+	if !press("maximize") {
+		return errors.New("the Vista maximize control did not survive reopening")
+	}
 	for end := time.Now().Add(3 * time.Second); ; time.Sleep(25 * time.Millisecond) {
 		var state presentation
 		application.InvokeSync(func() { d.recordWindow(d.home); state = d.presentation })
@@ -309,10 +548,19 @@ func exerciseGTKWindow(d *desktop) error {
 			if width < 320 || state.Width != width || state.Height != height {
 				return errors.New("maximizing replaced the remembered normal size")
 			}
-			return nil
+			break
 		}
 		if time.Now().After(end) {
 			return errors.New("native maximization was not recorded")
 		}
 	}
+	if !press("maximize") {
+		return errors.New("the Vista restore control is missing")
+	}
+	for end := time.Now().Add(3 * time.Second); d.home.IsMaximised(); time.Sleep(25 * time.Millisecond) {
+		if time.Now().After(end) {
+			return errors.New("the Vista restore control did not unmaximize the window")
+		}
+	}
+	return nil
 }

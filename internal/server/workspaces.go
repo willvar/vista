@@ -135,6 +135,40 @@ func (p *workspaces) scopedApps() []*App {
 	return out
 }
 
+// A sibling only needs the device-wide activity bit, not the other workspace's
+// session list or worker metrics. Use the existing coalesced state stream.
+func (p *workspaces) bindActivity(app *App) {
+	app.updates.mu.Lock()
+	defer app.updates.mu.Unlock()
+	app.updates.onStatus = func() {
+		for _, sibling := range p.scopedApps() {
+			if sibling != app {
+				sibling.updates.notify("activity")
+			}
+		}
+	}
+}
+
+func (a *App) hasSessionActivity(ctx context.Context) (bool, error) {
+	active, err := a.store.HasSessionActivity(ctx)
+	if err != nil || active || a.workspaces == nil {
+		return active, err
+	}
+	for _, sibling := range a.workspaces.scopedApps() {
+		if sibling == a || sibling.ctx.Err() != nil {
+			continue
+		}
+		active, err := sibling.store.HasSessionActivity(ctx)
+		if err != nil && sibling.ctx.Err() != nil {
+			continue
+		}
+		if err != nil || active {
+			return active, err
+		}
+	}
+	return false, nil
+}
+
 func (p *workspaces) notify() {
 	for _, a := range p.scopedApps() {
 		a.updates.notify("workspaces", legacyWorkspaceTopic)

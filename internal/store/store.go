@@ -189,14 +189,22 @@ type Counts struct {
 	Jobs    int
 }
 
+const activeSessionWork = `EXISTS(SELECT 1 FROM runs r WHERE r.session_id=s.id AND r.status='running')
+  OR EXISTS(SELECT 1 FROM jobs j WHERE j.session_id=s.id AND j.status IN ('starting','running'))
+  OR EXISTS(SELECT 1 FROM agent_tasks t WHERE t.session_id=s.id AND t.status='started')`
+
+func (s *Store) HasSessionActivity(ctx context.Context) (bool, error) {
+	var active bool
+	err := s.orm.WithContext(ctx).Raw(`SELECT EXISTS(SELECT 1 FROM sessions s WHERE ` + activeSessionWork + `)`).Row().Scan(&active)
+	return active, err
+}
+
 func (s *Store) SessionCounts(ctx context.Context) (Counts, error) {
 	var c Counts
 	// Multiple physical histories are still one conversation for capacity.
 	err := s.orm.WithContext(ctx).Raw(`WITH conversations AS (
  SELECT COALESCE(b.root_id,s.id) AS root, MAX(s.is_open) AS open,
- MAX(EXISTS(SELECT 1 FROM runs r WHERE r.session_id=s.id AND r.status='running')
-  OR EXISTS(SELECT 1 FROM jobs j WHERE j.session_id=s.id AND j.status IN ('starting','running'))
-  OR EXISTS(SELECT 1 FROM agent_tasks t WHERE t.session_id=s.id AND t.status='started')) AS running
+ MAX(`+activeSessionWork+`) AS running
  FROM sessions s LEFT JOIN conversation_branches b ON b.branch_id=s.id
  GROUP BY COALESCE(b.root_id,s.id)
  ) SELECT COUNT(*),COALESCE(SUM(open),0),COALESCE(SUM(running),0) FROM conversations`).

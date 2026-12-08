@@ -517,6 +517,48 @@ test('Same tab workspace switching retains the document, draft, and running work
 })
 
 
+test('the Vista mark follows work in a different workspace and respects reduced motion @desktop-only', async ({ page, vista }) => {
+  const session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Activity in default workspace' }) })
+  const other = await vista.api('/workspaces', { method: 'POST', body: JSON.stringify({ name: 'Vista activity view' }) })
+  await page.goto(`${vista.origin}/workspaces/${other.id}/`)
+  const logo = page.locator('.brand-home .vista-mark')
+  const animated = logo.locator('.vista-mark-activity')
+  await expect(page.locator('.state-sync-loading')).toHaveCount(0)
+  await expect(logo.locator('.vista-mark-light, .vista-mark-dark').filter({ visible: true })).toBeVisible()
+  const release = vista.pauseModelReplies(true)
+  try {
+    await vista.api(`/sessions/${session.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Work in the other workspace' }) })
+    await expect(animated).toBeVisible()
+    await expect.poll(() => animated.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(16)
+    const asset = await page.request.get(await animated.evaluate(image => (image as HTMLImageElement).currentSrc))
+    expect(asset.ok()).toBeTruthy()
+    const svg = await asset.text()
+    expect(svg).toContain('dur="3.36s" repeatCount="indefinite"')
+    const reports: string[] = []
+    await page.route('**/__vista_desktop_locale/**', async route => {
+      const working = new URL(route.request().url()).searchParams.get('working')
+      if (working !== null) reports.push(working)
+      await route.fulfill({ status: 204 })
+    })
+    await page.evaluate(() => {
+      Reflect.set(window, '_wails', { flags: { vistaDesktopLocaleOrigin: location.origin } })
+      document.documentElement.setAttribute('data-vista-quiet-titlebar', 'activity')
+      window.dispatchEvent(new Event('vista:quiet-titlebar-ready'))
+    })
+    await expect.poll(() => reports.at(-1)).toBe('1')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(animated).toHaveCount(0)
+    await expect.poll(() => reports.at(-1)).toBe('0')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await expect(animated).toHaveCount(1)
+    await expect.poll(() => reports.at(-1)).toBe('1')
+    release()
+    await expect(animated).toHaveCount(0)
+    await expect.poll(() => reports.at(-1)).toBe('0')
+  } finally { release() }
+})
+
+
 test('workspace loading does not shift the workspace', { tag: '@responsive' }, async ({ page, vista, isMobile }) => {
   const profile = await vista.api('/workspaces', { method: 'POST', body: JSON.stringify({ name: 'Research' }) })
   const address = `${vista.origin}/workspaces/${profile.id}`

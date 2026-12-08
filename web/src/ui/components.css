@@ -116,7 +116,7 @@ a.ui-btn { text-decoration: none; }
 .ui-modal-container { position: relative; width: 100%; padding: 20px 24px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: var(--modal-shadow); outline: none; font-size: var(--font-size-body); }
 .ui-modal-container:focus-visible { outline: none; }
 .ui-modal-header { display: flex; flex: none; align-items: center; gap: 12px; margin-bottom: 16px; }
-.ui-modal-title { flex: 1; min-width: 0; margin: 0; outline: none; overflow-wrap: anywhere; font: inherit; font-size: 18px; font-weight: 600; line-height: 1.5; }
+.ui-modal-title { flex: 1; min-width: 0; margin: 0; outline: none; overflow-wrap: anywhere; font: inherit; font-size: var(--modal-title-size); font-weight: var(--modal-title-weight); line-height: 1.5; }
 .ui-modal-header-actions { display: flex; flex: none; align-items: center; gap: 4px; }
 .ui-modal-header .icon-button:not(:disabled) { color: var(--muted); }
 .ui-modal-body { min-width: 0; line-height: 1.6; }

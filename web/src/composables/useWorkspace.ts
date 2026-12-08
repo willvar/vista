@@ -12,6 +12,7 @@ import { useInteractionPreferences } from './useInteractionPreferences'
 import { isPlainEscape } from './useEscape'
 import { quoteStoragePrefix } from '../state/quotedReply'
 import { trackActivity } from '../client/activity'
+import { vistaActivity } from '../state/vistaActivity'
 
 function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, compactHeight: Readonly<Ref<boolean>>) {
   const route = useRoute()
@@ -101,6 +102,7 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
   const stateSync = createWorkspaceSync({
     client, pagedSessions: true,
     status: value => { stateConnection.value = value },
+    activity: value => { if (scopeActive()) vistaActivity.value = value },
     metrics: value => {
       if (!serverStatus.value || Date.parse(value.sampledAt) >= Date.parse(serverStatus.value.sampledAt)) {
         revisions.status++
