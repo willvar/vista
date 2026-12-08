@@ -20,6 +20,8 @@ The device build is `.vista/ios/iphoneos/Vista.app` and targets iOS 17.4 or late
 
 ## Runtime boundaries
 
+- The native startup view follows the system appearance. It stays visible until the mounted WebUI can draw, without waiting for model availability. If the first page fails to load, tap **Retry**.
+
 - UIKit hosts WKWebView edge to edge, with the WebUI keeping controls in the safe area and UIKit resizing the view for the docked keyboard.
 - The Go service and Workers run in the app process. Workers preserve the existing protocol and Profile storage scope, but do not have independent process memory limits. The app uses iOS memory headroom for admission.
 - The WebView accesses the embedded frontend and existing HTTP/SSE API at the fixed `127.0.0.1:5186` loopback address. The native host installs the private HttpOnly cookie before navigation. The app has no public listener, port setting, or desktop restart control.

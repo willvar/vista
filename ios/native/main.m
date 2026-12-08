@@ -23,12 +23,16 @@ static BOOL vistaScrollTest(void) {
 @interface VistaController : UIViewController <WKNavigationDelegate, WKUIDelegate>
 @property(nonatomic, strong) WKWebView *web;
 @property(nonatomic, strong) NSURL *origin;
+@property(nonatomic, strong) UIView *startupCover;
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, strong) UIButton *retry;
 @property(nonatomic) BOOL preparing;
 @property(nonatomic) NSUInteger preparation;
 @property(nonatomic) BOOL backgrounded;
 @property(nonatomic) BOOL reloadAfterPrepare;
+@property(nonatomic) BOOL awaitingFirstScreen;
+- (void)showFirstScreen:(NSUInteger)attempt;
+- (void)showStartupLoadFailure;
 - (void)prepareVista;
 - (void)setVistaForeground:(BOOL)foreground;
 - (BOOL)isLocal:(NSURL *)url;
@@ -41,8 +45,13 @@ static BOOL vistaScrollTest(void) {
 @implementation VistaReconnectHandler
 - (void)userContentController:(WKUserContentController *)content didReceiveScriptMessage:(WKScriptMessage *)message {
     VistaController *controller = self.controller;
-    if (message.frameInfo.isMainFrame && message.webView == controller.web
-        && [controller isLocal:message.frameInfo.request.URL]) [controller prepareVista];
+    if (!message.frameInfo.isMainFrame || message.webView != controller.web
+        || ![controller isLocal:message.frameInfo.request.URL]) return;
+    if ([message.name isEqualToString:@"vistaPageReady"] && [message.body isKindOfClass:NSNumber.class]) {
+        [controller showFirstScreen:[(NSNumber *)message.body unsignedIntegerValue]];
+    } else if ([message.name isEqualToString:@"vistaReconnect"] && !controller.awaitingFirstScreen) {
+        [controller prepareVista];
+    }
 }
 @end
 
@@ -50,18 +59,22 @@ static BOOL vistaScrollTest(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.startupCover = [[UIView alloc] initWithFrame:self.view.bounds];
+    self.startupCover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.startupCover.backgroundColor = self.view.backgroundColor;
+    [self.view addSubview:self.startupCover];
     self.status = [[UILabel alloc] init];
     self.status.translatesAutoresizingMaskIntoConstraints = NO;
     self.status.text = NSLocalizedString(@"Starting Vista…", nil);
     self.status.textAlignment = NSTextAlignmentCenter;
     self.status.numberOfLines = 0;
-    [self.view addSubview:self.status];
+    [self.startupCover addSubview:self.status];
     self.retry = [UIButton buttonWithType:UIButtonTypeSystem];
     self.retry.translatesAutoresizingMaskIntoConstraints = NO;
     [self.retry setTitle:NSLocalizedString(@"Retry", nil) forState:UIControlStateNormal];
     [self.retry addTarget:self action:@selector(prepareVista) forControlEvents:UIControlEventTouchUpInside];
     self.retry.hidden = YES;
-    [self.view addSubview:self.retry];
+    [self.startupCover addSubview:self.retry];
     [NSLayoutConstraint activateConstraints:@[
         [self.status.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
         [self.status.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:20],
@@ -83,6 +96,7 @@ static BOOL vistaScrollTest(void) {
         // A pre-lock WebKit completion must not consume the next wakeup.
         self.preparation++;
         self.preparing = NO;
+        self.awaitingFirstScreen = NO;
     }
 }
 
@@ -90,7 +104,7 @@ static BOOL vistaScrollTest(void) {
     if (!self.isViewLoaded || self.backgrounded || self.preparing) return;
     self.preparing = YES;
     self.retry.hidden = YES;
-    if (!self.status.hidden) self.status.text = NSLocalizedString(@"Starting Vista…", nil);
+    if (!self.startupCover.hidden) self.status.text = NSLocalizedString(@"Starting Vista…", nil);
     NSUInteger preparation = ++self.preparation;
     NSString *home = NSHomeDirectory();
     NSString *release = UIDevice.currentDevice.systemVersion;
@@ -124,7 +138,8 @@ static BOOL vistaScrollTest(void) {
         self.status.text = portInUse
             ? NSLocalizedString(@"The local port Vista needs is in use. Close the other app using it and try again.", nil)
             : NSLocalizedString(@"Vista could not start.", nil);
-        self.status.hidden = NO;
+        self.awaitingFirstScreen = NO;
+        self.startupCover.hidden = NO;
         self.retry.hidden = NO;
         [self setNeedsStatusBarAppearanceUpdate];
         return;
@@ -134,12 +149,19 @@ static BOOL vistaScrollTest(void) {
     self.origin = url;
     if (!self.web) [self createWebView];
     WKWebView *web = self.web;
+    if (!self.startupCover.hidden) {
+        self.awaitingFirstScreen = YES;
+        // Readiness is signaled by the mounted page, not assumed after a delay.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (preparation == self.preparation && self.awaitingFirstScreen) [self showStartupLoadFailure];
+        });
+    }
     [web.configuration.websiteDataStore.httpCookieStore setCookie:cookie completionHandler:^{
         if (preparation != self.preparation) return;
         self.preparing = NO;
         BOOL reload = self.reloadAfterPrepare;
         self.reloadAfterPrepare = NO;
-        if (sameOrigin && !reload && !web.hidden && [self isLocal:web.URL]) {
+        if (sameOrigin && !reload && self.startupCover.hidden && [self isLocal:web.URL]) {
             // Reconnect after WebKit has the app cookie, not during suspension.
             [web evaluateJavaScript:@"window.dispatchEvent(new Event('vista:ios-resume'))" completionHandler:nil];
             return;
@@ -162,6 +184,7 @@ static BOOL vistaScrollTest(void) {
     VistaReconnectHandler *handler = [[VistaReconnectHandler alloc] init];
     handler.controller = self;
     [config.userContentController addScriptMessageHandler:handler name:@"vistaReconnect"];
+    [config.userContentController addScriptMessageHandler:handler name:@"vistaPageReady"];
     [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:
         @"window._vistaIOSApp = true;"
         "document.addEventListener('DOMContentLoaded', () => {"
@@ -186,8 +209,9 @@ static BOOL vistaScrollTest(void) {
     web.allowsBackForwardNavigationGestures = YES;
     web.scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     web.translatesAutoresizingMaskIntoConstraints = NO;
-    web.hidden = YES;
-    [self.view insertSubview:web belowSubview:self.status];
+    self.startupCover.hidden = NO;
+    web.accessibilityElementsHidden = YES;
+    [self.view insertSubview:web belowSubview:self.startupCover];
     UIKeyboardLayoutGuide *keyboard = self.view.keyboardLayoutGuide;
     keyboard.usesBottomSafeArea = NO;
     [NSLayoutConstraint activateConstraints:@[
@@ -203,7 +227,7 @@ static BOOL vistaScrollTest(void) {
 
 - (UIStatusBarStyle)preferredStatusBarStyle {
     CGFloat red, green, blue, alpha;
-    if ([self.web.themeColor getRed:&red green:&green blue:&blue alpha:&alpha]) {
+    if (self.startupCover.hidden && [self.web.themeColor getRed:&red green:&green blue:&blue alpha:&alpha]) {
         return red * .2126 + green * .7152 + blue * .0722 < .5 ? UIStatusBarStyleLightContent : UIStatusBarStyleDarkContent;
     }
     return UIStatusBarStyleDefault;
@@ -236,7 +260,13 @@ static BOOL vistaScrollTest(void) {
 
 - (void)webView:(WKWebView *)web decidePolicyForNavigationResponse:(WKNavigationResponse *)response
     decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
-    decide([self isLocal:response.response.URL] ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
+    BOOL local = [self isLocal:response.response.URL];
+    if (web == self.web && self.awaitingFirstScreen && response.isForMainFrame && local
+        && [response.response isKindOfClass:NSHTTPURLResponse.class]
+        && ((NSHTTPURLResponse *)response.response).statusCode >= 400) {
+        [self showStartupLoadFailure];
+        decide(WKNavigationResponsePolicyCancel);
+    } else decide(local ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
 }
 
 - (WKWebView *)webView:(WKWebView *)web createWebViewWithConfiguration:(WKWebViewConfiguration *)config
@@ -246,14 +276,44 @@ static BOOL vistaScrollTest(void) {
 }
 
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
-    self.status.hidden = YES;
-    web.hidden = NO;
+    if (web != self.web || !self.awaitingFirstScreen || self.backgrounded || ![self isLocal:web.URL]) return;
+    // The view is rendering under the native cover. Let the mounted page paint before removing it.
+    NSString *signal = [NSString stringWithFormat:
+        @"(() => {const root=document.documentElement;const ready=()=>{"
+         "if(!root.hasAttribute('data-vista-page-ready'))return;observer.disconnect();"
+         "requestAnimationFrame(()=>requestAnimationFrame(()=>window.webkit.messageHandlers.vistaPageReady.postMessage(%lu)));};"
+         "const observer=new MutationObserver(ready);observer.observe(root,{attributeFilter:['data-vista-page-ready']});ready();})();",
+         (unsigned long)self.preparation];
+    [web evaluateJavaScript:signal completionHandler:nil];
+}
+
+- (void)showFirstScreen:(NSUInteger)attempt {
+    if (attempt != self.preparation || !self.awaitingFirstScreen || self.backgrounded) return;
+    self.awaitingFirstScreen = NO;
+    self.web.accessibilityElementsHidden = NO;
+    self.startupCover.hidden = YES;
     [self setNeedsStatusBarAppearanceUpdate];
+#if VISTA_IOS_SMOKE
+    // The simulator must wait for the native handoff, not just Vue's mount marker.
+    [self.web evaluateJavaScript:@"document.documentElement.setAttribute('data-vista-ios-presented','')" completionHandler:nil];
+#endif
+}
+
+- (void)showStartupLoadFailure {
+    self.preparation++;
+    self.preparing = NO;
+    self.awaitingFirstScreen = NO;
+    self.reloadAfterPrepare = YES;
+    self.status.text = NSLocalizedString(@"Vista could not load.", nil);
+    self.retry.hidden = NO;
 }
 
 - (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    if (error.code == NSURLErrorCancelled || !web.hidden) return;
-    self.status.text = NSLocalizedString(@"Vista could not load. Close and reopen the app to retry.", nil);
+    if (web == self.web && self.awaitingFirstScreen && error.code != NSURLErrorCancelled) [self showStartupLoadFailure];
+}
+
+- (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    if (web == self.web && self.awaitingFirstScreen && error.code != NSURLErrorCancelled) [self showStartupLoadFailure];
 }
 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {

@@ -16,6 +16,8 @@ The installable preview is `.vista/android/Vista-Android-preview.apk` (Android 1
 
 ## Runtime boundaries
 
+- The native startup view follows the system appearance. It stays visible until the mounted WebUI can draw, without waiting for model availability. If the first page fails to load, tap **Retry**.
+
 - A native Android Activity hosts the system WebView. The WebView draws each page behind the transparent system bars. The host resizes for the keyboard and passes the remaining system bar and cutout insets to the WebUI so controls avoid them only once.
 - The foreground service launches the NDK-built Go executable installed from the APK. Its private stdin pipe signals shutdown; it reads the bound port and session token from stdout.
 - The Android build uses the existing C SQLite dependency through Bionic, with FTS5 and the same database schema. Desktop builds still use the pure-Go driver.

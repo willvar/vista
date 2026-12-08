@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <application android:label="Vista" android:icon="@mipmap/vista_launcher"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:theme="@style/VistaTheme"
         android:extractNativeLibs="true" android:allowBackup="false"
         android:networkSecurityConfig="@xml/network_security">
         <activity android:name=".VistaActivity" android:exported="true"

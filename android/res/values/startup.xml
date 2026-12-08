@@ -1,0 +1,9 @@
+<resources>
+    <color name="vista_startup_background">#ffffff</color>
+    <style name="VistaTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/vista_startup_background</item>
+        <item name="android:windowSplashScreenBackground">@color/vista_startup_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

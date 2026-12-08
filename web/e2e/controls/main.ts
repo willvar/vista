@@ -15,3 +15,5 @@ if (params.has('layer-navigation')) {
 } else {
   createApp(params.has('native-conversation-scroll') ? NativeConversationScroll : params.has('conversation-scroll') ? ConversationScroll : Controls).use(i18n).mount('#app')
 }
+
+document.documentElement.dataset.vistaPageReady = ''

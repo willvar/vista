@@ -20,6 +20,8 @@ make ios-app IOS_SDK=iphoneos
 
 ## 运行边界
 
+- 原生启动界面跟随系统外观。WebUI 挂载并可以绘制后才切换，不等待模型可用。首屏加载失败时可点「重试」。
+
 - UIKit 使用 WKWebView 边到边绘制。WebUI 让控件避开安全区，UIKit 在停靠式键盘出现时调整视图高度。
 - Go 服务和 Worker 共用应用进程。Worker 保留已有协议和 Profile 数据隔离，但没有独立的进程内存限制；应用按 iOS 提供的内存余量决定是否接受新工作。
 - WebView 通过固定的回环地址 `127.0.0.1:5186` 访问内置界面和原有 HTTP/SSE 接口。原生壳在导航前设置私有 HttpOnly Cookie。应用不开放公共监听，也不提供端口设置或桌面式重启入口。

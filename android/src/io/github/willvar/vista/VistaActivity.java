@@ -12,6 +12,7 @@ import android.content.ServiceConnection;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -60,6 +61,7 @@ public final class VistaActivity extends Activity {
     private volatile VistaService.Endpoint displayed;
     private OnBackInvokedCallback backCallback;
     private WebMessagePort hostStatePort;
+    private int startupPage;
     private Insets webSafeArea = Insets.NONE;
     private boolean composerFocused;
     private boolean pickerOpen;
@@ -158,6 +160,7 @@ public final class VistaActivity extends Activity {
         root.removeAllViews();
         WebView view = new WebView(this);
         view.setVisibility(View.INVISIBLE);
+        view.setBackgroundColor(getColor(R.color.vista_startup_background));
         web = view;
         displayed = endpoint;
         view.getSettings().setJavaScriptEnabled(true);
@@ -213,7 +216,7 @@ public final class VistaActivity extends Activity {
 
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 if (view == web) {
-                    view.setVisibility(View.INVISIBLE);
+                    if (view.getVisibility() != View.VISIBLE) waitForPage(view);
                     clearHostState();
                     finishFileSelection(null);
                 }
@@ -230,7 +233,6 @@ public final class VistaActivity extends Activity {
                         if (current != null && local.test(Uri.parse(current))) {
                             bindHostState(view, origin);
                             if (!safe.equals(webSafeArea)) view.evaluateJavascript(safeAreaScript(webSafeArea), null);
-                            view.setVisibility(View.VISIBLE);
                         }
                     });
                 }
@@ -240,12 +242,17 @@ public final class VistaActivity extends Activity {
                 if (view == web && request.isForMainFrame()) showStatus(R.string.failed);
             }
 
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                if (view == web && view.getVisibility() != View.VISIBLE && request.isForMainFrame()) showStatus(R.string.failed);
+            }
+
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 if (view == web) showStatus(R.string.failed);
                 return true;
             }
         });
         root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        waitForPage(view);
         // Set the HttpOnly cookie through Android, not a URL, JS bridge or the public listener.
         CookieManager.getInstance().setCookie(endpoint.origin + "/",
                 "vista_app=" + endpoint.token + "; Path=/; HttpOnly; SameSite=Strict", accepted -> {
@@ -318,6 +325,15 @@ public final class VistaActivity extends Activity {
                     composerFocused = "focused".equals(hint);
                 } else if ("light".equals(hint) || "dark".equals(hint)) {
                     setBarIconAppearance("light".equals(hint));
+                } else if ("page-ready".equals(hint) && view.getVisibility() != View.VISIBLE) {
+                    // Visibility changes only when WebView confirms a drawable frame.
+                    view.postVisualStateCallback(startupPage, new WebView.VisualStateCallback() {
+                        @Override public void onComplete(long page) {
+                            if (view != web || port != hostStatePort || page != startupPage) return;
+                            view.setVisibility(View.VISIBLE);
+                            root.removeView(statusPanel);
+                        }
+                    });
                 }
             }
         });
@@ -357,11 +373,25 @@ public final class VistaActivity extends Activity {
         controller.setSystemBarsAppearance(lightBackground ? lightBars : 0, lightBars);
     }
 
+    private void waitForPage(WebView view) {
+        if (statusPanel.getParent() == null) addStatusPanel(R.string.starting);
+        int page = ++startupPage;
+        // The mounted-page signal is the readiness gate; this is only a failure deadline.
+        root.postDelayed(() -> {
+            if (web == view && page == startupPage && view.getVisibility() != View.VISIBLE) showStatus(R.string.failed);
+        }, 30_000);
+    }
+
     private void showStatus(int text) {
         releaseWebView();
         root.removeAllViews();
-        root.setBackgroundColor(Color.WHITE);
-        setBarIconAppearance(true);
+        addStatusPanel(text);
+    }
+
+    private void addStatusPanel(int text) {
+        root.setBackgroundColor(getColor(R.color.vista_startup_background));
+        int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        setBarIconAppearance(mode != Configuration.UI_MODE_NIGHT_YES);
         message.setText(text);
         boolean failed = text == R.string.failed || text == R.string.port_in_use;
         startButton.setText(failed ? R.string.retry : R.string.start);

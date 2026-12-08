@@ -2,7 +2,7 @@ import './compat-abort-signal'
 import './android-host-state'
 import './reset-browser'
 import './ui/appearance'
-import { createApp, defineComponent, h } from 'vue'
+import { createApp, defineComponent, h, nextTick } from 'vue'
 import { createRouter, createWebHistory, RouterView, useRoute, type RouteRecordRaw } from 'vue-router'
 import App from './App.vue'
 import AppProvider from './AppProvider.vue'
@@ -55,4 +55,10 @@ const router = createRouter({ history: createWebHistory(), routes: [{
 router.beforeEach(to => !(to.params.workspacePrefix || to.params.workspaceId) || routeWorkspaceId(to.params) !== 'default' || '/')
 installAssetRecovery(router)
 const Root = { render: () => h(AppProvider, null, { default: () => [h(DesktopTitlebar), h(RouterView), h(MessageFilePreview)] }) }
-initializeLanguage().then(() => createApp(Root).use(router).use(i18n).mount('#app')).catch(showBootFailure)
+initializeLanguage().then(async () => {
+  createApp(Root).use(router).use(i18n).mount('#app')
+  await router.isReady()
+  await nextTick()
+  // Signal that the workspace shell can draw. Background data can still be loading.
+  document.documentElement.dataset.vistaPageReady = ''
+}).catch(showBootFailure)

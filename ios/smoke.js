@@ -42,6 +42,7 @@
   const state = new Promise(resolve => stream.addEventListener('state', e => resolve(JSON.parse(e.data)), { once: true }))
   try {
     await element('.welcome-intro .welcome-icon')
+    await element('html[data-vista-page-ready][data-vista-ios-presented]')
     require(window._vistaIOSApp === true, 'native host marker missing')
     require(location.origin === 'http://127.0.0.1:5186', `unexpected app origin: ${location.origin}`)
     await waitForSafeArea()

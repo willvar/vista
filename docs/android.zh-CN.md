@@ -16,6 +16,8 @@ make android-apk
 
 ## 运行边界
 
+- 原生启动界面跟随系统外观。WebUI 挂载并可以绘制后才切换，不等待模型可用。首屏加载失败时可点「重试」。
+
 - 原生 Android Activity 使用系统 WebView 显示界面。WebView 将当前页面绘制到透明系统栏下方。原生宿主避让键盘，把尚未避让的系统栏和屏幕缺口安全区交给 WebUI，避免控件重复留白。
 - 前台服务启动从 APK 安装的、使用 NDK 构建的 Go 可执行文件。它用私有 stdin 管道通知退出，从 stdout 读取监听端口与会话令牌。
 - Android 构建通过 Bionic 使用项目已有的 C SQLite 依赖，保留 FTS5 和同一套数据库结构；桌面仍用纯 Go 驱动。

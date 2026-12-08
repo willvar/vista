@@ -4,6 +4,27 @@ import { resolve } from 'node:path'
 import { test, expect } from './fixtures'
 import { openSettingsSection } from './settings-navigation'
 
+test('first-page readiness waits for the shell, not its shared event stream', { tag: '@responsive' }, async ({ page, vista, hasTouch }) => {
+  let releaseScript!: () => void, releaseEvents!: () => void
+  const scriptHeld = new Promise<void>(resolve => { releaseScript = resolve })
+  const eventsHeld = new Promise<void>(resolve => { releaseEvents = resolve })
+  await page.route('**/assets/index-*.js', async route => { await scriptHeld; await route.continue() })
+  await page.route(/\/api\/events(?:\?.*)?$/, async route => { await eventsHeld; await route.continue().catch(() => {}) })
+  try {
+    await page.goto(vista.origin, { waitUntil: 'commit' })
+    await expect(page.locator('#app')).toContainText('Loading Vista')
+    await expect(page.locator('html')).not.toHaveAttribute('data-vista-page-ready', '')
+    releaseScript()
+    await expect(page.locator('.app-shell')).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('data-vista-page-ready', '')
+    if (hasTouch) {
+      const sessions = page.getByRole('button', { name: 'Open sessions', exact: true })
+      await sessions.tap()
+      await expect(sessions).toHaveAttribute('aria-expanded', 'true')
+    }
+  } finally { releaseScript(); releaseEvents() }
+})
+
 test('the first view loads its language and shared code, deferring settings, charts and management', async ({ browser, vista }, testInfo) => {
   const context = await browser.newContext({ locale: 'zh-CN' })
   try {

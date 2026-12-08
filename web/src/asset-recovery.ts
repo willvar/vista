@@ -36,4 +36,5 @@ export function showBootFailure(error: unknown) {
   reload.textContent = 'Reload'
   reload.onclick = () => window.location.reload()
   root.replaceChildren(message, reload)
+  document.documentElement.dataset.vistaPageReady = ''
 }
