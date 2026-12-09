@@ -324,17 +324,40 @@ func TestNativeWindowsTray(t *testing.T) {
 	if out, err := probe.CombinedOutput(); err != nil {
 		t.Fatalf("console probe: %v\n%s", err, out)
 	}
+	waitForWorkspace := func(description string) {
+		t.Helper()
+		nativeWait(t, description, func() bool {
+			if user("IsWindowVisible", window) == 0 || user("GetForegroundWindow") != window {
+				return false
+			}
+			status, err := readStatus(base)
+			return err == nil && status.PID == before.PID && status.EventStreams > 0
+		})
+	}
+	hideWorkspace := func() {
+		t.Helper()
+		if user("PostMessageW", window, 0x10, 0, 0) == 0 {
+			t.Fatal("could not post the workspace close request")
+		}
+		nativeWait(t, "close hides the workspace but preserves the tray", func() bool { return user("IsWindowVisible", window) == 0 && trayIcon(tray) })
+	}
+	// The second process queues an activation. Start with a hidden workspace so
+	// its restoration is observable before the independent tray interactions.
+	waitForWorkspace("initial foreground workspace connected to its service")
+	hideWorkspace()
 	secondary := exec.Command(binary)
 	if err := secondary.Run(); err != nil {
 		t.Fatalf("second desktop activation: %v", err)
 	}
+	waitForWorkspace("second activation reopens the same connected workspace")
 	if len(findTray(pid)) != 1 {
 		t.Fatal("second activation created another tray")
 	}
-	user("PostMessageW", window, 0x10, 0, 0)
-	nativeWait(t, "close hides the workspace but preserves the tray", func() bool { return user("IsWindowVisible", window) == 0 && trayIcon(tray) })
-	user("PostMessageW", tray, 0x401, 0, 0x202)
-	nativeWait(t, "tray reopens the same workspace", func() bool { return user("IsWindowVisible", window) != 0 })
+	hideWorkspace()
+	if user("PostMessageW", tray, 0x401, 0, 0x202) == 0 {
+		t.Fatal("could not post the tray activation")
+	}
+	waitForWorkspace("tray reopens the same connected workspace")
 	menu := testMenu(t, pid, tray)
 	user("PostMessageW", tray, 0x111, menu["Status"].id, 0)
 	var status uintptr
