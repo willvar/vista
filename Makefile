@@ -50,16 +50,22 @@ web/node_modules/.package-lock.json: web/package.json web/package-lock.json sdk/
 scripts/mcp_upstream/node_modules/.package-lock.json: scripts/mcp_upstream/package.json scripts/mcp_upstream/package-lock.json
 	npm --prefix scripts/mcp_upstream ci --ignore-scripts
 
+# Native CI jobs consume the frontend built and verified for this exact workflow run.
+ifeq ($(VISTA_PREBUILT_WEB),1)
+web:
+	@test -s internal/server/assets/index.html && test -s .vista/build/frontend-license-packages.json
+else
 web: web/node_modules/.package-lock.json
 	npm --prefix web run build
+endif
 
 update-ua:
 	node scripts/update_user_agents.mjs
 
-licenses: web
+licenses: web web/node_modules/.package-lock.json
 	node scripts/update_licenses.mjs
 
-check-licenses: web
+check-licenses: web web/node_modules/.package-lock.json
 	node scripts/update_licenses.mjs --check
 
 build: $(if $(filter 1,$(UPDATE_UA)),update-ua) licenses
@@ -97,11 +103,11 @@ endif
 
 go: go-fast go-race
 
-go-fast:
+go-fast: web
 	GOWORK=off CGO_ENABLED=0 go test ./...
 	GOWORK=off CGO_ENABLED=0 go vet ./...
 
-go-race:
+go-race: web
 	GOWORK=off CGO_ENABLED=1 go test -race ./...
 
 test-frontend-unit: web/node_modules/.package-lock.json
@@ -120,7 +126,7 @@ check-browser:
 check-sqlite:
 	@command -v sqlite3 >/dev/null || { printf '%s\n' 'Install sqlite3 before running integration or all.' >&2; exit 1; }
 
-test-bin:
+test-bin: web
 	mkdir -p "$(TEST_STATE)/bin"
 	python3 desktop/build.py --output "$(TEST_BIN)" --version "$(VERSION)"
 

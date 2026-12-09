@@ -1,3 +1,4 @@
+/internal/server/assets/
 sdk/dist/
 sdk/node_modules/
 web/node_modules/

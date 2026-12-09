@@ -75,17 +75,55 @@ jobs:
         shell: bash
         run: node web/scripts/test-scope.ts "${PR_BASE:-$PUSH_BEFORE}" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  core:
-    name: Go and frontend checks
+  web-assets:
+    name: Build the embedded frontend
     needs: scope
     if: needs.scope.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.CI_NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build from locked inputs
+        run: |
+          make web
+          git diff --exit-code
+          test -z "$(git ls-files -- internal/server/assets)"
+          test -s internal/server/assets/index.html && test -s .vista/build/frontend-license-packages.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: embedded-web-${{ github.sha }}
+          path: |
+            internal/server/assets/
+            .vista/build/frontend-license-packages.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  core:
+    name: Go and frontend checks
+    needs: [scope, web-assets]
+    if: needs.scope.outputs.docs_only == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VISTA_PREBUILT_WEB: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: embedded-web-${{ github.sha }}
+          path: .
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ env.CI_GO_VERSION }}
@@ -105,17 +143,24 @@ jobs:
       - name: Check generated frontend files
         run: |
           git diff --exit-code
-          test -z "$(git ls-files --others --exclude-standard internal/server/assets licenses)"
+          test -z "$(git ls-files -- internal/server/assets)"
+          test -z "$(git ls-files --others --exclude-standard licenses)"
   race:
     name: Go race checks
-    needs: scope
+    needs: [scope, web-assets]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.scope.outputs.deep == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      VISTA_PREBUILT_WEB: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: embedded-web-${{ github.sha }}
+          path: .
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ env.CI_GO_VERSION }}
@@ -124,7 +169,7 @@ jobs:
 
   linux-base:
     name: Linux amd64 build
-    needs: scope
+    needs: [scope, web-assets]
     if: needs.scope.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -133,6 +178,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: embedded-web-${{ github.sha }}
+          path: .
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ env.CI_GO_VERSION }}
@@ -164,7 +213,7 @@ jobs:
 
   smoke:
     name: Browser smoke
-    needs: [scope, linux-base]
+    needs: [scope, web-assets, linux-base]
     if: github.event_name != 'workflow_dispatch' && needs.scope.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -172,6 +221,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: embedded-web-${{ github.sha }}
+          path: .
       - uses: ./.github/actions/browser-environment
         with:
           go-version: ${{ env.CI_GO_VERSION }}
@@ -227,7 +280,7 @@ jobs:
 
   browser:
     name: Linux browser ${{ matrix.project }}
-    needs: [scope, linux-base]
+    needs: [scope, web-assets, linux-base]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (needs.scope.outputs.deep == 'true' || needs.scope.outputs.affected == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -246,6 +299,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: embedded-web-${{ github.sha }}
+          path: .
       - uses: ./.github/actions/browser-environment
         with:
           go-version: ${{ env.CI_GO_VERSION }}
@@ -302,7 +359,7 @@ jobs:
 
   native:
     name: Native ${{ matrix.target }}
-    needs: [scope, linux-base]
+    needs: [scope, web-assets, linux-base]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.scope.outputs.native != '[]')
     runs-on: ${{ fromJSON('{"linux/amd64":"ubuntu-24.04","linux/arm64":"ubuntu-24.04-arm","windows/amd64":"windows-2025","windows/arm64":"windows-11-arm","darwin/amd64":"macos-15-intel","darwin/arm64":"macos-15"}')[matrix.target] }}
     timeout-minutes: 30
@@ -316,6 +373,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: embedded-web-${{ github.sha }}
+          path: .
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ env.CI_GO_VERSION }}
@@ -413,11 +474,12 @@ jobs:
 
   mobile:
     name: ${{ matrix.target }} preview
-    needs: scope
+    needs: [scope, web-assets]
     if: github.event_name == 'pull_request' && needs.scope.outputs.mobile == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
+      VISTA_PREBUILT_WEB: "1"
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
     strategy:
       fail-fast: false
@@ -433,6 +495,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: embedded-web-${{ github.sha }}
+          path: .
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ env.CI_GO_VERSION }}

@@ -74,7 +74,7 @@ test('an older registry version cannot replace the pinned snapshot', async t => 
 
 test('release builds refresh UA versions first while dev and pinned rebuilds skip the network step', () => {
   const environment = { ...process.env }
-  for (const name of ['UPDATE_UA', 'MAKEFLAGS', 'MAKEOVERRIDES']) delete environment[name]
+  for (const name of ['UPDATE_UA', 'VISTA_PREBUILT_WEB', 'MAKEFLAGS', 'MAKEOVERRIDES']) delete environment[name]
   const plan = (...arguments_) => execFileSync('make', ['--dry-run', 'build', ...arguments_], {
     cwd: new URL('../', import.meta.url), encoding: 'utf8', env: environment,
   })
@@ -85,4 +85,9 @@ test('release builds refresh UA versions first while dev and pinned rebuilds ski
   assert.ok(release.indexOf(updater) < release.indexOf('python3 desktop/build.py --output bin/vista'))
   assert.ok(!plan('VERSION=dev').includes(updater))
   assert.ok(!plan('VERSION=v0.1.0', 'UPDATE_UA=0').includes(updater))
+  const prebuilt = plan('VERSION=v0.1.0', 'UPDATE_UA=0', 'VISTA_PREBUILT_WEB=1')
+  assert.ok(!prebuilt.includes(updater))
+  assert.ok(!prebuilt.includes('npm --prefix web run build'))
+  assert.ok(prebuilt.includes('test -s internal/server/assets/index.html'))
+  assert.ok(prebuilt.includes('node scripts/update_licenses.mjs'))
 })
