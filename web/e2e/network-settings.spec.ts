@@ -237,7 +237,7 @@ test.describe('network configuration', () => {
     await expect(global.locator('.ui-select-arrow')).toBeHidden()
   })
 
-  test('profile checks do not apply and drafts survive cancellation @responsive', async ({ page, vista }) => {
+  test('profile checks do not apply and drafts survive cancellation @responsive', async ({ page, vista, isMobile }) => {
     test.setTimeout(60_000)
     await page.goto(vista.origin + '/settings/network')
     await expect(page.locator('.network-settings > .network-check')).toHaveCount(0)
@@ -245,7 +245,11 @@ test.describe('network configuration', () => {
     await page.getByRole('button', { name: 'Add proxy profile', exact: true }).click()
     const editor = page.getByRole('dialog', { name: 'Add proxy profile', exact: true })
     const editorWrap = page.locator('.ui-modal-wrap').filter({ has: editor })
-    await editorWrap.click({ position: { x: 5, y: 5 } })
+    async function dismissEditor() {
+      if (isMobile) await editor.getByRole('button', { name: 'Close', exact: true }).tap()
+      else await editorWrap.click({ position: { x: 5, y: 5 } })
+    }
+    await dismissEditor()
     await expect(editor).toHaveCount(0)
     await expect(page).toHaveURL(/\/settings\/network$/)
     await page.getByRole('button', { name: 'Add proxy profile', exact: true }).click()
@@ -277,13 +281,13 @@ test.describe('network configuration', () => {
     await expect(panel.getByRole('alert')).toContainText('Check failed')
     expect(await vista.api('/network-config')).toEqual(before)
     expect(vista.modelRequests).toHaveLength(0)
-    await editorWrap.click({ position: { x: 5, y: 5 } })
+    await dismissEditor()
     const discard = page.getByRole('dialog', { name: 'Discard unsaved changes', exact: true })
     await expect(discard).toBeVisible()
     await page.locator('.ui-modal-wrap').filter({ has: discard }).click({ position: { x: 5, y: 5 } })
     await expect(discard).toBeHidden()
     await expect(editor.getByLabel(/^Profile name/)).toHaveValue('Unsaved profile')
-    await editorWrap.click({ position: { x: 5, y: 5 } })
+    await dismissEditor()
     await discard.getByRole('button', { name: 'Discard unsaved changes', exact: true }).click()
     await expect(editor).toHaveCount(0)
     expect((await vista.api('/network-config')).config.profiles).toHaveLength(0)
