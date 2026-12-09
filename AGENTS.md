@@ -53,6 +53,7 @@ Vista supports its own development. Product documentation serves users; developm
 
 ## Build and Verification
 
+- Verify macOS behavior on GitHub-hosted macOS CI, not on a local Mac. An authorized temporary branch may be used for focused checks.
 - Set `GOWORK=off` for direct Go commands. `make build` embeds the frontend and uses version `dev`; `make build VERSION=v0.1.0` supplies a release version.
 - Non-`dev` builds refresh bundled UA versions from the clients' official npm packages before compiling; any lookup failure stops the build. Use `make update-ua` to refresh separately. The generated snapshot belongs in release source; `UPDATE_UA=0` reuses that snapshot for reproducible or multiple-platform rebuilds. Do not edit `internal/useragent/versions_generated.go` directly.
 - Before preparing a signed release tag, refresh and commit the UA and license snapshots. Use `make test TEST_BASE=<last-validated-commit>` during development; cloud checks with the same coverage need not be repeated locally as a release requirement. Use the previous release when no newer validated baseline exists, not `HEAD` after committing untested changes.
@@ -109,5 +110,9 @@ Keep each commit focused on one related group. Implementation and directly relat
 The formal remote is [willvar/vista](https://github.com/willvar/vista).
 
 Use a temporary branch for iterative CI and cross-platform runner investigations. After validation, consolidate exploratory commits into focused, signed commits before merging into `main`; retain regression tests and diagnostics with lasting value.
+
+After merging a task into `main` and verifying the integrated result, remove that task's temporary worktree as part of the handoff. Confirm its tip is reachable from `main`, its working tree is clean (including untracked files), and no process or running instance depends on it. Check ignored files and move any data or verification records that must be kept outside the worktree before using `git worktree remove` without `--force`. If cleanup is not safe or the worktree was requested to be kept, retain it and report why. Do not remove another task's worktree without authorization.
+
+Removing a worktree does not authorize deleting its branch. Deleting a remote branch requires separate user confirmation.
 
 Commit or push only when the user explicitly requests that operation. Authorization to edit, build, or test does not authorize a commit or push. Keep all Git operations within the requested scope.
