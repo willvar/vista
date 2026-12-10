@@ -359,17 +359,7 @@ func withLauncherInput(t *testing.T, action func() error) error {
 			t.Fatal("hosted shortcut or modifier already held; no input sent")
 		}
 	}
-	// INPUT is tagged and its union is the size of MOUSEINPUT on both 64-bit hosts.
-	type keyInput struct {
-		kind uint32
-		key  w32.KEYBDINPUT
-		_    [unsafe.Sizeof(w32.MOUSEINPUT{}) - unsafe.Sizeof(w32.KEYBDINPUT{})]byte
-	}
-	gesture := [...]keyInput{
-		{kind: w32.INPUT_KEYBOARD, key: w32.KEYBDINPUT{WVk: key}},
-		{kind: w32.INPUT_KEYBOARD, key: w32.KEYBDINPUT{WVk: key, DwFlags: w32.KEYEVENTF_KEYUP}},
-	}
-	if user("SendInput", uintptr(len(gesture)), uintptr(unsafe.Pointer(&gesture[0])), unsafe.Sizeof(gesture[0])) != uintptr(len(gesture)) {
+	if !sendDesktopKeyStroke(key) {
 		t.Fatal("hosted desktop did not accept the registered shortcut")
 	}
 	nativeWait(t, "delivery of the private launcher shortcut", func() bool {
@@ -458,6 +448,7 @@ func TestNativeWindowsTray(t *testing.T) {
 			return nil
 		})
 	}
+	dismissHostedSearch(t)
 	if err := startFromLauncher(cmd); err != nil {
 		t.Fatal(err)
 	}
