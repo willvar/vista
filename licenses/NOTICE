@@ -433,17 +433,17 @@ modernc.org/sqlite@v1.59.0
   Declared license: Apache-2.0
   LICENSE: 7dfe6526888bac51759c99f9a51262ba2711a8c12a067f2181609dd9a4066b84
 
-@intlify/core-base@10.0.8
+@intlify/core-base@11.4.28
   Use: Frontend dependency
   Declared license: MIT
   LICENSE: 403a4d6f9815ae33bd7a613202529f0805045c642f92a169fa673d7fa07dd568
 
-@intlify/message-compiler@10.0.8
+@intlify/message-compiler@11.4.28
   Use: Frontend dependency
   Declared license: MIT
   LICENSE: 403a4d6f9815ae33bd7a613202529f0805045c642f92a169fa673d7fa07dd568
 
-@intlify/shared@10.0.8
+@intlify/shared@11.4.28
   Use: Frontend dependency
   Declared license: MIT
   LICENSE: 403a4d6f9815ae33bd7a613202529f0805045c642f92a169fa673d7fa07dd568
@@ -718,7 +718,7 @@ d3-shape@3.2.0
   Declared license: ISC
   LICENSE: faa682e3e430941f958d26180458f5934a62f58dac4d70ccdd15608c15d0f884
 
-dompurify@3.4.16
+dompurify@3.5.1
   Use: Frontend dependency
   Declared license: (MPL-2.0 OR Apache-2.0)
   LICENSE: cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
@@ -764,7 +764,7 @@ lodash@4.18.1
   Declared license: MIT
   LICENSE: f71e8ed126b46346494aad5486874cd8f0aafe95092ed67d2e3cb6110f939abc
 
-markdown-it@15.0.2
+markdown-it@15.0.3
   Use: Frontend dependency
   Declared license: MIT
   LICENSE: 792c48c5a849a15fdf9e37e8bcf9e6d1dd13b32b46c642a748a0a46a9919d473
@@ -789,7 +789,7 @@ uc.micro@3.0.0
   Declared license: MIT
   LICENSE.txt: 483acb265f182907d1caf6cff9c16c96f31325ed23792832cc5d8b12d5f88c8a
 
-vue-i18n@10.0.8
+vue-i18n@11.4.28
   Use: Frontend dependency
   Declared license: MIT
   LICENSE: 403a4d6f9815ae33bd7a613202529f0805045c642f92a169fa673d7fa07dd568
