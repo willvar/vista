@@ -5,8 +5,19 @@
 #include "vista.h"
 
 #if VISTA_IOS_SMOKE
+#include <notify.h>
+
 static BOOL vistaScrollTest(void) {
     return [NSProcessInfo.processInfo.environment[@"VISTA_IOS_SCROLL_TEST"] isEqualToString:@"1"];
+}
+
+// One-way XCTest receipts from UIKit, never a command to manipulate the picker.
+static void vistaPickerReceipt(const char *name) {
+    if ([NSProcessInfo.processInfo.environment[@"VISTA_IOS_DOWNLOAD_TEST"] isEqualToString:@"1"]) {
+        notify_post(name);
+        fprintf(stdout, "VISTA_PICKER_STAGE %s\n", name);
+        fflush(stdout);
+    }
 }
 
 @interface VistaSmokeReceipt : NSObject <WKScriptMessageHandler>
@@ -14,6 +25,8 @@ static BOOL vistaScrollTest(void) {
 @implementation VistaSmokeReceipt
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     if (!message.frameInfo.isMainFrame || ![message.body isKindOfClass:NSString.class]) return;
+    if ([message.body isEqualToString:@"TOUCH original-link"])
+        vistaPickerReceipt("cn.willvar.vista.test.download-touch");
     fprintf(stdout, "VISTA_IOS_SMOKE %s\n", [(NSString *)message.body UTF8String]);
     fflush(stdout);
 }
@@ -58,6 +71,9 @@ static BOOL vistaScrollTest(void) {
     } else if ([message.name isEqualToString:@"vistaReconnect"] && !controller.awaitingFirstScreen) {
         [controller prepareVista];
     } else if ([message.name isEqualToString:@"vistaDownloadOriginal"] && [message.body isKindOfClass:NSString.class]) {
+#if VISTA_IOS_SMOKE
+        vistaPickerReceipt("cn.willvar.vista.test.download-bridge");
+#endif
         [controller startOriginalDownload:message.body];
     }
 }
@@ -306,6 +322,9 @@ static BOOL vistaScrollTest(void) {
     if (![self isLocal:web.URL] || ![self isOriginalDownload:url]) return;
     NSURLRequest *request = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30];
     self.originalRequest = request;
+#if VISTA_IOS_SMOKE
+    vistaPickerReceipt("cn.willvar.vista.test.download-accepted");
+#endif
     // Use the displayed page's authenticated WebKit session, not a private URL sent to Files.
     [web startDownloadUsingRequest:request completionHandler:^(WKDownload *download) {
         if (web != self.web || request != self.originalRequest) {
@@ -358,6 +377,9 @@ static BOOL vistaScrollTest(void) {
 }
 
 - (void)showOriginalDownloadFailure {
+#if VISTA_IOS_SMOKE
+    vistaPickerReceipt("cn.willvar.vista.test.download-failed");
+#endif
     [self clearOriginalDownload];
     if (self.backgrounded || !self.view.window || self.presentedViewController) return;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"Could not save the original file.", nil)
@@ -381,7 +403,12 @@ static BOOL vistaScrollTest(void) {
     picker.delegate = self;
     // Keep the WebView out of the system picker's compact sheet layout.
     picker.modalPresentationStyle = UIModalPresentationFullScreen;
-    [self presentViewController:picker animated:YES completion:nil];
+    void (^presented)(void) = nil;
+#if VISTA_IOS_SMOKE
+    vistaPickerReceipt("cn.willvar.vista.test.download-finished");
+    presented = ^{ vistaPickerReceipt("cn.willvar.vista.test.files-presented"); };
+#endif
+    [self presentViewController:picker animated:YES completion:presented];
 }
 
 - (void)finishOriginalPicker:(UIDocumentPickerViewController *)picker {
@@ -396,9 +423,17 @@ static BOOL vistaScrollTest(void) {
 
 - (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     [self finishOriginalPicker:picker];
+#if VISTA_IOS_SMOKE
+    vistaPickerReceipt("cn.willvar.vista.test.files-picked");
+#endif
 }
 
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)picker { [self finishOriginalPicker:picker]; }
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)picker {
+    [self finishOriginalPicker:picker];
+#if VISTA_IOS_SMOKE
+    vistaPickerReceipt("cn.willvar.vista.test.files-cancelled");
+#endif
+}
 
 - (WKWebView *)webView:(WKWebView *)web createWebViewWithConfiguration:(WKWebViewConfiguration *)config
     forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
@@ -425,6 +460,10 @@ static BOOL vistaScrollTest(void) {
     self.startupCover.hidden = YES;
     [self setNeedsStatusBarAppearanceUpdate];
 #if VISTA_IOS_SMOKE
+    if (vistaScrollTest()) {
+        fprintf(stdout, "VISTA_IOS_SMOKE READY scroll\n");
+        fflush(stdout);
+    }
     // The simulator must wait for the native handoff, not just Vue's mount marker.
     [self.web evaluateJavaScript:@"document.documentElement.setAttribute('data-vista-ios-presented','')" completionHandler:nil];
 #endif

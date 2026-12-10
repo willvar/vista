@@ -2,7 +2,6 @@
 (async () => {
   const params = new URLSearchParams(location.search)
   const download = params.has('native-original-download')
-  if (download && params.has('layer')) return
   const report = text => window.webkit.messageHandlers.vistaSmoke.postMessage(text)
   const require = (ok, reason) => { if (!ok) throw new Error(reason) }
   async function api(path, init) {
@@ -40,6 +39,20 @@
       }
       frame = requestAnimationFrame(check)
     })
+  }
+  if (download && params.has('layer')) {
+    try {
+      const selector = 'a[download="Vista CI original.txt"]'
+      const link = await element(selector)
+      require(link.getAttribute('href'), 'original preview did not expose its download action')
+      document.addEventListener('click', event => {
+        if (event.isTrusted && event.composedPath().some(node => node instanceof HTMLAnchorElement && node.matches(selector))) {
+          report('TOUCH original-link')
+        }
+      }, { capture: true, passive: true })
+      report('READY download')
+    } catch (error) { report(`FAIL ${error.message}`) }
+    return
   }
   const stream = new EventSource('/api/events')
   const state = new Promise(resolve => stream.addEventListener('state', e => resolve(JSON.parse(e.data)), { once: true }))

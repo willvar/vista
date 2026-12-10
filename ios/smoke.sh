@@ -2,11 +2,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app="$PWD/.vista/ios/iphonesimulator/Vista.app"
-bundle=io.github.willvar.vista
+bundle=cn.willvar.vista
 [[ -f "$app/smoke.js" ]] || { echo 'Run make ios-app IOS_SMOKE=1 first.' >&2; exit 1; }
 work=$(mktemp -d "$PWD/.vista/ios/smoke.XXXXXXXX")
 device=
+frame_helper=
 cleanup() {
+    if [[ -n "$frame_helper" ]]; then
+        kill "$frame_helper" 2>/dev/null || true
+        wait "$frame_helper" 2>/dev/null || true
+    fi
     if [[ -n "$device" ]]; then
         xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
         xcrun simctl delete "$device" >/dev/null 2>&1 || true
@@ -14,10 +19,17 @@ cleanup() {
     rm -rf -- "$work"
 }
 trap cleanup EXIT
-runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and ".iOS-" in x["identifier"]]; print(max(r,key=lambda x:tuple(map(int,x["version"].split("."))))["identifier"])')
-device=$(xcrun simctl create 'Vista iOS validation' com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime")
+runtime=${IOS_TEST_RUNTIME:-}
+if [[ -z "$runtime" ]]; then
+    runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and ".iOS-" in x["identifier"]]; print(max(r,key=lambda x:tuple(map(int,x["version"].split("."))))["identifier"])')
+fi
+device=$(xcrun simctl create 'Vista iOS validation' com.apple.CoreSimulator.SimDeviceType.iPhone-16e "$runtime")
 xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device" -b
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+    # Attach the runner's Simulator UI before XCTest requests its accessibility session.
+    open -a "${DEVELOPER_DIR:-$(xcode-select -p)}/Applications/Simulator.app" --args -CurrentDeviceUDID "$device"
+fi
 xcrun simctl install "$device" "$app"
 wait_for_receipt() {
     local expected=$1 deadline=$((SECONDS + 75))
@@ -41,11 +53,35 @@ for phase in created restored; do
     xcrun simctl terminate "$device" "$bundle"
 done
 
-# Reuse the installed CI build on the same device; XCUITest drives real
-# simulator touch input on the native WKWebView, not DOM scroll commands.
-xcodebuild test -project ios/scroll-tests/VistaScrollTests.xcodeproj -scheme VistaScrollTests \
-    -destination "id=$device" -derivedDataPath "$work/DerivedData" -resultBundlePath "$work/Scroll.xcresult" \
-    -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO || {
-    xcrun xcresulttool get test-results tests --path "$work/Scroll.xcresult" || true
-    exit 1
-}
+# Compile the tests once. Launch each selected fixture through the same
+# CoreSimulator path as the cold-start checks; XCTest attaches only after the
+# correct native page reports it is ready, then drives genuine touch input.
+xcode_args=(-project ios/scroll-tests/VistaScrollTests.xcodeproj -scheme VistaScrollTests
+    -destination "id=$device" -derivedDataPath "$work/DerivedData" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO)
+xcodebuild build-for-testing "${xcode_args[@]}"
+for phase in scroll download; do
+    case "$phase" in
+        scroll) name=testNativeMomentumAndLatestJump; flag=VISTA_IOS_SCROLL_TEST ;;
+        download) name=testOriginalDownloadCanBeRetriedAfterCancellingFiles; flag=VISTA_IOS_DOWNLOAD_TEST ;;
+    esac
+    env "SIMCTL_CHILD_${flag}=1" xcrun simctl launch --terminate-running-process --stdout="$work/$phase.out" --stderr="$work/$phase.err" "$device" "$bundle"
+    wait_for_receipt "READY $phase"
+    if [[ $phase == download ]]; then
+        python3 -B ios/simulator_frames.py "$device" "$work/DerivedData" &
+        frame_helper=$!
+    fi
+    TEST_RUNNER_VISTA_UI_PRELAUNCHED="$phase" xcodebuild test-without-building "${xcode_args[@]}" \
+        "-only-testing:VistaScrollTests/ScrollTests/$name" -resultBundlePath "$work/$phase.xcresult" | tee "$work/$phase-tests.log" || {
+        if [[ $phase == download ]]; then
+            # Stages only: never upload simulator data, images, URLs or credentials.
+            grep -E '^VISTA_PICKER_STAGE cn\.willvar\.vista\.test\.(download-(touch|bridge|accepted|finished|failed)|files-(presented|cancelled|picked))$' "$work/$phase.out" >&2 || true
+        fi
+        xcrun xcresulttool get test-results tests --path "$work/$phase.xcresult" || true
+        exit 1
+    }
+    grep -Fq "VISTA_UI_ATTACHED $phase" "$work/$phase-tests.log" &&
+        grep -Fq "Test Case '-[VistaScrollTests.ScrollTests $name]' passed" "$work/$phase-tests.log" || {
+        printf 'Required simulator scenario did not run against its prepared fixture: %s\n' "$name" >&2
+        exit 1
+    }
+done

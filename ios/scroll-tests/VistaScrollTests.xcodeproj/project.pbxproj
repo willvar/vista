@@ -58,8 +58,9 @@
             isa = XCBuildConfiguration;
             buildSettings = {
                 GENERATE_INFOPLIST_FILE = YES;
-                PRODUCT_BUNDLE_IDENTIFIER = io.github.willvar.vista.ScrollTests;
+                PRODUCT_BUNDLE_IDENTIFIER = cn.willvar.vista.ScrollTests;
                 PRODUCT_NAME = "$(TARGET_NAME)";
+                SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/PickerPost-Bridging-Header.h";
                 SWIFT_VERSION = 5.0;
                 TARGETED_DEVICE_FAMILY = "1,2";
             };
