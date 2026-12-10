@@ -54,11 +54,36 @@ func (d *desktop) open(address string) *application.WebviewWindow {
 	options.Permissions[application.PermissionNotifications] = application.PermissionDeny
 	w = d.app.Window.NewWithOptions(options)
 	if caption != nil {
+		// A visible WebView2 workspace is not necessarily the foreground window.
+		// Request focus once for the explicit open, after navigation and show.
+		pendingOpen, navigated := !options.Hidden, false
+		activateOpen := func() {
+			if !pendingOpen || w != d.home || !w.IsVisible() {
+				return
+			}
+			if w.IsFocused() {
+				pendingOpen = false // Do not take focus back if the user switches away.
+				return
+			}
+			if !navigated {
+				return
+			}
+			pendingOpen = false
+			if !d.tray.quitting && !d.tray.disconnected && !w.IsMinimised() {
+				w.Focus() // Windows still decides whether activation is permitted.
+			}
+		}
+		w.OnWindowEvent(events.Windows.WindowShow, func(*application.WindowEvent) {
+			application.InvokeAsync(activateOpen)
+		})
+
 		w.OnWindowEvent(events.Windows.WebViewNavigationCompleted, func(*application.WindowEvent) {
 			application.InvokeAsync(func() {
 				if d.base == nil || w.NativeWindow() == nil {
 					return
 				}
+				navigated = true
+				activateOpen()
 				caption.followOrigin(d.base)
 				w.ExecHostJS(caption.bootstrap(w.IsMaximised()))
 			})

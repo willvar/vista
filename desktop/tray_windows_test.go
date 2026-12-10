@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,6 +17,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/wailsapp/wails/v3/pkg/w32"
 	"golang.org/x/sys/windows"
 	"vista/internal/instance"
 	"vista/internal/platform"
@@ -64,6 +66,16 @@ func nativeWait(t *testing.T, description string, ready func() bool) {
 	t.Fatalf("timed out waiting for %s", description)
 }
 
+func nativeWebViewTestHome(t *testing.T) string {
+	t.Helper()
+	root, err := os.MkdirTemp("", "vista-webview-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { removeNativeTestProfile(t, root) })
+	return root
+}
+
 func removeNativeTestProfile(t *testing.T, path string) {
 	t.Helper()
 	// WebView2 can hold a private user-data folder after the Vista process exits.
@@ -76,7 +88,8 @@ func removeNativeTestProfile(t *testing.T, path string) {
 	}()
 	nativeWait(t, "private desktop profile release", func() bool {
 		last = os.RemoveAll(path)
-		return last == nil || !errors.Is(last, windows.ERROR_SHARING_VIOLATION) && !errors.Is(last, windows.ERROR_LOCK_VIOLATION)
+		return last == nil || (!errors.Is(last, windows.ERROR_SHARING_VIOLATION) &&
+			!errors.Is(last, windows.ERROR_LOCK_VIOLATION) && !errors.Is(last, windows.ERROR_DIR_NOT_EMPTY))
 	})
 	if last != nil {
 		t.Fatalf("remove private desktop profile: %v", last)
@@ -227,6 +240,145 @@ func TestDesktopConsoleProbe(t *testing.T) {
 	}
 }
 
+// On the unattended ARM64 image, synthesizing a key can renew the foreground
+// lock without making this process eligible. Observe the session policy, never
+// change it. Elapsed time alone does not prove permission to launch in front.
+func awaitHostedForeground(t *testing.T, targetPID int, process windows.Handle) error {
+	t.Helper()
+	const spiGetForegroundLockTimeout = 0x2000
+	var lockMS uint32
+	if user("SystemParametersInfoW", spiGetForegroundLockTimeout, 0, uintptr(unsafe.Pointer(&lockMS)), 0) == 0 {
+		return errors.New("could not read the session's foreground lock timeout")
+	}
+	until := time.Now().Add(4 * time.Minute)
+	if end, ok := t.Deadline(); ok && end.Add(-135*time.Second).Before(until) {
+		until = end.Add(-135 * time.Second) // Leave the normal desktop test budget intact.
+	}
+	var last struct{ size, tick uint32 }
+	last.size = uint32(unsafe.Sizeof(last))
+	var deniedSince time.Time
+	var waited bool
+	if targetPID <= 0 || targetPID == os.Getpid() {
+		return errors.New("foreground handoff requires the launched child PID")
+	}
+	grant := testUser.NewProc("AllowSetForegroundWindow")
+	registrationDeadline := time.Now().Add(14 * time.Second)
+	for {
+		// WithHandle pins the test-owned process across the liveness check and
+		// grant, including when a secondary instance exits after forwarding.
+		state, err := windows.WaitForSingleObject(process, 0)
+		if err != nil {
+			return err
+		}
+		if state == windows.WAIT_OBJECT_0 {
+			return os.ErrProcessDone
+		}
+		if state != uint32(windows.WAIT_TIMEOUT) {
+			return fmt.Errorf("unexpected child wait state: %d", state)
+		}
+		ok, _, why := grant.Call(uintptr(targetPID))
+		if ok != 0 {
+			if waited {
+				hwnd := handleTitle(targetPID, "Vista")
+				t.Logf("Foreground grant completed: workspaceCreated=%t workspaceVisible=%t", hwnd != 0, hwnd != 0 && user("IsWindowVisible", hwnd) != 0)
+			}
+			return nil
+		}
+		if user("GetLastInputInfo", uintptr(unsafe.Pointer(&last))) == 0 {
+			return errors.New("could not read last input for the desktop session")
+		}
+		idleMS := uint32(windows.DurationSinceBoot().Milliseconds()) - last.tick // modulo the Win32 tick counter
+		if !waited {
+			t.Logf("Actual child foreground handoff pending: lockMs=%d idleMs=%d win32=%v", lockMS, idleMS, why)
+			waited = true
+		}
+		now := time.Now()
+		delay := time.Second
+		if errors.Is(why, windows.ERROR_INVALID_PARAMETER) {
+			// A live child can precede its registration with the window subsystem.
+			// Do not wait out the session lock and miss the first show in this case.
+			if !now.Before(registrationDeadline) {
+				return fmt.Errorf("Windows did not recognize the live foreground target: %w", why)
+			}
+			deniedSince = time.Time{}
+			delay = 40 * time.Millisecond
+		} else if idleMS < lockMS {
+			deniedSince = time.Time{}
+			delay = min(5*time.Second, time.Duration(lockMS-idleMS)*time.Millisecond)
+		} else if deniedSince.IsZero() {
+			deniedSince = now
+		}
+		if !now.Before(until) || (!deniedSince.IsZero() && now.Sub(deniedSince) >= 5*time.Second) {
+			var gui windows.GUIThreadInfo
+			gui.Size = uint32(unsafe.Sizeof(gui))
+			known := windows.GetGUIThreadInfo(0, &gui) == nil
+			hwnd := w32.GetForegroundWindow()
+			owner := "other"
+			// No arbitrary titles, paths or process details in public CI diagnostics.
+			switch c := w32.GetClassName(hwnd); c {
+			case "#32770":
+				owner = "dialog"
+				switch name := w32.GetWindowText(hwnd); name {
+				case "System Properties", "Performance Options":
+					owner = name
+				}
+			case "Progman", "WorkerW", "Shell_TrayWnd", "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "Windows.UI.Core.CoreWindow":
+				owner = c
+			}
+			return fmt.Errorf("Windows denied foreground handoff to the live child: lockMs=%d idleMs=%d foreground=%s menu=%t guiFlags=%#x guiInfoKnown=%t win32=%v", lockMS, idleMS, owner, gui.MenuOwner != 0, gui.Flags, known, why)
+		}
+		select {
+		case <-time.After(min(delay, time.Until(until))):
+		case <-t.Context().Done():
+			return t.Context().Err()
+		}
+	}
+}
+
+// For a hosted run, establish the normal OS handoff before the launch.
+// Never set the Vista window foreground from the test process.
+func withLauncherInput(t *testing.T, action func() error) error {
+	t.Helper()
+	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
+		return action()
+	}
+	if runtime.GOARCH == "arm64" {
+		return action()
+	} // Do not reset this image's idle interval.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	const id, key = 1, w32.VK_F24
+	var msg w32.MSG
+	w32.PeekMessage(&msg, 0, 0, 0, w32.PM_NOREMOVE) // Establish the thread message queue.
+	if !w32.RegisterHotKey(0, id, w32.MOD_NOREPEAT, key) {
+		t.Fatal("could not reserve the hosted launcher's shortcut; no input sent")
+	}
+	defer w32.UnregisterHotKey(0, id)
+	for _, vk := range [...]uintptr{key, w32.VK_SHIFT, w32.VK_CONTROL, w32.VK_MENU, w32.VK_LWIN, w32.VK_RWIN} {
+		if user("GetAsyncKeyState", vk)&0x8000 != 0 {
+			t.Fatal("hosted shortcut or modifier already held; no input sent")
+		}
+	}
+	// INPUT is tagged and its union is the size of MOUSEINPUT on both 64-bit hosts.
+	type keyInput struct {
+		kind uint32
+		key  w32.KEYBDINPUT
+		_    [unsafe.Sizeof(w32.MOUSEINPUT{}) - unsafe.Sizeof(w32.KEYBDINPUT{})]byte
+	}
+	gesture := [...]keyInput{
+		{kind: w32.INPUT_KEYBOARD, key: w32.KEYBDINPUT{WVk: key}},
+		{kind: w32.INPUT_KEYBOARD, key: w32.KEYBDINPUT{WVk: key, DwFlags: w32.KEYEVENTF_KEYUP}},
+	}
+	if user("SendInput", uintptr(len(gesture)), uintptr(unsafe.Pointer(&gesture[0])), unsafe.Sizeof(gesture[0])) != uintptr(len(gesture)) {
+		t.Fatal("hosted desktop did not accept the registered shortcut")
+	}
+	nativeWait(t, "delivery of the private launcher shortcut", func() bool {
+		return w32.PeekMessage(&msg, 0, w32.WM_HOTKEY, w32.WM_HOTKEY, w32.PM_REMOVE) &&
+			msg.Hwnd == 0 && msg.WParam == id && msg.LParam>>16 == key
+	})
+	return action()
+}
+
 func TestNativeWindowsTray(t *testing.T) {
 	binary := os.Getenv("VISTA_TEST_DESKTOP")
 	service := binary
@@ -247,11 +399,7 @@ func TestNativeWindowsTray(t *testing.T) {
 	if user("FindWindowW", uintptr(unsafe.Pointer(taskbar)), 0) == 0 {
 		t.Skip("requires Explorer in the interactive Windows session")
 	}
-	root, err := os.MkdirTemp("", "vista-tray-test-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { removeNativeTestProfile(t, root) })
+	root := nativeWebViewTestHome(t)
 	t.Setenv("APPDATA", root)
 	t.Setenv("VISTA_HOST", "127.0.0.1")
 	t.Setenv("VISTA_NO_BROWSER", "1")
@@ -282,7 +430,35 @@ func TestNativeWindowsTray(t *testing.T) {
 	// Reproduce allocation of a fresh console for the no-argument GUI launch.
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
 	cmd.Stdout, cmd.Stderr = output, output
-	if err := cmd.Start(); err != nil {
+	var foregroundGranted bool
+	hostedARM := runtime.GOARCH == "arm64" && os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+	completeHandoff := func(child *os.Process) error {
+		if !hostedARM || foregroundGranted {
+			return nil
+		}
+		// A successful self-grant is not permission for another process. A new
+		// GUI child can also be returned from Start before it has initialized.
+		var result error
+		if err := child.WithHandle(func(h uintptr) {
+			result = awaitHostedForeground(t, child.Pid, windows.Handle(h))
+		}); err != nil {
+			return err
+		}
+		foregroundGranted = result == nil
+		return result
+	}
+	startFromLauncher := func(child *exec.Cmd) error {
+		return withLauncherInput(t, func() error {
+			if err := child.Start(); err != nil {
+				return err
+			}
+			// Give only this new process the normal shell handoff. Do not bring its
+			// window forward for it, or grant to the primary on a secondary launch.
+			foregroundGranted = user("AllowSetForegroundWindow", uintptr(child.Process.Pid)) != 0
+			return nil
+		})
+	}
+	if err := startFromLauncher(cmd); err != nil {
 		t.Fatal(err)
 	}
 	pid := cmd.Process.Pid
@@ -301,6 +477,11 @@ func TestNativeWindowsTray(t *testing.T) {
 			}
 		}
 	})
+	// Register cleanup before waiting for the real child so a denied handoff
+	// cannot leave its private service or WebView process behind.
+	if err := completeHandoff(cmd.Process); err != nil {
+		t.Fatal(err)
+	}
 	var window, tray uintptr
 	var before serviceStatus
 	nativeWait(t, "desktop window and one tray for its local service", func() bool {
@@ -313,26 +494,22 @@ func TestNativeWindowsTray(t *testing.T) {
 		before, err = readStatus(base)
 		return err == nil && before.PID != pid && len(findTray(before.PID)) == 0 && len(windowsOf(0, before.PID, "VistaDesktopControls", "")) == 0
 	})
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
-	defer cancel()
-	probe := exec.CommandContext(ctx, exe, "-test.run=^TestDesktopConsoleProbe$")
-	probe.Env = append(os.Environ(), "VISTA_TEST_CONSOLE_PID="+strconv.Itoa(pid))
-	if out, err := probe.CombinedOutput(); err != nil {
-		t.Fatalf("console probe: %v\n%s", err, out)
-	}
 	waitForWorkspace := func(description string) {
 		t.Helper()
-		nativeWait(t, description, func() bool {
-			if user("IsWindowVisible", window) == 0 || user("GetForegroundWindow") != window {
-				return false
-			}
+		// WebView2 may still be cold after the native window appears. Use the
+		// same readiness budget as Linux/macOS and report which condition failed.
+		var visible, foreground, sameService bool
+		var streams int
+		for until := time.Now().Add(25 * time.Second); time.Now().Before(until); time.Sleep(80 * time.Millisecond) {
+			visible = user("IsWindowVisible", window) != 0
+			foreground = user("GetForegroundWindow") == window
 			status, err := readStatus(base)
-			return err == nil && status.PID == before.PID && status.EventStreams > 0
-		})
+			sameService, streams = err == nil && status.PID == before.PID, status.EventStreams
+			if visible && foreground && sameService && streams > 0 {
+				return
+			}
+		}
+		t.Fatalf("%s: visible=%t foreground=%t foregroundGranted=%t sameService=%t streams=%d", description, visible, foreground, foregroundGranted, sameService, streams)
 	}
 	hideWorkspace := func() {
 		t.Helper()
@@ -345,8 +522,31 @@ func TestNativeWindowsTray(t *testing.T) {
 	// its restoration is observable before the independent tray interactions.
 	waitForWorkspace("initial foreground workspace connected to its service")
 	hideWorkspace()
+	// Probing a console is a separate process launch: do not interpose it
+	// between a GUI activation and its foreground assertion.
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	probe := exec.CommandContext(ctx, exe, "-test.run=^TestDesktopConsoleProbe$")
+	probe.Env = append(os.Environ(), "VISTA_TEST_CONSOLE_PID="+strconv.Itoa(pid))
+	if out, err := probe.CombinedOutput(); err != nil {
+		t.Fatalf("console probe: %v\n%s", err, out)
+	}
 	secondary := exec.Command(binary)
-	if err := secondary.Run(); err != nil {
+	if err := startFromLauncher(secondary); err != nil {
+		t.Fatal(err)
+	}
+	// A secondary can finish its IPC handoff before it needs a foreground
+	// grant. Its exit alone never passes the subsequent primary-window check.
+	if err := completeHandoff(secondary.Process); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		_ = secondary.Process.Kill()
+		_ = secondary.Wait()
+		t.Fatal(err)
+	}
+	if err := secondary.Wait(); err != nil {
 		t.Fatalf("second desktop activation: %v", err)
 	}
 	waitForWorkspace("second activation reopens the same connected workspace")
@@ -354,8 +554,25 @@ func TestNativeWindowsTray(t *testing.T) {
 		t.Fatal("second activation created another tray")
 	}
 	hideWorkspace()
-	if user("PostMessageW", tray, 0x401, 0, 0x202) == 0 {
-		t.Fatal("could not post the tray activation")
+	if err := withLauncherInput(t, func() error {
+		// A synthetic tray callback has no implicit shell permission. Delegate
+		// only to the verified owner of this tray icon, never to every process.
+		foregroundGranted = false
+		if !hostedARM {
+			foregroundGranted = user("AllowSetForegroundWindow", uintptr(pid)) != 0
+		}
+		if err := completeHandoff(cmd.Process); err != nil {
+			return err
+		}
+		if !foregroundGranted {
+			return errors.New("Windows denied the tray owner's foreground handoff")
+		}
+		if user("PostMessageW", tray, 0x401, 0, 0x202) == 0 {
+			return errors.New("could not post the tray activation")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	waitForWorkspace("tray reopens the same connected workspace")
 	menu := testMenu(t, pid, tray)
