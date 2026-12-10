@@ -31,6 +31,30 @@ static void vistaPickerReceipt(const char *name) {
     fflush(stdout);
 }
 @end
+
+// Observe input only on this simulator fixture; never consume a UIKit event.
+@interface VistaDownloadProbeWindow : UIWindow
+@property(nonatomic) NSUInteger recordedTouches;
+@end
+@implementation VistaDownloadProbeWindow
+- (void)sendEvent:(UIEvent *)event {
+    if (event.type == UIEventTypeTouches && self.recordedTouches < 16) {
+        for (UITouch *touch in event.allTouches) {
+            const char *stage = touch.phase == UITouchPhaseBegan ? "begin" :
+                touch.phase == UITouchPhaseEnded ? "end" :
+                touch.phase == UITouchPhaseCancelled ? "cancel" : NULL;
+            if (!stage || touch.window != self) continue;
+            UIView *hit = touch.view;
+            BOOL resolved = hit != nil;
+            while (hit && ![hit isKindOfClass:WKWebView.class]) hit = hit.superview;
+            fprintf(stdout, "VISTA_IOS_INPUT native-%s %s\n", stage, hit ? "webview" : resolved ? "other" : "unknown");
+            fflush(stdout);
+            if (++self.recordedTouches == 16) break;
+        }
+    }
+    [super sendEvent:event];
+}
+@end
 #endif
 
 @interface VistaController : UIViewController <WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, UIDocumentPickerDelegate>
@@ -498,7 +522,13 @@ static void vistaPickerReceipt(const char *name) {
 @implementation VistaScene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     if (![scene isKindOfClass:UIWindowScene.class]) return;
+#if VISTA_IOS_SMOKE
+    Class windowClass = UIWindow.class;
+    if ([NSProcessInfo.processInfo.environment[@"VISTA_IOS_DOWNLOAD_TEST"] isEqualToString:@"1"]) windowClass = VistaDownloadProbeWindow.class;
+    self.window = [[windowClass alloc] initWithWindowScene:(UIWindowScene *)scene];
+#else
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+#endif
     self.window.rootViewController = [[VistaController alloc] init];
     [self.window makeKeyAndVisible];
 }

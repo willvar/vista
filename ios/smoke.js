@@ -40,16 +40,56 @@
       frame = requestAnimationFrame(check)
     })
   }
+  function waitForDownloadHit(selector) {
+    return new Promise((resolve, reject) => {
+      let frame = 0, previous, pending = 'link missing'
+      const timeout = setTimeout(() => {
+        cancelAnimationFrame(frame)
+        reject(new Error(`download control not ready: ${pending}`))
+      }, 8_000)
+      function check() {
+        const link = document.querySelector(selector)
+        let sample
+        if (document.visibilityState !== 'visible') pending = 'page hidden'
+        else if (!link?.getAttribute('href')) pending = 'link missing'
+        else {
+          const { left, top, width, height } = link.getBoundingClientRect()
+          const x = left + width / 2, y = top + height / 2
+          if (!(width > 0 && height > 0 && x >= 0 && x < innerWidth && y >= 0 && y < innerHeight)) pending = 'link outside viewport'
+          else if (document.elementFromPoint(x, y)?.closest(selector) !== link) pending = 'link is covered'
+          else {
+            // Two consecutive frames must hit the same link at the same geometry.
+            // This is a readiness signal only; XCTest still supplies the first tap.
+            const geometry = [left, top, width, height]
+            if (previous?.link === link && geometry.every((value, index) => value === previous.geometry[index])) {
+              clearTimeout(timeout)
+              resolve()
+              return
+            }
+            sample = { link, geometry }
+            pending = 'link layout settling'
+          }
+        }
+        previous = sample
+        frame = requestAnimationFrame(check)
+      }
+      frame = requestAnimationFrame(check)
+    })
+  }
   if (download && params.has('layer')) {
     try {
       const selector = 'a[download="Vista CI original.txt"]'
-      const link = await element(selector)
-      require(link.getAttribute('href'), 'original preview did not expose its download action')
-      document.addEventListener('click', event => {
-        if (event.isTrusted && event.composedPath().some(node => node instanceof HTMLAnchorElement && node.matches(selector))) {
-          report('TOUCH original-link')
-        }
-      }, { capture: true, passive: true })
+      await waitForDownloadHit(selector)
+      report(`INPUT dom-ready link presented=${document.documentElement.hasAttribute('data-vista-ios-presented')}`)
+      let sampled = 0
+      for (const type of ['pointerdown', 'touchstart', 'touchend', 'click']) {
+        document.addEventListener(type, event => {
+          if (!event.isTrusted) return
+          const onLink = event.composedPath().some(node => node instanceof HTMLAnchorElement && node.matches(selector))
+          if (sampled++ < 16) report(`INPUT dom-${type} ${onLink ? 'link' : 'other'}`)
+          if (type === 'click' && onLink) report('TOUCH original-link')
+        }, { capture: true, passive: true })
+      }
       report('READY download')
     } catch (error) { report(`FAIL ${error.message}`) }
     return

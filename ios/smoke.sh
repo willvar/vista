@@ -53,6 +53,11 @@ for phase in created restored; do
     xcrun simctl terminate "$device" "$bundle"
 done
 
+# Fixed stage names only; retain no simulator images, URLs or credentials.
+report_download_trace() {
+    grep -E '^(VISTA_PICKER_STAGE cn\.willvar\.vista\.test\.(download-(touch|bridge|accepted|finished|failed)|files-(presented|cancelled|picked))|VISTA_IOS_INPUT native-(begin|end|cancel) (webview|other|unknown)|VISTA_IOS_SMOKE INPUT dom-(ready (link|other) presented=(true|false)|(pointerdown|touchstart|touchend|click) (link|other)))$' "$work/download.out" || true
+}
+
 # Compile the tests once. Launch each selected fixture through the same
 # CoreSimulator path as the cold-start checks; XCTest attaches only after the
 # correct native page reports it is ready, then drives genuine touch input.
@@ -72,10 +77,7 @@ for phase in scroll download; do
     fi
     TEST_RUNNER_VISTA_UI_PRELAUNCHED="$phase" xcodebuild test-without-building "${xcode_args[@]}" \
         "-only-testing:VistaScrollTests/ScrollTests/$name" -resultBundlePath "$work/$phase.xcresult" | tee "$work/$phase-tests.log" || {
-        if [[ $phase == download ]]; then
-            # Stages only: never upload simulator data, images, URLs or credentials.
-            grep -E '^VISTA_PICKER_STAGE cn\.willvar\.vista\.test\.(download-(touch|bridge|accepted|finished|failed)|files-(presented|cancelled|picked))$' "$work/$phase.out" >&2 || true
-        fi
+        if [[ $phase == download ]]; then report_download_trace >&2; fi
         xcrun xcresulttool get test-results tests --path "$work/$phase.xcresult" || true
         exit 1
     }
@@ -84,4 +86,5 @@ for phase in scroll download; do
         printf 'Required simulator scenario did not run against its prepared fixture: %s\n' "$name" >&2
         exit 1
     }
+    if [[ $phase == download ]]; then report_download_trace; fi
 done
