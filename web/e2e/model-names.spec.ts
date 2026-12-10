@@ -1,5 +1,6 @@
 import { closeSettings } from './settings-navigation'
 import { test, expect } from './fixtures'
+import { scrollToConversationEntry } from './conversation-scroll'
 
 test('catalog names and raw model IDs are searchable in Settings without a composer picker', async ({ page, vista }, testInfo) => {
   const catalog = await vista.api('/models')
@@ -130,7 +131,14 @@ test.describe('catalog reasoning effort on a custom connection', () => {
     await sender.fill('Use the catalog effort on this connection')
     await send.click()
     await expect.poll(() => vista.modelRequests.find(request => request.reasoning?.effort === 'max')?.model).toBe(vista.modelId)
-    await expect(page.getByText('Cited answer.', { exact: true })).toBeVisible()
+    await expect(page).toHaveURL(/\/sessions\/[^/?#]+$/)
+    const session = new URL(page.url()).pathname
+    await expect.poll(async () => (await vista.api(`${session}/messages`))
+      .some((row: { role: string; content: string }) => row.role === 'assistant' && row.content === 'Cited answer.')).toBe(true)
+    // Terminal provider steps may fill the retained landscape viewport after the reply.
+    // Read it through the conversation's scroll range and verify the actual visible text.
+    const answer = await scrollToConversationEntry(page, 'article.assistant .markdown')
+    await expect(answer).toHaveText('Cited answer.')
 
     await options.click()
     await panel.getByRole('combobox', { name: 'Reasoning effort', exact: true }).click()
