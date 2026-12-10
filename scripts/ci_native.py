@@ -8,6 +8,8 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -15,6 +17,7 @@ import tempfile
 import zipfile
 
 from package_release import archive_entries, archive_name, executable_entry, executable_location, settings
+import prepared_inputs
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -98,6 +101,26 @@ def sign_macos(binary, version, stage, credentials, env):
         raise ValueError("Apple did not accept the macOS desktop notarization")
     subprocess.run(["xcrun", "stapler", "staple", str(bundle)], env=env, check=True, timeout=90)
     return bundle
+
+
+def read_prepared_binary(archive, binary, system):
+    name = executable_location(system)
+    if system == 'linux':
+        with tarfile.open(archive, 'r:gz') as package:
+            members = package.getmembers()
+            if any(not m.isfile() for m in members) or sorted(m.name for m in members) != sorted([name, 'LICENSE', 'THIRD_PARTY_NOTICES']):
+                raise ValueError('unexpected entries in prepared Linux archive')
+            with package.extractfile(name) as src, binary.open('wb') as out:
+                shutil.copyfileobj(src, out)
+    elif system == 'windows':
+        with zipfile.ZipFile(archive) as package:
+            if (sorted(package.namelist()) != sorted([name, 'LICENSE', 'THIRD_PARTY_NOTICES']) or
+                    any(not stat.S_ISREG(m.external_attr >> 16) for m in package.infolist())):
+                raise ValueError('unexpected entries in prepared Windows archive')
+            with package.open(name) as src, binary.open('wb') as out:
+                shutil.copyfileobj(src, out)
+    else:
+        raise ValueError('prepared input must be Linux or Windows')
 
 
 def unpack(archive, binary, output, system, version="dev", bundle=None):
@@ -191,6 +214,7 @@ def main():
     go = json.loads(run(["go", "env", "-json", "GOOS", "GOARCH", "GOHOSTOS", "GOHOSTARCH", "GOVERSION"], env))
     if args.target != go["GOOS"] + "/" + go["GOARCH"] or args.target != go["GOHOSTOS"] + "/" + go["GOHOSTARCH"]:
         raise ValueError("target must match the native Go host: " + json.dumps(go))
+    prepared = os.environ.get('VISTA_PREPARED_INPUTS_SHA256', '') if go['GOOS'] in ('linux', 'windows') else ''
     source = run(["git", "rev-parse", "HEAD"], env).strip()
     dirty = bool(run(["git", "status", "--porcelain"], env).strip())
     if os.environ.get("GITHUB_ACTIONS") == "true" and (dirty or source != os.environ["GITHUB_SHA"]):
@@ -206,6 +230,8 @@ def main():
         expected = "packaged" if args.phase == "service" else "service-passed"
         if any(previous.get(key) != report[key] for key in ("source_commit", "source_modified", "version", "target")) or previous.get("status") != expected:
             raise ValueError(f"native {args.phase} needs matching {expected} evidence")
+        if prepared != previous.get('prepared_inputs_sha256', ''):
+            raise ValueError('prepared manifest changed between native phases')
         report = previous
     report.update(phase=args.phase, status="running")
     # Flush stage evidence before launching tests, including on a killed runner.
@@ -227,17 +253,22 @@ def main():
                     or archive.stat().st_size != report.get("archive_size")):
                 raise ValueError("prepared native archive does not match its report")
             binary = output / executable_location(system)
-            with tarfile.open(archive) as package:
-                member = package.getmember(executable_location(system))
-                if not member.isfile():
-                    raise ValueError("prepared Linux archive needs a regular executable")
-                binary.write_bytes(package.extractfile(member).read())
+            read_prepared_binary(archive, binary, system)
             if sha256(binary) != report.get("binary_sha256"):
                 raise ValueError("prepared executable does not match its report")
             packed = unpack(archive, binary, output / "unpacked", system, args.version)
         else:
             binary = output / Path(executable_location(system)).name
-            run([sys.executable, "desktop/build.py", "--output", str(binary), "--version", args.version], env)
+            if prepared:
+                name = archive_name(args.version, system, go['GOARCH'])
+                original = prepared_inputs.checked_input(prepared_inputs.DIRECTORY, name, prepared, args.version, source)
+                archive = output / 'dist' / name
+                archive.parent.mkdir(exist_ok=True)
+                shutil.copyfile(original, archive)
+                read_prepared_binary(archive, binary, system)
+                report['prepared_inputs_sha256'] = prepared
+            else:
+                run([sys.executable, "desktop/build.py", "--output", str(binary), "--version", args.version], env)
             bundle = None
             if system == "darwin":
                 stage = Path(staging.enter_context(tempfile.TemporaryDirectory(prefix="sign-", dir=output)))
@@ -249,14 +280,19 @@ def main():
                                   "vcs.revision": source, "vcs.modified": str(dirty).lower()}.items():
                 if build.get(key) != expected:
                     raise ValueError("Vista binary metadata mismatch for " + key)
-            command = [sys.executable, "scripts/package_release.py", "--binary", str(binary),
-                       "--version", args.version, "--output-dir", str(output / "dist")]
-            if bundle is not None:
-                command += ["--bundle", str(bundle)]
-            archive = Path(run(command, env).strip())
-            checksum = sha256(archive)
-            if checksum + "  " + archive.name not in (output / "dist/SHA256SUMS").read_text(encoding="utf-8").splitlines():
-                raise ValueError("archive checksum file does not match")
+            if prepared:
+                if not re.search(r'^\s*path\s+vista/desktop\s*$', info, re.M):
+                    raise ValueError('prepared binary is not the unified executable')
+                checksum = sha256(archive)
+            else:
+                command = [sys.executable, "scripts/package_release.py", "--binary", str(binary),
+                           "--version", args.version, "--output-dir", str(output / "dist")]
+                if bundle is not None:
+                    command += ["--bundle", str(bundle)]
+                archive = Path(run(command, env).strip())
+                checksum = sha256(archive)
+                if checksum + "  " + archive.name not in (output / "dist/SHA256SUMS").read_text(encoding="utf-8").splitlines():
+                    raise ValueError("archive checksum file does not match")
             report.update(archive=archive.name, archive_sha256=checksum, archive_size=archive.stat().st_size,
                           build_metadata=info, binary_sha256=sha256(binary), cgo_enabled=False)
             packed = unpack(archive, binary, output / "unpacked", system, args.version, bundle)
@@ -270,6 +306,7 @@ def main():
         if args.phase != "desktop":
             report.update(phase="service", status="running")
             report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            env.update(VISTA_TEST_VERSION=args.version, VISTA_TEST_BINARY_SHA256=report["binary_sha256"])
             report["tests"] = native_tests(packed, output, env)
             if args.phase == "service":
                 report["status"] = "service-passed"
@@ -287,7 +324,12 @@ def main():
         }[system]
         required = ["TestDesktopInstanceID", "TestLoginFileOwnsOnlyItsEntry", *platform_tests]
         pattern = "^(" + "|".join(required) + ")$"
-        desktop_log = run([str(test), "-test.v", "-test.timeout=135s", "-test.run=" + pattern], test_env)
+        # ARM64 hosted sessions may need to let their existing foreground lock expire.
+        # Only the setup budget grows; the application assertions keep their deadlines.
+        hosted_arm = (args.target == "windows/arm64" and env.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                      and env.get("GITHUB_ACTIONS") == "true")
+        timeout = "375s" if hosted_arm else "135s"
+        desktop_log = run([str(test), "-test.v", "-test.timeout=" + timeout, "-test.run=" + pattern], test_env)
         (output / "desktop-test.log").write_text(desktop_log, encoding="utf-8")
         for name in required:
             if not re.search(r"^--- PASS: " + name + " ", desktop_log, re.M):

@@ -41,9 +41,22 @@ class CandidateTests(unittest.TestCase):
         self.run_checks([checks])
         with self.assertRaisesRegex(ValueError, "requested source"):
             self.run_checks([checks], "b" * 40)
-        for removed in ("Go race checks", "Linux browser desktop-2", "Native windows/arm64"):
+        for removed in ("Go race checks", "Linux browser desktop-2", "Native windows/arm64", "Android preview", "iOS preview"):
             with self.subTest(removed=removed), self.assertRaisesRegex(ValueError, "incomplete"):
                 self.run_checks([[j for j in checks if j["name"] != removed]])
+
+    def test_shared_apple_runner_requires_every_ios_check_and_preserves_its_first_failure(self):
+        ios = CANDIDATE_STEPS['iOS preview']
+        mac = 'Native darwin/arm64'
+        others = [self.result(name, steps) for name, steps in CANDIDATE_STEPS.items()
+                  if name not in ('iOS preview', mac)]
+        self.run_checks([[*others, self.result(mac, ios)]])
+        for missing in ios:
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, 'iOS preview'):
+                self.run_checks([[*others, self.result(mac, ios - {missing})]])
+        first = self.result(mac, ['Build and run Vista in iOS Simulator'], 'failure')
+        with self.assertRaisesRegex(ValueError, 'new source commit'):
+            self.run_checks([[first], [*others, self.result(mac, ios)]])
 
     def test_browser_verdict_uses_report_not_stale_step_metadata(self):
         checks = [self.result(job, steps) for job, steps in CANDIDATE_STEPS.items()]

@@ -1,2 +1,6 @@
 # These patches apply to LF source in Go module archives, not Git checkouts.
 /desktop/wails-*-windows.patch text eol=lf
+
+# These bytes are embedded in the executable or copied unchanged into every archive.
+/LICENSE text eol=lf
+/licenses/NOTICE text eol=lf

@@ -3,6 +3,9 @@ import plistlib
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+import zipfile
+
+import prepared_inputs as prepared
 from unittest.mock import patch
 
 from ci_native import macos_credentials, unpack, verify_macos_bundle
@@ -16,6 +19,14 @@ def binary_info(system, arch="amd64", cgo="0", main="vista/desktop"):
 class ProductArchives(unittest.TestCase):
     def setUp(self):
         (ROOT / ".vista").mkdir(exist_ok=True)
+
+    def test_legal_files_are_byte_identical_in_windows_checkouts(self):
+        for path in ('LICENSE', 'licenses/NOTICE'):
+            with self.subTest(path=path):
+                blob = 'HEAD:' + path
+                original = subprocess.check_output(['git', 'cat-file', 'blob', blob], cwd=ROOT)
+                checkout = subprocess.check_output(['git', '-c', 'core.autocrlf=true', 'cat-file', '--filters', blob], cwd=ROOT)
+                self.assertTrue(checkout == original, 'Git must not convert the packaged legal bytes')
 
     def test_each_target_includes_one_vista_executable(self):
         for system in ("linux", "darwin", "windows"):
@@ -38,6 +49,43 @@ class ProductArchives(unittest.TestCase):
                     self.assertEqual(settings["CFBundleExecutable"], "vista")
                     self.assertEqual(settings["CFBundleShortVersionString"], "1.2.3")
                 self.assertEqual(len((root / "dist/SHA256SUMS").read_text().splitlines()), 1)
+
+    def test_prepared_intake_validates_the_pinned_manifest_and_exact_flat_files(self):
+        version, source = 'v1.2.3', 'a' * 40
+        with TemporaryDirectory() as tmp, patch.object(prepared, 'frontend', return_value='b' * 64):
+            root = Path(tmp); bundle = root / 'input.zip'
+            names = set(prepared.names(version).values())
+            for name in names:
+                (root / name).write_bytes(name.encode())
+            digest = prepared.pack(root, bundle, version, source)
+            accepted = root / 'verified'
+            prepared.receive(bundle, accepted, digest, version, source)
+            android = root / 'android'
+            prepared.stage_android(accepted, android, digest, version, source)
+            self.assertEqual({p.name for p in android.iterdir()}, {n for n in names if n.endswith('.apk')} | {prepared.MANIFEST})
+            name = 'vista_v1.2.3_linux_amd64.tar.gz'
+            self.assertEqual((accepted / name).read_bytes(), name.encode())
+            with self.assertRaisesRegex(ValueError, 'must be new'):
+                prepared.receive(bundle, accepted, digest, version, source)
+            with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                prepared.receive(bundle, root / 'bad', '0' * 64, version, source)
+            with self.assertRaisesRegex(ValueError, 'specified source'):
+                prepared.receive(bundle, root / 'bad', digest, version, 'f' * 40)
+            with patch.object(prepared, 'frontend', return_value='c' * 64), self.assertRaisesRegex(ValueError, 'frontend differs'):
+                prepared.receive(bundle, root / 'bad', digest, version, source)
+            (accepted / name).write_bytes(b'substituted')
+            with self.assertRaisesRegex(ValueError, 'file digest mismatch'):
+                prepared.checked_input(accepted, name, digest, version, source)
+            for extra in (False, True):
+                broken = root / f'{extra}.zip'
+                with zipfile.ZipFile(bundle) as src, zipfile.ZipFile(broken, 'x') as dst:
+                    for entry in src.infolist():
+                        dst.writestr(entry, b'substituted' if entry.filename == name else src.read(entry))
+                    if extra:
+                        dst.writestr('unexpected', b'')
+                with self.assertRaisesRegex(ValueError, 'transfer members' if extra else 'file digest mismatch'):
+                    prepared.receive(broken, root / 'bad', digest, version, source)
+                self.assertFalse((root / 'bad').exists())
 
     def test_preserves_prepared_macos_signature_files(self):
         with TemporaryDirectory(dir=ROOT / ".vista") as temporary:

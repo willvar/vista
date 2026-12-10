@@ -8,7 +8,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ci_native import ROOT, build_version
+import ci_mobile
+import prepared_inputs
+from ci_native import ROOT, build_version, sha256
+from ci_release import accept_devices
 from ci_release import TARGETS, UNNOTARIZED_NOTICE, check_tag, collect, BROWSER_PROJECTS, certify, verify_bundle, release_notes, upload_candidate
 
 
@@ -78,7 +81,10 @@ class ReleaseTests(unittest.TestCase):
         expected = {f"{system}/{arch}" for system in ("linux", "windows", "darwin") for arch in ("amd64", "arm64")}
         self.assertEqual(set(TARGETS), expected)
         workflow = (ROOT / ".github/workflows/validate.yml").read_text()
-        matrix, = re.findall(r"^\s+target: .* '((?:\[\"linux/amd64\").*?\])'\)", workflow, re.M)
+        native_job = workflow.split("\n  native:\n", 1)[1].split("\n  mobile:\n", 1)[0]
+        preview, = re.findall(r"^\s+target: .*?github\.event_name == 'push' && '(\[[^']+\])'", native_job, re.M)
+        self.assertCountEqual(json.loads(preview), [target for target in TARGETS if target.startswith('windows/')])
+        matrix, = re.findall(r"^\s+target: .* '((?:\[\"linux/amd64\").*?\])'\)", native_job, re.M)
         self.assertCountEqual(json.loads(matrix), TARGETS)
         mapping, = re.findall(r"^\s+runs-on: .*?fromJSON\('([^']+)'\)\[matrix\.target\]", workflow, re.M)
         self.assertCountEqual(json.loads(mapping), TARGETS)
@@ -94,20 +100,88 @@ class ReleaseTests(unittest.TestCase):
                 "version": self.version, "binary_sha256": "b" * 64, "planned": 2, "passed": 2, "status": "passed"}))
         return root
 
+    def make_mobile_reports(self):
+        # This suite tests the release chain; package format parsing is covered
+        # separately and real signing verification runs on the final files.
+        for fn, kw in [('verify_ipa', {}), ('apk_payload', {'side_effect': lambda p, arch: sha256(p)}),
+                       ('android_metadata', {}), ('verify_signers', {})]:
+            pending = patch.object(ci_mobile, fn, **kw)
+            pending.start(); self.addCleanup(pending.stop)
+        mobile = self.root / 'mobile'
+        for platform in ('ios', 'android'):
+            directory = mobile / f'mobile-{platform}-{self.source}'
+            directory.mkdir(parents=True)
+            files = []
+            for target, name in ci_mobile.names(self.version).items():
+                if not target.startswith(platform + '/'):
+                    continue
+                p = directory / name
+                p.write_bytes(('simulated CI bytes for ' + target).encode())
+                e = {'target': target, 'archive': name, 'archive_sha256': sha256(p), 'archive_size': p.stat().st_size}
+                if platform == 'android':
+                    e['payload_sha256'] = sha256(p)
+                files.append(e)
+            (directory / 'report.json').write_text(json.dumps({'source': self.source, 'version': self.version,
+                'run': '600', 'platform': platform, 'files': files}))
+        return mobile
+
+    def test_prepared_candidate_binds_all_six_external_files_before_signing(self):
+        mobile = self.make_mobile_reports()
+        browsers = self.make_browser_reports()
+        folder = mobile / ('mobile-android-' + self.source)
+        files = {e['archive']: e['archive_sha256'] for e in json.loads((folder / 'report.json').read_text())['files']}
+        native = []
+        for p in self.reports:
+            report = json.loads(p.read_text())
+            if not report['target'].startswith('darwin/'):
+                files[report['archive']] = report['archive_sha256']
+                native.append((report, p))
+        claim = {'source': self.source, 'version': self.version, 'schema': 1, 'frontend': 'f' * 64, 'files': files}
+        proof = folder / prepared_inputs.MANIFEST
+        proof.write_bytes(prepared_inputs.encode(claim))
+        digest = sha256(proof)
+        for report, path in native:
+            report['prepared_inputs_sha256'] = digest
+            path.write_text(json.dumps(report))
+        output = self.root / 'external'
+        args = (self.version, self.source, self.root / 'artifacts', browsers, output, '600', mobile)
+        with self.assertRaisesRegex(ValueError, 'external input provenance'):
+            certify(*args)
+        h = certify(*args, prepared_digest=digest)
+        self.assertEqual(verify_bundle(self.version, self.source, output, allow_inputs=True)[0], h)
+        data = json.loads((output / 'candidate.json').read_text())
+        self.assertEqual(data['prepared_inputs']['sha256'], digest)
+        data['prepared_inputs']['manifest']['files'][next(iter(files))] = '0' * 64
+        (output / 'candidate.json').write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+            verify_bundle(self.version, self.source, output, allow_inputs=True)
+        # A coherent manifest still cannot substitute for the files actually tested.
+        other = hashlib.sha256(prepared_inputs.encode(data['prepared_inputs']['manifest'])).hexdigest()
+        data['prepared_inputs']['sha256'] = other
+        for r in data['native']:
+            if 'prepared_inputs_sha256' in r:
+                r['prepared_inputs_sha256'] = other
+        (output / 'candidate.json').write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'differ from the builder manifest'):
+            verify_bundle(self.version, self.source, output, allow_inputs=True)
+
     def test_bundle_is_bound_to_same_browser_binary_and_rejects_missing_or_tampered_files(self):
         browsers = self.make_browser_reports()
         output = self.root / "release"
         report = browsers / BROWSER_PROJECTS[0] / "browser-evidence.json"
         original = report.read_text()
+        mobile = self.make_mobile_reports()
         for value in ({"binary_sha256": "c" * 64}, {"passed": 1}, {"planned": 0, "passed": 0}):
             report.write_text(json.dumps({**json.loads(original), **value}))
             with self.assertRaisesRegex(ValueError, "exact Linux"):
-                certify(self.version, self.source, self.root / "artifacts", browsers, output, "600")
+                certify(self.version, self.source, self.root / "artifacts", browsers, output, "600", mobile)
         report.write_text(original)
-        digest = certify(self.version, self.source, self.root / "artifacts", browsers, output, "600")
+        digest = certify(self.version, self.source, self.root / "artifacts", browsers, output, "600", mobile)
         # No Actions or other GitHub lookup is needed once CI certified the bundle.
         with patch("ci_release.github_entries", side_effect=AssertionError("Actions unavailable")):
-            self.assertEqual(verify_bundle(self.version, self.source, output)[0], digest)
+            self.assertEqual(verify_bundle(self.version, self.source, output, allow_inputs=True)[0], digest)
+            with self.assertRaisesRegex(ValueError, 'device acceptance'):
+                verify_bundle(self.version, self.source, output)
         for archive in output.glob("*.zip"):
             archive.write_bytes(b"tampered")
             with self.assertRaisesRegex(ValueError, "archive differs"):
@@ -116,7 +190,25 @@ class ReleaseTests(unittest.TestCase):
 
     def test_publication_resumes_a_partial_draft_without_querying_actions(self):
         output = self.root / "release"
-        digest = certify(self.version, self.source, self.root / "artifacts", self.make_browser_reports(), output, "600")
+        mobile = self.make_mobile_reports()
+        initial = certify(self.version, self.source, self.root / 'artifacts', self.make_browser_reports(), output, '600', mobile)
+        manifest = json.loads((output / 'candidate.json').read_text())
+        for arch in ci_mobile.ABIS:
+            name = ci_mobile.names(self.version)['android/' + arch]
+            (output / name).write_bytes((output / 'android-inputs' / name).read_bytes())
+        files = ci_mobile.public_files(manifest['mobile_inputs'], output, self.version)
+        targets = {t: {'sha256': files[t]['archive_sha256'], 'environment': 'emulator' if t=='android/amd64' else 'physical',
+                       'passed':list(c)} for t,c in ci_mobile.DEVICE_CHECKS.items()}
+        evidence = self.root / 'devices.json'
+        proof = {'source':self.source, 'version':self.version, 'run':'600', 'offlineRecoveryConfirmed':True, 'targets': targets}
+        with patch('ci_release.confirmed_inputs', return_value=(initial,manifest)):
+            evidence.write_text(json.dumps({**proof, 'offlineRecoveryConfirmed':False}))
+            with self.assertRaisesRegex(ValueError,'offline key recovery'):
+                accept_devices(self.version, self.source, output, evidence)
+            evidence.write_text(json.dumps(proof))
+            digest = accept_devices(self.version, self.source, output, evidence)
+        self.assertNotEqual(digest, initial)
+        self.assertEqual(len((output/'SHA256SUMS').read_text().splitlines()),9)
         release = {"id": 7, "tag_name": self.version, "draft": True, "assets": [], "html_url": "https://example.test/release",
                    "body": f"<!-- Vista-Candidate-SHA256: {digest} -->"}
         release_calls = []
@@ -140,7 +232,7 @@ class ReleaseTests(unittest.TestCase):
             if any("releases?" in arg for arg in command):
                 return json.dumps([[release]])
             if "PATCH" in command:
-                self.assertEqual(len(release["assets"]), 7)
+                self.assertEqual(len(release["assets"]), 10)
                 release["draft"] = False
             return json.dumps(release)
 

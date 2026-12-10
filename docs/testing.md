@@ -68,10 +68,21 @@ Missing diffs select conservative checks; confirmed documentation changes skip p
 `Merge gate` requires the selected jobs; `Fast CI` alone is not merge or release evidence.
 Declare viewport applicability using `@mobile-only` and `@desktop-only` before test selection; skipped, absent, or retried required cases are not passes.
 
-A candidate tests an exact SHA and version without publishing. It requires Go, frontend, race, four browser shards and six native archives.
+A push to `build/windows/vMAJOR.MINOR.PATCH` runs the same Windows native checks on both architectures without requesting a release candidate. Use `build/ios/vMAJOR.MINOR.PATCH` for the iOS device package and simulator checks. Neither branch publishes a release.
+
+A candidate tests an exact SHA and version without publishing. It requires Go, frontend, race, four browser shards, six desktop archives, the two separate Android signing inputs and the unprovisioned iOS device IPA. The mobile jobs use the frontend artifact from the same commit and run. The unsigned device IPA is available for sideload testing as soon as it is built. Its workflow must still pass the simulator checks, and physical-device acceptance remains separate.
+On a release dispatch the macOS arm64 runner also builds the iPhoneOS package and runs the iOS Simulator checks; it does not request a second Apple Silicon runner. Standalone iOS preview runs use the same steps.
 Browser shards use the executable unpacked from the Linux amd64 candidate; they do not rebuild it.
 Linux service checks run before desktop setup; a real desktop is still required for tray and window checks.
 After a verified preflight failure, rerun the unfinished jobs, not the entire matrix; a product assertion failure requires a fix.
+
+To use an external Linux amd64 builder, install the workflow's pinned Go and Node versions, JDK 21+, Android platform 36, Build Tools 37.0.0 and NDK 28.2.13676358 in its isolated environment. From a clean checkout run:
+
+```sh
+python3 -B scripts/prepared_inputs.py build --version "$version" --source "$(git rev-parse HEAD)" --archive /path/outside/checkout/inputs.zip
+```
+
+Stage the ZIP in an approved private download location. Set `VISTA_BUILD_INPUTS_URL` as a repository secret to a short-lived, read-only direct HTTPS URL and pass `-f prepared_sha256=<printed manifest SHA-256>` on the dispatch below. Do not pass the URL or a signing identity as a dispatch input. Native runners unpack the four Linux/Windows archives and run their regular tests, browser jobs exercise the same Linux amd64 executable, and Android validates the two unsigned APKs. Intake checks the external frontend against the workflow's independent build; certification compares all six byte hashes with the pinned manifest. A selected external build never falls back to compiling a replacement. Apple builds, local Android signing and device acceptance are unchanged. A transfer ZIP is not a certified release.
 
 Dispatch and save `candidate-bundle` after its workflow passes:
 
@@ -81,8 +92,15 @@ version=vMAJOR.MINOR.PATCH
 gh workflow run validate.yml --ref <branch> -f source="$source" -f release_version="$version"
 bundle=.vista/ci/release-$version
 gh run download <candidate-run-id> -n candidate-bundle -D "$bundle"
+python3 scripts/ci_release.py --verify-inputs --source "$source" --version "$version" --output "$bundle"
+python3 scripts/ci_release.py --sign-mobile "$identity" --source "$source" --version "$version" --output "$bundle"
+python3 scripts/ci_release.py --accept-mobile "$device_evidence" --source "$source" --version "$version" --output "$bundle"
 python3 scripts/ci_release.py --verify-bundle --source "$source" --version "$version" --output "$bundle"
 ```
+
+`--sign-mobile` requires local Android Build Tools 37.0.0, a JDK with ML-DSA support, and a protected identity directory with the release keystore, public fingerprints and both signing lineages. Supply the passphrase at the prompt or through private stdin, never a command-line argument. It checks the independent Actions manifest and the signed source before signing the validated APK inputs. No production keys go to CI. The custodian must confirm that the keystore, lineages, and separate passphrase are recoverable offline before publishing.
+
+`--accept-mobile` takes JSON with `source`, `version`, `run` (string), `offlineRecoveryConfirmed` (boolean), and `targets`. Each target has `sha256` of the file distributed to testers (the original self-sign IPA, not the user-resigned bytes), `environment`, and the completed `passed` check names defined in `DEVICE_CHECKS` in `scripts/ci_mobile.py`. Record only checks actually performed, without private device identifiers. The ARM64 APK and IPA require physical devices; the amd64 APK requires Android 11 and 17 emulator checks. The signed release notes must include: `The iOS IPA requires your own signing identity.` A CI input bundle cannot be published directly.
 
 Add `Vista-Candidate-SHA256: <printed-digest>` as the final paragraph in the signed annotated tag, then push the tag and publish the saved bundle:
 
@@ -91,7 +109,7 @@ python3 scripts/ci_release.py --publish willvar/vista --source "$source" --versi
 ```
 
 Publication verifies the tag, source, lineage and hashes without building, testing or contacting Actions.
-It only publishes a draft after verifying all seven assets; retrying resumes the same draft and never overwrites an asset.
+It only publishes a draft after verifying all ten assets; retrying resumes the same draft and never overwrites an asset.
 
 ## Target-platform application checks
 

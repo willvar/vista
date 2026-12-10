@@ -5,7 +5,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, 'build/ios/v*', 'build/windows/v*']
   workflow_dispatch:
     inputs:
       release_version:
@@ -16,12 +16,16 @@ on:
         description: Full candidate commit SHA (must match the dispatched ref)
         type: string
         required: true
+      prepared_sha256:
+        description: Optional SHA-256 of the external builder's prepared-inputs.json
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: vista-validation-${{ github.event_name }}-${{ github.event_name != 'pull_request' && github.sha || github.ref }}
+  group: vista-validation-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name != 'pull_request' && github.sha || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -30,6 +34,7 @@ env:
   CI_GO_VERSION: "1.27.4"
   CI_NODE_VERSION: "26.4.0"
   VISTA_BUILD_VERSION: ${{ inputs.release_version || 'dev' }}
+  VISTA_PREPARED_INPUTS_SHA256: ${{ inputs.prepared_sha256 }}
   VISTA_NO_BROWSER: "1"
   VISTA_WEBSEARCH_EXA_ENDPOINT: http://127.0.0.1:1/exa
   VISTA_WEBSEARCH_FIRECRAWL_ENDPOINT: http://127.0.0.1:1/firecrawl
@@ -78,7 +83,7 @@ jobs:
   web-assets:
     name: Build the embedded frontend
     needs: scope
-    if: needs.scope.outputs.docs_only == 'false'
+    if: needs.scope.outputs.docs_only == 'false' || startsWith(github.ref, 'refs/heads/build/ios/v') || startsWith(github.ref, 'refs/heads/build/windows/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -97,6 +102,29 @@ jobs:
           git diff --exit-code
           test -z "$(git ls-files -- internal/server/assets)"
           test -s internal/server/assets/index.html && test -s .vista/build/frontend-license-packages.json
+      - name: Import the digest-pinned external inputs
+        if: github.event_name == 'workflow_dispatch' && inputs.prepared_sha256 != ''
+        env:
+          INPUT_URL: ${{ secrets.VISTA_BUILD_INPUTS_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$VISTA_PREPARED_INPUTS_SHA256" =~ ^[a-f0-9]{64}$ && "$INPUT_URL" == https://* ]]
+          archive=$(mktemp "$RUNNER_TEMP/vista-inputs.XXXXXXXX")
+          trap 'rm -f -- "$archive"' EXIT
+          curl --disable --silent --fail --proto =https --max-time 300 --max-filesize 1073741824 --output "$archive" -- "$INPUT_URL"
+          unset INPUT_URL
+          python3 -B scripts/prepared_inputs.py receive --source "$GITHUB_SHA" --version "$VISTA_BUILD_VERSION" --digest "$VISTA_PREPARED_INPUTS_SHA256" --archive "$archive"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch' && inputs.prepared_sha256 != ''
+        with:
+          name: prepared-inputs-${{ github.sha }}
+          path: .vista/ci/prepared/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: embedded-web-${{ github.sha }}
@@ -170,7 +198,7 @@ jobs:
   linux-base:
     name: Linux amd64 build
     needs: [scope, web-assets]
-    if: needs.scope.outputs.docs_only == 'false'
+    if: needs.scope.outputs.docs_only == 'false' || startsWith(github.ref, 'refs/heads/build/windows/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -185,6 +213,11 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ env.CI_GO_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.prepared_sha256 != ''
+        with:
+          name: prepared-inputs-${{ github.sha }}
+          path: .vista/ci/prepared
       - name: Build the shared browser and native image
         run: |
           python3 scripts/ci_native.py --target linux/amd64 --version "$VISTA_BUILD_VERSION" --phase package
@@ -360,13 +393,13 @@ jobs:
   native:
     name: Native ${{ matrix.target }}
     needs: [scope, web-assets, linux-base]
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.scope.outputs.native != '[]')
-    runs-on: ${{ fromJSON('{"linux/amd64":"ubuntu-24.04","linux/arm64":"ubuntu-24.04-arm","windows/amd64":"windows-2025","windows/arm64":"windows-11-arm","darwin/amd64":"macos-15-intel","darwin/arm64":"macos-15"}')[matrix.target] }}
-    timeout-minutes: 30
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.scope.outputs.native != '[]') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/build/windows/v'))
+    runs-on: ${{ fromJSON('{"linux/amd64":"ubuntu-24.04","linux/arm64":"ubuntu-24.04-arm","windows/amd64":"windows-2025","windows/arm64":"windows-11-arm","darwin/amd64":"macos-15-intel","darwin/arm64":"macos-26"}')[matrix.target] }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && matrix.target == 'darwin/arm64' && 65 || 30 }}
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(github.event_name != 'workflow_dispatch' && needs.scope.outputs.native || '["linux/amd64","linux/arm64","windows/amd64","windows/arm64","darwin/amd64","darwin/arm64"]') }}
+        target: ${{ fromJSON(github.event_name == 'push' && '["windows/amd64","windows/arm64"]' || github.event_name == 'pull_request' && needs.scope.outputs.native || '["linux/amd64","linux/arm64","windows/amd64","windows/arm64","darwin/amd64","darwin/arm64"]') }}
     env:
       NATIVE_TARGET: ${{ matrix.target }}
     steps:
@@ -388,6 +421,11 @@ jobs:
         with:
           name: linux-amd64-prepared
           path: .vista/ci/native/linux_amd64_${{ env.VISTA_BUILD_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.prepared_sha256 != '' && (matrix.target == 'linux/arm64' || runner.os == 'Windows')
+        with:
+          name: prepared-inputs-${{ github.sha }}
+          path: .vista/ci/prepared
       - name: Package the Linux arm64 image
         if: matrix.target == 'linux/arm64'
         run: python3 scripts/ci_native.py --target linux/arm64 --version "$VISTA_BUILD_VERSION" --phase package
@@ -413,8 +451,10 @@ jobs:
             "$keyring" "$security" noble-security > "$sources"
           chmod 644 "$sources" # apt's _apt user reads this runner-local list.
           apt=(sudo apt-get -o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-
-               -o Acquire::Retries=2 -o Acquire::https::Timeout=25)
-          timeout 90 "${apt[@]}" update
+               -o Acquire::Retries=2 -o Acquire::https::Timeout=25 -o Acquire::Languages=none
+               -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false)
+          # Allow both signed origins their retry budget; never accept a partial index refresh.
+          timeout 300 "${apt[@]}" -o APT::Update::Error-Mode=any update
           timeout 360 "${apt[@]}" install -y --no-install-recommends libgtk-3-0t64 libwebkit2gtk-4.1-0 kwin-wayland plasma-desktop plasma-workspace qtwayland5 qml-module-qt-labs-platform plasma-pa
       - name: Start the native Linux desktop and run its checks
         id: linux_desktop
@@ -431,7 +471,10 @@ jobs:
         id: windows_desktop
         if: runner.os == 'Windows'
         continue-on-error: true
-        run: ./scripts/ci_windows.ps1 -Target $env:NATIVE_TARGET -Version $env:VISTA_BUILD_VERSION
+        run: |
+          $version = $env:VISTA_BUILD_VERSION
+          if ($env:GITHUB_EVENT_NAME -eq 'push') { $version = $env:GITHUB_REF_NAME -replace '^build/windows/', '' }
+          ./scripts/ci_windows.ps1 -Target $env:NATIVE_TARGET -Version $version
         shell: pwsh
       - name: Reject failed native assertions
         if: >-
@@ -471,26 +514,68 @@ jobs:
           include-hidden-files: true
           retention-days: 3
           if-no-files-found: ignore
+      # A candidate uses one hosted Apple Silicon allocation for the macOS and iOS checks.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: github.event_name == 'workflow_dispatch' && matrix.target == 'darwin/arm64'
+        with:
+          node-version: ${{ env.CI_NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # The simulator is separate from the unprovisioned device executable.
+      - &ios_device
+        name: Build unprovisioned ARM64 iOS app for signing
+        if: matrix.target == 'iOS' || (github.event_name == 'workflow_dispatch' && matrix.target == 'darwin/arm64')
+        env: &ios_environment
+          VISTA_PREBUILT_WEB: "1"
+          DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+          IOS_TEST_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
+        run: |
+          version=$VISTA_BUILD_VERSION
+          if [[ $GITHUB_EVENT_NAME == push ]]; then version=${GITHUB_REF_NAME#build/ios/}; fi
+          IOS_SDK=iphoneos bash ios/build.sh "$version"
+          echo "IOS_PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
+          cd .vista/ios/iphoneos
+          shasum -a 256 "vista_${version}_ios_arm64.ipa" > SHA256SUMS
+      - &ios_record
+        name: Record iOS device package evidence
+        if: matrix.target == 'iOS' || (github.event_name == 'workflow_dispatch' && matrix.target == 'darwin/arm64')
+        run: python3 scripts/ci_mobile.py ios "$IOS_PACKAGE_VERSION" "$GITHUB_SHA" .vista/ios/iphoneos
+      - &ios_retain
+        name: Retain the sideloadable iOS package
+        if: matrix.target == 'iOS' || (github.event_name == 'workflow_dispatch' && matrix.target == 'darwin/arm64')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobile-ios-${{ github.sha }}
+          path: |
+            .vista/ios/iphoneos/vista_*_ios_arm64.ipa
+            .vista/ios/iphoneos/SHA256SUMS
+            .vista/ios/iphoneos/report.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - &ios_simulator
+        name: Build and run Vista in iOS Simulator
+        if: matrix.target == 'iOS' || (github.event_name == 'workflow_dispatch' && matrix.target == 'darwin/arm64')
+        env: *ios_environment
+        run: |
+          xcodebuild -version
+          make ios-app IOS_SMOKE=1 VERSION="$IOS_PACKAGE_VERSION" UPDATE_UA=0
+          bash ios/smoke.sh
 
   mobile:
     name: ${{ matrix.target }} preview
     needs: [scope, web-assets]
-    if: github.event_name == 'pull_request' && needs.scope.outputs.mobile == 'true'
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.scope.outputs.mobile == 'true') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/build/ios/v'))
+    runs-on: ${{ matrix.target == 'iOS' && 'macos-26' || 'ubuntu-24.04' }}
+    # Leave time for CoreSimulator shutdown and artifact upload after XCUITest.
+    timeout-minutes: ${{ matrix.target == 'iOS' && 50 || 30 }}
     env:
       VISTA_PREBUILT_WEB: "1"
-      DEVELOPER_DIR: ${{ matrix.developer_dir }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: iOS
-            runner: macos-15-intel
-            # Match the iOS 26.2 runtime instead of the image's Xcode 16 default.
-            developer_dir: /Applications/Xcode_26.2.app/Contents/Developer
-          - target: Android
-            runner: ubuntu-24.04
+        target: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["Android"]' || github.event_name == 'push' && '["iOS"]' || '["iOS","Android"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -507,33 +592,41 @@ jobs:
           node-version: ${{ env.CI_NODE_VERSION }}
           cache: npm
           cache-dependency-path: web/package-lock.json
-      # Compile the device app even if a later simulator assertion fails.
-      - name: Build unprovisioned ARM64 iOS app for signing
-        if: matrix.target == 'iOS'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6
+        with:
+          python-version: "3.14"
+      - *ios_device
+      - *ios_record
+      - *ios_retain
+      - *ios_simulator
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.prepared_sha256 != '' && matrix.target == 'Android'
+        with:
+          name: prepared-inputs-${{ github.sha }}
+          path: .vista/ci/prepared
+      - name: Prepare both Android APK ABIs
+        if: matrix.target == 'Android'
         run: |
-          IOS_SDK=iphoneos bash ios/build.sh dev
-          ditto -c -k --keepParent .vista/ios/iphoneos/Vista.app .vista/ios/Vista-iOS-unsigned.zip
-      - name: Build and run Vista in iOS Simulator
-        if: matrix.target == 'iOS'
-        run: |
-          xcodebuild -version
-          make ios-app IOS_SMOKE=1
-          bash ios/smoke.sh
-      - name: Retain unsigned iOS preview
-        if: matrix.target == 'iOS'
+          if [[ -n "$VISTA_PREPARED_INPUTS_SHA256" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;37.0.0'
+            python3 -B scripts/prepared_inputs.py stage-android --source "$GITHUB_SHA" --version "$VISTA_BUILD_VERSION" --digest "$VISTA_PREPARED_INPUTS_SHA256"
+          else
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;37.0.0' 'ndk;28.2.13676358'
+            ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" make android-apk VERSION="$VISTA_BUILD_VERSION" UPDATE_UA=0
+          fi
+      - name: Verify the per-ABI Android signing inputs
+        if: matrix.target == 'Android' && github.event_name == 'workflow_dispatch'
+        run: python3 scripts/ci_mobile.py android "$VISTA_BUILD_VERSION" "$GITHUB_SHA" .vista/android/unsigned
+      - name: Retain the unsigned Android inputs
+        if: matrix.target == 'Android' && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Vista-iOS-unsigned
-          path: .vista/ios/Vista-iOS-unsigned.zip
+          name: mobile-android-${{ github.sha }}
+          path: .vista/android/unsigned/
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-      - name: Build both Android APK ABIs
-        if: matrix.target == 'Android'
-        run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
-          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" make android-apk
 
   merge:
     name: Merge gate
@@ -575,7 +668,7 @@ jobs:
 
   candidate:
     name: Certify the release candidate
-    needs: [scope, core, race, browser, native]
+    needs: [scope, core, race, browser, native, mobile]
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -595,12 +688,24 @@ jobs:
         with:
           pattern: browser-evidence-*
           path: .vista/ci/browser-evidence
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mobile-*-${{ github.sha }}
+          path: .vista/ci/mobile
       - name: Certify the exact tested archives
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/ci_release.py --check-tested-run "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA"
           python3 scripts/ci_release.py --candidate --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA"
+      - name: Retain the independent signing-input manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-manifest
+          path: .vista/ci/release/candidate.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
       - name: Retain the complete candidate bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

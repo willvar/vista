@@ -124,6 +124,9 @@ test('mobile hosts and their shared application inputs retain native preview che
 test('high-risk, native and unknown differences keep conservative coverage', () => {
   assert.equal(validationScope(['web/package-lock.json'], files).deep, true)
   assert.equal(validationScope(['.github/workflows/validate.yml'], files).deep, true)
+  assert.equal(validationScope(['scripts/mobile_package.py'], files).mobile, true)
+  assert.deepEqual(validationScope(['scripts/prepared_inputs.py'], files).native, nativeTargets)
+  assert.deepEqual(validationScope(['.gitattributes'], files).native, nativeTargets)
   assert.deepEqual(validationScope(['desktop/service_tray.go'], files).native, nativeTargets)
   assert.deepEqual(validationScope(['internal/platform/ownership_windows.go'], files).native, ['windows/amd64', 'windows/arm64'])
   assert.deepEqual(validationScope(['web/src/style.css'], files).native, [])

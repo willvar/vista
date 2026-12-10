@@ -307,6 +307,13 @@ func TestNativeApplication(t *testing.T) {
 			t.Fatalf("invalid JSON from %s: %s", path, data)
 		}
 	}
+	if expected := os.Getenv("VISTA_TEST_VERSION"); expected != "" {
+		var status struct{ Version, BinaryHash string }
+		api("GET", "/status", nil, &status)
+		if status.Version != expected || status.BinaryHash != os.Getenv("VISTA_TEST_BINARY_SHA256") {
+			t.Fatalf("unexpected running archive: version=%q sha256=%s", status.Version, status.BinaryHash)
+		}
+	}
 	var instanceBefore instance.Info
 	instanceBefore, err = instance.Read(filepath.Join(config, "state"))
 	if err != nil {
