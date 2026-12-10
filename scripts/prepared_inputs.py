@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 
 from mobile_package import ROOT, mobile_version, sha256
-from package_release import archive_name
+from package_release import DESKTOP_TARGETS, archive_name
 
 MANIFEST = 'prepared-inputs.json'
 DIRECTORY = ROOT / '.vista/ci/prepared'
@@ -21,8 +21,9 @@ DIRECTORY = ROOT / '.vista/ci/prepared'
 
 def names(version):
     mobile_version(version)
-    return {f'{system}/{arch}': (f'vista_{version}_android_{arch}.apk' if system == 'android' else archive_name(version, system, arch))
-            for system in ('linux', 'windows', 'android') for arch in ('amd64', 'arm64')}
+    desktop = {target: archive_name(version, *target.split('/')) for target in DESKTOP_TARGETS
+               if target.startswith(('linux/', 'windows/'))}
+    return desktop | {f'android/{arch}': f'vista_{version}_android_{arch}.apk' for arch in ('amd64', 'arm64')}
 
 
 def encode(value):
@@ -45,7 +46,7 @@ def check_manifest(raw, digest, version, source):
             or not re.fullmatch('[a-f0-9]{40}', source) or not re.fullmatch('[a-f0-9]{64}', data.get('frontend', ''))
             or set(data.get('files', {})) != set(names(version).values())
             or not all(isinstance(v, str) and re.fullmatch('[0-9a-f]{64}', v) for v in data['files'].values())):
-        raise ValueError('prepared inputs do not match the specified source, version and six targets')
+        raise ValueError('prepared inputs do not match the specified source, version and supported targets')
     return data
 
 

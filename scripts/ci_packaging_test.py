@@ -9,7 +9,7 @@ import prepared_inputs as prepared
 from unittest.mock import patch
 
 from ci_native import macos_credentials, unpack, verify_macos_bundle
-from package_release import ROOT, executable_location, package
+from package_release import DESKTOP_TARGETS, ROOT, executable_location, package
 
 
 def binary_info(system, arch="amd64", cgo="0", main="vista/desktop"):
@@ -29,12 +29,13 @@ class ProductArchives(unittest.TestCase):
                 self.assertTrue(checkout == original, 'Git must not convert the packaged legal bytes')
 
     def test_each_target_includes_one_vista_executable(self):
-        for system in ("linux", "darwin", "windows"):
-            with self.subTest(system=system), TemporaryDirectory(dir=ROOT / ".vista") as temporary:
+        for target in DESKTOP_TARGETS:
+            system, arch = target.split('/')
+            with self.subTest(target=target), TemporaryDirectory(dir=ROOT / ".vista") as temporary:
                 root = Path(temporary)
                 binary = root / "image"
                 binary.write_bytes(b"Vista" + (ROOT / "licenses/NOTICE").read_bytes())
-                with patch("package_release.metadata", return_value=binary_info(system)):
+                with patch("package_release.metadata", return_value=binary_info(system, arch)):
                     archive = package(binary, "v1.2.3", root / "dist")
                 self.assertTrue(archive.name.startswith(f"vista_v1.2.3_{system}_"))
                 dest = root / "unpacked"
@@ -50,11 +51,29 @@ class ProductArchives(unittest.TestCase):
                     self.assertEqual(settings["CFBundleShortVersionString"], "1.2.3")
                 self.assertEqual(len((root / "dist/SHA256SUMS").read_text().splitlines()), 1)
 
+    def test_windows_arm64_is_not_packaged_or_listed_in_checksums(self):
+        with TemporaryDirectory(dir=ROOT / ".vista") as temporary:
+            root = Path(temporary)
+            binary = root / "vista.exe"
+            with patch("package_release.metadata", return_value=binary_info("windows", "arm64")):
+                with self.assertRaisesRegex(ValueError, "unsupported distribution target"):
+                    package(binary, "dev", root / "dist")
+            binary.write_bytes(b"Vista" + (ROOT / "licenses/NOTICE").read_bytes())
+            (root / "dist").mkdir()
+            stale = root / "dist/vista_v0.0.1_windows_arm64.zip"
+            stale.write_bytes(b"old archive")
+            with patch("package_release.metadata", return_value=binary_info("windows")):
+                package(binary, "dev", root / "dist")
+            self.assertNotIn(stale.name, (root / "dist/SHA256SUMS").read_text())
+            self.assertEqual(stale.read_bytes(), b"old archive")
+
     def test_prepared_intake_validates_the_pinned_manifest_and_exact_flat_files(self):
         version, source = 'v1.2.3', 'a' * 40
         with TemporaryDirectory() as tmp, patch.object(prepared, 'frontend', return_value='b' * 64):
             root = Path(tmp); bundle = root / 'input.zip'
-            names = set(prepared.names(version).values())
+            targets = prepared.names(version)
+            self.assertEqual(set(targets), {'linux/amd64', 'linux/arm64', 'windows/amd64', 'android/amd64', 'android/arm64'})
+            names = set(targets.values())
             for name in names:
                 (root / name).write_bytes(name.encode())
             digest = prepared.pack(root, bundle, version, source)
@@ -82,7 +101,7 @@ class ProductArchives(unittest.TestCase):
                     for entry in src.infolist():
                         dst.writestr(entry, b'substituted' if entry.filename == name else src.read(entry))
                     if extra:
-                        dst.writestr('unexpected', b'')
+                        dst.writestr(f'vista_{version}_windows_arm64.zip', b'')
                 with self.assertRaisesRegex(ValueError, 'transfer members' if extra else 'file digest mismatch'):
                     prepared.receive(broken, root / 'bad', digest, version, source)
                 self.assertFalse((root / 'bad').exists())

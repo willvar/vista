@@ -13,7 +13,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ANDROID = Path(__file__).resolve().parent
 ROOT = ANDROID.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-from mobile_package import mobile_version
+from mobile_package import android_version
 
 API = "36"
 MIN_API = "30"
@@ -28,7 +28,7 @@ def run(*args, env=None):
 
 
 def build(version):
-    short, code, _ = mobile_version(version)
+    short, code = android_version(version)
     sdk = Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or Path.home() / "Android/Sdk")
     tools = sdk / "build-tools/37.0.0"
     jar = sdk / f"platforms/android-{API}/android.jar"

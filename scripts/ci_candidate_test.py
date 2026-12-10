@@ -41,7 +41,8 @@ class CandidateTests(unittest.TestCase):
         self.run_checks([checks])
         with self.assertRaisesRegex(ValueError, "requested source"):
             self.run_checks([checks], "b" * 40)
-        for removed in ("Go race checks", "Linux browser desktop-2", "Native windows/arm64", "Android preview", "iOS preview"):
+        for removed in ("Go race checks", "Linux browser desktop-2", "Native windows/amd64", "Native darwin/amd64",
+                        "Native darwin/arm64", "Android preview", "iOS preview"):
             with self.subTest(removed=removed), self.assertRaisesRegex(ValueError, "incomplete"):
                 self.run_checks([[j for j in checks if j["name"] != removed]])
 

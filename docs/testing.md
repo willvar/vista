@@ -68,9 +68,9 @@ Missing diffs select conservative checks; confirmed documentation changes skip p
 `Merge gate` requires the selected jobs; `Fast CI` alone is not merge or release evidence.
 Declare viewport applicability using `@mobile-only` and `@desktop-only` before test selection; skipped, absent, or retried required cases are not passes.
 
-A push to `build/windows/vMAJOR.MINOR.PATCH` runs the same Windows native checks on both architectures without requesting a release candidate. Use `build/ios/vMAJOR.MINOR.PATCH` for the iOS device package and simulator checks. Neither branch publishes a release.
+A push to `build/windows/vMAJOR.MINOR.PATCH` runs the same Windows x86-64 native checks without requesting a release candidate. Use `build/ios/vMAJOR.MINOR.PATCH` for the iOS device package and simulator checks. Neither branch publishes a release.
 
-A candidate tests an exact SHA and version without publishing. It requires Go, frontend, race, four browser shards, six desktop archives, the two separate Android signing inputs and the unprovisioned iOS device IPA. The mobile jobs use the frontend artifact from the same commit and run. The unsigned device IPA is available for sideload testing as soon as it is built. Its workflow must still pass the simulator checks, and physical-device acceptance remains separate.
+A candidate tests an exact SHA and version without publishing. It requires Go, frontend, race, four browser shards, five desktop archives (Linux x86-64 and ARM64, Windows x86-64, and macOS Intel and Apple Silicon), the two separate Android signing inputs and the unprovisioned iOS device IPA. The mobile jobs use the frontend artifact from the same commit and run. The unsigned device IPA is available for sideload testing as soon as it is built. Its workflow must still pass the simulator checks, and physical-device acceptance remains separate.
 On a release dispatch the macOS arm64 runner also builds the iPhoneOS package and runs the iOS Simulator checks; it does not request a second Apple Silicon runner. Standalone iOS preview runs use the same steps.
 Browser shards use the executable unpacked from the Linux amd64 candidate; they do not rebuild it.
 Linux service checks run before desktop setup; a real desktop is still required for tray and window checks.
@@ -82,7 +82,7 @@ To use an external Linux amd64 builder, install the workflow's pinned Go and Nod
 python3 -B scripts/prepared_inputs.py build --version "$version" --source "$(git rev-parse HEAD)" --archive /path/outside/checkout/inputs.zip
 ```
 
-Stage the ZIP in an approved private download location. Set `VISTA_BUILD_INPUTS_URL` as a repository secret to a short-lived, read-only direct HTTPS URL and pass `-f prepared_sha256=<printed manifest SHA-256>` on the dispatch below. Do not pass the URL or a signing identity as a dispatch input. Native runners unpack the four Linux/Windows archives and run their regular tests, browser jobs exercise the same Linux amd64 executable, and Android validates the two unsigned APKs. Intake checks the external frontend against the workflow's independent build; certification compares all six byte hashes with the pinned manifest. A selected external build never falls back to compiling a replacement. Apple builds, local Android signing and device acceptance are unchanged. A transfer ZIP is not a certified release.
+Stage the ZIP in an approved private download location. Set `VISTA_BUILD_INPUTS_URL` as a repository secret to a short-lived, read-only direct HTTPS URL and pass `-f prepared_sha256=<printed manifest SHA-256>` on the dispatch below. Do not pass the URL or a signing identity as a dispatch input. Native runners unpack the Linux and Windows archives and run their regular tests, browser jobs exercise the same Linux amd64 executable, and Android validates the two unsigned APKs. Intake checks the external frontend against the workflow's independent build; certification compares every file hash with the pinned manifest. A selected external build never falls back to compiling a replacement. Apple builds, local Android signing and device acceptance are unchanged. A transfer ZIP is not a certified release.
 
 Dispatch and save `candidate-bundle` after its workflow passes:
 
@@ -109,7 +109,7 @@ python3 scripts/ci_release.py --publish willvar/vista --source "$source" --versi
 ```
 
 Publication verifies the tag, source, lineage and hashes without building, testing or contacting Actions.
-It only publishes a draft after verifying all ten assets; retrying resumes the same draft and never overwrites an asset.
+It only publishes a draft after verifying all nine assets; retrying resumes the same draft and never overwrites an asset.
 
 ## Target-platform application checks
 

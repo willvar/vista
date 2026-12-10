@@ -16,17 +16,18 @@ import tarfile
 import tempfile
 import zipfile
 
+from package_release import DESKTOP_TARGETS as TARGETS
 from package_release import archive_entries, archive_name, executable_entry, executable_location, settings
+from mobile_package import PREVIEW_TAG
 import prepared_inputs
 
 
 ROOT = Path(__file__).resolve().parent.parent
-TARGETS = ("linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64", "darwin/amd64", "darwin/arm64")
 
 
 def build_version(value):
-    if value != "dev" and not re.fullmatch(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", value):
-        raise argparse.ArgumentTypeError("version must be dev or vMAJOR.MINOR.PATCH")
+    if value not in ("dev", PREVIEW_TAG) and not re.fullmatch(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", value):
+        raise argparse.ArgumentTypeError("version must be dev, preview-1 or vMAJOR.MINOR.PATCH")
     return value
 
 
@@ -324,12 +325,7 @@ def main():
         }[system]
         required = ["TestDesktopInstanceID", "TestLoginFileOwnsOnlyItsEntry", *platform_tests]
         pattern = "^(" + "|".join(required) + ")$"
-        # ARM64 hosted sessions may need to let their existing foreground lock expire.
-        # Only the setup budget grows; the application assertions keep their deadlines.
-        hosted_arm = (args.target == "windows/arm64" and env.get("RUNNER_ENVIRONMENT") == "github-hosted"
-                      and env.get("GITHUB_ACTIONS") == "true")
-        timeout = "375s" if hosted_arm else "135s"
-        desktop_log = run([str(test), "-test.v", "-test.timeout=" + timeout, "-test.run=" + pattern], test_env)
+        desktop_log = run([str(test), "-test.v", "-test.timeout=135s", "-test.run=" + pattern], test_env)
         (output / "desktop-test.log").write_text(desktop_log, encoding="utf-8")
         for name in required:
             if not re.search(r"^--- PASS: " + name + " ", desktop_log, re.M):

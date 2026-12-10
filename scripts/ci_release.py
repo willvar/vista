@@ -17,6 +17,7 @@ from ci_native import ROOT, TARGETS, build_version, sha256
 import ci_mobile
 import prepared_inputs
 from package_release import archive_name
+from mobile_package import PREVIEW_TAG, PREVIEW_TITLE
 
 
 UNNOTARIZED_NOTICE = "The macOS downloads are not notarized by Apple."
@@ -63,7 +64,7 @@ def git(*args):
 
 def require_release_version(version):
     if build_version(version) == "dev":
-        raise ValueError("a release requires a vMAJOR.MINOR.PATCH version")
+        raise ValueError("a release requires preview-1 or vMAJOR.MINOR.PATCH")
 
 
 def check_tag(version, source):
@@ -110,7 +111,7 @@ def check_release_lineage(repo, version, source):
     if not stable:
         return
     previous = max(stable, key=numeric)
-    if numeric(version) <= numeric(previous):
+    if version != PREVIEW_TAG and numeric(version) <= numeric(previous):
         raise ValueError(f"{version} must be newer than the published {previous}")
     ref = f"refs/tags/{previous}"
     remote = subprocess.check_output(["gh", "api", f"repos/{repo}/git/ref/tags/{previous}",
@@ -326,6 +327,7 @@ def certify(version, source, artifacts, browsers, output, run_id, mobile=None, p
 
 
 def verify_bundle(version, source, bundle, *, allow_inputs=False):
+    require_release_version(version)
     manifest_file = bundle / "candidate.json"
     manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
     if (manifest.get("schema") != (1 if version == "v0.0.1" else 2) or manifest.get("version") != version or manifest.get("source") != source
@@ -341,7 +343,8 @@ def verify_bundle(version, source, bundle, *, allow_inputs=False):
             dist = folder / "dist"
             dist.mkdir(parents=True)
             name = report.get("archive", "")
-            if not re.fullmatch(r"vista_v[0-9.]+_(linux|darwin|windows)_(amd64|arm64)\.(tar\.gz|zip)", name):
+            target = report.get("target")
+            if target not in TARGETS or name != archive_name(version, *target.split("/")):
                 raise ValueError("invalid candidate archive name")
             (dist / name).symlink_to((bundle / name).resolve(strict=True))
             (folder / "report.json").write_text(json.dumps(report), encoding="utf-8")
@@ -402,6 +405,7 @@ def upload_candidate(repo, version, source, bundle):
     digest, manifest = verify_bundle(version, source, bundle)
     tag = verify_release_tag(version, source, repo)
     notes = release_notes(version, manifest, digest)
+    preview = version == PREVIEW_TAG
     marker = f"<!-- Vista-Candidate-SHA256: {digest} -->"
 
     def gh(*args):
@@ -420,8 +424,11 @@ def upload_candidate(repo, version, source, bundle):
     release = existing()
     if release is None:
         check_release_lineage(repo, version, source)
-        subprocess.run(["gh", "release", "create", version, "--repo", repo, "--verify-tag", "--draft",
-                        "--title", version, "--notes-file", "-"], input=f"{notes}\n\n{marker}\n", text=True, check=True)
+        command = ["gh", "release", "create", version, "--repo", repo, "--verify-tag", "--draft",
+                   "--title", PREVIEW_TITLE if preview else version, "--notes-file", "-"]
+        if preview:
+            command.extend(("--prerelease", "--latest=false"))
+        subprocess.run(command, input=f"{notes}\n\n{marker}\n", text=True, check=True)
         release = existing()
     if not release or marker not in (release.get("body") or ""):
         raise ValueError("refusing to replace or resume a release not created for this candidate")
@@ -434,6 +441,8 @@ def upload_candidate(repo, version, source, bundle):
 
     def verified_assets():
         fresh = api(f"releases/{release['id']}")
+        if fresh["tag_name"] != version or fresh.get("prerelease", False) is not preview:
+            raise ValueError("release tag or prerelease status does not match the candidate")
         assets = {}
         for item in fresh["assets"]:
             name = item["name"]
@@ -453,10 +462,11 @@ def upload_candidate(repo, version, source, bundle):
             raise ValueError("draft has not received all verified assets")
         check_release_lineage(repo, version, source)
         verify_release_tag(version, source, repo, tag)
-        fresh = api(f"releases/{release['id']}", "--method", "PATCH", "-F", "draft=false")
+        flags = ("-f", "make_latest=false") if preview else ()
+        fresh = api(f"releases/{release['id']}", "--method", "PATCH", "-F", "draft=false", *flags)
     elif assets.keys() != wanted.keys():
         raise ValueError("existing published release is incomplete; refusing to modify it")
-    if fresh["draft"] or fresh["tag_name"] != version:
+    if fresh["draft"] or fresh["tag_name"] != version or fresh.get("prerelease", False) is not preview:
         raise ValueError("release did not become public with the specified tag")
     return fresh["html_url"]
 

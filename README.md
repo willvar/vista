@@ -10,7 +10,8 @@ Vista is a general-purpose agent for Linux, Windows, and macOS. Describe a goal 
 
 ## Getting started
 
-Choose an archive for your operating system and architecture on [GitHub Releases](https://github.com/willvar/vista/releases/latest).
+Choose an archive for your operating system and architecture on [GitHub Releases](https://github.com/willvar/vista/releases).
+Desktop downloads cover Linux (x86-64 and ARM64), Windows (x86-64 only), and macOS (Intel and Apple Silicon).
 Every package has one Vista executable with the service, WebUI, CLI, native window and tray. Double-click `vista` (`vista.exe` on Windows, `Vista.app` on macOS) to open the [desktop window](./docs/desktop.md). With a tray available, closing the window hides it and leaves the service running.
 
 If the release notes say the macOS app is not notarized, see [first launch on macOS](./docs/desktop.md#first-launch-on-macos).

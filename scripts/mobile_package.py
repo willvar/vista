@@ -10,12 +10,17 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_ID = 'cn.willvar.vista'
+PREVIEW_TAG = 'preview-1'
+PREVIEW_TITLE = 'Preview 1'
 
 
 def mobile_version(version):
     """Return marketing version, sortable Android code, and Apple build version."""
     if version == 'dev':
         return '0.0.0', 1, '1.0.0'
+    if version == PREVIEW_TAG:
+        # Apple requires numeric fields. Keep the APK code below stable releases.
+        return '0.0.1', 1, '1.0.0'
     if not re.fullmatch(r'v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)', version):
         raise ValueError('mobile version must fit Apple build version components')
     major, minor, patch = map(int, version[1:].split('.'))
@@ -23,6 +28,11 @@ def mobile_version(version):
         raise ValueError('mobile major version out of range')
     # CFBundleVersion starts at one; its last two components allow two digits each.
     return version[1:], (major + 1) * 10000 + minor * 100 + patch, f'{major + 1}.{minor}.{patch}'
+
+
+def android_version(version):
+    short, code, _ = mobile_version(version)
+    return (PREVIEW_TITLE if version == PREVIEW_TAG else short), code
 
 
 def ipa_name(version):

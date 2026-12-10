@@ -14,8 +14,11 @@ import subprocess
 import tarfile
 import zipfile
 
+from mobile_package import PREVIEW_TAG, mobile_version
+
 
 ROOT = Path(__file__).resolve().parent.parent
+DESKTOP_TARGETS = ("linux/amd64", "linux/arm64", "windows/amd64", "darwin/amd64", "darwin/arm64")
 
 
 def metadata(binary):
@@ -60,6 +63,9 @@ def archive_entries(binary, version, system, bundle=None):
                 entries[path.relative_to(bundle.parent).as_posix()] = path.read_bytes()
     elif system == "darwin":
         short_version = version.removeprefix("v") if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version) else "0.0.0"
+        build_version = short_version
+        if version == PREVIEW_TAG:
+            short_version, _, build_version = mobile_version(version)
         png = (ROOT / "desktop/vista.png").read_bytes()
         # The source icon is 64x64; icp6 is the corresponding PNG ICNS slot.
         if struct.unpack_from(">II", png, 16) != (64, 64):
@@ -74,7 +80,7 @@ def archive_entries(binary, version, system, bundle=None):
             "CFBundleIconFile": "Vista.icns",
             "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": short_version,
-            "CFBundleVersion": short_version,
+            "CFBundleVersion": build_version,
             "NSHighResolutionCapable": True,
             "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
         })
@@ -95,7 +101,7 @@ def package(binary: Path, version: str, output: Path, bundle: Path | None = None
     if target.get("CGO_ENABLED") != "0":
         raise ValueError("Vista distributions must be built without CGO")
     target_os, arch = target["GOOS"], target["GOARCH"]
-    if target_os not in ("windows", "linux", "darwin") or arch not in ("amd64", "arm64"):
+    if f"{target_os}/{arch}" not in DESKTOP_TARGETS:
         raise ValueError("unsupported distribution target")
     if bundle is not None and target_os != "darwin":
         raise ValueError("only the macOS desktop can include a signed app bundle")
@@ -121,7 +127,8 @@ def package(binary: Path, version: str, output: Path, bundle: Path | None = None
                         info.mtime = 0
                         package.addfile(info, io.BytesIO(content))
     archives = sorted(path for path in output.glob("vista_*")
-                      if re.fullmatch(r"vista_[A-Za-z0-9.+_-]+_(linux|darwin|windows)_(amd64|arm64)\.(zip|tar\.gz)", path.name))
+                      if (match := re.fullmatch(r"vista_[A-Za-z0-9.+_-]+_(linux|darwin|windows)_(amd64|arm64)\.(zip|tar\.gz)", path.name))
+                      and f"{match[1]}/{match[2]}" in DESKTOP_TARGETS)
     (output / "SHA256SUMS").write_text(
         "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in archives),
         encoding="utf-8",

@@ -17,7 +17,7 @@ esac
 goarch=$arch
 [[ "$arch" != x86_64 ]] || goarch=amd64
 [[ "$goarch" == arm64 || "$goarch" == amd64 ]] || { echo "Unsupported simulator architecture: $arch" >&2; exit 2; }
-[[ "$version" =~ ^(dev|v[0-9]+\.[0-9]+\.[0-9]+)$ ]]
+python3 -c 'import sys; from scripts.mobile_package import mobile_version; mobile_version(sys.argv[1])' "$version"
 [[ -f internal/server/assets/index.html && -s licenses/NOTICE ]]
 output="$PWD/.vista/ios/$sdk"
 mkdir -p "$output"

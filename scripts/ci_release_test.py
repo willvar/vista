@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import ci_mobile
 import prepared_inputs
+from mobile_package import android_version, ipa_name, mobile_version
 from ci_native import ROOT, build_version, sha256
 from ci_release import accept_devices
 from ci_release import TARGETS, UNNOTARIZED_NOTICE, check_tag, collect, BROWSER_PROJECTS, certify, verify_bundle, release_notes, upload_candidate
@@ -22,36 +23,40 @@ class ReleaseTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.version, self.source = "v0.1.13", "a" * 40
-        self.reports = []
+        self.reports = self.make_native_reports(self.root / "artifacts", self.version)
+
+    def make_native_reports(self, artifacts, version):
+        reports = []
         for target in sorted(TARGETS):
             system, arch = target.split("/")
-            folder = self.root / "artifacts" / target.replace("/", "_")
+            folder = artifacts / target.replace("/", "_")
             (folder / "dist").mkdir(parents=True)
             required = {"windows": "TestNativeWindowsTray", "linux": "TestNativeLinuxTray",
                         "darwin": "TestNativeDarwinDesktop"}[system]
             report = {"target": target, "source_commit": self.source, "source_modified": False,
-                      "version": self.version, "status": "passed", "binary_sha256": "b" * 64, "cgo_enabled": False,
+                      "version": version, "status": "passed", "binary_sha256": "b" * 64, "cgo_enabled": False,
                       "tests": {"required_passed": ["vista/desktop/" + required, "vista/internal/launch/TestNativeApplication",
                                                     "vista/internal/launch/TestNativeResetPort"]}}
             if system == "windows":
                 report["tests"]["required_passed"].append("vista/internal/instance/TestReplaceRecordWaitsForWindowsReader")
             if system == "darwin":
                 report["macos_distribution"] = "developer-id-notarized"
-            name = f"vista_{self.version}_{system}_{arch}" + (".zip" if system == "windows" else ".tar.gz")
+            name = f"vista_{version}_{system}_{arch}" + (".zip" if system == "windows" else ".tar.gz")
             data = ("tested archive: " + target).encode()
             (folder / "dist" / name).write_bytes(data)
             report.update(archive=name, archive_sha256=hashlib.sha256(data).hexdigest(), archive_size=len(data))
             path = folder / "report.json"
             path.write_text(json.dumps(report))
-            self.reports.append(path)
+            reports.append(path)
+        return reports
 
     def collect(self, tag_notes=None):
         return collect(self.version, self.source, self.root / "artifacts", self.root / "release", tag_notes=tag_notes)
 
-    def test_only_stable_versions_or_dev_can_be_built(self):
-        for version in ("dev", "v0.1.13", "v2.0.0"):
+    def test_only_supported_release_labels_or_dev_can_be_built(self):
+        for version in ("dev", "preview-1", "v0.1.13", "v2.0.0"):
             self.assertEqual(build_version(version), version)
-        for version in ("v01.2.3", "1.2.3", "v1.2.3-rc.1", "v1.2.3 extra", "../v1.2.3"):
+        for version in ("preview-2", "Preview 1", "v01.2.3", "1.2.3", "v1.2.3-rc.1", "v1.2.3 extra", "../v1.2.3"):
             with self.subTest(version=version), self.assertRaises(argparse.ArgumentTypeError):
                 build_version(version)
 
@@ -77,8 +82,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(names, sorted(names))
         self.assertEqual((self.root / "release" / "SHA256SUMS").read_text(), text)
 
-    def test_workflow_covers_all_six_release_targets(self):
-        expected = {f"{system}/{arch}" for system in ("linux", "windows", "darwin") for arch in ("amd64", "arm64")}
+    def test_ci_and_workflow_cover_exactly_the_supported_desktops(self):
+        expected = {"linux/amd64", "linux/arm64", "windows/amd64", "darwin/amd64", "darwin/arm64"}
         self.assertEqual(set(TARGETS), expected)
         workflow = (ROOT / ".github/workflows/validate.yml").read_text()
         native_job = workflow.split("\n  native:\n", 1)[1].split("\n  mobile:\n", 1)[0]
@@ -88,6 +93,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertCountEqual(json.loads(matrix), TARGETS)
         mapping, = re.findall(r"^\s+runs-on: .*?fromJSON\('([^']+)'\)\[matrix\.target\]", workflow, re.M)
         self.assertCountEqual(json.loads(mapping), TARGETS)
+        scope = (ROOT / "web/scripts/e2e-coverage.ts").read_text()
+        targets, = re.findall(r"^export const nativeTargets = (\[.*\])$", scope, re.M)
+        self.assertCountEqual(json.loads(targets.replace("'", '"')), TARGETS)
         self.assertNotIn("contents: write", workflow)
         self.assertNotRegex(workflow, r"(?m)^\s+tags:")
 
@@ -125,7 +133,7 @@ class ReleaseTests(unittest.TestCase):
                 'run': '600', 'platform': platform, 'files': files}))
         return mobile
 
-    def test_prepared_candidate_binds_all_six_external_files_before_signing(self):
+    def test_prepared_candidate_binds_all_external_files_before_signing(self):
         mobile = self.make_mobile_reports()
         browsers = self.make_browser_reports()
         folder = mobile / ('mobile-android-' + self.source)
@@ -188,6 +196,22 @@ class ReleaseTests(unittest.TestCase):
                 verify_bundle(self.version, self.source, output)
             break
 
+    def test_preview_verifier_admits_only_current_archive_names(self):
+        self.version = 'preview-1'
+        artifacts = self.root / 'preview-artifacts'
+        self.make_native_reports(artifacts, self.version)
+        output = self.root / 'preview-bundle'
+        digest = certify(self.version, self.source, artifacts, self.make_browser_reports(),
+                         output, '600', self.make_mobile_reports())
+        self.assertEqual(verify_bundle(self.version, self.source, output, allow_inputs=True)[0], digest)
+        manifest_path = output / 'candidate.json'
+        manifest = json.loads(manifest_path.read_text())
+        windows = next(r for r in manifest['native'] if r['target'] == 'windows/amd64')
+        windows.update(target='windows/arm64', archive='vista_preview-1_windows_arm64.zip')
+        manifest_path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, 'invalid candidate archive name'):
+            verify_bundle(self.version, self.source, output, allow_inputs=True)
+
     def test_publication_resumes_a_partial_draft_without_querying_actions(self):
         output = self.root / "release"
         mobile = self.make_mobile_reports()
@@ -208,7 +232,7 @@ class ReleaseTests(unittest.TestCase):
             evidence.write_text(json.dumps(proof))
             digest = accept_devices(self.version, self.source, output, evidence)
         self.assertNotEqual(digest, initial)
-        self.assertEqual(len((output/'SHA256SUMS').read_text().splitlines()),9)
+        self.assertEqual(len((output/'SHA256SUMS').read_text().splitlines()), 8)
         release = {"id": 7, "tag_name": self.version, "draft": True, "assets": [], "html_url": "https://example.test/release",
                    "body": f"<!-- Vista-Candidate-SHA256: {digest} -->"}
         release_calls = []
@@ -232,7 +256,7 @@ class ReleaseTests(unittest.TestCase):
             if any("releases?" in arg for arg in command):
                 return json.dumps([[release]])
             if "PATCH" in command:
-                self.assertEqual(len(release["assets"]), 10)
+                self.assertEqual(len(release["assets"]), 9)
                 release["draft"] = False
             return json.dumps(release)
 
@@ -248,6 +272,31 @@ class ReleaseTests(unittest.TestCase):
             release["assets"][0]["digest"] = "sha256:wrong"
             with self.assertRaisesRegex(ValueError, "mismatched release asset"):
                 upload_candidate("owner/repo", self.version, self.source, output)
+
+    def test_preview_names_and_platform_metadata(self):
+        self.assertEqual(android_version('preview-1'), ('Preview 1', 1))
+        self.assertEqual(mobile_version('preview-1'), ('0.0.1', 1, '1.0.0'))
+        self.assertEqual(ipa_name('preview-1'), 'vista_preview-1_ios_arm64.ipa')
+        self.assertTrue(all(name.startswith('vista_preview-1_') for name in ci_mobile.names('preview-1').values()))
+
+    def test_preview_upload_is_a_prerelease_and_never_latest(self):
+        sums = self.root / "SHA256SUMS"
+        sums.write_bytes(b"verified test manifest")
+        digest = "d" * 64
+        release = {"id": 42, "tag_name": "preview-1", "draft": True, "prerelease": True,
+                   "body": f"<!-- Vista-Candidate-SHA256: {digest} -->", "html_url": "preview-url",
+                   "assets": [{"name": sums.name, "size": sums.stat().st_size, "state": "uploaded", "digest": "sha256:"+sha256(sums)}]}
+        replies = [[], [[release]], release, release, dict(release, draft=False)]
+        with (patch("ci_release.verify_bundle", return_value=(digest, {"native": []})),
+              patch("ci_release.verify_release_tag"), patch("ci_release.release_notes", return_value="Release notes"),
+              patch("ci_release.check_release_lineage"), patch("ci_release.subprocess.run") as create,
+              patch("ci_release.subprocess.check_output", side_effect=map(json.dumps, replies)) as api):
+            self.assertEqual(upload_candidate("owner/repo", "preview-1", self.source, self.root), "preview-url")
+            args, = create.call_args.args
+            self.assertEqual(args[args.index("--title")+1], "Preview 1")
+            self.assertIn("--prerelease", args)
+            self.assertIn("--latest=false", args)
+            self.assertIn("make_latest=false", api.call_args.args[0])
 
     def test_signed_notes_bind_exact_manifest(self):
         notes, digest = "Changes for this version.", "d" * 64

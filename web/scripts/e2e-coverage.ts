@@ -120,7 +120,7 @@ export function documentationPath(path: string) {
   return /^README(?:\.zh-CN)?\.md$|^docs\/.+\.(?:md|png)$/.test(path)
 }
 
-export const nativeTargets = ['linux/amd64', 'linux/arm64', 'windows/amd64', 'windows/arm64', 'darwin/amd64', 'darwin/arm64']
+export const nativeTargets = ['linux/amd64', 'linux/arm64', 'windows/amd64', 'darwin/amd64', 'darwin/arm64']
 
 export function validationScope(paths: readonly string[] | undefined, available: readonly string[]) {
   const docsOnly = paths !== undefined && paths.every(documentationPath)

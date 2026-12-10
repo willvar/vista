@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: Intended release version (vMAJOR.MINOR.PATCH). This workflow never publishes.
+        description: Intended release version (preview-1 or vMAJOR.MINOR.PATCH). This workflow never publishes.
         type: string
         required: true
       source:
@@ -394,12 +394,12 @@ jobs:
     name: Native ${{ matrix.target }}
     needs: [scope, web-assets, linux-base]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.scope.outputs.native != '[]') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/build/windows/v'))
-    runs-on: ${{ fromJSON('{"linux/amd64":"ubuntu-24.04","linux/arm64":"ubuntu-24.04-arm","windows/amd64":"windows-2025","windows/arm64":"windows-11-arm","darwin/amd64":"macos-15-intel","darwin/arm64":"macos-26"}')[matrix.target] }}
+    runs-on: ${{ fromJSON('{"linux/amd64":"ubuntu-24.04","linux/arm64":"ubuntu-24.04-arm","windows/amd64":"windows-2025","darwin/amd64":"macos-15-intel","darwin/arm64":"macos-26"}')[matrix.target] }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && matrix.target == 'darwin/arm64' && 65 || 30 }}
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(github.event_name == 'push' && '["windows/amd64","windows/arm64"]' || github.event_name == 'pull_request' && needs.scope.outputs.native || '["linux/amd64","linux/arm64","windows/amd64","windows/arm64","darwin/amd64","darwin/arm64"]') }}
+        target: ${{ fromJSON(github.event_name == 'push' && '["windows/amd64"]' || github.event_name == 'pull_request' && needs.scope.outputs.native || '["linux/amd64","linux/arm64","windows/amd64","darwin/amd64","darwin/arm64"]') }}
     env:
       NATIVE_TARGET: ${{ matrix.target }}
     steps:

@@ -68,9 +68,9 @@ PR 还对实际受测的合并结果验证受影响的浏览器场景和原生�
 `Merge gate` 要求已选任务通过；`Fast CI` 不能单独作为合入或发布证据。
 用 `@mobile-only`、`@desktop-only` 在选测前声明适用视口；必测跳过、缺失或重试通过都不算通过。
 
-推送 `build/windows/vMAJOR.MINOR.PATCH` 分支会在两种 Windows 架构运行原生检查，无需提交完整发行候选。iOS 真机包和模拟器检查使用 `build/ios/vMAJOR.MINOR.PATCH`；两种分支都不发布版本。
+推送 `build/windows/vMAJOR.MINOR.PATCH` 分支会运行 Windows x86-64 原生检查，无需提交完整发行候选。iOS 真机包和模拟器检查使用 `build/ios/vMAJOR.MINOR.PATCH`；两种分支都不发布版本。
 
-候选验证精确 SHA 和版本，不触发发布。它要求 Go、前端和竞态检查、四个浏览器分片、六个桌面包、两份分架构 Android 待签名包和一个待自签 iOS 真机 IPA。移动任务使用同一提交、同一次运行生成的前端。未签名真机 IPA 构建后即可取回用于侧载测试；候选仍须通过模拟器检查并另行完成真机验收。
+候选验证精确 SHA 和版本，不触发发布。它要求 Go、前端和竞态检查、四个浏览器分片、五个桌面包（Linux x86-64 和 ARM64、Windows x86-64、macOS Intel 和 Apple Silicon）、两份分架构 Android 待签名包和一个待自签 iOS 真机 IPA。移动任务使用同一提交、同一次运行生成的前端。未签名真机 IPA 构建后即可取回用于侧载测试；候选仍须通过模拟器检查并另行完成真机验收。
 浏览器分片使用 Linux amd64 候选包解出的可执行文件，不重新构建。
 正式候选的 macOS arm64 作业还会构建 iPhoneOS 包并运行 iOS 模拟器检查，不额外申请第二台 Apple Silicon runner。独立 iOS 预览沿用同一组步骤。
 Linux 服务检查先于桌面准备执行；托盘和窗口仍需真实桌面验收。
@@ -82,7 +82,7 @@ Linux 服务检查先于桌面准备执行；托盘和窗口仍需真实桌面�
 python3 -B scripts/prepared_inputs.py build --version "$version" --source "$(git rev-parse HEAD)" --archive /path/outside/checkout/inputs.zip
 ```
 
-把 ZIP 放到已批准的私有中转位置，将短期、只读、无需跳转的 HTTPS 下载地址保存为仓库 secret `VISTA_BUILD_INPUTS_URL`，并在下方触发命令追加 `-f prepared_sha256=<打印的清单 SHA-256>`。不要把地址或签名身份放进触发参数。原生 runner 解包四份 Linux/Windows 产物后执行原有检查；浏览器使用同一份 Linux amd64 可执行文件，Android 校验两份未签名 APK。接收时对比云端独立构建的前端，认证时再逐项对比六份文件与固定清单的哈希。选择外部构建后不会回退为重编。Apple 构建、Android 本地签名、真机验收要求不变；中转 ZIP 不等于已认证发行包。
+把 ZIP 放到已批准的私有中转位置，将短期、只读、无需跳转的 HTTPS 下载地址保存为仓库 secret `VISTA_BUILD_INPUTS_URL`，并在下方触发命令追加 `-f prepared_sha256=<打印的清单 SHA-256>`。不要把地址或签名身份放进触发参数。原生 runner 解包 Linux 和 Windows 产物后执行原有检查；浏览器使用同一份 Linux amd64 可执行文件，Android 校验两份未签名 APK。接收时对比云端独立构建的前端，认证时再逐项与固定清单比对每份文件的哈希。选择外部构建后不会回退为重编。Apple 构建、Android 本地签名、真机验收要求不变；中转 ZIP 不等于已认证发行包。
 
 提交候选，运行通过后保存 `candidate-bundle`：
 
@@ -109,7 +109,7 @@ python3 scripts/ci_release.py --publish willvar/vista --source "$source" --versi
 ```
 
 发布核对标签、源码、继承关系和哈希，不构建、不测试、不访问 Actions。
-十个附件校验完才公开草稿；中断后可续传同一草稿，不覆盖附件。
+九个附件校验完才公开草稿；中断后可续传同一草稿，不覆盖附件。
 
 ## 目标平台应用检查
 

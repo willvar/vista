@@ -13,7 +13,7 @@ import sys
 import tempfile
 from zipfile import ZipFile
 
-from mobile_package import APP_ID, ROOT, ipa_name, mobile_version, sha256, verify_ipa
+from mobile_package import APP_ID, ROOT, android_version, ipa_name, sha256, verify_ipa
 
 ABIS = {'arm64': ('arm64-v8a', 183), 'amd64': ('x86_64', 62)}
 # Public certificate fingerprints, not signing credentials. The two hybrid
@@ -60,7 +60,7 @@ def apk_payload(path, arch):
 
 
 def android_metadata(path, arch, version):
-    short, code, _ = mobile_version(version)
+    short, code = android_version(version)
     output = subprocess.check_output([tools() / 'aapt2', 'dump', 'badging', path], text=True)
     if (not re.search(r"^package: name='" + re.escape(APP_ID) + rf"' versionCode='{code}' versionName='" + re.escape(short) + "'", output, re.M)
             or "minSdkVersion:'30'" not in output.splitlines() or "targetSdkVersion:'36'" not in output.splitlines()
