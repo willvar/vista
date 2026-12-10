@@ -12,7 +12,7 @@ const OpenCodeVersion = "1.19.6"
 const OhMyPiVersion = "19.4.11"
 
 // ClaudeCodeVersion tracks @anthropic-ai/claude-code@latest.
-const ClaudeCodeVersion = "2.1.337"
+const ClaudeCodeVersion = "2.1.341"
 
 // GeminiCLIVersion tracks @google/gemini-cli@latest.
 const GeminiCLIVersion = "0.73.0"
