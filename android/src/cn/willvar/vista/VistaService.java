@@ -1,4 +1,4 @@
-package io.github.willvar.vista;
+package cn.willvar.vista;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -23,7 +23,7 @@ import java.util.function.Consumer;
 public final class VistaService extends Service {
     private static final int NOTIFICATION = 1;
     private static final String CHANNEL = "vista_service";
-    private static final String STOP = "io.github.willvar.vista.STOP";
+    private static final String STOP = "cn.willvar.vista.STOP";
 
     static final class Endpoint {
         final String origin;

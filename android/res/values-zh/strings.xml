@@ -5,6 +5,7 @@
     <string name="stopping">正在停止 Vista…</string>
     <string name="stopped">Vista 已停止</string>
     <string name="failed">无法启动或连接 Vista。</string>
+    <string name="update_webview">请通过设备的应用商店或系统更新，更新或启用 Android System WebView，再重新打开 Vista。</string>
     <string name="port_in_use">Vista 所需的本机端口已被占用。关闭占用端口的其他应用后重试。</string>
     <string name="start">启动 Vista</string>
     <string name="retry">重试</string>

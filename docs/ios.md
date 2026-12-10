@@ -14,9 +14,11 @@ bash ios/smoke.sh
 make ios-app IOS_SDK=iphoneos
 ```
 
-The **iOS preview** check in **Vista validation** runs these checks on affected pull requests. It exercises the simulator without Apple signing secrets, including scroll ownership and jump-to-latest in a WKWebView with XCUITest gestures, and packages the unsigned ARM64 app as a workflow artifact. This is not an App Store release or an installable IPA.
+For a versioned device build, pass e.g. `VERSION=v0.0.2 IOS_SDK=iphoneos` to `make ios-app`. The `.vista/ios/iphoneos/vista_v0.0.2_ios_arm64.ipa` contains `Payload/Vista.app` for iPhone and iPad (iOS 17.4 or later). Its bundle ID is `cn.willvar.vista`; the earlier preview has a different app identity and its private data is not automatically transferred.
 
-The device build is `.vista/ios/iphoneos/Vista.app` and targets iOS 17.4 or later. Running it on an iPhone requires Apple development signing and a provisioning profile for this bundle and device, or a signed distribution build. Do not include signing material in the repository. Simulator checks cannot verify a physical device's keyboard, document picker, suspension, or memory limits.
+The IPA has no Apple distribution signature or provisioning profile. Verify the downloaded file against `SHA256SUMS` before importing it into a sideloading tool such as AltStore Classic or Sideloadly. Sign on your own computer for your device using your own Apple Account. For updates, use the same signing team and effective bundle ID; a free Personal Team normally requires refreshing every seven days. Do not send credentials to the project.
+
+GitHub macOS CI builds the device package and runs the separate simulator smoke and XCUITest checks against the same source. A simulator pass does not establish physical-device installation, suspension, keyboard handling, or saving through an external Files provider.
 
 ## Runtime boundaries
 

@@ -46,7 +46,7 @@ make build
 `make build` 会构建并内嵌前端，版本号默认为 `dev`；发布版本使用 `make build VERSION=v0.1.0`。开发约束见 [AGENTS.md](./AGENTS.md)，构建检查与测试命令见[验证](./docs/testing.zh-CN.md)。
 
 如需在桌面窗口中使用同一套界面，参见 [Wails 桌面构建](./docs/desktop.zh-CN.md)。
-移动端预览的构建和安装见 [Android](./docs/android.zh-CN.md) 和 [iOS](./docs/ios.zh-CN.md)。
+Android 分架构 APK 和需自行签名的 iOS IPA 的安装说明见 [Android](./docs/android.zh-CN.md) 和 [iOS](./docs/ios.zh-CN.md)。
 
 ## 配置与状态目录
 

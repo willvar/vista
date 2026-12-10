@@ -1,4 +1,4 @@
-package io.github.willvar.vista;
+package cn.willvar.vista;
 
 import android.Manifest;
 import android.app.Activity;
@@ -190,6 +190,10 @@ public final class VistaActivity extends Activity {
         }
         if (endpoint == displayed) return;
         releaseWebView();
+        if (WebView.getCurrentWebViewPackage() == null) {
+            showStatus(R.string.update_webview);
+            return;
+        }
         root.removeAllViews();
         WebView view = new WebView(this);
         view.setVisibility(View.INVISIBLE);
@@ -272,9 +276,16 @@ public final class VistaActivity extends Activity {
                     view.evaluateJavascript(safeAreaScript(safe) + "window._vistaAndroidApp = true; "
                             + "window._vistaAndroidWebViewLabel = " + JSONObject.quote(webViewRuntimeLabel()) + "; "
                             + "document.documentElement.setAttribute('data-vista-android-app', ''); "
-                            + "window.dispatchEvent(new Event('vista:android-runtime-ready'))", ignored -> {
+                            + "window.dispatchEvent(new Event('vista:android-runtime-ready')); "
+                            // Test the actual engine, not the OS version or an OEM package name.
+                            + "typeof Array.prototype.at === 'function' && typeof Object.hasOwn === 'function' && "
+                            + "(typeof AbortSignal.any === 'function' || (typeof WeakRef === 'function' && typeof FinalizationRegistry === 'function'))", supported -> {
                         String current = view == web ? view.getUrl() : null;
                         if (current != null && local.test(Uri.parse(current))) {
+                            if ("false".equals(supported)) {
+                                showStatus(R.string.update_webview);
+                                return;
+                            }
                             bindHostState(view, origin);
                             if (!safe.equals(webSafeArea)) view.evaluateJavascript(safeAreaScript(webSafeArea), null);
                         }
@@ -445,7 +456,7 @@ public final class VistaActivity extends Activity {
         int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         setBarIconAppearance(mode != Configuration.UI_MODE_NIGHT_YES);
         message.setText(text);
-        boolean failed = text == R.string.failed || text == R.string.port_in_use;
+        boolean failed = text == R.string.failed || text == R.string.port_in_use || text == R.string.update_webview;
         startButton.setText(failed ? R.string.retry : R.string.start);
         startButton.setVisibility(text == R.string.stopped || failed ? Button.VISIBLE : Button.GONE);
         root.addView(statusPanel, new FrameLayout.LayoutParams(-1, -1));

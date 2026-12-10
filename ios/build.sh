@@ -5,7 +5,6 @@ cd "$(dirname "$0")/.."
 export GOWORK=off
 version=${1:-dev}
 sdk=${IOS_SDK:-iphonesimulator}
-bundle=io.github.willvar.vista
 min=17.4
 case "$sdk" in
   iphonesimulator)
@@ -38,6 +37,8 @@ extras=()
 if [[ ${IOS_SMOKE:-0} == 1 ]]; then
     [[ "$sdk" == iphonesimulator ]]
     cp ios/smoke.js "$app/smoke.js"
+    # A prebuilt WebUI does not include the SDK needed by the simulator controls.
+    npm --prefix web run build:sdk
     # CI serves the existing Vue controls over the app's authenticated origin.
     # These assets are not part of the normal WebUI or device build.
     asset_target="$PWD/internal/server/assets/assets/ios-scroll-ci"
@@ -59,15 +60,16 @@ env GOOS=ios GOARCH="$goarch" CGO_ENABLED=1 CC="$clang" CGO_CFLAGS="$flags" CGO_
   -o "$app/Vista" ios/native/main.m -Wl,-force_load,"$work/vista.a"
 [[ $(xcrun lipo -archs "$app/Vista") == "$arch" ]]
 
-short=${version#v}
-[[ "$short" != dev ]] || short=0.0.1
-python3 - "$app/Info.plist" "$bundle" "$platform" "$min" "$short" <<'PY'
+python3 - "$app/Info.plist" "$platform" "$min" "$version" <<'PY'
 import plistlib, sys
-path, bundle, platform, minimum, version = sys.argv[1:]
+from scripts.mobile_package import APP_ID, mobile_version
+path, platform, minimum, tag = sys.argv[1:]
+version, _, build = mobile_version(tag)
+bundle = APP_ID
 with open(path, 'wb') as output:
     plistlib.dump({
         'CFBundleIdentifier': bundle, 'CFBundleExecutable': 'Vista', 'CFBundleName': 'Vista',
-        'CFBundleDisplayName': 'Vista', 'CFBundlePackageType': 'APPL', 'CFBundleVersion': '1',
+        'CFBundleDisplayName': 'Vista', 'CFBundlePackageType': 'APPL', 'CFBundleVersion': build,
         'CFBundleShortVersionString': version, 'CFBundleSupportedPlatforms': [platform],
         'MinimumOSVersion': minimum, 'LSRequiresIPhoneOS': True, 'UIDeviceFamily': [1, 2],
         'UILaunchScreen': {},
@@ -85,6 +87,13 @@ cp licenses/NOTICE "$app/THIRD_PARTY_NOTICES"
 if [[ "$sdk" == iphonesimulator ]]; then
     codesign --force --sign - "$app"
     codesign --verify --strict "$app"
+else
+    # Apple Silicon linkers can add an ad hoc signature even to a device executable.
+    if codesign -d "$app/Vista" 2>/dev/null; then codesign --remove-signature "$app/Vista"; fi
+    archive="vista_${version}_ios_arm64.ipa"
+    python3 scripts/mobile_package.py ipa "$version" "$app" "$work/$archive"
+    mv "$work/$archive" "$output/$archive"
+    (cd "$output" && shasum -a 256 "$archive")
 fi
 # Replace only the generated bundle after the new one is complete.
 rm -rf -- "$output/Vista.app"

@@ -1,18 +1,22 @@
-# Android 上的 Vista（预览）
+# Android 上的 Vista
 
 [English](./android.md)
 
-打开应用即在本机启动 Vista，并显示既有的 WebUI。允许通知后，可从通知栏返回 Vista 或停止服务。离开界面不会停止服务；Android 仍可能结束应用，重新打开即可启动服务。会话与设置保存在应用私有目录。预览版不导入其他实例的数据，也不内置模型。
+打开应用即在本机启动 Vista，并显示既有的 WebUI。允许通知后，可从通知栏返回 Vista 或停止服务。离开界面不会停止服务；Android 仍可能结束应用，重新打开即可启动服务。会话与设置保存在应用私有目录。应用不导入其他实例的数据，也不内置模型。
+
+Vista 使用设备上的 Android System WebView，不内置浏览器引擎。最低系统为 Android 11，但出厂的 WebView 可能太旧，无法显示 Vista。如收到提示，请通过设备的应用商店或系统更新，更新或启用 WebView，然后重新打开 Vista。无需卸载 Vista 或清除数据。
 
 ## 构建
 
-在 Linux x86-64 构建主机上安装[常规 Vista 构建依赖](../README.zh-CN.md#从源码构建)、Python 3、JDK（17 或以上）、Android SDK Platform 36、Build Tools 36.0.0 和 NDK 28.2.13676358。将 `ANDROID_HOME` 指向 SDK 根目录。
+在 Linux x86-64 构建主机上安装[常规 Vista 构建依赖](../README.zh-CN.md#从源码构建)、Python 3、JDK（17 或以上）、Android SDK Platform 36、Build Tools 37.0.0 和 NDK 28.2.13676358。将 `ANDROID_HOME` 指向 SDK 根目录。
 
 ```sh
 make android-apk
 ```
 
-可安装的预览包位于 `.vista/android/Vista-Android-preview.apk`（Android 11 或以上，ARM64 或 x86-64）。安装包用同目录下的本地预览密钥签名；请私下保存 `preview.p12`，供本地更新时复用。此构建目标不改变桌面构建，也不发布正式版本。
+大多数手机和平板安装发布页的 `android_arm64.apk`；只有 x86-64 设备或模拟器选 `android_amd64.apk`。两者都是独立安装包，最低 Android 11，使用相同应用标识 `cn.willvar.vista` 和正式签名身份。旧 `io.github.willvar.vista` 预览属于不同应用，安装新版不会迁移或删除旧数据。不要在同一设备上同时启动二者的本地服务。
+
+源码构建时，`make android-apk` 在 `.vista/android/dev/` 生成两份开发签名包。指定版本（例如 `make android-apk VERSION=v0.0.2`）只在 `.vista/android/unsigned/` 输出已对齐的**待签名输入**。正式包另外用 v2、v3 和 v3.2 签名；Android 11–16 做经典验签，Android 17 及以上支持混合签名。请用 `SHA256SUMS` 和[公开证书指纹](../scripts/ci_mobile.py)核对下载。开发签名安装不能用正式密钥直接覆盖升级。
 
 ## 运行边界
 

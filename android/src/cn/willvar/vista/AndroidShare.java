@@ -1,4 +1,4 @@
-package io.github.willvar.vista;
+package cn.willvar.vista;
 
 import android.app.Activity;
 import android.content.ClipData;
