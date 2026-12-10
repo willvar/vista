@@ -16,7 +16,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"vista/internal/mcpclient"
-	"vista/internal/platform"
 )
 
 func TestMain(m *testing.M) {
@@ -34,6 +33,47 @@ type identity struct {
 	PID        int `json:"pid"`
 	Descendant int `json:"descendant"`
 	Calls      int `json:"calls"`
+}
+
+type fixtureExitCheck struct {
+	name   string
+	exited func() bool
+}
+
+func (id identity) watch(t *testing.T, generation string) []fixtureExitCheck {
+	t.Helper()
+	if id.PID <= 1 || id.Descendant <= 1 || id.PID == id.Descendant {
+		t.Fatalf("invalid %s fixture identity", generation)
+	}
+	checks := []fixtureExitCheck{
+		{generation + " server", fixtureExited(t, generation+" server", id.PID)},
+		{generation + " descendant", fixtureExited(t, generation+" descendant", id.Descendant)},
+	}
+	for _, c := range checks {
+		if c.exited() {
+			t.Fatalf("%s exited before the lifecycle check", c.name)
+		}
+	}
+	return checks
+}
+
+func requireFixtureExit(t *testing.T, checks ...fixtureExitCheck) {
+	t.Helper()
+	var live []string
+	defer func() {
+		if len(live) != 0 {
+			t.Logf("fixture instances still running: %s", strings.Join(live, ", "))
+		}
+	}()
+	eventually(t, func() bool {
+		live = live[:0]
+		for _, c := range checks {
+			if !c.exited() {
+				live = append(live, c.name)
+			}
+		}
+		return len(live) == 0
+	})
 }
 
 func TestHostToolFixture(t *testing.T) {
@@ -143,6 +183,7 @@ func TestProcessRestartCleansDescendantsAndNeverReplaysCalls(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(result.Content), &original) != nil || original.Descendant == 0 {
 		t.Fatalf("fixture identity: %s %v", result.Content, err)
 	}
+	old := original.watch(t, "original")
 	second, err := Acquire(deadline, host, stateDir, []Definition{def})
 	if err != nil {
 		t.Fatal(err)
@@ -157,24 +198,33 @@ func TestProcessRestartCleansDescendantsAndNeverReplaysCalls(t *testing.T) {
 	// Killing only the local server reconnects its version while preserving the
 	// host and existing leases. No caller must repeat initialize manually.
 	before := available.Load()
-	local, _ := os.FindProcess(original.PID)
+	local, err := os.FindProcess(original.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Release()
 	if err := local.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, func() bool { return !platform.IsAlive(original.PID) })
+	requireFixtureExit(t, old[0])
 	eventually(t, func() bool { return available.Load() > before })
 	result, err = shared.CallTool(ctx, "identity", json.RawMessage(`{}`))
 	var reconnected identity
 	if err != nil || json.Unmarshal([]byte(result.Content), &reconnected) != nil || reconnected.PID == original.PID {
 		t.Fatalf("local connection did not recover for its existing lease: %s %v", result.Content, err)
 	}
+	current := reconnected.watch(t, "reconnected")
 	// The disconnected server's descendants are also part of the host session
 	// and are cleaned up when that host exits below.
 	interrupted := make(chan error, 1)
 	go func() { _, err := shared.CallTool(ctx, "wait", json.RawMessage(`{}`)); interrupted <- err }()
 	eventually(t, func() bool { data, _ := os.ReadFile(filepath.Join(workDir, "called")); return string(data) == "once\n" })
 	oldPID, _ := process.Status()
-	child, _ := os.FindProcess(oldPID)
+	child, err := os.FindProcess(oldPID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer child.Release()
 	if err := child.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -187,12 +237,10 @@ func TestProcessRestartCleansDescendantsAndNeverReplaysCalls(t *testing.T) {
 		t.Fatal("host crash did not interrupt the tool")
 	}
 	eventually(t, func() bool { pid, _ := process.Status(); return pid != 0 && pid != oldPID })
-	eventually(t, func() bool {
-		return !platform.IsAlive(original.PID) && !platform.IsAlive(original.Descendant) && !platform.IsAlive(reconnected.PID) && !platform.IsAlive(reconnected.Descendant)
-	})
+	requireFixtureExit(t, append(old, current...)...)
 	hostAfter, err := process.Endpoint(deadline)
 	if err != nil || hostAfter != host {
-		t.Fatalf("restart changed the private endpoint: %+v %v", hostAfter, err)
+		t.Fatalf("restart did not preserve the private endpoint (lookup error: %v)", err)
 	}
 	third, err := Acquire(deadline, hostAfter, stateDir, []Definition{def})
 	if err != nil {
@@ -204,6 +252,7 @@ func TestProcessRestartCleansDescendantsAndNeverReplaysCalls(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(result.Content), &replacement) != nil || replacement.PID == original.PID {
 		t.Fatalf("connection did not recover: %s %v", result.Content, err)
 	}
+	final := replacement.watch(t, "replacement")
 	if _, err := shared.CallTool(ctx, "identity", json.RawMessage(`{}`)); err == nil {
 		t.Fatal("old execution lease survived host replacement")
 	}
@@ -214,7 +263,7 @@ func TestProcessRestartCleansDescendantsAndNeverReplaysCalls(t *testing.T) {
 	case <-time.After(12 * time.Second):
 		t.Fatal("supervisor did not stop")
 	}
-	eventually(t, func() bool { return !platform.IsAlive(replacement.PID) && !platform.IsAlive(replacement.Descendant) })
+	requireFixtureExit(t, final...)
 	data, _ := os.ReadFile(filepath.Join(workDir, "called"))
 	if strings.Count(string(data), "once") != 1 {
 		t.Fatalf("interrupted call was replayed: %q", data)

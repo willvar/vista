@@ -23,6 +23,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
+func nativeWebViewTestHome(t *testing.T) string { return t.TempDir() }
+
 func TestMacLoginSetting(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

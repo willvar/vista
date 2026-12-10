@@ -1,4 +1,4 @@
-param([switch]$Desktop, [switch]$Bootstrap, [switch]$CaptureDesktop, [string]$Target = 'windows/amd64', [string]$Version = 'dev')
+param([switch]$Desktop, [switch]$Bootstrap, [switch]$CaptureDesktop, [switch]$ShellLaunched, [string]$Target = 'windows/amd64', [string]$Version = 'dev')
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -21,6 +21,17 @@ public static class VistaCITaskbar {
     [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
     [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
     [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode)]
+    static extern bool WTSQuerySessionInformation(IntPtr server, int session, int info, out IntPtr buffer, out int size);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr buffer);
+    public static int SessionState() {
+        IntPtr buffer;
+        int size;
+        if (!WTSQuerySessionInformation(IntPtr.Zero, -1, 8, out buffer, out size)) return -1; // WTSConnectState
+        try { return size >= sizeof(int) ? Marshal.ReadInt32(buffer) : -1; }
+        finally { WTSFreeMemory(buffer); }
+    }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern bool GetUserObjectInformation(IntPtr obj, int index, System.Text.StringBuilder text, uint size, out uint needed);
     static string ObjectName(IntPtr obj) {
@@ -31,9 +42,10 @@ public static class VistaCITaskbar {
     public static string Context() {
         var input = OpenInputDesktop(0, false, 1);
         try {
-            return String.Format("Desktop context: interactive={0}, station={1}, desktop={2}, input={3}, shell={4}",
+            return String.Format("Desktop context: interactive={0}, station={1}, desktop={2}, input={3}, shell={4}, foregroundPresent={5}, wtsState={6}",
                 Environment.UserInteractive, ObjectName(GetProcessWindowStation()),
-                ObjectName(GetThreadDesktop(GetCurrentThreadId())), ObjectName(input), GetShellWindow());
+                ObjectName(GetThreadDesktop(GetCurrentThreadId())), ObjectName(input), GetShellWindow(),
+                GetForegroundWindow() != IntPtr.Zero, SessionState());
         } finally { if (input != IntPtr.Zero) CloseDesktop(input); }
     }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -83,6 +95,15 @@ public static class VistaCITaskbar {
 '@
 }
 
+function Open-FromExplorer([string]$arguments, [int]$show) {
+    $shell = New-Object -ComObject Shell.Application
+    $desktopHwnd = 0
+    $view = $shell.Windows().FindWindowSW(0, 0, 8, [ref]$desktopHwnd, 1)
+    if ($null -eq $view) { return $false }
+    $view.Document.Application.ShellExecute((Get-Process -Id $PID).Path, $arguments, $root, 'open', $show)
+    return $true
+}
+
 if ($CaptureDesktop) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -97,8 +118,11 @@ if ($CaptureDesktop) {
 
 if ($Desktop) {
     $exitCode = 1
-    "Desktop validation started: PID $PID, session $((Get-Process -Id $PID).SessionId)" |
-        Set-Content -LiteralPath $logPath
+    $handedOff = $false
+    $shellReceipt = Join-Path $output 'shell-driver-started'
+    $intro = "Desktop validation started: PID $PID, session $((Get-Process -Id $PID).SessionId)"
+    if ($ShellLaunched) { $intro | Add-Content -LiteralPath $logPath }
+    else { $intro | Set-Content -LiteralPath $logPath }
     try {
         $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
         "Launch profile before restoration: USERPROFILE=$env:USERPROFILE; APPDATA=$env:APPDATA; LOCALAPPDATA=$env:LOCALAPPDATA" |
@@ -108,7 +132,15 @@ if ($Desktop) {
         }
         "Desktop profile: USERPROFILE=$env:USERPROFILE; APPDATA=$env:APPDATA; LOCALAPPDATA=$env:LOCALAPPDATA" |
             Add-Content -LiteralPath $logPath
-        if ($env:GITHUB_ACTIONS -eq 'true' -and $state.target -eq 'windows/arm64') {
+        $hostedArm = $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $state.target -eq 'windows/arm64'
+        if ($ShellLaunched) {
+            if (!$hostedArm -or !$state.start_explorer -or (Test-Path $resultPath)) { throw 'Unexpected Explorer validation stage.' }
+            Initialize-TaskbarProbe
+            ("Explorer-launched verifier. " + [VistaCITaskbar]::Context()) | Add-Content -LiteralPath $logPath
+            if ([VistaCITaskbar]::SessionState() -ne 0) { throw 'Explorer did not launch the driver in an active logon.' }
+            New-Item -ItemType File -Path $shellReceipt -ErrorAction Stop | Out-Null
+        }
+        if (!$ShellLaunched -and $hostedArm) {
             # Hosted ARM64 images can leave first-logon privacy setup over
             # the desktop: actions/runner-images#14069. The policy prevents
             # relaunch; WWAHost must also exit if the wizard is already open.
@@ -121,7 +153,7 @@ if ($Desktop) {
             (New-Object -ComObject WScript.Shell).SendKeys('{ESC}')
             'Dismissed the hosted ARM64 first-logon privacy experience.' | Add-Content -LiteralPath $logPath
         }
-        if ($state.start_explorer) {
+        if ($state.start_explorer -and !$ShellLaunched) {
             Initialize-TaskbarProbe
             [VistaCITaskbar]::Context() | Add-Content -LiteralPath $logPath
             if ([VistaCITaskbar]::FindWindow('Shell_TrayWnd', $null) -eq [IntPtr]::Zero) {
@@ -153,28 +185,56 @@ if ($Desktop) {
             [VistaCITaskbar]::LastProbe | Add-Content -LiteralPath $logPath
         }
         Set-Location -LiteralPath $root
-        New-Item -ItemType File -Path (Join-Path $output 'application-started') -Force | Out-Null
-        & $state.python -u scripts/ci_native.py --target $state.target --version $state.version *>> $logPath
-        $exitCode = $LASTEXITCODE
+        if ($hostedArm -and $state.start_explorer -and !$ShellLaunched) {
+            # WMI can provision Explorer, but its hidden process is not a shell user launch.
+            # Let the verified shell launch the visible driver without changing focus policy.
+            $sessionState = [VistaCITaskbar]::SessionState()
+            if ($sessionState -ne 0) { throw "The hosted desktop is not a verified active logon (WTS state $sessionState)." }
+            $arguments = '-NoProfile -File "' + $PSCommandPath + '" -Desktop -ShellLaunched'
+            $shortcutPath = $null
+            try {
+                if (!(Open-FromExplorer $arguments 1)) {
+                    # Explorer may be ready before it publishes its desktop automation entry.
+                    $shortcutPath = Join-Path $output 'launch-native-checks.lnk'
+                    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
+                    $shortcut.TargetPath = (Get-Process -Id $PID).Path
+                    $shortcut.Arguments = $arguments
+                    $shortcut.WorkingDirectory = $root
+                    $shortcut.WindowStyle = 1
+                    $shortcut.Save()
+                    Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList ('"' + $shortcutPath + '"')
+                }
+                $deadline = [DateTime]::UtcNow.AddSeconds(45)
+                while (!(Test-Path -LiteralPath $shellReceipt) -and !(Test-Path -LiteralPath $resultPath)) {
+                    if ([DateTime]::UtcNow -ge $deadline) { throw 'The active shell did not start its visible verification driver.' }
+                    Start-Sleep -Milliseconds 200
+                }
+                $handedOff = $true
+            } finally {
+                if ($shortcutPath) { Remove-Item -LiteralPath $shortcutPath -ErrorAction SilentlyContinue }
+            }
+        } else {
+            New-Item -ItemType File -Path (Join-Path $output 'application-started') -Force | Out-Null
+            & $state.python -u scripts/ci_native.py --target $state.target --version $state.version *>> $logPath
+            $exitCode = $LASTEXITCODE
+        }
     } catch {
         $_ | Out-String | Add-Content -LiteralPath $logPath
     } finally {
-        @{ exit_code = $exitCode; pid = $PID } | ConvertTo-Json | Set-Content -LiteralPath ($resultPath + '.tmp')
-        Move-Item -LiteralPath ($resultPath + '.tmp') -Destination $resultPath -Force
+        if (!$handedOff) {
+            @{ exit_code = $exitCode; pid = $PID } | ConvertTo-Json | Set-Content -LiteralPath ($resultPath + '.tmp')
+            Move-Item -LiteralPath ($resultPath + '.tmp') -Destination $resultPath -Force
+        }
     }
+    if ($handedOff) { exit 0 }
     exit $exitCode
 }
 
 if ($Bootstrap) {
     Write-Output "Finding Explorer: PID $PID, session $((Get-Process -Id $PID).SessionId)."
-    $shell = New-Object -ComObject Shell.Application
-    $desktopHwnd = 0
-    $desktopWindow = $shell.Windows().FindWindowSW(0, 0, 8, [ref]$desktopHwnd, 1)
     $powershell = (Get-Process -Id $PID).Path
     $arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Desktop'
-    if ($null -ne $desktopWindow) {
-        $desktopWindow.Document.Application.ShellExecute($powershell, $arguments, $root, 'open', 0)
-    } else {
+    if (!(Open-FromExplorer $arguments 0)) {
         # Windows ARM runners may have no Explorer automation entry. Local WMI
         # can create a process on the user's desktop outside the runner Job.
         # A scheduled task cannot: its own Job also denies process breakaway.
@@ -198,12 +258,12 @@ if ($Bootstrap) {
 }
 
 New-Item -ItemType Directory -Force -Path $output | Out-Null
-Remove-Item -LiteralPath $resultPath, $logPath -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $resultPath, $logPath, (Join-Path $output 'shell-driver-started') -Force -ErrorAction SilentlyContinue
 # Explorer must receive the selected toolchain and report paths, without copying
 # the runner's credentials or complete environment into a diagnostic artifact.
 $environment = @{}
 foreach ($name in @('PATH', 'GOPATH', 'GOCACHE', 'GOTOOLCHAIN', 'GOWORK', 'CGO_ENABLED',
-        'GITHUB_ACTIONS', 'GITHUB_SHA', 'GITHUB_STEP_SUMMARY', 'RUNNER_OS', 'RUNNER_ARCH',
+        'GITHUB_ACTIONS', 'GITHUB_SHA', 'GITHUB_STEP_SUMMARY', 'RUNNER_OS', 'RUNNER_ARCH', 'RUNNER_ENVIRONMENT', 'VISTA_PREPARED_INPUTS_SHA256',
         'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'USERNAME', 'USERDOMAIN',
         'HOMEDRIVE', 'HOMEPATH')) {
     $value = [Environment]::GetEnvironmentVariable($name)

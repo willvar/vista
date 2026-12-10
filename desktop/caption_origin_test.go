@@ -30,7 +30,7 @@ func TestNativeDesktopCaptionOriginHop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := t.TempDir()
+	root := nativeWebViewTestHome(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 24*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe)
