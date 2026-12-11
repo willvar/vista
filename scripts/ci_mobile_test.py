@@ -84,15 +84,18 @@ class MobilePackageTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ci_mobile.apk_payload(fixture(name,**opts),'arm64')
 
-    def test_v001_mobile_acceptance_requires_recovery_but_not_device_receipts(self):
-        proof = {'source': 'a' * 40, 'version': 'v0.0.1', 'run': '123', 'offlineRecoveryConfirmed': True}
+    def test_v001_mobile_acceptance_only_records_candidate_identity(self):
+        proof = {'source': 'a' * 40, 'version': 'v0.0.1', 'run': '123'}
         self.assertEqual(ci_mobile.device_acceptance(proof, {}, 'a' * 40, 'v0.0.1', '123'), proof)
-        with self.assertRaisesRegex(ValueError, 'offline key recovery'):
-            ci_mobile.device_acceptance(dict(proof, offlineRecoveryConfirmed=False), {}, 'a' * 40, 'v0.0.1', '123')
+        for field, bad in [('source', 'b' * 40), ('version', 'v0.0.2'), ('run', '456')]:
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'identify the candidate'):
+                ci_mobile.device_acceptance({**proof, field: bad}, {}, 'a' * 40, 'v0.0.1', '123')
+        with self.assertRaisesRegex(ValueError, 'unexpected fields'):
+            ci_mobile.device_acceptance(dict(proof, targets={}), {}, 'a' * 40, 'v0.0.1', '123')
 
     def test_device_evidence_is_bound_to_original_files_and_environment(self):
         files = {target:{'archive_sha256':str(i)*64} for i,target in enumerate(ci_mobile.DEVICE_CHECKS)}
-        proof = {'source':'a'*40,'version':'v0.0.2','run':'123','offlineRecoveryConfirmed':True,
+        proof = {'source':'a'*40,'version':'v0.0.2','run':'123',
                  'targets':{t:{'sha256':files[t]['archive_sha256'],'environment':'emulator' if t=='android/amd64' else 'physical',
                            'passed':list(v)} for t,v in ci_mobile.DEVICE_CHECKS.items()}}
         self.assertEqual(ci_mobile.device_acceptance(proof,files,'a'*40,'v0.0.2','123'), proof)

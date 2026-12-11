@@ -9,7 +9,7 @@ workflows:
       release_version:
         description: Release version used by the GitHub candidate
     environment:
-      xcode: '26.2'
+      xcode: latest
       node: '26.4.0'
       npm: '11.17.0'
       vars:
@@ -19,8 +19,6 @@ workflows:
         GOWORK: 'off'
         PYTHONDONTWRITEBYTECODE: '1'
         VISTA_PREBUILT_WEB: '1'
-        DEVELOPER_DIR: /Applications/Xcode-26.2.app/Contents/Developer
-        IOS_TEST_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
     scripts:
       - name: Verify release source and frontend
         script: |
@@ -35,11 +33,10 @@ workflows:
           make web VISTA_PREBUILT_WEB=0
           make check-licenses
           test -z "$(git status --porcelain --untracked-files=all)"
-      - name: Check the Apple Silicon desktop archive
-        script: python3 -B scripts/ci_native.py --target darwin/arm64 --version "$VISTA_BUILD_VERSION"
       - name: Build the iOS device package
         script: |
           set -eu
+          xcodebuild -version
           IOS_SMOKE=0 IOS_SDK=iphoneos bash ios/build.sh "$VISTA_BUILD_VERSION"
           PYTHONPATH=scripts python3 -B -c 'import os; from pathlib import Path; from ci_mobile import record; record("ios", os.environ["VISTA_BUILD_VERSION"], os.environ["VISTA_SOURCE"], Path(".vista/ios/iphoneos"), os.environ["CM_BUILD_ID"])'
       - name: Check the iOS simulator

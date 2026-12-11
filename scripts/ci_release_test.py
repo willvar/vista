@@ -93,7 +93,8 @@ class ReleaseTests(unittest.TestCase):
         preview, = re.findall(r"^\s+target: .*?github\.event_name == 'push' && '(\[[^']+\])'", native_job, re.M)
         self.assertCountEqual(json.loads(preview), [target for target in TARGETS if target.startswith('windows/')])
         matrix, = re.findall(r"^\s+target: .* '((?:\[\"linux/amd64\").*?\])'\)", native_job, re.M)
-        self.assertCountEqual(json.loads(matrix), set(TARGETS) - {'darwin/arm64'})
+        self.assertCountEqual(json.loads(matrix), TARGETS)
+        self.assertIn("inputs.release_version == 'v0.0.1' && matrix.target == 'windows/arm64' && 'ubuntu-24.04'", native_job)
         mapping, = re.findall(r"^\s+runs-on: .*?fromJSON\('([^']+)'\)\[matrix\.target\]", workflow, re.M)
         self.assertCountEqual(json.loads(mapping), TARGETS)
         scope = (ROOT / "web/scripts/e2e-coverage.ts").read_text()
@@ -111,7 +112,7 @@ class ReleaseTests(unittest.TestCase):
                 "version": self.version, "binary_sha256": "b" * 64, "planned": 2, "passed": 2, "status": "passed"}))
         return root
 
-    def make_mobile_reports(self):
+    def make_mobile_reports(self, *, signed=False):
         # This suite tests the release chain; package format parsing is covered
         # separately and real signing verification runs on the final files.
         for fn, kw in [('verify_ipa', {}), ('apk_payload', {'side_effect': lambda p, arch: sha256(p)}),
@@ -131,22 +132,18 @@ class ReleaseTests(unittest.TestCase):
                 e = {'target': target, 'archive': name, 'archive_sha256': sha256(p), 'archive_size': p.stat().st_size}
                 if platform == 'android':
                     e['payload_sha256'] = sha256(p)
+                    if signed:
+                        e['signed'] = True
                 files.append(e)
             (directory / 'report.json').write_text(json.dumps({'source': self.source, 'version': self.version,
                 'run': '600', 'platform': platform, 'files': files}))
         return mobile
 
-    def test_prepared_candidate_binds_all_external_files_before_signing(self):
-        mobile = self.make_mobile_reports()
-        browsers = self.make_browser_reports()
+    def record_prepared(self, mobile):
         folder = mobile / ('mobile-android-' + self.source)
         files = {e['archive']: e['archive_sha256'] for e in json.loads((folder / 'report.json').read_text())['files']}
-        native = []
-        for p in self.reports:
-            report = json.loads(p.read_text())
-            if not report['target'].startswith('darwin/'):
-                files[report['archive']] = report['archive_sha256']
-                native.append((report, p))
+        native = [(json.loads(p.read_text()), p) for p in self.reports]
+        files.update({r['archive']: r['archive_sha256'] for r, _ in native})
         claim = {'source': self.source, 'version': self.version, 'schema': 1, 'frontend': 'f' * 64, 'files': files}
         proof = folder / prepared_inputs.MANIFEST
         proof.write_bytes(prepared_inputs.encode(claim))
@@ -154,6 +151,12 @@ class ReleaseTests(unittest.TestCase):
         for report, path in native:
             report['prepared_inputs_sha256'] = digest
             path.write_text(json.dumps(report))
+        return digest
+
+    def test_prepared_candidate_binds_all_tested_signed_files(self):
+        mobile = self.make_mobile_reports(signed=True)
+        browsers = self.make_browser_reports()
+        digest = self.record_prepared(mobile)
         output = self.root / 'external'
         args = (self.version, self.source, self.root / 'artifacts', browsers, output, '600', mobile)
         with self.assertRaisesRegex(ValueError, 'external input provenance'):
@@ -162,7 +165,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(verify_bundle(self.version, self.source, output, allow_inputs=True)[0], h)
         data = json.loads((output / 'candidate.json').read_text())
         self.assertEqual(data['prepared_inputs']['sha256'], digest)
-        data['prepared_inputs']['manifest']['files'][next(iter(files))] = '0' * 64
+        files = data['prepared_inputs']['manifest']['files']
+        files[next(iter(files))] = '0' * 64
         (output / 'candidate.json').write_text(json.dumps(data))
         with self.assertRaisesRegex(ValueError, 'digest mismatch'):
             verify_bundle(self.version, self.source, output, allow_inputs=True)
@@ -231,20 +235,22 @@ class ReleaseTests(unittest.TestCase):
             verify_bundle(self.version, self.source, output, allow_inputs=True)
 
     def assemble_provider_fixture(self, output):
-        mobile = self.make_mobile_reports()
+        mobile = self.make_mobile_reports(signed=True)
+        prepared = self.record_prepared(mobile)
         browsers = self.make_browser_reports()
         github_native = self.root / 'artifacts'
         apple_native = self.root / 'apple-native'
         apple_native.mkdir()
-        (github_native / 'darwin_arm64').rename(apple_native / 'darwin_arm64')
         build = 'c' * 24
         ios_report = mobile / ('mobile-ios-' + self.source) / 'report.json'
         ios_report.write_text(json.dumps(dict(json.loads(ios_report.read_bytes()), run=build)))
+        apple_mobile = self.root / 'apple-mobile'
+        shutil.copytree(ios_report.parent, apple_mobile / ios_report.parent.name)
         github = self.root / 'github-part'
         cm = self.root / 'apple-part'
         with patch.object(prepared_inputs, 'frontend', return_value='f' * 64):
-            certify(self.version, self.source, github_native, browsers, github, '600', mobile, provider='github')
-            certify(self.version, self.source, apple_native, self.root / 'no-browsers', cm, build, mobile, provider='codemagic')
+            certify(self.version, self.source, github_native, browsers, github, '600', mobile, prepared, provider='github')
+            certify(self.version, self.source, apple_native, self.root / 'no-browsers', cm, build, apple_mobile, provider='codemagic')
         store = self.root / 'remote-apple'
         ci_providers.pack_apple(cm, store)
         assets = {p.name: {'name': p.name, 'short_lived_download_url': p.name, 'size_in_bytes': p.stat().st_size}
@@ -279,17 +285,21 @@ class ReleaseTests(unittest.TestCase):
         manifest = json.loads((output / 'candidate.json').read_text())
         self.assertEqual(manifest['providers']['codemagic']['build'], 'c' * 24)
         self.assertEqual(len(manifest['native']), 6)
-        for arch in ci_mobile.ABIS:
-            name = ci_mobile.names(self.version)['android/' + arch]
-            (output / name).write_bytes((output / 'android-inputs' / name).read_bytes())
+        android = manifest['mobile_inputs']['android/arm64']
+        path = output / android['archive']
+        original = path.read_bytes()
+        path.write_bytes(original + b'changed signing data')
+        with self.assertRaisesRegex(ValueError, 'already signed and verified input'):
+            ci_mobile.public_files(manifest['mobile_inputs'], output, self.version)
+        path.write_bytes(original)
         files = ci_mobile.public_files(manifest['mobile_inputs'], output, self.version)
         targets = {t: {'sha256': files[t]['archive_sha256'], 'environment': 'emulator' if t=='android/amd64' else 'physical',
                        'passed':list(c)} for t,c in ci_mobile.DEVICE_CHECKS.items()}
         evidence = self.root / 'devices.json'
-        proof = {'source':self.source, 'version':self.version, 'run':'600', 'offlineRecoveryConfirmed':True, 'targets': targets}
+        proof = {'source':self.source, 'version':self.version, 'run':'600', 'targets': targets}
         with patch('ci_release.confirmed_inputs', return_value=(initial,manifest)):
-            evidence.write_text(json.dumps({**proof, 'offlineRecoveryConfirmed':False}))
-            with self.assertRaisesRegex(ValueError,'offline key recovery'):
+            evidence.write_text(json.dumps({**proof, 'run': '601'}))
+            with self.assertRaisesRegex(ValueError, 'identify the candidate'):
                 accept_devices(self.version, self.source, output, evidence)
             evidence.write_text(json.dumps(proof))
             digest = accept_devices(self.version, self.source, output, evidence)

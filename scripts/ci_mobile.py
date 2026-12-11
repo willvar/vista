@@ -97,7 +97,7 @@ def verify_signers(path):
         raise ValueError('Android 17 hybrid signature not verified')
 
 
-def record(platform, version, source, directory, run_id):
+def record(platform, version, source, directory, run_id, *, signed=False):
     if (subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip() != source
             or subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all'], cwd=ROOT).strip()):
         raise ValueError('mobile evidence requires a clean checkout at the exact SHA')
@@ -112,7 +112,11 @@ def record(platform, version, source, directory, run_id):
             verify_ipa(path, version)
         else:
             android_metadata(path, arch, version)
-            require_unsigned(path)
+            if signed:
+                verify_signers(path)
+                entry['signed'] = True
+            else:
+                require_unsigned(path)
             entry['payload_sha256'] = apk_payload(path, arch)
             with ZipFile(path) as z, tempfile.TemporaryDirectory(dir=directory) as d:
                 lib = Path(d) / 'vista'
@@ -140,7 +144,7 @@ def stage_inputs(directory, output, version, source, run_id, platforms=('ios', '
             raise ValueError('incomplete mobile input targets')
         for e in entries:
             file = folder / e['archive']
-            dest = input_path(output, e['target'], e['archive'])
+            dest = input_path(output, e['target'], e['archive'], signed=e.get('signed') is True)
             if file.stat().st_size != e['archive_size'] or sha256(file) != e['archive_sha256']:
                 raise ValueError('mobile runner output differs from its report')
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -152,8 +156,12 @@ def stage_inputs(directory, output, version, source, run_id, platforms=('ios', '
     return result
 
 
-def input_path(bundle, target, name):
-    return (bundle / 'android-inputs' if target.startswith('android/') else bundle) / name
+def final_inputs(entries):
+    return [e for t, e in entries.items() if t.startswith('ios/') or e.get('signed') is True]
+
+
+def input_path(bundle, target, name, *, signed=False):
+    return (bundle / 'android-inputs' if target.startswith('android/') and not signed else bundle) / name
 
 
 def verify_inputs(entries, bundle, version, platforms=('ios', 'android')):
@@ -161,14 +169,19 @@ def verify_inputs(entries, bundle, version, platforms=('ios', 'android')):
     if type(entries) is not dict or entries.keys() != expected.keys():
         raise ValueError('incomplete mobile candidate inputs')
     for target, name in expected.items():
-        e = entries[target]; path = input_path(bundle, target, name)
+        e = entries[target]; path = input_path(bundle, target, name, signed=e.get('signed') is True)
         if (e.get('target') != target or e.get('archive') != name or not path.is_file() or path.is_symlink()
                 or path.stat().st_size != e.get('archive_size') or sha256(path) != e.get('archive_sha256')):
             raise ValueError('mobile candidate bytes or identity changed')
         if target.startswith('ios/'):
             verify_ipa(path, version)
-        elif apk_payload(path, target.split('/')[1]) != e.get('payload_sha256'):
-            raise ValueError('unsigned Android payload differs from the certified input')
+        else:
+            arch = target.split('/')[1]
+            if apk_payload(path, arch) != e.get('payload_sha256'):
+                raise ValueError('Android payload differs from the certified input')
+            if e.get('signed') is True:
+                android_metadata(path, arch, version)
+                verify_signers(path)
 
 
 # These assertions are about the final installable files, not the simulator build.
@@ -187,6 +200,8 @@ def public_files(inputs, bundle, version):
             raise ValueError('final mobile file missing: ' + name)
         if target.startswith('android/'):
             arch = target.split('/')[1]
+            if inputs[target].get('signed') is True and sha256(p) != inputs[target]['archive_sha256']:
+                raise ValueError('published APK differs from the already signed and verified input')
             if apk_payload(p, arch) != inputs[target]['payload_sha256']:
                 raise ValueError('signed Android package is not the CI payload')
             android_metadata(p, arch, version)
@@ -198,20 +213,20 @@ def public_files(inputs, bundle, version):
 
 
 def device_acceptance(proof, files, source, version, run_id):
-    if proof.get('offlineRecoveryConfirmed') is not True or (proof.get('source'), proof.get('version'), proof.get('run')) != (source, version, run_id):
-        raise ValueError('device acceptance must identify the candidate and confirmed offline key recovery')
+    if (proof.get('source'), proof.get('version'), proof.get('run')) != (source, version, run_id):
+        raise ValueError('mobile acceptance must identify the candidate')
     if version == 'v0.0.1':
         # Package identity and signatures are verified by public_files. This
         # release does not use device or emulator receipts as a publish gate.
-        if set(proof) != {'source', 'version', 'run', 'offlineRecoveryConfirmed'}:
+        if set(proof) != {'source', 'version', 'run'}:
             raise ValueError('unexpected fields in v0.0.1 mobile acceptance')
-        return {'source': source, 'version': version, 'run': run_id, 'offlineRecoveryConfirmed': True}
+        return {'source': source, 'version': version, 'run': run_id}
     expected = {target: {'sha256': files[target]['archive_sha256'],
                          'environment': 'emulator' if target == 'android/amd64' else 'physical',
                          'passed': list(checks)} for target, checks in DEVICE_CHECKS.items()}
     if proof.get('targets') != expected:
         raise ValueError('device evidence is missing, incomplete, or from different bytes')
-    return {'source': source, 'version': version, 'run': run_id, 'offlineRecoveryConfirmed': True, 'targets': expected}
+    return {'source': source, 'version': version, 'run': run_id, 'targets': expected}
 
 
 def sign_android(identity, inputs, bundle, version):
@@ -270,5 +285,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('platform', choices=['android','ios'])
     parser.add_argument('version'); parser.add_argument('source'); parser.add_argument('directory', type=Path)
+    parser.add_argument('--signed', action='store_true', help='verify APKs signed on the local builder')
     args = parser.parse_args()
-    record(args.platform, args.version, args.source, args.directory, os.environ['GITHUB_RUN_ID'])
+    record(args.platform, args.version, args.source, args.directory, os.environ['GITHUB_RUN_ID'], signed=args.signed)

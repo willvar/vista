@@ -17,7 +17,7 @@ import tempfile
 import zipfile
 
 from package_release import DESKTOP_TARGETS as TARGETS
-from package_release import archive_entries, archive_name, executable_entry, executable_location, settings
+from package_release import archive_entries, archive_name, executable_entry, executable_location, make_macos_bundle, settings
 from mobile_package import PREVIEW_TAG
 import prepared_inputs
 
@@ -76,13 +76,7 @@ def verify_macos_bundle(bundle, notarized, env):
 
 
 def sign_macos(binary, version, stage, credentials, env):
-    for name, content in archive_entries(binary, version, "darwin").items():
-        if name.startswith("Vista.app/"):
-            target = stage / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(content)
-            target.chmod(0o755 if executable_entry(name) else 0o644)
-    bundle = stage / "Vista.app"
+    bundle = make_macos_bundle(binary, version, stage)
     if credentials is None:
         subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(bundle)],
                        env=env, check=True, timeout=120)
@@ -104,7 +98,7 @@ def sign_macos(binary, version, stage, credentials, env):
     return bundle
 
 
-def read_prepared_binary(archive, binary, system):
+def read_prepared_binary(archive, binary, system, version="dev"):
     name = executable_location(system)
     if system == 'linux':
         with tarfile.open(archive, 'r:gz') as package:
@@ -120,8 +114,30 @@ def read_prepared_binary(archive, binary, system):
                 raise ValueError('unexpected entries in prepared Windows archive')
             with package.open(name) as src, binary.open('wb') as out:
                 shutil.copyfileobj(src, out)
+    elif system == 'darwin':
+        bundle = binary.parents[2]
+        signature = 'Vista.app/Contents/_CodeSignature/CodeResources'
+        info = 'Vista.app/Contents/Info.plist'
+        icon = 'Vista.app/Contents/Resources/Vista.icns'
+        expected = {name, info, icon, signature, 'LICENSE', 'THIRD_PARTY_NOTICES'}
+        with tarfile.open(archive, 'r:gz') as package:
+            members = package.getmembers()
+            if (len(members) != len(expected) or set(package.getnames()) != expected or
+                    any(not m.isfile() or m.size > 512 * 1024**2 for m in members)):
+                raise ValueError('unexpected entries in prepared signed macOS archive')
+            for m in members:
+                if m.name.startswith('Vista.app/'):
+                    dest = bundle.parent / m.name
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with package.extractfile(m) as src, dest.open('xb') as out:
+                        shutil.copyfileobj(src, out)
+                    dest.chmod(0o755 if executable_entry(m.name) else 0o644)
+        plain = archive_entries(binary, version, system)
+        if any((bundle.parent / n).read_bytes() != plain[n] for n in (info, icon)):
+            raise ValueError('incorrect prepared macOS application metadata')
+        return bundle
     else:
-        raise ValueError('prepared input must be Linux or Windows')
+        raise ValueError('unsupported prepared desktop target')
 
 
 def unpack(archive, binary, output, system, version="dev", bundle=None):
@@ -217,10 +233,16 @@ def main():
                VISTA_WEBSEARCH_EXA_ENDPOINT="http://127.0.0.1:1/exa",
                VISTA_WEBSEARCH_FIRECRAWL_ENDPOINT="http://127.0.0.1:1/firecrawl",
                VISTA_WEBSEARCH_PARALLEL_ENDPOINT="http://127.0.0.1:1/parallel")
+    prepared = os.environ.get('VISTA_PREPARED_INPUTS_SHA256', '')
+    cross_package = (bool(prepared) and sys.platform == 'linux' and args.phase == 'package'
+                     and build_only(args.version, args.target))
+    if cross_package:
+        env.update(GOOS='windows', GOARCH='arm64')
     go = json.loads(run(["go", "env", "-json", "GOOS", "GOARCH", "GOHOSTOS", "GOHOSTARCH", "GOVERSION"], env))
-    if args.target != go["GOOS"] + "/" + go["GOARCH"] or args.target != go["GOHOSTOS"] + "/" + go["GOHOSTARCH"]:
-        raise ValueError("target must match the native Go host: " + json.dumps(go))
-    prepared = os.environ.get('VISTA_PREPARED_INPUTS_SHA256', '') if go['GOOS'] in ('linux', 'windows') else ''
+    host = go["GOHOSTOS"] + "/" + go["GOHOSTARCH"]
+    expected_host = 'linux/amd64' if cross_package else args.target
+    if args.target != go["GOOS"] + "/" + go["GOARCH"] or host != expected_host:
+        raise ValueError("target must match the native Go host, except for the prepared Windows ARM64 package check: " + json.dumps(go))
     source = run(["git", "rev-parse", "HEAD"], env).strip()
     dirty = bool(run(["git", "status", "--porcelain"], env).strip())
     if os.environ.get("GITHUB_ACTIONS") == "true" and (dirty or source != os.environ["GITHUB_SHA"]):
@@ -245,9 +267,9 @@ def main():
     staging = ExitStack()
     try:
         system = go["GOOS"]
-        credentials = macos_credentials(args.version, os.environ) if system == "darwin" else None
-        if sys.platform == "win32":
-            # Check the launch context before building. Both Actions and Task
+        credentials = macos_credentials(args.version, os.environ) if system == "darwin" and not prepared else None
+        if sys.platform == "win32" and args.phase != 'package':
+            # Check the launch context before testing. Both Actions and Task
             # Scheduler can put processes in Jobs that forbid real detachment.
             subprocess.run([sys.executable, "-c", "pass"], env=env, check=True,
                            creationflags=subprocess.CREATE_BREAKAWAY_FROM_JOB)
@@ -264,19 +286,19 @@ def main():
                 raise ValueError("prepared executable does not match its report")
             packed = unpack(archive, binary, output / "unpacked", system, args.version)
         else:
-            binary = output / Path(executable_location(system)).name
+            binary = output / (executable_location(system) if prepared else Path(executable_location(system)).name)
+            bundle = None
             if prepared:
                 name = archive_name(args.version, system, go['GOARCH'])
                 original = prepared_inputs.checked_input(prepared_inputs.DIRECTORY, name, prepared, args.version, source)
                 archive = output / 'dist' / name
                 archive.parent.mkdir(exist_ok=True)
                 shutil.copyfile(original, archive)
-                read_prepared_binary(archive, binary, system)
+                bundle = read_prepared_binary(archive, binary, system, args.version)
                 report['prepared_inputs_sha256'] = prepared
             else:
                 run([sys.executable, "desktop/build.py", "--output", str(binary), "--version", args.version], env)
-            bundle = None
-            if system == "darwin":
+            if system == "darwin" and not prepared:
                 stage = Path(staging.enter_context(tempfile.TemporaryDirectory(prefix="sign-", dir=output)))
                 bundle = sign_macos(binary, args.version, stage, credentials, env)
                 binary = stage / executable_location(system)

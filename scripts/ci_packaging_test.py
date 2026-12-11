@@ -8,8 +8,8 @@ import zipfile
 import prepared_inputs as prepared
 from unittest.mock import patch
 
-from ci_native import macos_credentials, unpack, verify_macos_bundle
-from package_release import DESKTOP_TARGETS, ROOT, executable_location, package
+from ci_native import macos_credentials, read_prepared_binary, unpack, verify_macos_bundle
+from package_release import DESKTOP_TARGETS, ROOT, executable_location, make_macos_bundle, package
 
 
 def binary_info(system, arch="amd64", cgo="0", main="vista/desktop"):
@@ -56,7 +56,7 @@ class ProductArchives(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.object(prepared, 'frontend', return_value='b' * 64):
             root = Path(tmp); bundle = root / 'input.zip'
             targets = prepared.names(version)
-            self.assertEqual(set(targets), {'linux/amd64', 'linux/arm64', 'windows/amd64', 'windows/arm64', 'android/amd64', 'android/arm64'})
+            self.assertEqual(set(targets), set(DESKTOP_TARGETS) | {'android/amd64', 'android/arm64'})
             names = set(targets.values())
             for name in names:
                 (root / name).write_bytes(name.encode())
@@ -93,18 +93,22 @@ class ProductArchives(unittest.TestCase):
     def test_preserves_prepared_macos_signature_files(self):
         with TemporaryDirectory(dir=ROOT / ".vista") as temporary:
             root = Path(temporary)
-            app = root / "Vista.app"
+            image = root / "image"
+            image.write_bytes(b"Vista" + (ROOT / "licenses/NOTICE").read_bytes())
+            app = make_macos_bundle(image, "v1.2.3", root)
             program = app / "Contents/MacOS/vista"
-            program.parent.mkdir(parents=True)
-            program.write_bytes(b"Vista" + (ROOT / "licenses/NOTICE").read_bytes())
             signature = app / "Contents/_CodeSignature/CodeResources"
             signature.parent.mkdir()
             signature.write_bytes(b"fixture signature metadata")
-            (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "vista"}))
             with patch("package_release.metadata", return_value=binary_info("darwin", "arm64")):
                 archive = package(program, "v1.2.3", root / "dist", app)
-                unpack(archive, program, root / "extracted", "darwin", "v1.2.3", app)
+                imported = root / 'incoming' / executable_location('darwin')
+                bundle = read_prepared_binary(archive, imported, 'darwin', 'v1.2.3')
+                unpack(archive, imported, root / "extracted", "darwin", "v1.2.3", bundle)
                 self.assertEqual((root / "extracted" / signature.relative_to(root)).read_bytes(), signature.read_bytes())
+                self.assertEqual(imported.read_bytes(), image.read_bytes())
+                with self.assertRaisesRegex(ValueError, 'metadata'):
+                    read_prepared_binary(archive, root / 'wrong-version' / executable_location('darwin'), 'darwin', 'v1.2.4')
                 program.with_name("unexpected-helper").write_bytes(b"unexpected")
                 with self.assertRaisesRegex(ValueError, "another executable"):
                     package(program, "v1.2.3", root / "dist", app)

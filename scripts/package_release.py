@@ -87,6 +87,17 @@ def archive_entries(binary, version, system, bundle=None):
     return entries
 
 
+def make_macos_bundle(binary, version, parent):
+    for name, content in archive_entries(binary, version, 'darwin').items():
+        if name.startswith('Vista.app/'):
+            target = parent / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open('xb') as f:
+                f.write(content)
+            target.chmod(0o755 if executable_entry(name) else 0o644)
+    return parent / 'Vista.app'
+
+
 def executable_entry(name):
     return Path(name).name in ("vista", "vista.exe")
 

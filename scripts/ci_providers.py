@@ -11,14 +11,13 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 from zipfile import ZIP_STORED, ZipFile
 
+from ci_mobile import final_inputs
 from mobile_package import ipa_name
 from package_release import DESKTOP_TARGETS, archive_name
 from prepared_inputs import encode
 
-APPLE = 'darwin/arm64'
 WORKFLOW = 'release-apple'
-STEPS = {'Verify release source and frontend', 'Check the Apple Silicon desktop archive',
-         'Build the iOS device package', 'Record Apple release inputs'}
+STEPS = {'Verify release source and frontend', 'Build the iOS device package', 'Record Apple release inputs'}
 MANIFEST_ZIP = 'apple-manifest.zip'
 INPUT_ZIP = 'apple-inputs.zip'
 META_LIMIT = 4 * 1024**2
@@ -28,7 +27,7 @@ FILE_LIMIT = 512 * 1024**2
 def targets(provider):
     if provider not in ('github', 'codemagic'):
         raise ValueError('unknown release provider')
-    return tuple(t for t in DESKTOP_TARGETS if (t == APPLE) == (provider == 'codemagic'))
+    return DESKTOP_TARGETS if provider == 'github' else ()
 
 
 def join(version, source, run, build, github, apple, core_steps, projects):
@@ -55,7 +54,7 @@ def join(version, source, run, build, github, apple, core_steps, projects):
     ipa = mobile['ios/arm64']
     if ipa['archive'] != ipa_name(version):
         raise ValueError('unexpected iOS release filename')
-    sums = ''.join(f"{r['archive_sha256']}  {r['archive']}\n" for r in sorted([*native, ipa], key=lambda x: x['archive']))
+    sums = ''.join(f"{r['archive_sha256']}  {r['archive']}\n" for r in sorted([*native, *final_inputs(mobile)], key=lambda x: x['archive']))
     manifest = {'schema': 2, 'stage': 'inputs', 'version': version, 'source': source, 'run': run,
                 'checks': sorted(core_steps), 'browsers': github['browsers'], 'native': native, 'mobile_inputs': mobile,
                 'checksums_sha256': hashlib.sha256(sums.encode()).hexdigest(),
@@ -70,7 +69,7 @@ def join(version, source, run, build, github, apple, core_steps, projects):
 
 
 def apple_files(apple):
-    return [*apple['native'], apple['mobile_inputs']['ios/arm64']]
+    return [apple['mobile_inputs']['ios/arm64']]
 
 
 def pack_apple(bundle, output):

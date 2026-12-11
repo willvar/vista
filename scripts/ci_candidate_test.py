@@ -46,8 +46,8 @@ class CandidateTests(unittest.TestCase):
             with self.subTest(removed=removed), self.assertRaisesRegex(ValueError, "incomplete"):
                 self.run_checks([[j for j in checks if j["name"] != removed]])
 
-    def test_github_candidate_excludes_only_codemagic_targets(self):
-        self.assertNotIn('Native darwin/arm64', CANDIDATE_STEPS)
+    def test_github_tests_both_macos_archives_and_leaves_ios_to_codemagic(self):
+        self.assertIn('Native darwin/arm64', CANDIDATE_STEPS)
         self.assertNotIn('iOS preview', CANDIDATE_STEPS)
         self.assertIn('Native darwin/amd64', CANDIDATE_STEPS)
         # A real failed assertion on the same source is not an infrastructure skip.

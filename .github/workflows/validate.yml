@@ -17,9 +17,9 @@ on:
         type: string
         required: true
       prepared_sha256:
-        description: Optional SHA-256 of the external builder's prepared-inputs.json
+        description: SHA-256 of the local builder's prepared-inputs.json
         type: string
-        required: false
+        required: true
 
 permissions:
   contents: read
@@ -70,7 +70,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE: ${{ inputs.source }}
         run: |
-          [[ "$SOURCE" == "$GITHUB_SHA" ]]
+          [[ "$SOURCE" == "$GITHUB_SHA" && "$VISTA_PREPARED_INPUTS_SHA256" =~ ^[a-f0-9]{64}$ ]]
           python3 scripts/ci_release.py --check-candidate "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA"
       - name: Select checks from this change
         id: scope
@@ -394,12 +394,12 @@ jobs:
     name: Native ${{ matrix.target }}
     needs: [scope, web-assets, linux-base]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.scope.outputs.native != '[]') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/build/windows/v'))
-    runs-on: ${{ fromJSON('{"linux/amd64":"ubuntu-24.04","linux/arm64":"ubuntu-24.04-arm","windows/amd64":"windows-2025","windows/arm64":"windows-11-arm","darwin/amd64":"macos-15-intel","darwin/arm64":"macos-26"}')[matrix.target] }}
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.release_version == 'v0.0.1' && matrix.target == 'windows/arm64' && 'ubuntu-24.04') || fromJSON('{"linux/amd64":"ubuntu-24.04","linux/arm64":"ubuntu-24.04-arm","windows/amd64":"windows-2025","windows/arm64":"windows-11-arm","darwin/amd64":"macos-15-intel","darwin/arm64":"macos-26"}')[matrix.target] }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(github.event_name == 'push' && '["windows/amd64","windows/arm64"]' || github.event_name == 'pull_request' && needs.scope.outputs.native || '["linux/amd64","linux/arm64","windows/amd64","windows/arm64","darwin/amd64"]') }}
+        target: ${{ fromJSON(github.event_name == 'push' && '["windows/amd64","windows/arm64"]' || github.event_name == 'pull_request' && needs.scope.outputs.native || '["linux/amd64","linux/arm64","windows/amd64","windows/arm64","darwin/amd64","darwin/arm64"]') }}
     env:
       NATIVE_TARGET: ${{ matrix.target }}
     steps:
@@ -422,7 +422,7 @@ jobs:
           name: linux-amd64-prepared
           path: .vista/ci/native/linux_amd64_${{ env.VISTA_BUILD_VERSION }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: inputs.prepared_sha256 != '' && (matrix.target == 'linux/arm64' || runner.os == 'Windows')
+        if: inputs.prepared_sha256 != '' && matrix.target != 'linux/amd64'
         with:
           name: prepared-inputs-${{ github.sha }}
           path: .vista/ci/prepared
@@ -430,10 +430,10 @@ jobs:
         if: matrix.target == 'linux/arm64'
         run: python3 scripts/ci_native.py --target linux/arm64 --version "$VISTA_BUILD_VERSION" --phase package
       - name: Run native Linux service and process checks
-        if: runner.os == 'Linux'
+        if: startsWith(matrix.target, 'linux/')
         run: python3 scripts/ci_native.py --target "$NATIVE_TARGET" --version "$VISTA_BUILD_VERSION" --phase service
       - name: Install native Linux desktop dependencies
-        if: runner.os == 'Linux'
+        if: startsWith(matrix.target, 'linux/')
         shell: bash
         run: |
           # Use the signed Ubuntu archive directly: runner mirror selection
@@ -458,7 +458,7 @@ jobs:
           timeout 360 "${apt[@]}" install -y --no-install-recommends libgtk-3-0t64 libwebkit2gtk-4.1-0 kwin-wayland plasma-desktop plasma-workspace qtwayland5 qml-module-qt-labs-platform plasma-pa
       - name: Start the native Linux desktop and run its checks
         id: linux_desktop
-        if: runner.os == 'Linux'
+        if: startsWith(matrix.target, 'linux/')
         continue-on-error: true
         run: sh scripts/ci_linux_desktop.sh --target "$NATIVE_TARGET" --version "$VISTA_BUILD_VERSION" --phase desktop
       - name: Build, unpack and run the native application
@@ -467,9 +467,9 @@ jobs:
           VISTA_MACOS_SIGNING_IDENTITY: ${{ vars.VISTA_MACOS_SIGNING_IDENTITY }}
           VISTA_MACOS_NOTARY_PROFILE: ${{ vars.VISTA_MACOS_NOTARY_PROFILE }}
         run: python3 scripts/ci_native.py --target "$NATIVE_TARGET" --version "$VISTA_BUILD_VERSION"
-      - name: Build and verify the Windows ARM64 archive
+      - name: Verify the prepared Windows ARM64 archive
         if: matrix.target == 'windows/arm64' && inputs.release_version == 'v0.0.1'
-        run: python scripts/ci_native.py --target windows/arm64 --version $env:VISTA_BUILD_VERSION --phase package
+        run: python3 scripts/ci_native.py --target windows/arm64 --version "$VISTA_BUILD_VERSION" --phase package
       - name: Start Explorer and run the Windows native checks
         id: windows_desktop
         if: runner.os == 'Windows' && (matrix.target != 'windows/arm64' || inputs.release_version != 'v0.0.1')
@@ -597,24 +597,24 @@ jobs:
           name: prepared-inputs-${{ github.sha }}
           path: .vista/ci/prepared
       - name: Prepare both Android APK ABIs
-        if: matrix.target == 'Android'
+        if: matrix.target == 'Android' && github.event_name != 'workflow_dispatch'
         run: |
-          if [[ -n "$VISTA_PREPARED_INPUTS_SHA256" ]]; then
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;37.0.0'
-            python3 -B scripts/prepared_inputs.py stage-android --source "$GITHUB_SHA" --version "$VISTA_BUILD_VERSION" --digest "$VISTA_PREPARED_INPUTS_SHA256"
-          else
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;37.0.0' 'ndk;28.2.13676358'
-            ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" make android-apk VERSION="$VISTA_BUILD_VERSION" UPDATE_UA=0
-          fi
-      - name: Verify the per-ABI Android signing inputs
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;37.0.0' 'ndk;28.2.13676358'
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" make android-apk VERSION="$VISTA_BUILD_VERSION" UPDATE_UA=0
+      - name: Stage the signed Android APKs
         if: matrix.target == 'Android' && github.event_name == 'workflow_dispatch'
-        run: python3 scripts/ci_mobile.py android "$VISTA_BUILD_VERSION" "$GITHUB_SHA" .vista/android/unsigned
-      - name: Retain the unsigned Android inputs
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;37.0.0'
+          python3 -B scripts/prepared_inputs.py stage-android --source "$GITHUB_SHA" --version "$VISTA_BUILD_VERSION" --digest "$VISTA_PREPARED_INPUTS_SHA256"
+      - name: Verify both signed Android APKs
+        if: matrix.target == 'Android' && github.event_name == 'workflow_dispatch'
+        run: python3 scripts/ci_mobile.py android "$VISTA_BUILD_VERSION" "$GITHUB_SHA" .vista/android/signed --signed
+      - name: Retain the verified signed APKs
         if: matrix.target == 'Android' && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mobile-android-${{ github.sha }}
-          path: .vista/android/unsigned/
+          path: .vista/android/signed/
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -692,6 +692,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;37.0.0'
           python3 scripts/ci_release.py --check-tested-run "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA"
           python3 scripts/ci_release.py --candidate github --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA"
       - name: Retain the independent signing-input manifest

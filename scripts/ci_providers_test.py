@@ -115,13 +115,12 @@ class AppleProviderTests(unittest.TestCase):
     def test_apple_bytes_must_match_the_authoritative_manifest(self):
         with tempfile.TemporaryDirectory(dir=self.tmp) as tmp:
             temp = Path(tmp); dest = temp / 'dest'; dest.mkdir()
-            mac, ipa = 'vista_v0.0.1_darwin_arm64.tar.gz', 'vista_v0.0.1_ios_arm64.ipa'
+            ipa = 'vista_v0.0.1_ios_arm64.ipa'
             stream = io.BytesIO()
             with ZipFile(stream, 'w') as z:
-                z.writestr(mac, b'mac'); z.writestr(ipa, b'ipa')
+                z.writestr(ipa, b'ipa')
             self.raw = stream.getvalue()
-            rows = [{'archive': n, 'archive_sha256': '0' * 64, 'archive_size': 3} for n in (mac, ipa)]
-            apple = {'native': rows[:1], 'mobile_inputs': {'ios/arm64': rows[1]}}
+            apple = {'native': [], 'mobile_inputs': {'ios/arm64': {'archive': ipa, 'archive_sha256': '0' * 64, 'archive_size': 3}}}
             meta = {parts.INPUT_ZIP: dict(self.detail['artifacts'][1], size_in_bytes=len(self.raw))}
             with self.assertRaisesRegex(ValueError, 'authenticated receipt'):
                 parts.add_apple_files(dest, temp, apple, meta)

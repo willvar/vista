@@ -64,9 +64,11 @@ Pure state/protocol checks also run through Node and Go tests rather than depend
 
 [`validate.yml`](../.github/workflows/validate.yml) runs Go/frontend checks and fixed browser smoke flows on `main` pushes. On pull requests, `Merge gate` requires the selected browser scenarios and native targets against the tested merge result. `Fast CI` by itself does not certify a release candidate.
 
-A candidate binds one commit and version to six desktop archives, two unsigned APK inputs, one unprovisioned IPA, and their verification manifest. Browser shards use the executable unpacked from the Linux amd64 archive. Native window and tray checks require a desktop session. A package report covers architecture, executable metadata and archive contents; a native report also records the executed runtime checks.
+A candidate binds one commit and version to six desktop archives, two locally signed APKs, one unprovisioned IPA, and their verification manifest. Browser shards use the executable unpacked from the Linux amd64 archive. Native window and tray checks require a desktop session. A package report covers architecture, executable metadata and archive contents; a native report also records the executed runtime checks.
 
-For a release dispatch, GitHub owns the general checks, Linux, Windows, Intel macOS, and Android. The manual [Codemagic workflow](../codemagic.yaml) `release-apple` owns Apple Silicon macOS and iOS. Both receive the same full signed `source` and `release_version`. Ordinary pull-request checks are unchanged. Neither release workflow publishes or uses an Android signing identity.
+For a release dispatch, the local Linux builder creates all desktop archives and signs macOS and Android packages before verification. GitHub independently verifies those files without rebuilding or re-signing them. The manual [Codemagic workflow](../codemagic.yaml) `release-apple` builds the IPA. Both receive the same full signed `source` and `release_version`. Ordinary pull-request checks are unchanged. No cloud workflow publishes or holds the Android signing identity.
+
+Build from that clean commit with `scripts/prepared_inputs.py build --source "$source" --version "$version" --archive "$transfer" --android-identity "$identity" --macos-signer "$rcodesign"`. Set the Actions secret `VISTA_BUILD_INPUTS_URL` to a short-lived private HTTPS link for the transfer archive and dispatch `validate.yml` with the printed `prepared_sha256`. GitHub verifies the manifest and its file digests against an independently built frontend. For `v0.0.1`, Windows ARM64 is verified as an archive on Linux; Android and iOS require package checks, not device or simulator results.
 
 From a clean checkout of that commit, assemble the provider inputs with:
 
@@ -74,9 +76,9 @@ From a clean checkout of that commit, assemble the provider inputs with:
 python3 scripts/ci_release.py --assemble "$GITHUB_RUN_ID" --apple-build "$CM_BUILD_ID" --source "$source" --version "$version" --output "$bundle"
 ```
 
-The output directory must be new. Use an authenticated `gh` client and set `VISTA_CODEMAGIC_APP_ID` to the trusted Vista application ID. Keep Codemagic read access local (`CODEMAGIC_API_TOKEN` or the owner-only file `~/.config/codemagic/token`). The verifier checks the official repository, runs, required steps, matching embedded frontend and artifact digests. Assembly, signing and acceptance read the independent receipts from both providers; publication verifies the saved bundle without calling either build service.
+The output directory must be new. Use an authenticated `gh` client and set `VISTA_CODEMAGIC_APP_ID` to the trusted Vista application ID. Keep Codemagic read access local (`CODEMAGIC_API_TOKEN` or the owner-only file `~/.config/codemagic/token`). The verifier checks the official repository, runs, required steps, matching embedded frontend and artifact digests. Assembly and acceptance read the independent receipts from both providers; publication verifies the saved bundle without calling either build service.
 
-`scripts/ci_release.py --verify-inputs` checks the candidate input bundle. `--sign-mobile` signs the validated APKs with the local Android signing identity. `--accept-mobile` checks the final mobile files and the candidate-bound recovery record. `--verify-bundle` checks the final manifest and `SHA256SUMS`.
+`scripts/ci_release.py --verify-inputs` checks the candidate input bundle. `--accept-mobile` checks the already signed APKs, the IPA, and their candidate record without changing any of them. For `v0.0.1`, the record contains only `source`, `version`, and `run`; no device receipts are required. `--verify-bundle` checks the final manifest and `SHA256SUMS`.
 
 The release commands use `--source` for the full commit SHA, `--version` for the release tag, and `--output` for the bundle directory. `--publish OWNER/REPO` requires a signed annotated tag bound to the final manifest by `Vista-Candidate-SHA256`. It reads the verified archives without rebuilding or overwriting release attachments.
 

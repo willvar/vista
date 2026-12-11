@@ -39,7 +39,7 @@ MOBILE_STEPS = {
     "Android preview": {"Prepare both Android APK ABIs", "Verify the per-ABI Android signing inputs"},
 }
 CANDIDATE_STEPS = {
-    "Android preview": MOBILE_STEPS["Android preview"],
+    "Android preview": {"Stage the signed Android APKs", "Verify both signed Android APKs"},
     **CORE_STEPS,
     **{f"Linux browser {project}": set() for project in BROWSER_PROJECTS},
     **{f"Native {target}": set() for target in ci_providers.targets('github')},
@@ -55,7 +55,8 @@ ASSERTION_STEPS = {
                             "Build, unpack and run the native application", "Build, unpack and run the Windows desktop application"}
        for target in TARGETS},
 }
-ASSERTION_STEPS['Native windows/arm64'].add('Build and verify the Windows ARM64 archive')
+ASSERTION_STEPS['Native windows/arm64'] |= {'Build and verify the Windows ARM64 archive', 'Verify the prepared Windows ARM64 archive'}
+ASSERTION_STEPS['Android preview'] |= CANDIDATE_STEPS['Android preview']
 ASSERTION_STEPS['Native darwin/arm64'] |= MOBILE_STEPS['iOS preview'] | {'Build and run Vista in iOS Simulator'}
 HASH = r"[0-9a-f]{64}"
 
@@ -239,7 +240,7 @@ def collect(version, source, artifacts, output, tag_notes=None, *, expected=TARG
         if checksum != report.get("archive_sha256") or archive.stat().st_size != report.get("archive_size"):
             raise ValueError("archive differs from the bytes tested on its native runner")
         archives.append((archive, checksum))
-    if len(macos) != 1:
+    if any(t.startswith("darwin/") for t in expected) and len(macos) != 1:
         raise ValueError("both macOS targets must use the same distribution policy")
     if macos == {"ad-hoc-unnotarized"} and tag_notes is not None and UNNOTARIZED_NOTICE not in tag_notes:
         raise ValueError("release notes must disclose that the macOS downloads are not notarized")
@@ -279,11 +280,12 @@ def sums_hash(text):
 def check_prepared(version, source, receipt, native, mobile):
     claim = receipt['manifest']
     data = prepared_inputs.check_manifest(prepared_inputs.encode(claim), receipt['sha256'], version, source)
-    non_apple = [r for r in native if not r['target'].startswith('darwin/')]
-    if any(r.get('prepared_inputs_sha256') != receipt['sha256'] for r in non_apple):
+    if any(r.get('prepared_inputs_sha256') != receipt['sha256'] for r in native):
         raise ValueError('native validation did not use the requested external inputs')
-    used = {r['archive']: r['archive_sha256'] for r in non_apple}
-    used.update({r['archive']: r['archive_sha256'] for t, r in mobile.items() if t.startswith('android/')})
+    android = [r for t, r in mobile.items() if t.startswith('android/')]
+    if any(r.get('signed') is not True for r in android):
+        raise ValueError('external Android candidates must be signed before verification')
+    used = {r['archive']: r['archive_sha256'] for r in [*native, *android]}
     if used != data['files']:
         raise ValueError('tested desktop archives or Android signing inputs differ from the builder manifest')
 
@@ -317,7 +319,7 @@ def certify(version, source, artifacts, browsers, output, run_id, mobile=None, p
     platforms = ('ios',) if provider == 'codemagic' else ('android',) if provider == 'github' else ('ios', 'android')
     inputs = ci_mobile.stage_inputs(mobile, output, version, source, run_id, platforms)
     sums = output / "SHA256SUMS"
-    text = checksums_with(sums.read_text(), [r for t, r in inputs.items() if t.startswith('ios/')])
+    text = checksums_with(sums.read_text(), ci_mobile.final_inputs(inputs))
     sums.write_text(text, encoding='utf-8')
     manifest.update(schema=2, stage='inputs', mobile_inputs=inputs, checksums_sha256=sums_hash(text))
     if claim is not None:
@@ -360,7 +362,7 @@ def verify_bundle(version, source, bundle, *, allow_inputs=False):
         ci_mobile.verify_inputs(inputs, bundle, version)
         if 'prepared_inputs' in manifest or any('prepared_inputs_sha256' in r for r in manifest['native']):
             check_prepared(version, source, manifest['prepared_inputs'], manifest['native'], inputs)
-        initial_sums = checksums_with(checksums, [inputs['ios/arm64']])
+        initial_sums = checksums_with(checksums, ci_mobile.final_inputs(inputs))
         if manifest.get('stage') == 'inputs' and allow_inputs:
             checksums = initial_sums
         elif manifest.get('stage') == 'accepted':
@@ -513,6 +515,8 @@ def provider_inputs(version, source, run_id, build_id, temp, *, payloads=False):
         subprocess.run(['gh', 'run', 'download', run_id, '--repo', 'willvar/vista', '--name', name, '--dir', str(dest)], check=True)
     download('github-manifest', temp / 'receipt')
     github = json.loads((temp / 'receipt/candidate.json').read_bytes())
+    if 'prepared_inputs' not in github:
+        raise ValueError('GitHub candidate does not bind the locally prepared files')
     apple, assets = ci_providers.apple_evidence(version, source, build_id, temp)
     data, sums = ci_providers.join(version, source, run_id, build_id, github, apple, CORE_STEPS, BROWSER_PROJECTS)
     if payloads:

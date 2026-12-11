@@ -1,4 +1,4 @@
-"""Transfer a clean Linux builder's four desktop archives and two Android signing inputs to native CI."""
+"""Transfer a clean Linux builder's signed-before-testing desktop and Android inputs to CI."""
 import argparse
 import hashlib
 import json
@@ -12,8 +12,9 @@ import sys
 import tempfile
 import zipfile
 
+import ci_mobile
 from mobile_package import ROOT, mobile_version, sha256
-from package_release import DESKTOP_TARGETS, archive_name
+from package_release import DESKTOP_TARGETS, archive_name, make_macos_bundle
 
 MANIFEST = 'prepared-inputs.json'
 DIRECTORY = ROOT / '.vista/ci/prepared'
@@ -21,8 +22,7 @@ DIRECTORY = ROOT / '.vista/ci/prepared'
 
 def names(version):
     mobile_version(version)
-    desktop = {target: archive_name(version, *target.split('/')) for target in DESKTOP_TARGETS
-               if target.startswith(('linux/', 'windows/'))}
+    desktop = {target: archive_name(version, *target.split('/')) for target in DESKTOP_TARGETS}
     return desktop | {f'android/{arch}': f'vista_{version}_android_{arch}.apk' for arch in ('amd64', 'arm64')}
 
 
@@ -113,12 +113,15 @@ def assert_source(source):
         raise ValueError('a clean checkout of the exact source is required')
 
 
-def build(archive, version, source):
+def build(archive, version, source, android_identity, macos_signer):
     assert_source(source)
     env = dict(os.environ, GOWORK='off', PYTHONDONTWRITEBYTECODE='1')
     host = subprocess.check_output(['go', 'env', 'GOHOSTOS', 'GOHOSTARCH'], cwd=ROOT, env=env, text=True).splitlines()
     if host != ['linux', 'amd64'] or archive.exists():
         raise ValueError('need a Linux amd64 builder and a new output archive')
+    macos_signer = macos_signer.resolve(strict=True)
+    if not macos_signer.is_file() or not os.access(macos_signer, os.X_OK):
+        raise ValueError('an executable macOS ad hoc signer is required')
     subprocess.run(['make', 'web', 'check-licenses', 'UPDATE_UA=0'], cwd=ROOT, env=env, check=True)
     archive.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=archive.parent) as temporary:
@@ -129,13 +132,26 @@ def build(archive, version, source):
                 binary = stage / ('vista.exe' if system == 'windows' else 'vista')
                 subprocess.run([sys.executable, 'desktop/build.py', '--version', version, '--output', binary], cwd=ROOT,
                                env=dict(env, GOOS=system, GOARCH=arch), check=True)
-                subprocess.run([sys.executable, 'scripts/package_release.py', '--binary', binary, '--version', version,
-                                '--output-dir', stage], cwd=ROOT, env=env, check=True)
+                command = [sys.executable, 'scripts/package_release.py', '--binary', binary, '--version', version,
+                           '--output-dir', stage]
+                if system == 'darwin':
+                    with tempfile.TemporaryDirectory(dir=stage) as signed:
+                        app = make_macos_bundle(binary, version, Path(signed))
+                        subprocess.run([str(macos_signer), 'sign', str(app)], cwd=ROOT, env=env, check=True, timeout=120)
+                        command[3] = app / 'Contents/MacOS/vista'
+                        subprocess.run(command + ['--bundle', app], cwd=ROOT, env=env, check=True)
+                else:
+                    subprocess.run(command, cwd=ROOT, env=env, check=True)
                 binary.unlink()
         subprocess.run([sys.executable, 'android/build.py', '--version', version], cwd=ROOT, env=env, check=True)
+        unsigned = stage / 'android-inputs'
+        unsigned.mkdir()
         for target, name in names(version).items():
             if target.startswith('android/'):
-                shutil.copyfile(ROOT / '.vista/android/unsigned' / name, stage / name)
+                shutil.copyfile(ROOT / '.vista/android/unsigned' / name, unsigned / name)
+        ci_mobile.record('android', version, source, unsigned, 'local')
+        report = json.loads((unsigned / 'report.json').read_bytes())
+        ci_mobile.sign_android(android_identity, {r['target']: r for r in report['files']}, stage, version)
         assert_source(source)
         return pack(stage, archive, version, source)
 
@@ -147,6 +163,8 @@ if __name__ == '__main__':
     parser.add_argument('--version', required=True)
     parser.add_argument('--archive', type=Path)
     parser.add_argument('--digest', default='')
+    parser.add_argument('--android-identity', type=Path)
+    parser.add_argument('--macos-signer', type=Path, help='local rcodesign executable')
     args = parser.parse_args()
     if not re.fullmatch('[a-f0-9]{40}', args.source) or args.version == 'dev':
         parser.error('expected a full SHA and a release version')
@@ -155,9 +173,12 @@ if __name__ == '__main__':
         parser.error('--archive is required')
     if args.mode == 'stage-android':
         assert_source(args.source)
-        stage_android(DIRECTORY, ROOT / '.vista/android/unsigned', args.digest, args.version, args.source)
+        stage_android(DIRECTORY, ROOT / '.vista/android/signed', args.digest, args.version, args.source)
     elif args.mode == 'build':
-        print('Prepared manifest SHA-256:', build(args.archive.resolve(), args.version, args.source))
+        if args.android_identity is None or args.macos_signer is None:
+            parser.error('build requires --android-identity and --macos-signer')
+        print('Prepared manifest SHA-256:', build(args.archive.resolve(), args.version, args.source,
+                                                  args.android_identity, args.macos_signer))
     else:
         assert_source(args.source)
         receive(args.archive, DIRECTORY, args.digest, args.version, args.source)

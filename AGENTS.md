@@ -53,7 +53,7 @@ Vista supports its own development. Product documentation serves users; developm
 
 ## Build and Verification
 
-- Verify macOS behavior on hosted macOS CI, not on a local Mac. Release builds use GitHub for Intel macOS and Codemagic for Apple Silicon and iOS. An authorized temporary branch may be used for focused checks.
+- Verify macOS behavior on hosted macOS CI, not on a local Mac. Build and sign desktop and Android release archives on the local Linux builder before independent GitHub validation; use Codemagic only for the iOS build. An authorized temporary branch may be used for focused checks.
 - Set `GOWORK=off` for direct Go commands. `make build` embeds the frontend and uses version `dev`; `make build VERSION=v0.1.0` supplies a release version.
 - Non-`dev` builds refresh bundled UA versions from the clients' official npm packages before compiling; any lookup failure stops the build. Use `make update-ua` to refresh separately. The generated snapshot belongs in release source; `UPDATE_UA=0` reuses that snapshot for reproducible or multiple-platform rebuilds. Do not edit `internal/useragent/versions_generated.go` directly.
 - Before preparing a signed release tag, refresh and commit the UA and license snapshots. Use `make test TEST_BASE=<last-validated-commit>` during development; cloud checks with the same coverage need not be repeated locally as a release requirement. Use the previous release when no newer validated baseline exists, not `HEAD` after committing untested changes.

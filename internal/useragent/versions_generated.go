@@ -9,7 +9,7 @@ const CodexVersion = "0.177.1"
 const OpenCodeVersion = "1.19.6"
 
 // OhMyPiVersion tracks @oh-my-pi/pi-coding-agent@latest.
-const OhMyPiVersion = "19.5.0"
+const OhMyPiVersion = "19.5.1"
 
 // ClaudeCodeVersion tracks @anthropic-ai/claude-code@latest.
 const ClaudeCodeVersion = "2.1.341"
@@ -24,4 +24,4 @@ const KimiCodeVersion = "2.10.0"
 const ClineVersion = "3.0.76"
 
 // CopilotVersion tracks @github/copilot@latest.
-const CopilotVersion = "1.0.124"
+const CopilotVersion = "1.0.125"
