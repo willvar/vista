@@ -1,0 +1,61 @@
+workflows:
+  release-apple:
+    name: Vista Apple release inputs
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    inputs:
+      source:
+        description: Full signed release candidate commit SHA
+      release_version:
+        description: Release version used by the GitHub candidate
+    environment:
+      xcode: '26.2'
+      node: '26.4.0'
+      npm: '11.17.0'
+      vars:
+        VISTA_SOURCE: ${{ inputs.source }}
+        VISTA_BUILD_VERSION: ${{ inputs.release_version }}
+        GOTOOLCHAIN: go1.27.4
+        GOWORK: 'off'
+        PYTHONDONTWRITEBYTECODE: '1'
+        VISTA_PREBUILT_WEB: '1'
+        DEVELOPER_DIR: /Applications/Xcode-26.2.app/Contents/Developer
+        IOS_TEST_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
+    scripts:
+      - name: Verify release source and frontend
+        script: |
+          set -euo pipefail
+          [[ $(uname -m) == arm64 && "$VISTA_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$VISTA_SOURCE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$PWD/.github/release-signers" verify-commit HEAD
+          PYTHONPATH=scripts python3 -B -c 'import os; from ci_release import require_release_version; require_release_version(os.environ["VISTA_BUILD_VERSION"])'
+          test "$(go env GOVERSION)" = go1.27.4
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          make web VISTA_PREBUILT_WEB=0
+          make check-licenses
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Check the Apple Silicon desktop archive
+        script: python3 -B scripts/ci_native.py --target darwin/arm64 --version "$VISTA_BUILD_VERSION"
+      - name: Build the iOS device package
+        script: |
+          set -eu
+          IOS_SMOKE=0 IOS_SDK=iphoneos bash ios/build.sh "$VISTA_BUILD_VERSION"
+          PYTHONPATH=scripts python3 -B -c 'import os; from pathlib import Path; from ci_mobile import record; record("ios", os.environ["VISTA_BUILD_VERSION"], os.environ["VISTA_SOURCE"], Path(".vista/ios/iphoneos"), os.environ["CM_BUILD_ID"])'
+      - name: Check the iOS simulator
+        script: |
+          set -eu
+          if [ "$VISTA_BUILD_VERSION" = v0.0.1 ]; then exit 0; fi
+          IOS_SMOKE=1 IOS_SDK=iphonesimulator bash ios/build.sh "$VISTA_BUILD_VERSION"
+          IOS_SMOKE_ATTACH_SIMULATOR=1 bash ios/smoke.sh
+      - name: Record Apple release inputs
+        script: |
+          set -eu
+          mobile=".vista/ci/mobile/mobile-ios-$VISTA_SOURCE"
+          mkdir -p "$mobile"
+          cp .vista/ios/iphoneos/report.json ".vista/ios/iphoneos/vista_${VISTA_BUILD_VERSION}_ios_arm64.ipa" "$mobile/"
+          python3 -B scripts/ci_release.py --candidate codemagic --source "$VISTA_SOURCE" --version "$VISTA_BUILD_VERSION" --artifacts .vista/ci/native --output .vista/ci/apple-part
+          PYTHONPATH=scripts python3 -B -c 'from pathlib import Path; from ci_providers import pack_apple; pack_apple(Path(".vista/ci/apple-part"), Path(".vista/ci/apple-output"))'
+    artifacts:
+      - .vista/ci/apple-output/apple-manifest.zip
+      - .vista/ci/apple-output/apple-inputs.zip

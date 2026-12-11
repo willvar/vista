@@ -60,11 +60,21 @@ Make 在 `.vista/test-state/bin` 构建隔离测试产物，使用独立配置�
 语言识别、偏好保存、本地化控件和请求语言注入保留桌面流程；另有按语言参数化的检查负责页面整体布局、确认明暗主题生效，并在三视口记录二级弹框。
 纯状态／协议检查同时通过 Node 和 Go 测试验证，不仅依靠浏览器重复执行。
 
-## GitHub 构建与发布
+## CI 构建与发布
 
 [`validate.yml`](../.github/workflows/validate.yml) 对 `main` 的推送运行 Go／前端检查和固定浏览器冒烟。对 PR，`Merge gate` 要求受测合并结果上的选定浏览器场景和原生目标通过。`Fast CI` 单独通过不构成候选认证。
 
 候选把一个提交和版本与六个桌面包、两份待签名 APK、一份未配置描述文件的 IPA 及验证清单绑定。浏览器分片使用 Linux amd64 包解出的可执行文件。原生窗口和托盘检查需要桌面会话。打包报告记录架构、可执行文件元数据及包内容；原生报告还记录实际执行的运行检查。
+
+发布构建中，GitHub 负责通用检查、Linux、Windows、Intel macOS 和 Android；手动启动的 [Codemagic 工作流](../codemagic.yaml) `release-apple` 负责 Apple Silicon macOS 和 iOS。两端使用相同的完整签名提交 `source` 和版本 `release_version`。日常 PR 检查不变。两个发布工作流均不发布版本，也不使用 Android 签名密钥。
+
+在该提交的干净工作树中汇总双来源输入：
+
+```sh
+python3 scripts/ci_release.py --assemble "$GITHUB_RUN_ID" --apple-build "$CM_BUILD_ID" --source "$source" --version "$version" --output "$bundle"
+```
+
+输出目录必须尚不存在。本机使用已认证的 `gh`，并将 `VISTA_CODEMAGIC_APP_ID` 设为可信 Vista 应用 ID。Codemagic 读取凭据只保存在本机（`CODEMAGIC_API_TOKEN` 或仅所有者可读的 `~/.config/codemagic/token`）。工具核对官方仓库、两端执行记录、必需步骤、相同的内嵌前端及产物哈希。汇总、签名和验收时从两端独立读取回执；公开发布只核对已保存的候选包，不访问构建服务。
 
 `scripts/ci_release.py --verify-inputs` 检查候选输入。`--sign-mobile` 使用本地 Android 签名身份签署已验证的 APK。`--accept-mobile` 检查最终移动文件与绑定该候选的恢复记录。`--verify-bundle` 检查最终清单和 `SHA256SUMS`。
 

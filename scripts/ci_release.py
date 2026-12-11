@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 from ci_native import ROOT, TARGETS, build_only, build_version, sha256
 import ci_mobile
 import prepared_inputs
+import ci_providers
 from package_release import archive_name
 from mobile_package import PREVIEW_TAG, PREVIEW_TITLE
 
@@ -38,10 +39,10 @@ MOBILE_STEPS = {
     "Android preview": {"Prepare both Android APK ABIs", "Verify the per-ABI Android signing inputs"},
 }
 CANDIDATE_STEPS = {
-    **MOBILE_STEPS,
+    "Android preview": MOBILE_STEPS["Android preview"],
     **CORE_STEPS,
     **{f"Linux browser {project}": set() for project in BROWSER_PROJECTS},
-    **{f"Native {target}": set() for target in TARGETS},
+    **{f"Native {target}": set() for target in ci_providers.targets('github')},
 }
 ASSERTION_STEPS = {
     **MOBILE_STEPS,
@@ -54,6 +55,7 @@ ASSERTION_STEPS = {
                             "Build, unpack and run the native application", "Build, unpack and run the Windows desktop application"}
        for target in TARGETS},
 }
+ASSERTION_STEPS['Native windows/arm64'].add('Build and verify the Windows ARM64 archive')
 ASSERTION_STEPS['Native darwin/arm64'] |= MOBILE_STEPS['iOS preview'] | {'Build and run Vista in iOS Simulator'}
 HASH = r"[0-9a-f]{64}"
 
@@ -190,23 +192,21 @@ def check_tested_run(repo, source, run_id):
         for job in jobs:
             name = job["name"]
             steps = {step["name"] for step in job["steps"] if step["conclusion"] == "success"}
-            if name == 'Native darwin/arm64' and job['conclusion'] == 'success' and MOBILE_STEPS['iOS preview'] <= steps:
-                passed.add('iOS preview')  # All iOS checks ran on the native Apple Silicon runner.
             if job["conclusion"] == "success" and name in CANDIDATE_STEPS and CANDIDATE_STEPS[name] <= steps:
                 passed.add(name)
     if missing := CANDIDATE_STEPS.keys() - passed:
         raise ValueError("candidate evidence is incomplete: " + ", ".join(sorted(missing)))
 
 
-def collect(version, source, artifacts, output, tag_notes=None):
+def collect(version, source, artifacts, output, tag_notes=None, *, expected=TARGETS):
     reports = sorted(artifacts.glob("**/report.json"))
-    if len(reports) != len(TARGETS):
+    if len(reports) != len(expected):
         raise ValueError("one successful native report is required for every release target")
     targets, archives, macos = set(), [], set()
     for path in reports:
         report = json.loads(path.read_text(encoding="utf-8"))
         target = report.get("target")
-        if target not in TARGETS or target in targets:
+        if target not in expected or target in targets:
             raise ValueError("missing, duplicate or unexpected release target")
         packaged = build_only(version, target)
         required = report.get("tests", {}).get("required_passed", [])
@@ -288,11 +288,12 @@ def check_prepared(version, source, receipt, native, mobile):
         raise ValueError('tested desktop archives or Android signing inputs differ from the builder manifest')
 
 
-def certify(version, source, artifacts, browsers, output, run_id, mobile=None, prepared_digest=''):
+def certify(version, source, artifacts, browsers, output, run_id, mobile=None, prepared_digest='', *, provider=None):
     reports = [json.loads(path.read_text()) for path in sorted(artifacts.glob("**/report.json"))]
     base = next((report for report in reports if report.get("target") == "linux/amd64"), {})
     results = [json.loads(path.read_text()) for path in sorted(browsers.glob("**/browser-evidence.json"))]
-    if (sorted(result.get("project", "") for result in results) != sorted(BROWSER_PROJECTS)
+    projects = () if provider == 'codemagic' else BROWSER_PROJECTS
+    if (sorted(result.get("project", "") for result in results) != sorted(projects)
             or any(result.get("source") != source or result.get("version") != version
                    or result.get("status") != "passed" or not result.get("binary_sha256")
                    or result["binary_sha256"] != base.get("binary_sha256")
@@ -308,19 +309,23 @@ def certify(version, source, artifacts, browsers, output, run_id, mobile=None, p
         raise ValueError('missing or unexpected external input provenance')
     if prepared_digest:
         claim = prepared_inputs.check_manifest(proof.read_bytes(), prepared_digest, version, source)
-    collect(version, source, artifacts, output)
+    collect(version, source, artifacts, output, expected=ci_providers.targets(provider) if provider else TARGETS)
     manifest = {"schema": 1, "source": source, "version": version, "run": run_id,
                 "checks": sorted(CORE_STEPS), "browsers": results,
                 "native": sorted(reports, key=lambda report: report["target"]),
                 "checksums_sha256": sha256(output / "SHA256SUMS")}
-    inputs = ci_mobile.stage_inputs(mobile, output, version, source, run_id)
+    platforms = ('ios',) if provider == 'codemagic' else ('android',) if provider == 'github' else ('ios', 'android')
+    inputs = ci_mobile.stage_inputs(mobile, output, version, source, run_id, platforms)
     sums = output / "SHA256SUMS"
-    text = checksums_with(sums.read_text(), [inputs['ios/arm64']])
+    text = checksums_with(sums.read_text(), [r for t, r in inputs.items() if t.startswith('ios/')])
     sums.write_text(text, encoding='utf-8')
     manifest.update(schema=2, stage='inputs', mobile_inputs=inputs, checksums_sha256=sums_hash(text))
     if claim is not None:
         manifest['prepared_inputs'] = {'sha256': prepared_digest, 'manifest': claim}
         check_prepared(version, source, manifest['prepared_inputs'], reports, inputs)
+    if provider:
+        manifest.update(stage='provider-inputs', provider=provider, frontend=prepared_inputs.frontend(),
+                        checks=sorted(CORE_STEPS) if provider == 'github' else [])
     path = output / "candidate.json"
     path.write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     return sha256(path)
@@ -381,6 +386,20 @@ def verify_bundle(version, source, bundle, *, allow_inputs=False):
                    or b.get("status") != "passed" or type(b.get("planned")) is not int or b["planned"] < 1
                    or b["planned"] != b.get("passed") for b in results)):
         raise ValueError("browser evidence is missing or belongs to another executable")
+    if 'providers' in manifest or manifest.get('stage') == 'accepted':
+        if 'providers' not in manifest:
+            raise ValueError('missing release provider receipts')
+        baseline = original if manifest['stage'] == 'accepted' else manifest
+        receipts = []
+        for provider in ('github', 'codemagic'):
+            sidecar = bundle / f'{provider}-manifest.json'
+            if not sidecar.is_file() or sidecar.is_symlink() or sidecar.stat().st_size > ci_providers.META_LIMIT:
+                raise ValueError(f'missing or invalid {provider} receipt')
+            receipts.append(json.loads(sidecar.read_bytes()))
+        reconstructed, _ = ci_providers.join(version, source, manifest['run'], manifest['providers']['codemagic']['build'],
+                                              *receipts, CORE_STEPS, BROWSER_PROJECTS)
+        if reconstructed != baseline:
+            raise ValueError('bundled inputs do not match their provider receipts')
     return sha256(manifest_file), manifest
 
 
@@ -471,23 +490,65 @@ def upload_candidate(repo, version, source, bundle):
     return fresh["html_url"]
 
 
-def confirmed_inputs(version, source, bundle):
-    # Never expose the signing identity to Actions, or sign a manifest assembled
-    # from local fixtures. The small independent artifact pins all runner inputs.
-    digest, data = verify_bundle(version, source, bundle, allow_inputs=True)
-    if data.get('stage') != 'inputs' or git('rev-parse', 'HEAD') != source or git('status', '--porcelain'):
-        raise ValueError('expected unsigned inputs and a clean checkout of their source')
+def github_candidate(version, source, run_id):
     repo = 'willvar/vista'
+    if not re.fullmatch('[0-9]+', run_id):
+        raise ValueError('invalid GitHub candidate run ID')
+    info = json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/actions/runs/{run_id}'], text=True))
+    if (str(info['id']) != run_id or info.get('head_sha') != source or info.get('status') != 'completed'
+            or info.get('display_title') != f'Release candidate {version}'
+            or (info.get('head_repository') or {}).get('full_name') != repo):
+        raise ValueError('not the completed official GitHub candidate run for this source and version')
+    check_candidate_history(repo, source)
+    check_tested_run(repo, source, run_id)
+
+
+def provider_inputs(version, source, run_id, build_id, temp, *, payloads=False):
+    prepared_inputs.assert_source(source)
     git('-c', 'gpg.format=ssh', '-c', f"gpg.ssh.allowedSignersFile={ROOT / '.github/release-signers'}", 'verify-commit', source)
-    info = json.loads(subprocess.check_output(['gh','api',f"repos/{repo}/actions/runs/{data['run']}"],text=True))
-    if (info.get('conclusion') != 'success' or info.get('head_sha') != source or info.get('head_repository', {}).get('full_name') != repo):
-        raise ValueError('signing requires a successful run in the official repository')
-    check_release_lineage(repo, version, source)
-    check_tested_run(repo, source, data['run'])
-    with tempfile.TemporaryDirectory(dir=bundle) as temp:
-        subprocess.run(['gh','run','download',data['run'],'--repo',repo,'--name','candidate-manifest','--dir',temp], check=True)
-        if sha256(Path(temp)/'candidate.json') != digest:
-            raise ValueError('local manifest differs from the authoritative CI run')
+    check_release_lineage('willvar/vista', version, source)
+    github_candidate(version, source, run_id)
+    # Read the independent official receipts even when payloads have already been downloaded.
+    def download(name, dest):
+        subprocess.run(['gh', 'run', 'download', run_id, '--repo', 'willvar/vista', '--name', name, '--dir', str(dest)], check=True)
+    download('github-manifest', temp / 'receipt')
+    github = json.loads((temp / 'receipt/candidate.json').read_bytes())
+    apple, assets = ci_providers.apple_evidence(version, source, build_id, temp)
+    data, sums = ci_providers.join(version, source, run_id, build_id, github, apple, CORE_STEPS, BROWSER_PROJECTS)
+    if payloads:
+        dest = temp / 'joined'
+        download('github-inputs', dest)
+        if json.loads((dest / 'candidate.json').read_bytes()) != github:
+            raise ValueError('GitHub input bundle differs from its independent receipt')
+        ci_providers.add_apple_files(dest, temp, apple, assets)
+        for provider, receipt in (('github', github), ('codemagic', apple)):
+            with (dest / f'{provider}-manifest.json').open('xb') as f:
+                f.write(prepared_inputs.encode(receipt))
+        (dest / 'SHA256SUMS').write_text(sums, encoding='utf-8')
+        (dest / 'candidate.json').write_text(json.dumps(data, sort_keys=True, indent=2) + '\n', encoding='utf-8')
+        verify_bundle(version, source, dest, allow_inputs=True)
+    return data
+
+
+def assemble(version, source, run_id, build_id, output):
+    if output.exists() or output.is_symlink():
+        raise ValueError('assembled candidate needs a new output directory')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        temp = Path(tmp)
+        provider_inputs(version, source, run_id, build_id, temp, payloads=True)
+        (temp / 'joined').rename(output)
+    return sha256(output / 'candidate.json')
+
+
+def confirmed_inputs(version, source, bundle):
+    digest, data = verify_bundle(version, source, bundle, allow_inputs=True)
+    if data.get('stage') != 'inputs' or 'providers' not in data:
+        raise ValueError('signing requires inputs from both release providers')
+    with tempfile.TemporaryDirectory(dir=bundle) as tmp:
+        certified = provider_inputs(version, source, data['run'], data['providers']['codemagic']['build'], Path(tmp))
+    if data != certified:
+        raise ValueError('local inputs differ from the independently verified provider manifests')
     return digest, data
 
 
@@ -517,7 +578,9 @@ def main():
     parser.add_argument("--version", type=build_version, required=True)
     parser.add_argument("--source", required=True)
     modes = parser.add_mutually_exclusive_group(required=True)
-    modes.add_argument("--candidate", action="store_true")
+    modes.add_argument("--candidate", choices=("github", "codemagic"), metavar="PROVIDER")
+    modes.add_argument("--assemble", metavar="GITHUB_RUN_ID")
+    parser.add_argument("--apple-build", metavar="CODEMAGIC_BUILD_ID")
     modes.add_argument("--browser-record", choices=BROWSER_PROJECTS)
     modes.add_argument("--check-candidate", metavar="OWNER/REPO")
     modes.add_argument("--check-tested-run", metavar="OWNER/REPO")
@@ -546,10 +609,19 @@ def main():
     elif args.browser_record:
         browser_record(args.browser_record, args.version, args.source)
     elif args.candidate:
-        print(certify(args.version, args.source, args.artifacts, args.browsers, args.output, os.environ["GITHUB_RUN_ID"], args.mobile_artifacts,
-                      os.environ.get("VISTA_PREPARED_INPUTS_SHA256", "")))
+        run_id = os.environ['CM_BUILD_ID' if args.candidate == 'codemagic' else 'GITHUB_RUN_ID']
+        prepared_inputs.assert_source(args.source)
+        print(certify(args.version, args.source, args.artifacts, args.browsers, args.output, run_id, args.mobile_artifacts,
+                      os.environ.get('VISTA_PREPARED_INPUTS_SHA256', ''), provider=args.candidate))
+    elif args.assemble:
+        if not args.apple_build:
+            parser.error('--assemble also requires --apple-build')
+        print(assemble(args.version, args.source, args.assemble, args.apple_build, args.output))
     elif args.verify_inputs:
-        print(verify_bundle(args.version, args.source, args.output, allow_inputs=True)[0])
+        digest, data = verify_bundle(args.version, args.source, args.output, allow_inputs=True)
+        if data.get('stage') != 'inputs' or 'providers' not in data:
+            raise ValueError('expected an assembled two-provider input bundle')
+        print(digest)
     elif args.sign_mobile:
         _, data = confirmed_inputs(args.version, args.source, args.output)
         ci_mobile.sign_android(args.sign_mobile, data['mobile_inputs'], args.output, args.version)

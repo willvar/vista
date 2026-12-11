@@ -3,12 +3,15 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import ci_mobile
+import ci_providers
+import ci_release
 import prepared_inputs
 from mobile_package import android_version, ipa_name, mobile_version
 from ci_native import ROOT, build_version, sha256
@@ -90,7 +93,7 @@ class ReleaseTests(unittest.TestCase):
         preview, = re.findall(r"^\s+target: .*?github\.event_name == 'push' && '(\[[^']+\])'", native_job, re.M)
         self.assertCountEqual(json.loads(preview), [target for target in TARGETS if target.startswith('windows/')])
         matrix, = re.findall(r"^\s+target: .* '((?:\[\"linux/amd64\").*?\])'\)", native_job, re.M)
-        self.assertCountEqual(json.loads(matrix), TARGETS)
+        self.assertCountEqual(json.loads(matrix), set(TARGETS) - {'darwin/arm64'})
         mapping, = re.findall(r"^\s+runs-on: .*?fromJSON\('([^']+)'\)\[matrix\.target\]", workflow, re.M)
         self.assertCountEqual(json.loads(mapping), TARGETS)
         scope = (ROOT / "web/scripts/e2e-coverage.ts").read_text()
@@ -227,11 +230,55 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'invalid candidate archive name'):
             verify_bundle(self.version, self.source, output, allow_inputs=True)
 
+    def assemble_provider_fixture(self, output):
+        mobile = self.make_mobile_reports()
+        browsers = self.make_browser_reports()
+        github_native = self.root / 'artifacts'
+        apple_native = self.root / 'apple-native'
+        apple_native.mkdir()
+        (github_native / 'darwin_arm64').rename(apple_native / 'darwin_arm64')
+        build = 'c' * 24
+        ios_report = mobile / ('mobile-ios-' + self.source) / 'report.json'
+        ios_report.write_text(json.dumps(dict(json.loads(ios_report.read_bytes()), run=build)))
+        github = self.root / 'github-part'
+        cm = self.root / 'apple-part'
+        with patch.object(prepared_inputs, 'frontend', return_value='f' * 64):
+            certify(self.version, self.source, github_native, browsers, github, '600', mobile, provider='github')
+            certify(self.version, self.source, apple_native, self.root / 'no-browsers', cm, build, mobile, provider='codemagic')
+        store = self.root / 'remote-apple'
+        ci_providers.pack_apple(cm, store)
+        assets = {p.name: {'name': p.name, 'short_lived_download_url': p.name, 'size_in_bytes': p.stat().st_size}
+                  for p in store.iterdir()}
+        apple = json.loads((cm / 'candidate.json').read_bytes())
+
+        def fetch_gh(cmd, **kw):
+            self.assertEqual(cmd[:3], ['gh', 'run', 'download'])
+            dest = Path(cmd[cmd.index('--dir') + 1]); name = cmd[cmd.index('--name') + 1]
+            if name == 'github-inputs':
+                shutil.copytree(github, dest)
+            else:
+                self.assertEqual(name, 'github-manifest')
+                dest.mkdir(); shutil.copyfile(github / 'candidate.json', dest / 'candidate.json')
+
+        with (patch('ci_release.git'), patch('ci_release.prepared_inputs.assert_source'),
+              patch('ci_release.check_release_lineage'), patch('ci_release.github_candidate'),
+              patch('ci_release.subprocess.run', side_effect=fetch_gh),
+              patch('ci_providers.apple_evidence', autospec=True, return_value=(apple, assets)),
+              patch('ci_providers.response', side_effect=lambda name: (store / name).open('rb'))):
+            digest = ci_release.assemble(self.version, self.source, '600', build, output)
+            self.assertEqual(ci_release.confirmed_inputs(self.version, self.source, output)[0], digest)
+            # Changing a provider's authoritative receipt after local assembly invalidates the inputs.
+            apple['frontend'] = 'a' * 64
+            with self.assertRaisesRegex(ValueError, 'same embedded frontend'):
+                ci_release.confirmed_inputs(self.version, self.source, output)
+        return digest
+
     def test_publication_resumes_a_partial_draft_without_querying_actions(self):
         output = self.root / "release"
-        mobile = self.make_mobile_reports()
-        initial = certify(self.version, self.source, self.root / 'artifacts', self.make_browser_reports(), output, '600', mobile)
+        initial = self.assemble_provider_fixture(output)
         manifest = json.loads((output / 'candidate.json').read_text())
+        self.assertEqual(manifest['providers']['codemagic']['build'], 'c' * 24)
+        self.assertEqual(len(manifest['native']), 6)
         for arch in ci_mobile.ABIS:
             name = ci_mobile.names(self.version)['android/' + arch]
             (output / name).write_bytes((output / 'android-inputs' / name).read_bytes())

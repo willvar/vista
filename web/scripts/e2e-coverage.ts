@@ -126,7 +126,7 @@ export const nativeTargets = ['linux/amd64', 'linux/arm64', 'windows/amd64', 'wi
 
 export function validationScope(paths: readonly string[] | undefined, available: readonly string[]) {
   const docsOnly = paths !== undefined && paths.every(documentationPath)
-  const highRisk = paths === undefined || paths.some(path => /^(?:\.github\/|scripts\/(?:ci_|package_release|mobile_package|prepared_inputs)|Makefile$|AGENTS\.md$|\.gitattributes$|desktop\/build\.py$|web\/(?:playwright\.config\.ts|scripts\/(?:test-scope|test-local|e2e-coverage)))|(?:^|\/)(?:go\.(?:mod|sum)|package(?:-lock)?\.json)$/.test(path))
+  const highRisk = paths === undefined || paths.some(path => /^(?:\.github\/|codemagic\.yaml$|scripts\/(?:ci_|package_release|mobile_package|prepared_inputs)|Makefile$|AGENTS\.md$|\.gitattributes$|desktop\/build\.py$|web\/(?:playwright\.config\.ts|scripts\/(?:test-scope|test-local|e2e-coverage)))|(?:^|\/)(?:go\.(?:mod|sum)|package(?:-lock)?\.json)$/.test(path))
   const browser = highRisk ? { full: true, files: [] } : browserScope(paths!, available)
   const nativePaths = paths?.filter(path => /^(?:desktop\/|internal\/(?:launch|platform|instance|appdirs)\/)/.test(path)) ?? []
   const native = nativeTargets.filter(target => highRisk || nativePaths.some(path => {
@@ -140,7 +140,7 @@ export function validationScope(paths: readonly string[] | undefined, available:
 // These files orchestrate verification and publication, but are not inputs to
 // the running application. Keep smoke; CI separately checks these contracts.
 const releaseInfrastructure = new Set([
-  '.github/release-signers', '.github/workflows/validate.yml', 'scripts/ci_release.py',
+  '.github/release-signers', '.github/workflows/validate.yml', 'codemagic.yaml', 'scripts/ci_release.py', 'scripts/ci_providers.py',
   'web/scripts/e2e-coverage.ts', 'scripts/mobile_package.py', 'scripts/ci_mobile.py', 'scripts/prepared_inputs.py',
 ])
 

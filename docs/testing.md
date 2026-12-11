@@ -60,11 +60,21 @@ The same classification applies locally and in CI.
 Language detection, saved preferences, localized controls and request-language injection remain desktop workflows; separate language-parameterized checks perform the page-wide layout sweeps, verify both themes, and capture nested dialogs on all three viewports.
 Pure state/protocol checks also run through Node and Go tests rather than depending solely on browser repetitions.
 
-## GitHub builds and releases
+## CI builds and releases
 
 [`validate.yml`](../.github/workflows/validate.yml) runs Go/frontend checks and fixed browser smoke flows on `main` pushes. On pull requests, `Merge gate` requires the selected browser scenarios and native targets against the tested merge result. `Fast CI` by itself does not certify a release candidate.
 
 A candidate binds one commit and version to six desktop archives, two unsigned APK inputs, one unprovisioned IPA, and their verification manifest. Browser shards use the executable unpacked from the Linux amd64 archive. Native window and tray checks require a desktop session. A package report covers architecture, executable metadata and archive contents; a native report also records the executed runtime checks.
+
+For a release dispatch, GitHub owns the general checks, Linux, Windows, Intel macOS, and Android. The manual [Codemagic workflow](../codemagic.yaml) `release-apple` owns Apple Silicon macOS and iOS. Both receive the same full signed `source` and `release_version`. Ordinary pull-request checks are unchanged. Neither release workflow publishes or uses an Android signing identity.
+
+From a clean checkout of that commit, assemble the provider inputs with:
+
+```sh
+python3 scripts/ci_release.py --assemble "$GITHUB_RUN_ID" --apple-build "$CM_BUILD_ID" --source "$source" --version "$version" --output "$bundle"
+```
+
+The output directory must be new. Use an authenticated `gh` client and set `VISTA_CODEMAGIC_APP_ID` to the trusted Vista application ID. Keep Codemagic read access local (`CODEMAGIC_API_TOKEN` or the owner-only file `~/.config/codemagic/token`). The verifier checks the official repository, runs, required steps, matching embedded frontend and artifact digests. Assembly, signing and acceptance read the independent receipts from both providers; publication verifies the saved bundle without calling either build service.
 
 `scripts/ci_release.py --verify-inputs` checks the candidate input bundle. `--sign-mobile` signs the validated APKs with the local Android signing identity. `--accept-mobile` checks the final mobile files and the candidate-bound recovery record. `--verify-bundle` checks the final manifest and `SHA256SUMS`.
 

@@ -26,7 +26,7 @@ fi
 device=$(xcrun simctl create 'Vista iOS validation' com.apple.CoreSimulator.SimDeviceType.iPhone-16e "$runtime")
 xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device" -b
-if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+if [[ ${GITHUB_ACTIONS:-} == true || ${IOS_SMOKE_ATTACH_SIMULATOR:-} == 1 ]]; then
     # Attach the runner's Simulator UI before XCTest requests its accessibility session.
     open -a "${DEVELOPER_DIR:-$(xcode-select -p)}/Applications/Simulator.app" --args -CurrentDeviceUDID "$device"
 fi

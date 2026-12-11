@@ -127,9 +127,9 @@ def record(platform, version, source, directory, run_id):
     (directory / 'report.json').write_text(json.dumps(data, sort_keys=True, indent=2) + '\n')
 
 
-def stage_inputs(directory, output, version, source, run_id):
+def stage_inputs(directory, output, version, source, run_id, platforms=('ios', 'android')):
     result = {}
-    for platform in ('ios', 'android'):
+    for platform in platforms:
         folder = directory / f'mobile-{platform}-{source}'
         report = json.loads((folder / 'report.json').read_text())
         if (report.get('source'), report.get('version'), report.get('run'), report.get('platform')) != (source, version, str(run_id), platform):
@@ -148,7 +148,7 @@ def stage_inputs(directory, output, version, source, run_id):
                 raise ValueError('mobile input already exists')
             shutil.copyfile(file, dest)
             result[e['target']] = e
-    verify_inputs(result, output, version)
+    verify_inputs(result, output, version, platforms)
     return result
 
 
@@ -156,8 +156,8 @@ def input_path(bundle, target, name):
     return (bundle / 'android-inputs' if target.startswith('android/') else bundle) / name
 
 
-def verify_inputs(entries, bundle, version):
-    expected = names(version)
+def verify_inputs(entries, bundle, version, platforms=('ios', 'android')):
+    expected = {t: n for t, n in names(version).items() if t.split('/')[0] in platforms}
     if type(entries) is not dict or entries.keys() != expected.keys():
         raise ValueError('incomplete mobile candidate inputs')
     for target, name in expected.items():

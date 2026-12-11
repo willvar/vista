@@ -395,11 +395,11 @@ jobs:
     needs: [scope, web-assets, linux-base]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.scope.outputs.native != '[]') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/build/windows/v'))
     runs-on: ${{ fromJSON('{"linux/amd64":"ubuntu-24.04","linux/arm64":"ubuntu-24.04-arm","windows/amd64":"windows-2025","windows/arm64":"windows-11-arm","darwin/amd64":"macos-15-intel","darwin/arm64":"macos-26"}')[matrix.target] }}
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && matrix.target == 'darwin/arm64' && 65 || 30 }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(github.event_name == 'push' && '["windows/amd64","windows/arm64"]' || github.event_name == 'pull_request' && needs.scope.outputs.native || '["linux/amd64","linux/arm64","windows/amd64","windows/arm64","darwin/amd64","darwin/arm64"]') }}
+        target: ${{ fromJSON(github.event_name == 'push' && '["windows/amd64","windows/arm64"]' || github.event_name == 'pull_request' && needs.scope.outputs.native || '["linux/amd64","linux/arm64","windows/amd64","windows/arm64","darwin/amd64"]') }}
     env:
       NATIVE_TARGET: ${{ matrix.target }}
     steps:
@@ -517,54 +517,6 @@ jobs:
           include-hidden-files: true
           retention-days: 3
           if-no-files-found: ignore
-      # A candidate uses one hosted Apple Silicon allocation for the macOS and iOS checks.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: github.event_name == 'workflow_dispatch' && matrix.target == 'darwin/arm64'
-        with:
-          node-version: ${{ env.CI_NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      # The simulator is separate from the unprovisioned device executable.
-      - &ios_device
-        name: Build unprovisioned ARM64 iOS app for signing
-        if: matrix.target == 'iOS' || (github.event_name == 'workflow_dispatch' && matrix.target == 'darwin/arm64')
-        env: &ios_environment
-          VISTA_PREBUILT_WEB: "1"
-          DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
-          IOS_TEST_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
-        run: |
-          version=$VISTA_BUILD_VERSION
-          if [[ $GITHUB_EVENT_NAME == push ]]; then version=${GITHUB_REF_NAME#build/ios/}; fi
-          IOS_SDK=iphoneos bash ios/build.sh "$version"
-          echo "IOS_PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
-          cd .vista/ios/iphoneos
-          shasum -a 256 "vista_${version}_ios_arm64.ipa" > SHA256SUMS
-      - &ios_record
-        name: Record iOS device package evidence
-        if: matrix.target == 'iOS' || (github.event_name == 'workflow_dispatch' && matrix.target == 'darwin/arm64')
-        run: python3 scripts/ci_mobile.py ios "$IOS_PACKAGE_VERSION" "$GITHUB_SHA" .vista/ios/iphoneos
-      - &ios_retain
-        name: Retain the sideloadable iOS package
-        if: matrix.target == 'iOS' || (github.event_name == 'workflow_dispatch' && matrix.target == 'darwin/arm64')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mobile-ios-${{ github.sha }}
-          path: |
-            .vista/ios/iphoneos/vista_*_ios_arm64.ipa
-            .vista/ios/iphoneos/SHA256SUMS
-            .vista/ios/iphoneos/report.json
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-      - &ios_simulator
-        name: Build and run Vista in iOS Simulator
-        if: matrix.target == 'iOS' || (github.event_name == 'workflow_dispatch' && matrix.target == 'darwin/arm64' && inputs.release_version != 'v0.0.1')
-        env: *ios_environment
-        run: |
-          xcodebuild -version
-          make ios-app IOS_SMOKE=1 VERSION="$IOS_PACKAGE_VERSION" UPDATE_UA=0
-          bash ios/smoke.sh
 
   mobile:
     name: ${{ matrix.target }} preview
@@ -598,10 +550,47 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6
         with:
           python-version: "3.14"
-      - *ios_device
-      - *ios_record
-      - *ios_retain
-      - *ios_simulator
+      # The simulator is separate from the unprovisioned device executable.
+      -
+        name: Build unprovisioned ARM64 iOS app for signing
+        if: matrix.target == 'iOS'
+        env: &ios_environment
+          VISTA_PREBUILT_WEB: "1"
+          DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+          IOS_TEST_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
+        run: |
+          version=$VISTA_BUILD_VERSION
+          if [[ $GITHUB_EVENT_NAME == push ]]; then version=${GITHUB_REF_NAME#build/ios/}; fi
+          IOS_SDK=iphoneos bash ios/build.sh "$version"
+          echo "IOS_PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
+          cd .vista/ios/iphoneos
+          shasum -a 256 "vista_${version}_ios_arm64.ipa" > SHA256SUMS
+      -
+        name: Record iOS device package evidence
+        if: matrix.target == 'iOS'
+        run: python3 scripts/ci_mobile.py ios "$IOS_PACKAGE_VERSION" "$GITHUB_SHA" .vista/ios/iphoneos
+      -
+        name: Retain the sideloadable iOS package
+        if: matrix.target == 'iOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobile-ios-${{ github.sha }}
+          path: |
+            .vista/ios/iphoneos/vista_*_ios_arm64.ipa
+            .vista/ios/iphoneos/SHA256SUMS
+            .vista/ios/iphoneos/report.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      -
+        name: Build and run Vista in iOS Simulator
+        if: matrix.target == 'iOS'
+        env: *ios_environment
+        run: |
+          xcodebuild -version
+          make ios-app IOS_SMOKE=1 VERSION="$IOS_PACKAGE_VERSION" UPDATE_UA=0
+          bash ios/smoke.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.prepared_sha256 != '' && matrix.target == 'Android'
         with:
@@ -670,7 +659,7 @@ jobs:
           require "$MOBILE" "$PREVIEWS"
 
   candidate:
-    name: Certify the release candidate
+    name: Record GitHub release inputs
     needs: [scope, core, race, browser, native, mobile]
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -695,24 +684,28 @@ jobs:
         with:
           pattern: mobile-*-${{ github.sha }}
           path: .vista/ci/mobile
-      - name: Certify the exact tested archives
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: embedded-web-${{ github.sha }}
+          path: .
+      - name: Verify the GitHub release checks
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/ci_release.py --check-tested-run "$GITHUB_REPOSITORY" --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA"
-          python3 scripts/ci_release.py --candidate --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA"
+          python3 scripts/ci_release.py --candidate github --version "$VISTA_BUILD_VERSION" --source "$GITHUB_SHA"
       - name: Retain the independent signing-input manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: candidate-manifest
+          name: github-manifest
           path: .vista/ci/release/candidate.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
-      - name: Retain the complete candidate bundle
+      - name: Retain the GitHub input bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: candidate-bundle
+          name: github-inputs
           path: .vista/ci/release/
           include-hidden-files: true
           retention-days: 30

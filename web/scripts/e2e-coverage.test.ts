@@ -66,7 +66,7 @@ test('documentation and unit-only changes keep smoke without inventing affected 
   assert.equal(browserSelection(scope.files), '@smoke')
 })
 test('release infrastructure retains smoke and does not hide application changes', () => {
-  const release = ['.github/release-signers', '.github/workflows/validate.yml', 'scripts/ci_release.py', 'web/scripts/e2e-coverage.ts']
+  const release = ['.github/release-signers', '.github/workflows/validate.yml', 'codemagic.yaml', 'scripts/ci_providers.py', 'scripts/ci_release.py', 'web/scripts/e2e-coverage.ts']
   assert.deepEqual(browserScope(release, files), { full: false, files: [] })
   assert.equal(browserSelection(browserScope(release, files).files), '@smoke')
   assert.equal(browserScope([...release, 'Makefile'], files).full, true)
