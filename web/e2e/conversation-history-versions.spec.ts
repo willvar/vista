@@ -43,7 +43,9 @@ test('branching defaults off and same-session edits can be recovered', { tag: '@
   await page.locator('.sender-card .composer-send').click()
   const reply = await resent
   expect(reply.status(), reply.ok() ? 'replacement send accepted' : await reply.text()).toBe(202)
-  await expect(page.locator('article.user')).toContainText('Changed message')
+  const { message: replacement } = await reply.json()
+  const changed = await scrollToMessage(page, replacement.sequence)
+  await expect(changed.locator('article.user')).toContainText('Changed message')
   await expect(original).toHaveCount(0)
   await expect(sender).toHaveValue('Unsent continuation')
   await idle()
