@@ -12,7 +12,7 @@ Vista 是适用于 Linux、Windows 和 macOS 的通用型智能体。在浏览�
 
 如果 [GitHub Releases](https://github.com/willvar/vista/releases) 提供与系统和架构匹配的下载包，可直接使用；否则请[从源码构建](#从源码构建)。
 桌面下载支持 Linux（x86-64 和 ARM64）、Windows（x86-64 和 ARM64）和 macOS（Intel 和 Apple Silicon）。
-每种安装包只有一个 Vista 可执行文件，自带服务、WebUI、CLI、原生窗口和托盘。双击 `vista`（Windows 上是 `vista.exe`，macOS 上打开 `Vista.app`）即可打开[桌面窗口](./docs/desktop.zh-CN.md)。托盘可用时关窗只隐藏，服务继续运行。
+每个桌面压缩包包含一个 Vista 可执行文件，自带服务、WebUI、CLI、原生窗口和托盘。双击 `vista`（Windows 上是 `vista.exe`，macOS 上打开 `Vista.app`）即可打开[桌面窗口](./docs/desktop.zh-CN.md)。托盘可用时关窗只隐藏，服务继续运行。
 
 如果发布说明注明 macOS 应用未经公证，请参阅 [macOS 上的首次启动](./docs/desktop.zh-CN.md#macos-上的首次启动)。
 

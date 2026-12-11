@@ -80,7 +80,9 @@ VISTA_TEST_BINARY=/absolute/path/to/vista GOWORK=off go test ./internal/launch -
 
 On Windows, set the equivalent environment variables in PowerShell and use the `.exe` path. A cross-compiled `go test -c` executable can run without installing Go on that machine. The tests use temporary configuration and a simulated model, exercising real application Workers, shell/background work, cancellation, startup/shutdown, reset, and crash recovery. The Windows desktop-launch test uses a private Explorer-named parent and browser command to check startup, reopening, and the native startup-error dialog without opening the user's browser. Platform-specific tests also cover process ownership and cleanup.
 
-On Windows, `ci_native.py` tests the two unpacked products separately. `desktop/build.py --test --output <file>` builds the native tray test. In an interactive Explorer session, invoke it with `VISTA_TEST_DESKTOP` pointing to the standalone desktop executable. The test exercises a single registered icon, closing and reopening the same window, native status, restart, and stop.
+On Windows, the service checks (`VISTA_TEST_BINARY`) and desktop checks (`VISTA_TEST_DESKTOP`) use the same `vista.exe` from the archive.
+`desktop/build.py --test --output <file>` builds the test runner, not a second application.
+The tray test runs in an interactive Explorer session and checks that Vista registers a single tray icon, reopens the same window, reports service status, and can restart or stop the service.
 
 Cross-compilation confirms compilation only. Mock endpoints establish request/stream behavior, not real account authorization or live-provider compatibility.
 
