@@ -8,6 +8,19 @@
 
 `make build` 构建 `bin/vista`（Windows：`bin/vista.exe`）；`make package` 生成一个压缩包。两者都需要 Python 3。交付产物统一使用 `CGO_ENABLED=0`。macOS 包中的可执行文件位于 `Vista.app/Contents/MacOS/vista`。
 
+在 Windows 11 24H2 及以后版本中，从资源管理器打开 Vista 不会新建控制台。较早的 Windows 版本仍可能短暂显示控制台。从终端调用同一个 `vista.exe` 时，命令行用法不变。
+
+`desktop/windows.rc` 将启动图标（`desktop/launcher.ico`）和应用清单合成资源。常规构建直接使用仓库中的对象文件，不需要 LLVM。如需重新生成，在 `desktop/` 中运行：
+
+```sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+llvm-rc /FO "$tmp/vista.res" windows.rc
+llvm-cvtres /MACHINE:X64 /TIMESTAMP:0 /OUT:icon_windows_amd64.syso "$tmp/vista.res"
+llvm-cvtres /MACHINE:ARM64 /TIMESTAMP:0 /OUT:icon_windows_arm64.syso "$tmp/vista.res"
+```
+
 | 平台 | 原生窗口需要的运行库 |
 | --- | --- |
 | Windows | WebView2 运行库 |

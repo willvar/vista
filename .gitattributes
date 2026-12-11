@@ -3,4 +3,5 @@
 
 # These bytes are embedded in the executable or copied unchanged into every archive.
 /LICENSE text eol=lf
+/desktop/windows.manifest text eol=lf
 /licenses/NOTICE text eol=lf

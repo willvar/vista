@@ -8,6 +8,19 @@ The `vista` executable includes the local service, WebUI, CLI, and Wails desktop
 
 `make build` builds `bin/vista` (Windows: `bin/vista.exe`); `make package` creates one archive. Both use Python 3. All delivery builds use `CGO_ENABLED=0`. macOS packages place the executable at `Vista.app/Contents/MacOS/vista`.
 
+On Windows 11 24H2 and later, opening Vista from Explorer does not allocate a console. Earlier Windows versions may briefly show one. The same `vista.exe` still works as a console application when invoked from a terminal.
+
+`desktop/windows.rc` combines the launcher icon (`desktop/launcher.ico`) and application manifest. Normal builds use the checked-in resource objects without LLVM. To regenerate both objects from `desktop/`:
+
+```sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+llvm-rc /FO "$tmp/vista.res" windows.rc
+llvm-cvtres /MACHINE:X64 /TIMESTAMP:0 /OUT:icon_windows_amd64.syso "$tmp/vista.res"
+llvm-cvtres /MACHINE:ARM64 /TIMESTAMP:0 /OUT:icon_windows_arm64.syso "$tmp/vista.res"
+```
+
 | Platform | Runtime for a native window |
 | --- | --- |
 | Windows | WebView2 Runtime |

@@ -1,0 +1,5 @@
+LANGUAGE 9, 1
+1 ICON "launcher.ico"
+
+LANGUAGE 0, 0
+1 24 "windows.manifest"
