@@ -126,6 +126,8 @@ func TestDelegationFailureCancelOwnershipAndRepeatedIDs(t *testing.T) {
 func TestPrematureFinalDoesNotInjectPendingNotice(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	var parentTurns atomic.Int32
+	var waitedForChild atomic.Bool
+	releaseChild := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Messages []struct{ Role, Content string }
@@ -135,6 +137,12 @@ func TestPrematureFinalDoesNotInjectPendingNotice(t *testing.T) {
 			return
 		}
 		if request.Messages[1].Content == "child" {
+			// Keep the required child pending until the parent's early reply reaches the wait path.
+			select {
+			case <-releaseChild:
+			case <-r.Context().Done():
+				return
+			}
 			continuationAnswer(w, "child evidence")
 			return
 		}
@@ -158,13 +166,18 @@ func TestPrematureFinalDoesNotInjectPendingNotice(t *testing.T) {
 	defer cancel()
 	var finalTurns []int32
 	answer, err := Run(ctx, continuationCommand(server.URL, "main"), func(event workerproto.Result) error {
+		if event.TaskID == "main" && event.Kind == "reply_checkpoint" && event.Reply != nil &&
+			event.Reply.Content == "premature answer" && waitedForChild.CompareAndSwap(false, true) {
+			close(releaseChild)
+		}
+
 		if event.Kind == "model_complete" {
 			finalTurns = append(finalTurns, event.Turn)
 		}
 		return nil
 	})
-	if err != nil || answer != "final with evidence" || len(finalTurns) != 1 || parentTurns.Load() != 3 {
-		t.Fatalf("premature final: answer=%q final=%v turns=%d err=%v", answer, finalTurns, parentTurns.Load(), err)
+	if err != nil || !waitedForChild.Load() || answer != "final with evidence" || len(finalTurns) != 1 || parentTurns.Load() != 3 {
+		t.Fatalf("premature final: answer=%q final=%v turns=%d waited=%v err=%v", answer, finalTurns, parentTurns.Load(), waitedForChild.Load(), err)
 	}
 }
 
