@@ -474,7 +474,8 @@ export const nativeFixture = {
       for (let attempt = 0; ; attempt++) {
         const logPath = join(configDirectory, 'state', 'server.log')
         const previousLog = existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''
-        try { await execute(binary, ['start'], { env, timeout: 15_000 }); break }
+        // Leave room for the CLI's bounded readiness verdict and child cleanup.
+        try { await execute(binary, ['start'], { env, timeout: 25_000 }); break }
         catch (error) {
           const log = existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''
           // Another process can claim the port between reservation and bind.

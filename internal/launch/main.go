@@ -77,18 +77,20 @@ func newRootCommand(openDesktop func(bool) error) *cobra.Command {
 	_ = root.Flags().MarkHidden("tray")
 	// Keep the old CLI startup path for scripts and the desktop's private
 	// service launch. New users choose web, serve, or the default desktop.
-	startCommand := &cobra.Command{Use: "start", Hidden: true, Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return start(port, true) }}
+	startCommand := &cobra.Command{Use: "start", Hidden: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		return start(cmd.Context(), port, true)
+	}}
 	addPortFlag(startCommand, &port)
 	root.AddCommand(startCommand)
 	root.AddCommand(&cobra.Command{Use: "web", Short: "Open the WebUI in the default browser", Args: cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Local launch must not broaden the default listener.
 			if strings.TrimSpace(os.Getenv("VISTA_HOST")) == "" {
 				if err := os.Setenv("VISTA_HOST", "127.0.0.1"); err != nil {
 					return err
 				}
 			}
-			return start(0, true)
+			return start(cmd.Context(), 0, true)
 		}})
 	root.AddCommand(&cobra.Command{Use: "stop", Short: "Stop the running service", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return stop() }})
 	var noBrowser bool
@@ -101,7 +103,7 @@ func newRootCommand(openDesktop func(bool) error) *cobra.Command {
 		if err := stop(); err != nil {
 			return err
 		}
-		return start(port, false)
+		return start(cmd.Context(), port, false)
 	}}
 	restartCommand.Flags().BoolVar(&noBrowser, "no-browser", false, "Internal restart controller")
 	_ = restartCommand.Flags().MarkHidden("no-browser")
@@ -155,11 +157,15 @@ func readLiveInstance(dir string) (instance.Info, bool) {
 	return x, true
 }
 func probe(dir string) (instance.Info, bool) {
+	return probeContext(context.Background(), dir)
+}
+
+func probeContext(parent context.Context, dir string) (instance.Info, bool) {
 	x, alive := readLiveInstance(dir)
 	if !alive {
 		return x, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(parent, 300*time.Millisecond)
 	defer cancel()
 	// Readiness needs only the static UI. Detailed status can involve slower
 	// native memory sampling and must not decide whether the service is alive.
@@ -174,7 +180,10 @@ func probe(dir string) (instance.Info, bool) {
 	defer resp.Body.Close()
 	return x, resp.StatusCode == 200
 }
-func start(portOverride int, showBrowser bool) error {
+
+const startupTimeout = 20 * time.Second
+
+func start(parent context.Context, portOverride int, showBrowser bool) error {
 	configDir, err := appdirs.Config()
 	if err != nil {
 		return err
@@ -186,7 +195,7 @@ func start(portOverride int, showBrowser bool) error {
 	if err != nil {
 		return err
 	}
-	if x, ok := probe(d); ok {
+	if x, ok := probeContext(parent, d); ok {
 		printStartupURL(x.Address+"/", showBrowser)
 		return nil
 	}
@@ -201,15 +210,47 @@ func start(portOverride int, showBrowser bool) error {
 	if err != nil {
 		return err
 	}
-	_ = proc.Process.Release()
-	for i := 0; i < 80; i++ {
-		if x, ok := probe(d); ok {
-			printStartupURL(x.Address+"/", showBrowser)
-			return nil
+	// Observe the child exit without binding the detached service to this CLI.
+	exited := make(chan error, 1)
+	go func() { exited <- proc.Wait() }()
+	ctx, cancel := context.WithTimeout(parent, startupTimeout)
+	defer cancel()
+	x, err := waitStartup(ctx, func(ctx context.Context) (instance.Info, bool) {
+		return probeContext(ctx, d)
+	}, exited)
+	if err != nil {
+		if ctx.Err() != nil {
+			// Only this launch's unready child is ours to terminate.
+			_ = proc.Process.Kill()
 		}
-		time.Sleep(100 * time.Millisecond)
+		return fmt.Errorf("Vista failed to start: %w; see %s", err, filepath.Join(d, "server.log"))
 	}
-	return fmt.Errorf("Vista failed to start; see %s", filepath.Join(d, "server.log"))
+	printStartupURL(x.Address+"/", showBrowser)
+	return nil
+}
+
+func waitStartup(ctx context.Context, ready func(context.Context) (instance.Info, bool), exited <-chan error) (instance.Info, error) {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if x, ok := ready(ctx); ok {
+			return x, nil
+		}
+		select {
+		case <-ctx.Done():
+			return instance.Info{}, fmt.Errorf("service did not become ready: %w", ctx.Err())
+		case err := <-exited:
+			// A concurrent start may have won the instance lock.
+			if x, ok := ready(ctx); ok {
+				return x, nil
+			}
+			if err == nil {
+				err = errors.New("service terminated")
+			}
+			return instance.Info{}, fmt.Errorf("service exited before becoming ready: %w", err)
+		case <-ticker.C:
+		}
+	}
 }
 
 // startDetached is shared by startup and service restart. These

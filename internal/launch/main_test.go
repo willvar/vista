@@ -3,18 +3,49 @@ package launch
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"vista/internal/instance"
 
 	"github.com/spf13/cobra"
 )
+
+func TestStartupWaitsForReadinessOrChildExit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), startupTimeout)
+		defer cancel()
+		info := instance.Info{PID: 12, Address: "http://127.0.0.1:1234"}
+		started := time.Now()
+		got, err := waitStartup(ctx, func(context.Context) (instance.Info, bool) {
+			return info, time.Since(started) >= 10*time.Second
+		}, nil)
+		if err != nil || got != info {
+			t.Fatalf("slow but healthy startup rejected: %v, %v", got, err)
+		}
+	})
+	notReady := func(context.Context) (instance.Info, bool) { return instance.Info{}, false }
+	exited := make(chan error, 1)
+	want := errors.New("fixture process failed")
+	exited <- want
+	if _, err := waitStartup(context.Background(), notReady, exited); !errors.Is(err, want) {
+		t.Fatalf("early child exit was not reported: %v", err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), startupTimeout)
+		defer cancel()
+		if _, err := waitStartup(ctx, notReady, nil); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("unready process did not hit the bounded deadline: %v", err)
+		}
+	})
+}
 
 func TestLifecycleRequestsDoNotPreflightStatus(t *testing.T) {
 	root := t.TempDir()
