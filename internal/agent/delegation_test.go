@@ -171,6 +171,7 @@ func TestPrematureFinalDoesNotInjectPendingNotice(t *testing.T) {
 func TestPrematureFinalIsNotRetriedForPendingChildren(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	var parentTurns atomic.Int32
+	childStarted := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Messages []struct{ Role, Content string }
@@ -180,21 +181,27 @@ func TestPrematureFinalIsNotRetriedForPendingChildren(t *testing.T) {
 			return
 		}
 		if len(request.Messages) > 1 && request.Messages[1].Content == "child" {
-			continuationAnswer(w, "best effort evidence")
+			// Keep the child pending after its complete request has arrived.
+			close(childStarted)
+			<-r.Context().Done()
 			return
 		}
 		switch parentTurns.Add(1) {
 		case 1:
 			continuationEvent(w, mcpToolEvent("child", "delegate", `{"task":"child","join":"best_effort"}`))
 		default:
-			continuationAnswer(w, "same answer")
+			select {
+			case <-childStarted:
+				continuationAnswer(w, "same answer")
+			case <-r.Context().Done():
+			}
 		}
 	}))
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	answer, err := Run(ctx, continuationCommand(server.URL, "main"), func(workerproto.Result) error { return nil })
-	if err != nil || answer != "same answer" || parentTurns.Load() < 2 {
+	if err != nil || answer != "same answer" || parentTurns.Load() != 2 {
 		t.Fatalf("pending child should not trigger another parent turn: answer=%q parentTurns=%d err=%v", answer, parentTurns.Load(), err)
 	}
 }
