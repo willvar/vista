@@ -18,8 +18,6 @@ For a versioned device build, pass e.g. `VERSION=v0.0.2 IOS_SDK=iphoneos` to `ma
 
 The IPA has no Apple distribution signature or provisioning profile. Verify the downloaded file against `SHA256SUMS` before importing it into a sideloading tool such as AltStore Classic or Sideloadly. Sign on your own computer for your device using your own Apple Account. For updates, use the same signing team and effective bundle ID; a free Personal Team normally requires refreshing every seven days. Do not send credentials to the project.
 
-GitHub macOS CI builds the device package and runs the separate simulator smoke and XCUITest checks against the same source. A simulator pass does not establish physical-device installation, suspension, keyboard handling, or saving through an external Files provider.
-
 ## Runtime boundaries
 
 - The native startup view follows the system appearance. It stays visible until the mounted WebUI can draw, without waiting for model availability. If the first page fails to load, tap **Retry**.

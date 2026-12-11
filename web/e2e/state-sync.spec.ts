@@ -67,15 +67,35 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
       await held
       await route.continue()
     })
+    let releaseScripts!: () => void
+    const scripts = new Promise<void>(resolve => { releaseScripts = resolve })
+    await page.route(/\/assets\/[^/]+\.js$/, async route => { await scripts; await route.continue() })
+    const requested: string[] = []
+    page.on('request', request => { requested.push(new URL(request.url()).pathname) })
+    let releaseArtwork!: () => void
+    const artwork = new Promise<void>(resolve => { releaseArtwork = resolve })
+    await page.route(/\/assets\/loading-[^/]+\.svg$/, async route => { await artwork; await route.continue() })
     const waiting = page.locator('.state-sync-loading')
     try {
-      await page.goto(vista.origin)
+      await page.goto(vista.origin, { waitUntil: 'commit' })
+      if (reducedMotion === 'no-preference') {
+        const poster = waiting.locator('.vista-startup-mark > img')
+        await expect(poster).toBeVisible()
+        expect(await poster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+      }
+      releaseArtwork()
+      const bootImage = waiting.locator('picture img')
+      await expect(bootImage).toBeVisible()
+      await expect.poll(() => bootImage.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+      expect(requested.some(path => /\/loading-[^/]+\.svg$/.test(path))).toBe(reducedMotion !== 'reduce')
+      if (reducedMotion === 'reduce') expect(requested.some(path => /\/activity-[^/]+\.svg$/.test(path))).toBe(false)
+      releaseScripts()
       await expect(waiting).toHaveText('Loading…')
       const mark = waiting.locator('.vista-startup-mark')
       await expect(mark).toBeVisible()
       await expect(mark.locator(reducedMotion === 'reduce' ? '.vista-mark img:visible' : ':scope > img')).toBeVisible()
       if (reducedMotion === 'reduce') await expect(mark.locator(':scope > img')).toHaveCount(0)
-    } finally { release() }
+    } finally { releaseArtwork(); releaseScripts(); release() }
     await expect(waiting).toHaveCount(0)
   })
 }

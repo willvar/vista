@@ -10,8 +10,8 @@ Vista 是适用于 Linux、Windows 和 macOS 的通用型智能体。在浏览�
 
 ## 开始使用
 
-从 [GitHub Releases](https://github.com/willvar/vista/releases) 选择与系统和架构匹配的一种包。
-桌面下载支持 Linux（x86-64 和 ARM64）、Windows（仅 x86-64）和 macOS（Intel 和 Apple Silicon）。
+如果 [GitHub Releases](https://github.com/willvar/vista/releases) 提供与系统和架构匹配的下载包，可直接使用；否则请[从源码构建](#从源码构建)。
+桌面下载支持 Linux（x86-64 和 ARM64）、Windows（x86-64 和 ARM64）和 macOS（Intel 和 Apple Silicon）。
 每种安装包只有一个 Vista 可执行文件，自带服务、WebUI、CLI、原生窗口和托盘。双击 `vista`（Windows 上是 `vista.exe`，macOS 上打开 `Vista.app`）即可打开[桌面窗口](./docs/desktop.zh-CN.md)。托盘可用时关窗只隐藏，服务继续运行。
 
 如果发布说明注明 macOS 应用未经公证，请参阅 [macOS 上的首次启动](./docs/desktop.zh-CN.md#macos-上的首次启动)。
@@ -27,17 +27,17 @@ Vista 是适用于 Linux、Windows 和 macOS 的通用型智能体。在浏览�
 
 macOS 上的命令行入口是 `Vista.app/Contents/MacOS/vista`。浏览器打不开时，`vista web` 仍会打印访问地址。桌面与浏览器入口默认将新服务绑定到回环地址；复用服务不改变现有监听地址。独立运行 `vista serve` 时仍默认监听 IPv4 网卡，可用 `VISTA_HOST` 限制地址；HTTPS 由反向代理提供。
 
-**升级时：**原有配置和会话历史继续沿用。以前不带参数打开浏览器的用法，改为 `vista web`；前台运行服务用 `vista serve`。
+替换可执行文件不会移除配置与状态目录。
 
 发送第一条消息前，在设置里连接模型服务商。可用模型取决于连接的服务及账号。
 
 关闭浏览器不会停止工作。关闭会话会停止其 Worker 和受管后台工作，保留历史；删除会话还会移除所属数据。重启 Vista 后，未完成操作记录为中断，不自动重放其副作用。
 
-「关于 Vista」提供服务重启和端口设置。重启保留会话和当前端口，随后根据已保存的上下文继续未完成的智能体任务；托管后台进程会停止。详情见[服务控制](./docs/product.zh-CN.md#关于-vista-与服务控制)。
+「关于 Vista」提供服务重启和端口设置。重启保留会话和当前端口，并通过已保存的上下文继续符合恢复条件的任务。受管后台进程会停止。详情见[服务控制](./docs/product.zh-CN.md#关于-vista-与服务控制)。
 
 ## 从源码构建
 
-构建需要 Go 1.26+、支持直接运行 TypeScript 的 Node.js、npm 和 Make。在仓库根目录执行：
+构建需要 Go 1.26.1 或以上、支持直接运行 TypeScript 的 Node.js、npm、Python 3 和 Make。在仓库根目录执行：
 
 ```sh
 make build

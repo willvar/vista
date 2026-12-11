@@ -51,28 +51,12 @@ class ProductArchives(unittest.TestCase):
                     self.assertEqual(settings["CFBundleShortVersionString"], "1.2.3")
                 self.assertEqual(len((root / "dist/SHA256SUMS").read_text().splitlines()), 1)
 
-    def test_windows_arm64_is_not_packaged_or_listed_in_checksums(self):
-        with TemporaryDirectory(dir=ROOT / ".vista") as temporary:
-            root = Path(temporary)
-            binary = root / "vista.exe"
-            with patch("package_release.metadata", return_value=binary_info("windows", "arm64")):
-                with self.assertRaisesRegex(ValueError, "unsupported distribution target"):
-                    package(binary, "dev", root / "dist")
-            binary.write_bytes(b"Vista" + (ROOT / "licenses/NOTICE").read_bytes())
-            (root / "dist").mkdir()
-            stale = root / "dist/vista_v0.0.1_windows_arm64.zip"
-            stale.write_bytes(b"old archive")
-            with patch("package_release.metadata", return_value=binary_info("windows")):
-                package(binary, "dev", root / "dist")
-            self.assertNotIn(stale.name, (root / "dist/SHA256SUMS").read_text())
-            self.assertEqual(stale.read_bytes(), b"old archive")
-
     def test_prepared_intake_validates_the_pinned_manifest_and_exact_flat_files(self):
         version, source = 'v1.2.3', 'a' * 40
         with TemporaryDirectory() as tmp, patch.object(prepared, 'frontend', return_value='b' * 64):
             root = Path(tmp); bundle = root / 'input.zip'
             targets = prepared.names(version)
-            self.assertEqual(set(targets), {'linux/amd64', 'linux/arm64', 'windows/amd64', 'android/amd64', 'android/arm64'})
+            self.assertEqual(set(targets), {'linux/amd64', 'linux/arm64', 'windows/amd64', 'windows/arm64', 'android/amd64', 'android/arm64'})
             names = set(targets.values())
             for name in names:
                 (root / name).write_bytes(name.encode())

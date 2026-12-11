@@ -4,6 +4,100 @@ const original = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADU
 
 test.use({ imageModel: true })
 
+test('IME preedit stays in the editor until committed', { tag: '@desktop-only' }, async ({ page, context, vista }) => {
+  const writes: string[] = []
+  page.on('request', request => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/drafts/home') writes.push(request.postDataJSON().text)
+  })
+  await page.goto(vista.origin)
+  const input = page.locator('.sender-card textarea')
+  await expect(input).toBeFocused()
+  await page.clock.install()
+  const ime = await context.newCDPSession(page)
+  const compose = (text: string) => ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+  try {
+    for (const text of ['c', 'ce', 'ce shi']) {
+      await compose(text)
+      await expect(input).toHaveValue(text)
+    }
+    await page.clock.fastForward(1000) // Longer than the draft autosave debounce.
+    expect(await page.evaluate(() => sessionStorage.getItem('vista-pending-draft:home'))).toBeNull()
+    expect(await vista.api('/drafts/home')).toMatchObject({ revision: 0, text: '' })
+    await compose('') // Cancel, rather than commit the phonetic spelling.
+    await expect(input).toHaveValue('')
+    await compose('ce shi wen ben')
+    await ime.send('Input.insertText', { text: '测试文本' })
+    await expect(input).toHaveValue('测试文本')
+    await page.clock.fastForward(1000)
+    await expect.poll(() => vista.api('/drafts/home')).toMatchObject({ revision: 1, text: '测试文本' })
+    expect(writes).toEqual(['测试文本'])
+    expect(await vista.api('/sessions')).toEqual([])
+    await page.reload()
+    await expect(input).toHaveValue('测试文本')
+  } finally { await ime.detach() }
+})
+
+for (const commit of [false, true]) {
+  test(`an incoming draft waits for IME ${commit ? 'commit and reports the conflict' : 'cancellation'}`, { tag: '@desktop-only' }, async ({ page, context, vista }) => {
+    const path = '/drafts/home'
+    const saved = await vista.api(path, { method: 'PUT', body: JSON.stringify({ revision: 0, text: 'Original', images: [] }) })
+    await page.goto(vista.origin)
+    const input = page.locator('.sender-card textarea')
+    await expect(input).toHaveValue('Original')
+    await input.focus()
+    await input.press('End')
+    let reading!: () => void, release!: () => void
+    const started = new Promise<void>(resolve => { reading = resolve })
+    const held = new Promise<void>(resolve => { release = resolve })
+    await page.route('**/api/drafts/home', async route => {
+      if (route.request().method() !== 'GET') return route.continue()
+      const response = await route.fetch()
+      if ((await response.json()).text === 'Other tab') { reading(); await held }
+      await route.fulfill({ response })
+    })
+    const ime = await context.newCDPSession(page)
+    try {
+      await vista.api(path, { method: 'PUT', body: JSON.stringify({ revision: saved.revision, text: 'Other tab', images: [] }) })
+      await started
+      await ime.send('Input.imeSetComposition', { text: 'zhong', selectionStart: 5, selectionEnd: 5 })
+      const delivered = page.waitForResponse(r => r.url().endsWith('/api/drafts/home') && r.request().method() === 'GET')
+      release()
+      await (await delivered).finished()
+      await expect(input).toHaveValue('Originalzhong')
+      if (commit) {
+        await ime.send('Input.insertText', { text: '中' })
+        await expect(input).toHaveValue('Original中')
+        await expect(page.locator('.draft-sync-notice')).toContainText('Another tab changed the saved draft')
+      } else {
+        await ime.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
+        await expect(input).toHaveValue('Other tab')
+        await expect(page.locator('.draft-sync-notice')).toHaveCount(0)
+      }
+      expect(await vista.api(path)).toMatchObject({ text: 'Other tab', revision: saved.revision + 1 })
+    } finally { release(); await ime.detach() }
+  })
+}
+
+test('typing in the middle of a session draft keeps its caret', { tag: '@responsive' }, async ({ page, vista }) => {
+  const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
+  const key = `/drafts/${session.id}`
+  await vista.api(key, { method: 'PUT', body: JSON.stringify({ revision: 0, text: '左右', images: [],
+    quote: { items: [{ id: 1, role: 'user', text: 'Excerpt', hint: { side: 'before', text: 'Context' } }], nextId: 2 } }) })
+  await page.goto(`${vista.origin}/sessions/${session.id}`)
+  const input = page.locator('.sender-card textarea')
+  await expect(input).toHaveValue('左右')
+  await expect(page.locator('.sender-quote')).toHaveCount(1)
+  await input.focus()
+  await input.press('End')
+  await input.press('ArrowLeft')
+  await page.keyboard.insertText('中')
+  await expect.poll(() => input.evaluate((e: HTMLTextAreaElement) => [e.selectionStart, e.selectionEnd])).toEqual([2, 2])
+  await expect.poll(() => vista.api(key)).toMatchObject({ text: '左中右' })
+  await page.keyboard.insertText('文')
+  await expect(input).toHaveValue('左中文右')
+  await expect.poll(() => vista.api(key)).toMatchObject({ text: '左中文右' })
+})
+
 async function androidShare(page: import('@playwright/test').Page, id: string, text: string, files: number) {
   await page.evaluate(share => {
     const channel = new MessageChannel()

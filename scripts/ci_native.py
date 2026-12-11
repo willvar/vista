@@ -199,14 +199,19 @@ def native_tests(binary, output, env):
     return {"passed": len(passed), "skipped": skipped, "required_passed": ["/".join(key) for key in sorted(required)]}
 
 
+def build_only(version, target):
+    return version == 'v0.0.1' and target == 'windows/arm64'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", required=True, choices=TARGETS)
     parser.add_argument("--version", type=build_version, default="dev")
     parser.add_argument("--phase", choices=("all", "package", "service", "desktop"), default="all")
     args = parser.parse_args()
-    if args.phase != "all" and not args.target.startswith("linux/"):
-        parser.error("individual native phases are only used on Linux")
+    if (args.phase != "all" and not args.target.startswith("linux/")
+            and not (args.phase == "package" and build_only(args.version, args.target))):
+        parser.error("unsupported phase for this target and version")
     env = {key: value for key, value in os.environ.items() if not key.startswith("VISTA_")}
     env.update(GOWORK="off", CGO_ENABLED="0", VISTA_NO_BROWSER="1",
                VISTA_WEBSEARCH_EXA_ENDPOINT="http://127.0.0.1:1/exa",

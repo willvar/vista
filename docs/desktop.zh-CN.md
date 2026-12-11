@@ -38,6 +38,6 @@ Vista 保存主窗口的普通尺寸和最大化状态，不把最小化或隐�
 
 在 Linux 桌面端，下载会话附件会打开系统保存对话框，不会弹出空白窗口。如果所选文件名已存在，Vista 会给新文件名加上编号，并提示最终保存位置。内联预览照常打开。
 
-Windows 可执行文件和 `Vista.app` 使用 Triad 启动图标。macOS 应用包和 Linux 安装包集成使用 `desktop/vista.png`；Linux 裸二进制没有可移植的文件图标。生成 Windows 资源时，从 `web/src/brand/mark-light.svg` 导出 64、48、32、24 px，从 `small-light.svg` 导出 16 px。用 ImageMagick 合成 ICO，再用 `llvm-rc` 编译单个 `ICON` 项、`llvm-cvtres` 生成 X64 和 ARM64 对象。托盘使用[独立的深浅底图标](brand.zh-CN.md)。
+Windows 可执行文件和 `Vista.app` 使用 Triad 启动图标。Linux 裸二进制没有可移植的文件图标；桌面包集成可使用 `desktop/vista.png`。托盘使用[独立于启动图标的图形](./brand.zh-CN.md)，并跟随平台外观。
 
 原生包测试和 macOS 签名验收见[验证](./testing.zh-CN.md)。

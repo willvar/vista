@@ -524,15 +524,27 @@ test('Same tab workspace switching retains the document, draft, and running work
 test('the Vista mark follows work in a different workspace and respects reduced motion @desktop-only', async ({ page, vista }) => {
   const session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Activity in default workspace' }) })
   const other = await vista.api('/workspaces', { method: 'POST', body: JSON.stringify({ name: 'Vista activity view' }) })
-  await page.goto(`${vista.origin}/workspaces/${other.id}/`)
+  let releaseArt!: () => void
+  const art = new Promise<void>(resolve => { releaseArt = resolve })
+  const requestedArt = page.waitForRequest(r => /\/assets\/activity-[^/]+\.svg$/.test(r.url()))
+  await page.route(/\/assets\/activity-[^/]+\.svg$/, async route => { await art; await route.continue() })
+  await page.goto(`${vista.origin}/workspaces/${other.id}/`, { waitUntil: 'domcontentloaded' })
   const logo = page.locator('.brand-home .vista-mark')
   const animated = logo.locator('.vista-mark-activity')
   await expect(page.locator('.state-sync-loading')).toHaveCount(0)
   await expect(logo.locator('.vista-mark-light, .vista-mark-dark').filter({ visible: true })).toBeVisible()
+  await requestedArt // Discovered on navigation, not on the first busy-state update.
   const release = vista.pauseModelReplies(true)
   try {
     await vista.api(`/sessions/${session.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Work in the other workspace' }) })
+    await expect(animated).toHaveCount(1)
+    const poster = logo.locator('.vista-mark-light, .vista-mark-dark').filter({ visible: true })
+    await expect(poster).toBeVisible()
+    expect(await poster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+    expect(await animated.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(0)
+    releaseArt()
     await expect(animated).toBeVisible()
+    await expect(poster).toHaveCount(0)
     await expect.poll(() => animated.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(16)
     const asset = await page.request.get(await animated.evaluate(image => (image as HTMLImageElement).currentSrc))
     expect(asset.ok()).toBeTruthy()
@@ -559,7 +571,7 @@ test('the Vista mark follows work in a different workspace and respects reduced 
     release()
     await expect(animated).toHaveCount(0)
     await expect.poll(() => reports.at(-1)).toBe('0')
-  } finally { release() }
+  } finally { releaseArt(); release() }
 })
 
 

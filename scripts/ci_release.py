@@ -13,7 +13,7 @@ import sys
 import tempfile
 from urllib.parse import urlencode
 
-from ci_native import ROOT, TARGETS, build_version, sha256
+from ci_native import ROOT, TARGETS, build_only, build_version, sha256
 import ci_mobile
 import prepared_inputs
 from package_release import archive_name
@@ -33,7 +33,7 @@ CORE_STEPS = {
 # Their per-step REST metadata can stay incomplete after the job and upload
 # succeeded; it is not a stronger proof than those artifacts.
 MOBILE_STEPS = {
-    "iOS preview": {"Build unprovisioned ARM64 iOS app for signing", "Build and run Vista in iOS Simulator",
+    "iOS preview": {"Build unprovisioned ARM64 iOS app for signing",
                     "Record iOS device package evidence"},
     "Android preview": {"Prepare both Android APK ABIs", "Verify the per-ABI Android signing inputs"},
 }
@@ -54,7 +54,7 @@ ASSERTION_STEPS = {
                             "Build, unpack and run the native application", "Build, unpack and run the Windows desktop application"}
        for target in TARGETS},
 }
-ASSERTION_STEPS['Native darwin/arm64'] |= MOBILE_STEPS['iOS preview']
+ASSERTION_STEPS['Native darwin/arm64'] |= MOBILE_STEPS['iOS preview'] | {'Build and run Vista in iOS Simulator'}
 HASH = r"[0-9a-f]{64}"
 
 
@@ -208,9 +208,11 @@ def collect(version, source, artifacts, output, tag_notes=None):
         target = report.get("target")
         if target not in TARGETS or target in targets:
             raise ValueError("missing, duplicate or unexpected release target")
-        if (report.get("status") != "passed" or report.get("source_commit") != source
+        packaged = build_only(version, target)
+        required = report.get("tests", {}).get("required_passed", [])
+        if (report.get("status") != ("packaged" if packaged else "passed") or report.get("source_commit") != source
                 or report.get("source_modified") is not False or report.get("version") != version
-                or not report.get("tests", {}).get("required_passed")):
+                or (packaged and (report.get("phase") != "package" or required)) or (not packaged and not required)):
             raise ValueError("archive was not successfully tested at this clean source and version")
         targets.add(target)
         system, arch = target.split("/")
@@ -218,11 +220,11 @@ def collect(version, source, artifacts, output, tag_notes=None):
                                "darwin": "TestNativeDarwinDesktop"}[system]
         if (not re.fullmatch(r"[0-9a-f]{64}", report.get("binary_sha256", ""))
                 or report.get("cgo_enabled") is not False
-                or "vista/desktop/" + native_desktop_test not in report["tests"]["required_passed"]):
+                or (not packaged and "vista/desktop/" + native_desktop_test not in required)):
             raise ValueError("release requires one tested non-CGO executable with native desktop coverage")
-        if not {"vista/internal/launch/TestNativeApplication", "vista/internal/launch/TestNativeResetPort"} <= set(report["tests"]["required_passed"]):
+        if not packaged and not {"vista/internal/launch/TestNativeApplication", "vista/internal/launch/TestNativeResetPort"} <= set(required):
             raise ValueError("release requires the tested service, Workers and restart paths")
-        if system == "windows" and "vista/internal/instance/TestReplaceRecordWaitsForWindowsReader" not in report["tests"]["required_passed"]:
+        if system == "windows" and not packaged and "vista/internal/instance/TestReplaceRecordWaitsForWindowsReader" not in required:
             raise ValueError("Windows archive lacks native atomic instance-record replacement evidence")
         if system == "darwin":
             distribution = report.get("macos_distribution")
@@ -298,29 +300,27 @@ def certify(version, source, artifacts, browsers, output, run_id, mobile=None, p
                    or result["planned"] != result.get("passed") for result in results)):
         raise ValueError("all browser projects must pass on the exact Linux amd64 archive executable")
     claim = None
-    if version != 'v0.0.1':
-        if mobile is None:
-            raise ValueError('mobile CI inputs are required')
-        proof = mobile / ('mobile-android-' + source) / prepared_inputs.MANIFEST
-        prepared_reports = any('prepared_inputs_sha256' in r for r in reports)
-        if bool(prepared_digest) != proof.is_file() or prepared_reports != bool(prepared_digest):
-            raise ValueError('missing or unexpected external input provenance')
-        if prepared_digest:
-            claim = prepared_inputs.check_manifest(proof.read_bytes(), prepared_digest, version, source)
+    if mobile is None:
+        raise ValueError('mobile CI inputs are required')
+    proof = mobile / ('mobile-android-' + source) / prepared_inputs.MANIFEST
+    prepared_reports = any('prepared_inputs_sha256' in r for r in reports)
+    if bool(prepared_digest) != proof.is_file() or prepared_reports != bool(prepared_digest):
+        raise ValueError('missing or unexpected external input provenance')
+    if prepared_digest:
+        claim = prepared_inputs.check_manifest(proof.read_bytes(), prepared_digest, version, source)
     collect(version, source, artifacts, output)
     manifest = {"schema": 1, "source": source, "version": version, "run": run_id,
                 "checks": sorted(CORE_STEPS), "browsers": results,
                 "native": sorted(reports, key=lambda report: report["target"]),
                 "checksums_sha256": sha256(output / "SHA256SUMS")}
-    if version != "v0.0.1":  # The initial public release had only the six desktop archives.
-        inputs = ci_mobile.stage_inputs(mobile, output, version, source, run_id)
-        sums = output / "SHA256SUMS"
-        text = checksums_with(sums.read_text(), [inputs['ios/arm64']])
-        sums.write_text(text, encoding='utf-8')
-        manifest.update(schema=2, stage='inputs', mobile_inputs=inputs, checksums_sha256=sums_hash(text))
-        if claim is not None:
-            manifest['prepared_inputs'] = {'sha256': prepared_digest, 'manifest': claim}
-            check_prepared(version, source, manifest['prepared_inputs'], reports, inputs)
+    inputs = ci_mobile.stage_inputs(mobile, output, version, source, run_id)
+    sums = output / "SHA256SUMS"
+    text = checksums_with(sums.read_text(), [inputs['ios/arm64']])
+    sums.write_text(text, encoding='utf-8')
+    manifest.update(schema=2, stage='inputs', mobile_inputs=inputs, checksums_sha256=sums_hash(text))
+    if claim is not None:
+        manifest['prepared_inputs'] = {'sha256': prepared_digest, 'manifest': claim}
+        check_prepared(version, source, manifest['prepared_inputs'], reports, inputs)
     path = output / "candidate.json"
     path.write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     return sha256(path)
@@ -330,7 +330,7 @@ def verify_bundle(version, source, bundle, *, allow_inputs=False):
     require_release_version(version)
     manifest_file = bundle / "candidate.json"
     manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-    if (manifest.get("schema") != (1 if version == "v0.0.1" else 2) or manifest.get("version") != version or manifest.get("source") != source
+    if (manifest.get("schema") != 2 or manifest.get("version") != version or manifest.get("source") != source
             or sorted(manifest.get("checks", [])) != sorted(CORE_STEPS)
             or not re.fullmatch(r"[0-9]+", manifest.get("run", ""))):
         raise ValueError("candidate manifest does not match release identity and required checks")

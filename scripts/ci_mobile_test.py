@@ -84,6 +84,12 @@ class MobilePackageTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ci_mobile.apk_payload(fixture(name,**opts),'arm64')
 
+    def test_v001_mobile_acceptance_requires_recovery_but_not_device_receipts(self):
+        proof = {'source': 'a' * 40, 'version': 'v0.0.1', 'run': '123', 'offlineRecoveryConfirmed': True}
+        self.assertEqual(ci_mobile.device_acceptance(proof, {}, 'a' * 40, 'v0.0.1', '123'), proof)
+        with self.assertRaisesRegex(ValueError, 'offline key recovery'):
+            ci_mobile.device_acceptance(dict(proof, offlineRecoveryConfirmed=False), {}, 'a' * 40, 'v0.0.1', '123')
+
     def test_device_evidence_is_bound_to_original_files_and_environment(self):
         files = {target:{'archive_sha256':str(i)*64} for i,target in enumerate(ci_mobile.DEVICE_CHECKS)}
         proof = {'source':'a'*40,'version':'v0.0.2','run':'123','offlineRecoveryConfirmed':True,

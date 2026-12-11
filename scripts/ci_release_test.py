@@ -83,7 +83,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((self.root / "release" / "SHA256SUMS").read_text(), text)
 
     def test_ci_and_workflow_cover_exactly_the_supported_desktops(self):
-        expected = {"linux/amd64", "linux/arm64", "windows/amd64", "darwin/amd64", "darwin/arm64"}
+        expected = {"linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64", "darwin/amd64", "darwin/arm64"}
         self.assertEqual(set(TARGETS), expected)
         workflow = (ROOT / ".github/workflows/validate.yml").read_text()
         native_job = workflow.split("\n  native:\n", 1)[1].split("\n  mobile:\n", 1)[0]
@@ -196,6 +196,21 @@ class ReleaseTests(unittest.TestCase):
                 verify_bundle(self.version, self.source, output)
             break
 
+    def test_v001_includes_mobile_and_the_packaged_arm64_windows_target(self):
+        self.version = 'v0.0.1'
+        artifacts = self.root / 'v001-artifacts'
+        self.make_native_reports(artifacts, self.version)
+        arm = artifacts / 'windows_arm64/report.json'
+        report = json.loads(arm.read_text())
+        report.pop('tests')
+        arm.write_text(json.dumps(dict(report, status='packaged', phase='package')))
+        output = self.root / 'v001-bundle'
+        digest = certify(self.version, self.source, artifacts, self.make_browser_reports(), output, '600', self.make_mobile_reports())
+        initial = verify_bundle(self.version, self.source, output, allow_inputs=True)
+        self.assertEqual(initial[0], digest)
+        self.assertEqual(set(initial[1]['mobile_inputs']), {'android/amd64', 'android/arm64', 'ios/arm64'})
+        self.assertEqual(len(initial[1]['native']), 6)
+
     def test_preview_verifier_admits_only_current_archive_names(self):
         self.version = 'preview-1'
         artifacts = self.root / 'preview-artifacts'
@@ -207,7 +222,7 @@ class ReleaseTests(unittest.TestCase):
         manifest_path = output / 'candidate.json'
         manifest = json.loads(manifest_path.read_text())
         windows = next(r for r in manifest['native'] if r['target'] == 'windows/amd64')
-        windows.update(target='windows/arm64', archive='vista_preview-1_windows_arm64.zip')
+        windows.update(archive='vista_preview-1_windows_arm64.zip')
         manifest_path.write_text(json.dumps(manifest))
         with self.assertRaisesRegex(ValueError, 'invalid candidate archive name'):
             verify_bundle(self.version, self.source, output, allow_inputs=True)
@@ -232,7 +247,7 @@ class ReleaseTests(unittest.TestCase):
             evidence.write_text(json.dumps(proof))
             digest = accept_devices(self.version, self.source, output, evidence)
         self.assertNotEqual(digest, initial)
-        self.assertEqual(len((output/'SHA256SUMS').read_text().splitlines()), 8)
+        self.assertEqual(len((output/'SHA256SUMS').read_text().splitlines()), len(TARGETS) + 3)
         release = {"id": 7, "tag_name": self.version, "draft": True, "assets": [], "html_url": "https://example.test/release",
                    "body": f"<!-- Vista-Candidate-SHA256: {digest} -->"}
         release_calls = []
@@ -256,7 +271,7 @@ class ReleaseTests(unittest.TestCase):
             if any("releases?" in arg for arg in command):
                 return json.dumps([[release]])
             if "PATCH" in command:
-                self.assertEqual(len(release["assets"]), 9)
+                self.assertEqual(len(release["assets"]), len(TARGETS) + 4)
                 release["draft"] = False
             return json.dumps(release)
 

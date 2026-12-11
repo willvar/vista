@@ -10,8 +10,8 @@ Vista is a general-purpose agent for Linux, Windows, and macOS. Describe a goal 
 
 ## Getting started
 
-Choose an archive for your operating system and architecture on [GitHub Releases](https://github.com/willvar/vista/releases).
-Desktop downloads cover Linux (x86-64 and ARM64), Windows (x86-64 only), and macOS (Intel and Apple Silicon).
+Use the archive for your operating system and architecture from [GitHub Releases](https://github.com/willvar/vista/releases), if available. Otherwise [build Vista from source](#build-from-source).
+Desktop downloads cover Linux (x86-64 and ARM64), Windows (x86-64 and ARM64), and macOS (Intel and Apple Silicon).
 Every package has one Vista executable with the service, WebUI, CLI, native window and tray. Double-click `vista` (`vista.exe` on Windows, `Vista.app` on macOS) to open the [desktop window](./docs/desktop.md). With a tray available, closing the window hides it and leaves the service running.
 
 If the release notes say the macOS app is not notarized, see [first launch on macOS](./docs/desktop.md#first-launch-on-macos).
@@ -27,17 +27,17 @@ If the release notes say the macOS app is not notarized, see [first launch on ma
 
 On macOS, the command-line executable is `Vista.app/Contents/MacOS/vista`. If opening the browser fails, `vista web` still prints the address. Desktop and browser launches bind a new service to loopback by default; reusing a service keeps its listener. Standalone `vista serve` continues to listen on IPv4 interfaces unless `VISTA_HOST` restricts it; configure HTTPS with a reverse proxy.
 
-**When upgrading:** configuration and conversations stay in place. The old no-argument browser launch is now `vista web`; use `vista serve` for a foreground service.
+Replacing the executable does not remove the configuration and state directories.
 
 Connect a model provider in Settings before sending the first message. Supported models depend on the connected service and account.
 
 Closing the browser does not stop work. Closing a conversation stops its Worker and managed background work, while retaining its history; deleting it also removes its associated data. Restarting Vista records unfinished operations as interrupted and does not replay their side effects.
 
-About Vista provides service restart and port settings. Restart keeps conversations and the current port, then continues unfinished agent tasks from saved context; managed background processes stop. See [service controls](./docs/product.md#about-vista-and-service-controls) for details.
+About Vista provides service restart and port settings. Restart keeps conversations and the current port, and resumes eligible agent tasks from saved context. Managed background processes stop. See [service controls](./docs/product.md#about-vista-and-service-controls) for details.
 
 ## Build from source
 
-Building requires Go 1.26+, Node.js with native TypeScript support, npm, and Make. From the repository root:
+Building requires Go 1.26.1 or later, Node.js with native TypeScript support, npm, Python 3, and Make. From the repository root:
 
 ```sh
 make build

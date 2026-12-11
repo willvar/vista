@@ -18,7 +18,7 @@ from mobile_package import PREVIEW_TAG, mobile_version
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DESKTOP_TARGETS = ("linux/amd64", "linux/arm64", "windows/amd64", "darwin/amd64", "darwin/arm64")
+DESKTOP_TARGETS = ("linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64", "darwin/amd64", "darwin/arm64")
 
 
 def metadata(binary):

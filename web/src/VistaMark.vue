@@ -1,14 +1,17 @@
 <script setup lang="ts">
+import { ref, watch } from 'vue'
 import lightMark from './brand/mark-light.svg'
 import darkMark from './brand/mark-dark.svg'
 import activity from './brand/activity.svg?no-inline'
-defineProps<{ animated?: boolean }>()
+const props = defineProps<{ animated?: boolean }>()
+const ready = ref(false)
+watch(() => props.animated, () => { ready.value = false }, { flush: 'sync' })
 </script>
 
 <template>
   <span class="vista-mark" aria-hidden="true">
-    <img v-if="animated" class="vista-mark-activity" :src="activity" alt="" />
-    <template v-else>
+    <img v-if="animated" v-show="ready" class="vista-mark-activity" :src="activity" alt="" @load="ready = true" @error="ready = false" />
+    <template v-if="!animated || !ready">
       <img class="vista-mark-light" :src="lightMark" alt="" />
       <img class="vista-mark-dark" :src="darkMark" alt="" />
     </template>

@@ -5,10 +5,29 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Vista</title>
     <link rel="icon" type="image/svg+xml" href="/src/brand/favicon.svg">
-    <script>try{const p=localStorage.getItem('vista-appearance');document.documentElement.dataset.theme=p==='light'||p==='dark'?p:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}catch{document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}</script>
+    <link rel="preload" as="image" href="/src/brand/activity.svg?no-inline" media="(prefers-reduced-motion: no-preference)" fetchpriority="low">
+    <script>try{const p=localStorage.getItem('vista-appearance');document.documentElement.dataset.theme=p==='light'||p==='dark'?p:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}catch{document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}
+      // The native host allows this hashed bootstrap, not inline event attributes.
+      function revealBootArt(event) {
+        if (event.target.id !== 'vista-boot-art') return
+        const picture = event.target.parentElement
+        picture.previousElementSibling.hidden = true
+        picture.hidden = false
+      }
+      document.addEventListener('load', revealBootArt, true)
+      window.addEventListener('load', () => document.removeEventListener('load', revealBootArt, true), { once: true })
+    </script>
   </head>
   <body>
-    <div id="app">Loading Vista…</div>
+    <div id="app"><p class="state-sync-loading" role="status">
+      <span class="vista-startup-mark" aria-hidden="true">
+        <img src="/src/brand/favicon.svg" width="18" height="18" alt="">
+        <picture hidden>
+          <source media="(prefers-reduced-motion: no-preference)" srcset="/src/brand/loading.svg?no-inline">
+          <img id="vista-boot-art" src="/src/brand/favicon.svg" width="18" height="18" alt="">
+        </picture>
+      </span><span>Loading Vista…</span>
+    </p></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

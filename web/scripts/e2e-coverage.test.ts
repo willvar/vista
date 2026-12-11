@@ -23,6 +23,15 @@ test('local coverage includes consumers, staged/new specs and core smoke', () =>
   assert.ok(selection.test('desktop compaction.spec.ts scoped summary usage'))
   assert.equal(selection.test('desktop statistics.spec.ts unrelated totals'), false)
 })
+test('the entry document and brand marks select startup and cross-workspace activity checks', () => {
+  const art = ['appearance.spec.ts', 'state-sync.spec.ts', 'workspaces.spec.ts']
+  const imports = ['extension-import.spec.ts', 'layer-navigation.spec.ts', 'provider-import.spec.ts']
+  for (const path of ['web/src/VistaMark.vue', 'web/src/VistaStartupMark.vue']) {
+    assert.deepEqual(browserScope([path], [...art, ...imports]), { full: false, files: art })
+  }
+  assert.deepEqual(browserScope(['web/index.html'], [...art, ...imports]), { full: false, files: [...art, ...imports].sort() })
+})
+
 test('shared name ordering covers both session lists and connected providers', () => {
   const available = ['provider-setup.spec.ts', 'session-manager.spec.ts', 'session-sidebar.spec.ts', 'statistics.spec.ts']
   assert.deepEqual(browserScope(['internal/namesort/key.go'], available), { full: false, files: available.slice(0, 3) })
@@ -128,8 +137,8 @@ test('high-risk, native and unknown differences keep conservative coverage', () 
   assert.deepEqual(validationScope(['scripts/prepared_inputs.py'], files).native, nativeTargets)
   assert.deepEqual(validationScope(['.gitattributes'], files).native, nativeTargets)
   assert.deepEqual(validationScope(['desktop/service_tray.go'], files).native, nativeTargets)
-  assert.deepEqual(validationScope(['internal/platform/ownership_windows.go'], files).native, ['windows/amd64'])
-  assert.deepEqual(validationScope(['internal/platform/ownership_windows_arm64.go'], files).native, [])
+  assert.deepEqual(validationScope(['internal/platform/ownership_windows.go'], files).native, ['windows/amd64', 'windows/arm64'])
+  assert.deepEqual(validationScope(['internal/platform/ownership_windows_arm64.go'], files).native, ['windows/arm64'])
   assert.deepEqual(validationScope(['web/src/style.css'], files).native, [])
   assert.equal(validationScope(undefined, files).docsOnly, false)
   assert.equal(validationScope(undefined, files).deep, true)

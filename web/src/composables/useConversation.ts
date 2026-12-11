@@ -1383,7 +1383,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     selectedReasoning, reasoningChoices, canAttachImage, attachedImages, attachedPreviewURLs,
     selectedProcessingTier, processingTiers, chooseProcessingTier, modelOverrideKey, chooseModelOverride, canChooseModel, pendingModelLocked,
      pendingInputs, inputQueuePaused, pendingBusy, mutateInput, resumeInputs, compaction, compacting, compactionResult, contextUsage, canCompact, compactSession, manualCompacting, compactionRequestPending, continueAfterCompaction, fillContinueDraft,
-    draft, quotedTexts, quoteSelection, removeQuote, agentWorking, agentStatus, hasTaskDetails, recallLastUserMessage,
+    draft, beginDraftComposition: () => persisted?.beginComposition(), quotedTexts, quoteSelection, removeQuote, agentWorking, agentStatus, hasTaskDetails, recallLastUserMessage,
     synchronization, syncDiagnostics, snapshotReady, openingSessionId, viewRevision, resynchronize, renderFailure, setFollowLatest, inspectContextUsage,
     selectSession, clearSession, refreshConversation, loadOlderActivity, showRecentActivity, loadOlder, loadNewer, loadLatest, markRead,
     send, submitMessage, analyzingFailure, canAnalyzeFailure, analyzeFailure, canRetryFailure, retryFailure, submitQuestion, cancelExecution, readModelOutput, modelOutputLoading, modelOutputFailure,

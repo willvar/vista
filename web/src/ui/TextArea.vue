@@ -50,7 +50,10 @@ onMounted(() => {
   observer.observe(element)
 })
 onBeforeUnmount(() => observer?.disconnect())
-function update(event: Event) { emit('update:value', (event.target as HTMLTextAreaElement).value) }
+const text = computed({
+  get: () => props.value ?? '',
+  set: (value: string) => emit('update:value', value),
+})
 function focus(options?: FocusOptions & { cursor?: 'end' | 'start' }) {
   input.value?.focus(options)
   if (options?.cursor && input.value) {
@@ -62,6 +65,6 @@ defineExpose<TextAreaRef>({ focus, get input() { return input.value } })
 </script>
 
 <template>
-  <textarea ref="input" v-bind="$attrs" class="ui-input ui-textarea" :class="{ 'ui-input-error': status === 'error' }" :aria-invalid="status === 'error' || ($attrs['aria-invalid'] as AriaAttributes['aria-invalid'])" :value="value" :disabled="disabled" :rows="autoSize ? bounds.minRows ?? 1 : rows"
-    @input="update" @change="emit('change', $event)" />
+  <textarea ref="input" v-bind="$attrs" v-model="text" class="ui-input ui-textarea" :class="{ 'ui-input-error': status === 'error' }" :aria-invalid="status === 'error' || ($attrs['aria-invalid'] as AriaAttributes['aria-invalid'])" :disabled="disabled" :rows="autoSize ? bounds.minRows ?? 1 : rows"
+    @input="($event as InputEvent).isComposing && resize()" @change="emit('change', $event)" />
 </template>

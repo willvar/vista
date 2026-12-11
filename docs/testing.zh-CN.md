@@ -62,54 +62,13 @@ Make 在 `.vista/test-state/bin` 构建隔离测试产物，使用独立配置�
 
 ## GitHub 构建与发布
 
-[`validate.yml`](../.github/workflows/validate.yml) 在推送 `main` 时自动反馈 Go／前端和浏览器冒烟结果。
-PR 还对实际受测的合并结果验证受影响的浏览器场景和原生目标。
-差异不可用时保守选测；确认仅改文档时不运行产品任务。
-`Merge gate` 要求已选任务通过；`Fast CI` 不能单独作为合入或发布证据。
-用 `@mobile-only`、`@desktop-only` 在选测前声明适用视口；必测跳过、缺失或重试通过都不算通过。
+[`validate.yml`](../.github/workflows/validate.yml) 对 `main` 的推送运行 Go／前端检查和固定浏览器冒烟。对 PR，`Merge gate` 要求受测合并结果上的选定浏览器场景和原生目标通过。`Fast CI` 单独通过不构成候选认证。
 
-推送 `build/windows/vMAJOR.MINOR.PATCH` 分支会运行 Windows x86-64 原生检查，无需提交完整发行候选。iOS 真机包和模拟器检查使用 `build/ios/vMAJOR.MINOR.PATCH`；两种分支都不发布版本。
+候选把一个提交和版本与六个桌面包、两份待签名 APK、一份未配置描述文件的 IPA 及验证清单绑定。浏览器分片使用 Linux amd64 包解出的可执行文件。原生窗口和托盘检查需要桌面会话。打包报告记录架构、可执行文件元数据及包内容；原生报告还记录实际执行的运行检查。
 
-候选验证精确 SHA 和版本，不触发发布。它要求 Go、前端和竞态检查、四个浏览器分片、五个桌面包（Linux x86-64 和 ARM64、Windows x86-64、macOS Intel 和 Apple Silicon）、两份分架构 Android 待签名包和一个待自签 iOS 真机 IPA。移动任务使用同一提交、同一次运行生成的前端。未签名真机 IPA 构建后即可取回用于侧载测试；候选仍须通过模拟器检查并另行完成真机验收。
-浏览器分片使用 Linux amd64 候选包解出的可执行文件，不重新构建。
-正式候选的 macOS arm64 作业还会构建 iPhoneOS 包并运行 iOS 模拟器检查，不额外申请第二台 Apple Silicon runner。独立 iOS 预览沿用同一组步骤。
-Linux 服务检查先于桌面准备执行；托盘和窗口仍需真实桌面验收。
-确认是环境预检失败才补跑未完成任务；产品断言失败必须修复，不能靠重跑抹掉。
+`scripts/ci_release.py --verify-inputs` 检查候选输入。`--sign-mobile` 使用本地 Android 签名身份签署已验证的 APK。`--accept-mobile` 检查最终移动文件与绑定该候选的恢复记录。`--verify-bundle` 检查最终清单和 `SHA256SUMS`。
 
-也可使用独立的 Linux amd64 构建机。在隔离环境准备与工作流一致的 Go 和 Node 版本、JDK 21+、Android 平台 36、Build Tools 37.0.0 和 NDK 28.2.13676358，然后在干净的检出目录执行：
-
-```sh
-python3 -B scripts/prepared_inputs.py build --version "$version" --source "$(git rev-parse HEAD)" --archive /path/outside/checkout/inputs.zip
-```
-
-把 ZIP 放到已批准的私有中转位置，将短期、只读、无需跳转的 HTTPS 下载地址保存为仓库 secret `VISTA_BUILD_INPUTS_URL`，并在下方触发命令追加 `-f prepared_sha256=<打印的清单 SHA-256>`。不要把地址或签名身份放进触发参数。原生 runner 解包 Linux 和 Windows 产物后执行原有检查；浏览器使用同一份 Linux amd64 可执行文件，Android 校验两份未签名 APK。接收时对比云端独立构建的前端，认证时再逐项与固定清单比对每份文件的哈希。选择外部构建后不会回退为重编。Apple 构建、Android 本地签名、真机验收要求不变；中转 ZIP 不等于已认证发行包。
-
-提交候选，运行通过后保存 `candidate-bundle`：
-
-```sh
-source=$(git rev-parse HEAD)
-version=vMAJOR.MINOR.PATCH
-gh workflow run validate.yml --ref <branch> -f source="$source" -f release_version="$version"
-bundle=.vista/ci/release-$version
-gh run download <candidate-run-id> -n candidate-bundle -D "$bundle"
-python3 scripts/ci_release.py --verify-inputs --source "$source" --version "$version" --output "$bundle"
-python3 scripts/ci_release.py --sign-mobile "$identity" --source "$source" --version "$version" --output "$bundle"
-python3 scripts/ci_release.py --accept-mobile "$device_evidence" --source "$source" --version "$version" --output "$bundle"
-python3 scripts/ci_release.py --verify-bundle --source "$source" --version "$version" --output "$bundle"
-```
-
-`--sign-mobile` 只在受控本地环境执行，要求 Android Build Tools 37.0.0、支持 ML-DSA 的 JDK，以及含正式密钥库、公开指纹和两份签名沿革的私有目录。口令通过交互或私有标准输入提供，不放在命令行。签名前先核对独立的 Actions 清单、源码提交签名和 APK 输入；正式密钥不进入 CI。发布前保管人需确认加密密钥库、沿革及单独保存的口令可以离机恢复。
-
-`--accept-mobile` 接收 JSON：`source`、`version`、字符串 `run`、布尔值 `offlineRecoveryConfirmed` 和 `targets`。每个目标记录提供给测试者的原文件 `sha256`（IPA 指自签前的下载文件）、`environment`，以及实际完成的 `passed` 项目（名称见 `scripts/ci_mobile.py` 的 `DEVICE_CHECKS`）。不要写入私人设备标识。ARM64 APK 和 IPA 需要真机验收；amd64 APK 需要 Android 11 与 17 模拟器验收。签名发布说明须包含 `The iOS IPA requires your own signing identity.`。仅有 CI 待签名产物不能直接发布。
-
-把 `Vista-Candidate-SHA256: <输出的哈希>` 作为签名注释标签的最后一段，再推标签并发布保存的原包：
-
-```sh
-python3 scripts/ci_release.py --publish willvar/vista --source "$source" --version "$version" --output "$bundle"
-```
-
-发布核对标签、源码、继承关系和哈希，不构建、不测试、不访问 Actions。
-九个附件校验完才公开草稿；中断后可续传同一草稿，不覆盖附件。
+发布命令的 `--source` 为完整提交 SHA，`--version` 为发布标签，`--output` 为候选包目录。`--publish OWNER/REPO` 要求签名注释标签通过 `Vista-Candidate-SHA256` 绑定最终清单。发布工具使用已经验证的压缩包，不重新构建或覆盖已有附件。
 
 ## 目标平台应用检查
 

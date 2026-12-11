@@ -42,6 +42,18 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
   // Writes can outlive a conversation view, but not its workspace.
   const writeLifetime = new AbortController()
   let readView = new AbortController()
+  // Native preedit isn't a draft revision. Don't advance the saved base under it:
+  // cancellation may accept the remote draft, while a commit must detect conflicts.
+  let composing: { key: string; refreshPending: boolean } | undefined
+  function beginComposition() {
+    const hold = { key: currentKey.value, refreshPending: false }
+    composing = hold
+    return () => {
+      if (composing !== hold) return
+      composing = undefined
+      if (hold.refreshPending && !entry(hold.key).dirty) void refresh(hold.key)
+    }
+  }
   const readSignal = (caller?: AbortSignal) => caller ? AbortSignal.any([readView.signal, caller]) : readView.signal
 
   function entry(key: string) {
@@ -82,12 +94,18 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
     if (disposed || currentKey.value !== key) return
     const signal = readSignal(caller)
     const e = entry(key)
+    const blocked = () => {
+      if (signal.aborted || e.dirty) return true
+      if (composing?.key !== key) return false
+      composing.refreshPending = true
+      return true
+    }
     await serialize(e, async () => {
-      if (signal.aborted || e.dirty) return
+      if (blocked()) return
       try {
         const pending = !e.current ? readPending(pendingDraftKey(key)) : undefined
         const candidate = await get(key, signal)
-        if (signal.aborted || e.dirty) return
+        if (blocked()) return
         if ((e.sentThrough !== undefined && candidate.revision <= e.sentThrough) || (e.saved?.revision === candidate.revision && e.current)) {
           status(key, 'idle')
           return
@@ -105,7 +123,7 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
           return file
         }))
         files.push(...((pending?.revision === candidate.revision ? pending.paths : undefined) ?? candidate.paths ?? []).map(nativeAttachment))
-        if (signal.aborted || e.dirty) return
+        if (blocked()) return
         e.saved = candidate
         const matches = pending?.text === candidate.text && JSON.stringify(pending?.quote || null) === JSON.stringify(candidate.quote || null)
           && (pending?.paths === undefined || JSON.stringify(pending.paths) === JSON.stringify(candidate.paths ?? []))
@@ -150,6 +168,7 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
     if (disposed) return
     readView.abort()
     readView = new AbortController()
+    if (key !== currentKey.value) composing = undefined
     currentKey.value = key
     const e = entry(key)
     phase.value = e.phase
@@ -257,8 +276,9 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
       throw Error('Draft could not be retained when switching workspaces')
     }
   }
-  return { phase, change, select, refresh, save, sent, flush, dispose: () => {
+  return { phase, beginComposition, change, select, refresh, save, sent, flush, dispose: () => {
     disposed = true
+    composing = undefined
     writeLifetime.abort()
     readView.abort()
     for (const e of entries.values()) clearTimeout(e.timer)

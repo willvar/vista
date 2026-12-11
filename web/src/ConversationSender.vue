@@ -24,7 +24,13 @@ const { draft, quotedTexts, removeQuote, agentWorking, editingMessage, editingHi
 const sender = ref<SenderRef | null>(null)
 const composing = ref(false)
 const inputEdited = ref(false)
-watch(() => selected.value?.id, () => { composing.value = false; inputEdited.value = false }, { flush: 'sync' })
+let finishDraftComposition: (() => void) | undefined
+function finishComposition() {
+  composing.value = false
+  finishDraftComposition?.()
+  finishDraftComposition = undefined
+}
+watch(() => selected.value?.id, () => { finishComposition(); inputEdited.value = false }, { flush: 'sync' })
 const questionComposer = useQuestionComposer(() => selected.value, () => {
   const input = sender.value?.input
   return composing.value || !!input && (document.activeElement === input && inputEdited.value
@@ -55,14 +61,16 @@ watch([activeInputKey, sender, mobileSessionsOpen, workspacePath], async ([id, c
   }
 }, { immediate: true, flush: 'post' })
 watch([() => selected.value?.id, quotedTexts], async ([id, quotes], previous) => {
-  if (!inputViewKey.value) return
-  const prior = previous?.[1] || []
-  const added = previous?.[0] === id && quotes.some(quote => !prior.some(item => item.id === quote.id))
+  if (!inputViewKey.value || composing.value || previous[0] !== id) return
+  const prior = previous[1]
+  // Editing text can reformat quote hints without adding or removing a quote.
+  if (quotes.length === prior.length && quotes.every((quote, i) => quote.id === prior[i]?.id)) return
+  const added = quotes.some(quote => !prior.some(item => item.id === quote.id))
   // Restoring an existing quote draft must not override an explicit answer mode.
   if (added && pendingQuestion.value) questionComposer.showText()
   const inputKey = inputViewKey.value
   await nextTick()
-  if (activeInputKey.value === inputKey && quotedTexts.value === quotes) sender.value?.focus({ cursor: 'end', preventScroll: true })
+  if (!composing.value && activeInputKey.value === inputKey && quotedTexts.value === quotes) sender.value?.focus({ cursor: 'end', preventScroll: true })
 }, { flush: 'post' })
 watch(editingMessage, async message => {
   if (!message || !inputViewKey.value) return
@@ -151,10 +159,15 @@ const sendButtonLabel = computed(() => agentWorking.value && !draft.value.trim()
 const sendButtonText = computed(() => t(agentWorking.value && !draft.value.trim() && !attachedImages.value.length ? 'stopResponse' : busy.value ? 'sendingMessage' : 'send'))
 let compositionEndedAt = -Infinity
 function trackInput(event: Event) { if (event.target === sender.value?.input) inputEdited.value = true }
-function compositionStart(event: CompositionEvent) { if (event.target === sender.value?.input) composing.value = true }
-function compositionEnd(event: CompositionEvent) {
-  if (event.target !== sender.value?.input) return
-  composing.value = false; compositionEndedAt = performance.now()
+function compositionStart(event: CompositionEvent) {
+  if (event.target !== sender.value?.input || composing.value) return
+  composing.value = true
+  finishDraftComposition = conversation.beginDraftComposition()
+}
+function compositionEnd(event: Event) {
+  if (event.target !== sender.value?.input || !composing.value) return
+  compositionEndedAt = performance.now()
+  finishComposition()
 }
 function notifySend() {
   if (busy.value || (!draft.value.trim() && !attachedImages.value.length)) return
@@ -206,6 +219,7 @@ onMounted(() => {
   for (const [type, listener] of Object.entries(fileDragListeners)) window.addEventListener(type, listener as EventListener, true)
 })
 onUnmounted(() => {
+  finishComposition()
   smallViewport.removeEventListener('change', updateSenderMedia)
   touchPointer.removeEventListener('change', updateSenderMedia)
   window.removeEventListener('vista:paths-dropped', receivePathDrop)
@@ -220,7 +234,7 @@ onUnmounted(() => {
             <span>{{ t('configureModelToStart') }}</span><IconArrowRight aria-hidden="true" />
           </router-link>
         </div>
-        <Sender v-else-if="modelsReady" ref="sender" v-model:value="draft" :class="[senderClass, { 'sender-card-with-status': !!$slots.execution, 'sender-card-answering': answering }]" :content-active="answering" :data-composer-mode="answering ? 'answers' : pendingQuestion ? 'text' : 'message'" :auto-size="senderAutoSize" :disabled="senderDisabled" :loading="busy || agentWorking && !draft.trim() && !attachedImages.length" :placeholder="senderPlaceholder" :aria-label="t('sendMessage')" :enter-key-hint="touchFirst ? 'enter' : undefined" :on-key-down="senderKeyDown" @input.capture="trackInput" @compositionstart.capture="compositionStart" @compositionend.capture="compositionEnd" @paste="pasteMessageImages">
+        <Sender v-else-if="modelsReady" ref="sender" v-model:value="draft" :class="[senderClass, { 'sender-card-with-status': !!$slots.execution, 'sender-card-answering': answering }]" :content-active="answering" :data-composer-mode="answering ? 'answers' : pendingQuestion ? 'text' : 'message'" :auto-size="senderAutoSize" :disabled="senderDisabled" :loading="busy || agentWorking && !draft.trim() && !attachedImages.length" :placeholder="senderPlaceholder" :aria-label="t('sendMessage')" :enter-key-hint="touchFirst ? 'enter' : undefined" :on-key-down="senderKeyDown" @input.capture="trackInput" @compositionstart.capture="compositionStart" @compositionend="compositionEnd" @change="compositionEnd" @paste="pasteMessageImages">
           <template #header>
           <router-link v-if="!selectedModel && !agentWorking" class="sender-setup" :to="{ name: 'settings', query: modalQuery() }">{{ t('configureModelToStart') }}<IconArrowRight aria-hidden="true" /></router-link>
           <div v-if="$slots.execution" class="sender-status"><slot name="execution" /></div>

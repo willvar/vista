@@ -56,13 +56,15 @@ const groups: Record<string, string[]> = {
   schedules: ['schedules'],
   sidebar: ['schedules', 'workspaces', 'drawer-swipe', 'sidebar-width', 'settings-navigation'],
   desktopCaption: ['modal-header'],
+  brand: ['state-sync', 'appearance', 'workspaces'],
+  hostCapabilities: ['provider-import', 'extension-import', 'layer-navigation'],
 }
 const consumers: [RegExp, string[]][] = [
   [/^web\/src\/AppProvider\.vue$/, ['controls']],
   [/^web\/src\/composables\/serviceDrafts\.ts$/, ['conversation']],
   [/^web\/src\/DesktopTitlebar\.vue$/, ['desktopCaption']],
   [/^web\/src\/(?:MessageUsage\.vue|ui\/replyUsagePreferences\.ts|pages\/SettingsPage\.vue)$|^internal\/store\/reply_timing\.go$/, ['replyUsage']],
-  [/^web\/(?:index\.html|src\/(?:VistaMark\.vue|VistaStartupMark\.vue|brand\/))/, ['state-sync', 'appearance', 'about']],
+  [/^web\/(?:index\.html|src\/(?:VistaMark\.vue|VistaStartupMark\.vue|brand\/))/, ['brand', 'about']],
   [/^web\/src\/(?:pages\/ConversationPage\.vue|composables\/useWorkspace\.ts)$/, ['conversation', 'sessions', 'sidebar']],
   [/^internal\/(?:provider\/(?:reasoning_controls|session_reasoning|omp_catalog(?:_update)?)\.go|modelcatalog\/custom_model_metadata\.go)$/, ['models', 'about', 'conversation']],
   [/^web\/src\/composables\/routeLayers\.ts$|^web\/e2e\/controls\/LayerNavigation\.vue$/, ['navigation', 'about', 'models', 'skills', 'network', 'search', 'mcp', 'personalization']],
@@ -71,7 +73,7 @@ const consumers: [RegExp, string[]][] = [
   [/^internal\/(?:server\/resource_storage|store\/images)\.go$/, ['about', 'conversation']],
   [/^internal\/(?:schedule\/|(?:server|store)\/schedules\.go$)|^web\/src\/(?:Schedule(?:Settings|ClockInput|DateTimeInput)\.vue|state\/scheduleTiming\.ts|pages\/(?:Schedules|Settings)Page\.vue)$/, ['schedules']],
   [/^web\/src\/state\/clientRuntime\.ts$/, ['about']],
-  [/^web\/(?:index\.html|src\/(?:state\/hostCapabilities\.ts|pages\/SettingsPage\.vue))$|^internal\/server\/frontend\.go$/, ['provider-import', 'extension-import', 'layer-navigation']],
+  [/^web\/(?:index\.html|src\/(?:state\/hostCapabilities\.ts|pages\/SettingsPage\.vue))$|^internal\/server\/frontend\.go$/, ['hostCapabilities']],
   [/^web\/src\/(?:App|WorkspaceMenu|WorkspaceManager)\.vue$/, ['sidebar']],
   [/^web\/src\/(?:SessionSortMenu\.vue|composables\/useSidebarSessions\.ts)$|^sdk\/src\/sessionPages\.ts$/, ['sessions', 'sidebar']],
   [/^internal\/server\/(?:workspaces|workspace_delete)\.go$|^web\/src\/(?:Workspace(?:Menu|Manager)\.vue|client\/workspaceScope\.|ui\/workspaceIcons\.ts)/, ['sessions', 'models', 'about', 'navigation']],
@@ -120,7 +122,7 @@ export function documentationPath(path: string) {
   return /^README(?:\.zh-CN)?\.md$|^docs\/.+\.(?:md|png)$/.test(path)
 }
 
-export const nativeTargets = ['linux/amd64', 'linux/arm64', 'windows/amd64', 'darwin/amd64', 'darwin/arm64']
+export const nativeTargets = ['linux/amd64', 'linux/arm64', 'windows/amd64', 'windows/arm64', 'darwin/amd64', 'darwin/arm64']
 
 export function validationScope(paths: readonly string[] | undefined, available: readonly string[]) {
   const docsOnly = paths !== undefined && paths.every(documentationPath)
