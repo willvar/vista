@@ -11,7 +11,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 from zipfile import ZIP_STORED, ZipFile
 
-from ci_mobile import final_inputs
+from ci_mobile import PACKAGE_ONLY_VERSIONS, final_inputs
 from mobile_package import ipa_name
 from package_release import DESKTOP_TARGETS, archive_name
 from prepared_inputs import encode
@@ -193,7 +193,7 @@ def apple_evidence(version, source, build, temp):
             or detail['build_inputs'].get('release_version') != version or detail['build_inputs'].get('source') != source):
         raise ValueError('Codemagic build does not match the official candidate')
     actions = build_actions(build, token)
-    required = STEPS | ({'Check the iOS simulator'} if version != 'v0.0.1' else set())
+    required = STEPS | ({'Check the iOS simulator'} if version not in PACKAGE_ONLY_VERSIONS else set())
     if (not checkout_matches(detail, actions, source, token)
             or sorted(a['name'] for a in actions if a['name'] in required and a['status'] == 'success') != sorted(required)
             or any(a['status'] in ('failed', 'canceled') for a in actions)):

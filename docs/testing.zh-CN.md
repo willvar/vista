@@ -68,7 +68,7 @@ Make 在 `.vista/test-state/bin` 构建隔离测试产物，使用独立配置�
 
 发布时由本机 Linux 构建全部桌面包，并在送测前签好 macOS 和 Android 包。GitHub 独立验证同一批文件，不重新构建或签名。手动启动的 [Codemagic 工作流](../codemagic.yaml) `release-apple` 构建 IPA。两端使用相同的完整签名提交 `source` 和版本 `release_version`。日常 PR 检查不变。云端不发布版本，也不持有 Android 签名密钥。
 
-在该提交的干净工作树运行 `scripts/prepared_inputs.py build --source "$source" --version "$version" --archive "$transfer" --android-identity "$identity" --macos-signer "$rcodesign"`。将 Actions 密钥项 `VISTA_BUILD_INPUTS_URL` 设为传输包的短期私有 HTTPS 链接，以工具打印的 `prepared_sha256` 启动 `validate.yml`。GitHub 核对清单、文件哈希及独立构建的前端。`v0.0.1` 在 Linux 上检查 Windows ARM64 压缩包；Android 和 iOS 只要求产物校验，不要求设备或模拟器结果。
+在该提交的干净工作树运行 `scripts/prepared_inputs.py build --source "$source" --version "$version" --archive "$transfer" --android-identity "$identity" --macos-signer "$rcodesign"`。将 Actions 密钥项 `VISTA_BUILD_INPUTS_URL` 设为传输包的短期私有 HTTPS 链接，以工具打印的 `prepared_sha256` 启动 `validate.yml`。GitHub 核对清单、文件哈希及独立构建的前端。`v0.0.1` 在 Linux 上检查 Windows ARM64 压缩包。`v0.0.1` 和 `v0.0.2` 的 Android 与 iOS 只要求产物校验，不要求设备或模拟器结果。
 
 在该提交的干净工作树中汇总双来源输入：
 
@@ -78,7 +78,7 @@ python3 scripts/ci_release.py --assemble "$GITHUB_RUN_ID" --apple-build "$CM_BUI
 
 输出目录必须尚不存在。本机使用已认证的 `gh`，并将 `VISTA_CODEMAGIC_APP_ID` 设为可信 Vista 应用 ID。Codemagic 读取凭据只保存在本机（`CODEMAGIC_API_TOKEN` 或仅所有者可读的 `~/.config/codemagic/token`）。工具核对官方仓库、两端执行记录、必需步骤、相同的内嵌前端及产物哈希。汇总和验收时从两端独立读取回执；公开发布只核对已保存的候选包，不访问构建服务。
 
-`scripts/ci_release.py --verify-inputs` 检查候选输入。`--accept-mobile` 核对已签好的 APK、IPA 及对应候选记录，不改动任何文件。`v0.0.1` 的记录只包含 `source`、`version` 和 `run`，不要求设备验收回执。`--verify-bundle` 检查最终清单和 `SHA256SUMS`。
+`scripts/ci_release.py --verify-inputs` 检查候选输入。`--accept-mobile` 核对已签好的 APK、IPA 及对应候选记录，不改动任何文件。`v0.0.1` 和 `v0.0.2` 的记录只包含 `source`、`version` 和 `run`，不要求设备验收回执。`--verify-bundle` 检查最终清单和 `SHA256SUMS`。
 
 发布命令的 `--source` 为完整提交 SHA，`--version` 为发布标签，`--output` 为候选包目录。`--publish OWNER/REPO` 要求签名注释标签通过 `Vista-Candidate-SHA256` 绑定最终清单。发布工具使用已经验证的压缩包，不重新构建或覆盖已有附件。
 

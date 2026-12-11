@@ -68,7 +68,7 @@ A candidate binds one commit and version to six desktop archives, two locally si
 
 For a release dispatch, the local Linux builder creates all desktop archives and signs macOS and Android packages before verification. GitHub independently verifies those files without rebuilding or re-signing them. The manual [Codemagic workflow](../codemagic.yaml) `release-apple` builds the IPA. Both receive the same full signed `source` and `release_version`. Ordinary pull-request checks are unchanged. No cloud workflow publishes or holds the Android signing identity.
 
-Build from that clean commit with `scripts/prepared_inputs.py build --source "$source" --version "$version" --archive "$transfer" --android-identity "$identity" --macos-signer "$rcodesign"`. Set the Actions secret `VISTA_BUILD_INPUTS_URL` to a short-lived private HTTPS link for the transfer archive and dispatch `validate.yml` with the printed `prepared_sha256`. GitHub verifies the manifest and its file digests against an independently built frontend. For `v0.0.1`, Windows ARM64 is verified as an archive on Linux; Android and iOS require package checks, not device or simulator results.
+Build from that clean commit with `scripts/prepared_inputs.py build --source "$source" --version "$version" --archive "$transfer" --android-identity "$identity" --macos-signer "$rcodesign"`. Set the Actions secret `VISTA_BUILD_INPUTS_URL` to a short-lived private HTTPS link for the transfer archive and dispatch `validate.yml` with the printed `prepared_sha256`. GitHub verifies the manifest and its file digests against an independently built frontend. For `v0.0.1`, Windows ARM64 is verified as an archive on Linux. For `v0.0.1` and `v0.0.2`, Android and iOS require package checks, not device or simulator results.
 
 From a clean checkout of that commit, assemble the provider inputs with:
 
@@ -78,7 +78,7 @@ python3 scripts/ci_release.py --assemble "$GITHUB_RUN_ID" --apple-build "$CM_BUI
 
 The output directory must be new. Use an authenticated `gh` client and set `VISTA_CODEMAGIC_APP_ID` to the trusted Vista application ID. Keep Codemagic read access local (`CODEMAGIC_API_TOKEN` or the owner-only file `~/.config/codemagic/token`). The verifier checks the official repository, runs, required steps, matching embedded frontend and artifact digests. Assembly and acceptance read the independent receipts from both providers; publication verifies the saved bundle without calling either build service.
 
-`scripts/ci_release.py --verify-inputs` checks the candidate input bundle. `--accept-mobile` checks the already signed APKs, the IPA, and their candidate record without changing any of them. For `v0.0.1`, the record contains only `source`, `version`, and `run`; no device receipts are required. `--verify-bundle` checks the final manifest and `SHA256SUMS`.
+`scripts/ci_release.py --verify-inputs` checks the candidate input bundle. `--accept-mobile` checks the already signed APKs, the IPA, and their candidate record without changing any of them. For `v0.0.1` and `v0.0.2`, the record contains only `source`, `version`, and `run`; no device receipts are required. `--verify-bundle` checks the final manifest and `SHA256SUMS`.
 
 The release commands use `--source` for the full commit SHA, `--version` for the release tag, and `--output` for the bundle directory. `--publish OWNER/REPO` requires a signed annotated tag bound to the final manifest by `Vista-Candidate-SHA256`. It reads the verified archives without rebuilding or overwriting release attachments.
 

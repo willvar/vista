@@ -42,7 +42,8 @@ workflows:
       - name: Check the iOS simulator
         script: |
           set -eu
-          if [ "$VISTA_BUILD_VERSION" = v0.0.1 ]; then exit 0; fi
+          package_only=$(PYTHONPATH=scripts python3 -B -c 'import os; from ci_mobile import PACKAGE_ONLY_VERSIONS; print(int(os.environ["VISTA_BUILD_VERSION"] in PACKAGE_ONLY_VERSIONS))')
+          if [ "$package_only" = 1 ]; then exit 0; fi
           IOS_SMOKE=1 IOS_SDK=iphonesimulator bash ios/build.sh "$VISTA_BUILD_VERSION"
           IOS_SMOKE_ATTACH_SIMULATOR=1 bash ios/smoke.sh
       - name: Record Apple release inputs

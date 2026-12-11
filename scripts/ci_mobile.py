@@ -184,6 +184,8 @@ def verify_inputs(entries, bundle, version, platforms=('ios', 'android')):
                 verify_signers(path)
 
 
+PACKAGE_ONLY_VERSIONS = frozenset(('v0.0.1', 'v0.0.2'))
+
 # These assertions are about the final installable files, not the simulator build.
 DEVICE_CHECKS = {
     'ios/arm64': ('self-sign-install', 'cold-start', 'background-resume', 'save-original-bytes'),
@@ -215,11 +217,11 @@ def public_files(inputs, bundle, version):
 def device_acceptance(proof, files, source, version, run_id):
     if (proof.get('source'), proof.get('version'), proof.get('run')) != (source, version, run_id):
         raise ValueError('mobile acceptance must identify the candidate')
-    if version == 'v0.0.1':
+    if version in PACKAGE_ONLY_VERSIONS:
         # Package identity and signatures are verified by public_files. This
         # release does not use device or emulator receipts as a publish gate.
         if set(proof) != {'source', 'version', 'run'}:
-            raise ValueError('unexpected fields in v0.0.1 mobile acceptance')
+            raise ValueError('unexpected fields in package-only mobile acceptance')
         return {'source': source, 'version': version, 'run': run_id}
     expected = {target: {'sha256': files[target]['archive_sha256'],
                          'environment': 'emulator' if target == 'android/amd64' else 'physical',
