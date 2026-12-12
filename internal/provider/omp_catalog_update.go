@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -133,12 +134,22 @@ func decodeOMPSourceCatalog(data []byte, revision string) (*OMPCatalogSnapshot, 
 				return nil, errors.New("OMP model identity does not match its catalog entry")
 			}
 			model.ReasoningOptions = nil // Explicit controls belong to models.dev.
-			// OMP may supply aliases for unserved requested levels. Vista does
-			// not offer or translate those aliases; keep the declared policy.
 			if thinking := model.Thinking; thinking != nil {
-				for effort := range thinking.EffortMap {
-					if !slices.Contains(thinking.Efforts, effort) {
-						delete(thinking.EffortMap, effort)
+				// Skip OMP aliases for undeclared levels. Check the published policy
+				// before omitting unsupported levels and their dependent metadata.
+				maps.DeleteFunc(thinking.EffortMap, func(effort, _ string) bool {
+					return !slices.Contains(thinking.Efforts, effort)
+				})
+				if err := validateOMPThinking(thinking, validCatalogEffortName); err != nil {
+					return nil, err
+				}
+				thinking.Efforts = slices.DeleteFunc(thinking.Efforts, func(effort string) bool { return !validEffortValue(effort) })
+				if len(thinking.Efforts) == 0 {
+					model.Thinking = nil
+				} else {
+					maps.DeleteFunc(thinking.EffortMap, func(effort, _ string) bool { return !validEffortValue(effort) })
+					if !validEffortValue(thinking.DefaultLevel) {
+						thinking.DefaultLevel = ""
 					}
 				}
 			}

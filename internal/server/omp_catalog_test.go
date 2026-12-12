@@ -144,6 +144,9 @@ func TestFirstCatalogDownloadRestoresSavedModel(t *testing.T) {
 
 func TestOMPCatalogAPIUpdatesLiveModelsAndPersistsWithoutChangingConnections(t *testing.T) {
 	app := catalogUpdateTestApp(t)
+	omp := strings.Replace(updatedCatalogSource, `"low","max"`, `"persistent"`, 1)
+	modelsDev := strings.Replace(updatedModelsDevSource, `"low","max"`, `"low","max","persistent"`, 1)
+	app.ompCatalogClient = catalogTestClientWithModelsDev(omp, modelsDev)
 	before := map[string][]byte{}
 	for _, name := range []string{configstore.Filename, configstore.KeyFilename} {
 		data, err := os.ReadFile(filepath.Join(app.configDir, name))
@@ -155,10 +158,10 @@ func TestOMPCatalogAPIUpdatesLiveModelsAndPersistsWithoutChangingConnections(t *
 	response := httptest.NewRecorder()
 	app.ompCatalog(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
 	var result struct {
-		provider.OMPCatalogInfo
+		modelCatalogInfo
 		Changed bool `json:"changed"`
 	}
-	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != 200 || !result.Changed || result.ModelCount != 3 || result.UpdatedAt == "" || result.ModelsDevRevision == "" {
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != 200 || !result.Changed || result.ModelCount != 3 || result.UpdatedAt == "" || result.ModelsDevRevision == "" || result.CheckError != "" {
 		t.Fatalf("update result: %d %s (%v)", response.Code, response.Body, err)
 	}
 	models := app.modelsSnapshot().Public()
@@ -192,7 +195,7 @@ func TestOMPCatalogAPIUpdatesLiveModelsAndPersistsWithoutChangingConnections(t *
 	}
 	// models.dev can change independently of OMP. Its version must participate in
 	// activation, persistence and refreshing an existing connection's inventory.
-	app.ompCatalogClient = catalogTestClientWithModelsDev(updatedCatalogSource, strings.Replace(updatedModelsDevSource, `"context":200000`, `"context":300000`, 1))
+	app.ompCatalogClient = catalogTestClientWithModelsDev(omp, strings.Replace(modelsDev, `"context":200000`, `"context":300000`, 1))
 	response = httptest.NewRecorder()
 	app.ompCatalog(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
 	if response.Code != 200 || !strings.Contains(response.Body.String(), `"changed":true`) || provider.CurrentOMPCatalog().Info().Revision != result.Revision || provider.CurrentOMPCatalog().Info().ModelsDevRevision == result.ModelsDevRevision {

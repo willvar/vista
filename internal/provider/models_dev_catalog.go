@@ -305,16 +305,13 @@ func decodeModelsDevCatalog(data []byte) (*modelsDevCatalog, error) {
 			model := OMPModel{Name: raw.Name, API: api, Input: raw.Modalities.Input, Reasoning: raw.Reasoning,
 				ContextWindow: raw.Limit.Context, MaxTokens: raw.Limit.Output, SupportsTools: raw.Tools, Output: raw.Modalities.Output}
 			if model.Reasoning {
-				model.ReasoningOptions = cloneReasoningOptions(raw.ReasoningOptions)
-				for i := range model.ReasoningOptions {
-					for j, value := range model.ReasoningOptions[i].Values {
-						if value == "" || value == "null" {
-							model.ReasoningOptions[i].Values[j] = "default"
-						}
-					}
+				options, err := modelsDevReasoningOptions(raw.ReasoningOptions)
+				if err != nil {
+					return nil, fmt.Errorf("invalid models.dev catalog: %w", err)
 				}
+				model.ReasoningOptions = options
 				var efforts []string
-				for _, option := range raw.ReasoningOptions {
+				for _, option := range options {
 					if option.Type == "effort" {
 						for _, value := range option.Values {
 							if validEffortValue(value) && !slices.Contains(efforts, value) {

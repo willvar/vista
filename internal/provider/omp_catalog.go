@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 	"sync/atomic"
 
 	modelcfg "vista/internal/model"
@@ -137,23 +138,8 @@ func validateCatalogModels(providers map[string]map[string]OMPModel, modelCount 
 				return errors.New("invalid OMP model limits")
 			}
 			if model.Thinking != nil {
-				if model.Thinking.Mode == "" || len(model.Thinking.Mode) > 64 || len(model.Thinking.Efforts) == 0 || len(model.Thinking.Efforts) > 16 {
-					return errors.New("invalid OMP thinking policy")
-				}
-				efforts := map[string]bool{}
-				for _, effort := range model.Thinking.Efforts {
-					if !validEffortValue(effort) || efforts[effort] {
-						return errors.New("invalid OMP thinking effort")
-					}
-					efforts[effort] = true
-				}
-				if model.Thinking.DefaultLevel != "" && !efforts[model.Thinking.DefaultLevel] {
-					return errors.New("invalid OMP default thinking effort")
-				}
-				for effort, wire := range model.Thinking.EffortMap {
-					if !efforts[effort] || wire == "" || len(wire) > 64 {
-						return errors.New("invalid OMP thinking effort map")
-					}
+				if err := validateOMPThinking(model.Thinking, validEffortValue); err != nil {
+					return err
 				}
 			}
 			if err := validateReasoningOptions(model.ReasoningOptions); err != nil {
@@ -166,6 +152,32 @@ func validateCatalogModels(providers map[string]map[string]OMPModel, modelCount 
 		return errors.New("OMP model count does not match snapshot")
 	}
 	return nil
+}
+
+func validateOMPThinking(thinking *OMPThinking, validEffort func(string) bool) error {
+	if thinking.Mode == "" || len(thinking.Mode) > 64 || len(thinking.Efforts) == 0 || len(thinking.Efforts) > 16 {
+		return errors.New("invalid OMP thinking policy")
+	}
+	efforts := map[string]bool{}
+	for _, effort := range thinking.Efforts {
+		if !validEffort(effort) || efforts[effort] {
+			return errors.New("invalid OMP thinking effort")
+		}
+		efforts[effort] = true
+	}
+	if thinking.DefaultLevel != "" && !efforts[thinking.DefaultLevel] {
+		return errors.New("invalid OMP default thinking effort")
+	}
+	for effort, wire := range thinking.EffortMap {
+		if !efforts[effort] || wire == "" || len(wire) > 64 {
+			return errors.New("invalid OMP thinking effort map")
+		}
+	}
+	return nil
+}
+
+func validCatalogEffortName(value string) bool {
+	return len(value) > 0 && len(value) <= 64 && strings.TrimSpace(value) == value
 }
 
 func validEffortValue(value string) bool {

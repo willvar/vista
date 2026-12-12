@@ -23,16 +23,16 @@ func ompTestTransport(f func(*http.Request) (*http.Response, error)) http.RoundT
 
 const ompTestSource = `{
  "version":1,
- "keys":["api","contextWindow","maxTokens","name","provider","reasoning","supportsTools","cost","input","headers","discard","thinking","effortMap","max","efforts","mode"],
+ "keys":["api","contextWindow","maxTokens","name","provider","reasoning","supportsTools","cost","input","headers","discard","thinking","effortMap","max","efforts","mode","persistent","defaultLevel"],
  "booleanShapes":[[5,6],[]],
  "nodes":[
   [0,[0,"openai-responses",1,100000,2,8192,3,"Updated model",4,"opencode-zen"],0,[3]],
   [0,[8,10],1,[]],
   [0,[10,"runtime-only-field"],1,[]],
   [1,["text","image"]],
-  [0,[13,"xhigh"],1,[]],
-  [1,["low","max"]],
-  [0,[12,[4],14,[5],15,"effort"],1,[]],
+  [0,[13,"xhigh",16,"disabled"],1,[]],
+  [1,["low","max","persistent"]],
+  [0,[12,[4],14,[5],15,"effort",17,"persistent"],1,[]],
   [0,[7,[1],9,[2],8,[3],11,[6]],1,[]]
  ],
  "compat":[],
@@ -95,8 +95,11 @@ func TestOMPCatalogDownloadPersistenceAndInvalidCache(t *testing.T) {
 		t.Fatalf("local catalog was not activated: %q", name)
 	}
 	model, ok := OMPModelMetadata("opencode", "vista-catalog-fixture")
-	if !ok || model.Thinking.EffortMap["max"] != "xhigh" || len(model.Input) != 2 || OMPCatalogRevision() != revision {
+	if !ok || model.Thinking == nil || len(model.Input) != 2 || OMPCatalogRevision() != revision {
 		t.Fatalf("loaded metadata: %+v", model)
+	}
+	if policy := model.Thinking; strings.Join(policy.Efforts, ",") != "low,max" || policy.DefaultLevel != "" || len(policy.EffortMap) != 1 || policy.EffortMap["max"] != "xhigh" {
+		t.Fatalf("saved policy did not retain only supported metadata: %+v", policy)
 	}
 	original.Activate() // A new process must load the persisted update again.
 	if err := LoadOMPCatalog(dir); err != nil || OMPCatalogRevision() != revision {
@@ -110,15 +113,31 @@ func TestOMPCatalogDownloadPersistenceAndInvalidCache(t *testing.T) {
 	}
 }
 
+func TestOMPCatalogRetainsModelsWithOnlyUnsupportedEfforts(t *testing.T) {
+	source := strings.Replace(ompTestSource, `"low","max","persistent"`, `"persistent"`, 1)
+	revision := ompSourceRevision([]byte(source))
+	next, err := FetchOMPCatalog(context.Background(), ompDownloadClient(t, revision, source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, ok := next.model("opencode", "vista-catalog-fixture")
+	if !ok || !model.Reasoning || model.Thinking != nil {
+		t.Fatalf("unsupported efforts changed the model's availability or reasoning capability: %+v", model)
+	}
+}
+
 func TestOMPCatalogDownloadRejectsInvalidMetadata(t *testing.T) {
 	original := CurrentOMPCatalog()
 	for name, source := range map[string]string{
-		"empty":         `{}`,
-		"truncated":     `{"openai":`,
-		"identity":      strings.Replace(ompTestSource, `"opencode-zen"`, `"another-provider"`, 1),
-		"effort":        strings.Replace(ompTestSource, `"low","max"`, `"low","invented"`, 1),
-		"modality":      strings.Replace(ompTestSource, `"text","image"`, `"text","unknown"`, 1),
-		"negativeLimit": strings.Replace(ompTestSource, `,8192`, `,-1`, 1),
+		"empty":             `{}`,
+		"truncated":         `{"openai":`,
+		"identity":          strings.Replace(ompTestSource, `"opencode-zen"`, `"another-provider"`, 1),
+		"emptyEffort":       strings.Replace(ompTestSource, `"low","max","persistent"`, `"low","max",""`, 1),
+		"duplicateEffort":   strings.Replace(ompTestSource, `"low","max","persistent"`, `"low","persistent","persistent"`, 1),
+		"undeclaredDefault": strings.Replace(ompTestSource, `17,"persistent"`, `17,"undeclared"`, 1),
+		"emptyMapping":      strings.Replace(ompTestSource, `16,"disabled"`, `16,""`, 1),
+		"modality":          strings.Replace(ompTestSource, `"text","image"`, `"text","unknown"`, 1),
+		"negativeLimit":     strings.Replace(ompTestSource, `,8192`, `,-1`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := FetchOMPCatalog(context.Background(), ompDownloadClient(t, ompSourceRevision([]byte(source)), source))

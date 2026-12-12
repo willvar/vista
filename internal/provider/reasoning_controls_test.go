@@ -108,15 +108,22 @@ func TestModelsDevReasoningDecodePreservesControlsAndExplicitDefaults(t *testing
 	source := rewriteModelsDevSource(t, modelsDevTestSource, func(rows map[string]map[string]modelsDevModel) {
 		row := rows["opencode"]["deepseek-v4.1-flash-free"]
 		minimum, maximum := 0, 24576
-		row.ReasoningOptions = []ReasoningOption{{Type: "effort", Values: []string{"none", "", "low", "max"}}, {Type: "toggle"}, {Type: "budget_tokens", Min: &minimum, Max: &maximum}}
+		row.ReasoningOptions = []ReasoningOption{{Type: "effort", Values: []string{"none", "", "low", "max", "persistent"}}, {Type: "toggle"}, {Type: "budget_tokens", Min: &minimum, Max: &maximum}}
+		rows["opencode"][row.ID] = row
+		row = rows["opencode"]["big-pickle"]
+		row.ReasoningOptions = []ReasoningOption{{Type: "effort", Values: []string{"persistent"}}, {Type: "toggle"}}
 		rows["opencode"][row.ID] = row
 	})
 	// A null entry is the source's explicit provider-default option.
-	source = strings.Replace(source, `"values":["none","","low","max"]`, `"values":["none",null,"low","max"]`, 1)
+	source = strings.Replace(source, `"values":["none","","low","max","persistent"]`, `"values":["none",null,"low","max","persistent"]`, 1)
 	catalog := testModelsDevCatalog(t, source)
 	row := catalog.Providers["opencode-zen"]["deepseek-v4.1-flash-free"]
 	if len(row.ReasoningOptions) != 3 || !slices.Equal(row.ReasoningOptions[0].Values, []string{"none", "default", "low", "max"}) || *row.ReasoningOptions[2].Min != 0 || *row.ReasoningOptions[2].Max != 24576 {
 		t.Fatalf("lost published controls: %+v", row.ReasoningOptions)
+	}
+	row = catalog.Providers["opencode-zen"]["big-pickle"]
+	if !row.Reasoning || row.Thinking != nil || len(row.ReasoningOptions) != 1 || row.ReasoningOptions[0].Type != "toggle" {
+		t.Fatalf("unsupported efforts suppressed the model or its other controls: %+v", row)
 	}
 	for _, options := range [][]ReasoningOption{
 		{{Type: "budget_tokens", Min: new(100), Max: new(99)}},

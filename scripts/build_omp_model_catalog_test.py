@@ -3,7 +3,7 @@ import json
 import pathlib
 import unittest
 
-from build_omp_model_catalog import build
+from build_omp_model_catalog import build, decode_compact, model_row
 
 
 FIXTURES = pathlib.Path(__file__).resolve().parent.parent / "internal/provider/testdata"
@@ -20,6 +20,13 @@ class OMPCatalogTests(unittest.TestCase):
         self.assertEqual(expected["modelCount"], 4)
         self.assertTrue(expected["providers"]["fixture"]["bitmap"]["supportsTools"])
         self.assertFalse(expected["providers"]["opencode-zen"]["vista-no-tools"]["supportsTools"])
+
+    def test_unsupported_effort_does_not_change_saved_metadata(self):
+        provider, model = "opencode-zen", "vista-catalog-fixture"
+        row = decode_compact(self.compact)[provider][model]
+        row["thinking"]["efforts"].append("persistent")
+        row["thinking"]["effortMap"]["persistent"] = "disabled"
+        self.assertEqual(model_row(provider, model, row), self.expected["providers"][provider][model])
 
     def test_more_than_256_providers_are_preserved(self):
         source = {

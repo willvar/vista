@@ -96,16 +96,21 @@ def model_row(provider: str, model_id: str, raw: Any) -> dict[str, Any]:
             fail(f"{provider}/{model_id}.thinking is invalid")
         mode = string(thinking.get("mode"), f"{provider}/{model_id}.thinking.mode", required=True, limit=64)
         efforts = thinking.get("efforts")
-        if not isinstance(efforts, list) or not efforts or any(not isinstance(effort, str) or effort not in EFFORTS for effort in efforts):
+        if not isinstance(efforts, list) or not 0 < len(efforts) <= 16 or any(
+            not isinstance(effort, str) or not effort or effort.strip() != effort or len(effort.encode("utf-8")) > 64
+            for effort in efforts
+        ):
             fail(f"{provider}/{model_id}.thinking.efforts is invalid")
         if len(set(efforts)) != len(efforts):
             fail(f"{provider}/{model_id}.thinking.efforts contains duplicates")
-        policy: dict[str, Any] = {"mode": mode, "efforts": efforts}
+        supported = [effort for effort in efforts if effort in EFFORTS]
+        policy: dict[str, Any] = {"mode": mode, "efforts": supported}
         default_level = thinking.get("defaultLevel")
         if default_level is not None:
             if not isinstance(default_level, str) or default_level not in efforts:
                 fail(f"{provider}/{model_id}.thinking.defaultLevel is invalid")
-            policy["defaultLevel"] = default_level
+            if default_level in supported:
+                policy["defaultLevel"] = default_level
         effort_map = thinking.get("effortMap")
         if effort_map is not None:
             if not isinstance(effort_map, dict):
@@ -116,7 +121,8 @@ def model_row(provider: str, model_id: str, raw: Any) -> dict[str, Any]:
                     continue
                 if not isinstance(wire_value, str) or not wire_value or len(wire_value) > 64:
                     fail(f"{provider}/{model_id}.thinking.effortMap is invalid")
-                mapped[effort] = wire_value
+                if effort in supported:
+                    mapped[effort] = wire_value
             if mapped:
                 policy["effortMap"] = mapped
         for boolean_field in ("supportsDisplay", "requiresEffort"):
@@ -125,7 +131,8 @@ def model_row(provider: str, model_id: str, raw: Any) -> dict[str, Any]:
                     fail(f"{provider}/{model_id}.thinking.{boolean_field} is invalid")
                 if thinking[boolean_field]:
                     policy[boolean_field] = True
-        result["thinking"] = policy
+        if supported:
+            result["thinking"] = policy
     return result
 
 

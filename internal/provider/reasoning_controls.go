@@ -30,7 +30,39 @@ func cloneReasoningOptions(options []ReasoningOption) []ReasoningOption {
 	return cloned
 }
 
+func modelsDevReasoningOptions(raw []ReasoningOption) ([]ReasoningOption, error) {
+	options := cloneReasoningOptions(raw)
+	for i := range options {
+		for j, value := range options[i].Values {
+			if value == "" || value == "null" {
+				options[i].Values[j] = "default"
+			}
+		}
+	}
+	// Validate structure first so filtering cannot hide a malformed list or
+	// duplicate control. Only supported values enter the saved snapshot.
+	if err := validateReasoningOptionsMatching(options, validCatalogEffortName); err != nil {
+		return nil, err
+	}
+	for i := range options {
+		if options[i].Type == "effort" {
+			options[i].Values = slices.DeleteFunc(options[i].Values, func(value string) bool { return !validReasoningEffortValue(value) })
+		}
+	}
+	return slices.DeleteFunc(options, func(option ReasoningOption) bool {
+		return option.Type == "effort" && len(option.Values) == 0
+	}), nil
+}
+
+func validReasoningEffortValue(value string) bool {
+	return validEffortValue(value) || value == "none" || value == "off" || value == "default"
+}
+
 func validateReasoningOptions(options []ReasoningOption) error {
+	return validateReasoningOptionsMatching(options, validReasoningEffortValue)
+}
+
+func validateReasoningOptionsMatching(options []ReasoningOption, validEffort func(string) bool) error {
 	seen := map[string]bool{}
 	for _, option := range options {
 		if seen[option.Type] {
@@ -43,7 +75,7 @@ func validateReasoningOptions(options []ReasoningOption) error {
 				return errors.New("invalid reasoning effort list")
 			}
 			for _, value := range option.Values {
-				if !validEffortValue(value) && value != "none" && value != "off" && value != "default" {
+				if !validEffort(value) {
 					return errors.New("invalid reasoning effort value")
 				}
 			}
