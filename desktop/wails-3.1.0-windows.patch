@@ -178,3 +178,20 @@
 +		})
 +	})
 +}
+--- a/internal/go-common-file-dialog/cfd/iShellItemArray.go
++++ b/internal/go-common-file-dialog/cfd/iShellItemArray.go
+@@ -8 +7,0 @@
+-	"github.com/go-ole/go-ole"
+@@ -13,12 +11,0 @@
+-const (
+-	iidShellItemArrayGUID = "{b63ea76d-1f85-456f-a19c-48159efa858b}"
+-)
+-
+-var (
+-	iidShellItemArray *ole.GUID
+-)
+-
+-func init() {
+-	iidShellItemArray, _ = ole.IIDFromString(iidShellItemArrayGUID)
+-}
+-
