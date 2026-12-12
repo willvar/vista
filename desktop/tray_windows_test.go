@@ -369,6 +369,39 @@ func withLauncherInput(t *testing.T, action func() error) error {
 	return action()
 }
 
+// Classify known owners without recording PIDs, arbitrary titles, or paths.
+func foregroundOwner(hwnd uintptr, vistaPID, servicePID int) string {
+	if hwnd == 0 {
+		return "none"
+	}
+	_, owner := w32.GetWindowThreadProcessId(w32.HWND(hwnd))
+	_, shell := w32.GetWindowThreadProcessId(w32.HWND(windows.GetShellWindow()))
+	switch {
+	case owner <= 0:
+		return "unknown"
+	case owner == vistaPID:
+		return "vista"
+	case owner == servicePID:
+		return "service"
+	case owner == os.Getpid():
+		return "test-driver"
+	case owner == shell:
+		return "explorer"
+	case isHostedSearchProcess(owner):
+		return "windows-search"
+	}
+	switch w32.GetClassName(w32.HWND(hwnd)) {
+	case "ConsoleWindowClass":
+		return "console-window"
+	case "CASCADIA_HOSTING_WINDOW_CLASS":
+		return "terminal-window"
+	case "#32770":
+		return "dialog"
+	default:
+		return "other"
+	}
+}
+
 func TestNativeWindowsTray(t *testing.T) {
 	binary := os.Getenv("VISTA_TEST_DESKTOP")
 	service := binary
@@ -449,8 +482,20 @@ func TestNativeWindowsTray(t *testing.T) {
 		})
 	}
 	dismissHostedSearch(t)
-	if err := startFromLauncher(cmd); err != nil {
-		t.Fatal(err)
+	ownerAtLaunch := foregroundOwner(user("GetForegroundWindow"), 0, 0)
+	var launchErr error
+	var closeLauncher func()
+	if hostedARM {
+		closeLauncher, launchErr = startFromForegroundLauncher(t, cmd.Start)
+		if launchErr == nil {
+			ownerAtLaunch = "test-driver"
+			t.Log("started Vista from the verified foreground launcher")
+		}
+	} else {
+		launchErr = startFromLauncher(cmd)
+	}
+	if launchErr != nil {
+		t.Fatal(launchErr)
 	}
 	pid := cmd.Process.Pid
 	done := make(chan error, 1)
@@ -468,11 +513,6 @@ func TestNativeWindowsTray(t *testing.T) {
 			}
 		}
 	})
-	// Register cleanup before waiting for the real child so a denied handoff
-	// cannot leave its private service or WebView process behind.
-	if err := completeHandoff(cmd.Process); err != nil {
-		t.Fatal(err)
-	}
 	var window, tray uintptr
 	var before serviceStatus
 	nativeWait(t, "desktop window and one tray for its local service", func() bool {
@@ -489,18 +529,26 @@ func TestNativeWindowsTray(t *testing.T) {
 		t.Helper()
 		// WebView2 may still be cold after the native window appears. Use the
 		// same readiness budget as Linux/macOS and report which condition failed.
-		var visible, foreground, sameService bool
+		var visible, foreground, sameService, sampledForeground bool
 		var streams int
+		firstConnectedOwner := "unobserved"
 		for until := time.Now().Add(25 * time.Second); time.Now().Before(until); time.Sleep(80 * time.Millisecond) {
 			visible = user("IsWindowVisible", window) != 0
-			foreground = user("GetForegroundWindow") == window
+			active := user("GetForegroundWindow")
+			foreground = active == window
+			sampledForeground = sampledForeground || foreground
 			status, err := readStatus(base)
 			sameService, streams = err == nil && status.PID == before.PID, status.EventStreams
 			if visible && foreground && sameService && streams > 0 {
 				return
 			}
+			if firstConnectedOwner == "unobserved" && visible && sameService && streams > 0 {
+				firstConnectedOwner = foregroundOwner(active, pid, before.PID)
+			}
 		}
-		t.Fatalf("%s: visible=%t foreground=%t foregroundGranted=%t sameService=%t streams=%d", description, visible, foreground, foregroundGranted, sameService, streams)
+		t.Fatalf("%s: visible=%t foreground=%t foregroundGranted=%t sameService=%t streams=%d; initialLaunchOwner=%s firstConnectedOwner=%s timeoutOwner=%s sampledForeground=%t",
+			description, visible, foreground, foregroundGranted, sameService, streams, ownerAtLaunch, firstConnectedOwner,
+			foregroundOwner(user("GetForegroundWindow"), pid, before.PID), sampledForeground)
 	}
 	hideWorkspace := func() {
 		t.Helper()
@@ -512,6 +560,9 @@ func TestNativeWindowsTray(t *testing.T) {
 	// The second process queues an activation. Start with a hidden workspace so
 	// its restoration is observable before the independent tray interactions.
 	waitForWorkspace("initial foreground workspace connected to its service")
+	if closeLauncher != nil {
+		closeLauncher()
+	}
 	hideWorkspace()
 	// Probing a console is a separate process launch: do not interpose it
 	// between a GUI activation and its foreground assertion.
