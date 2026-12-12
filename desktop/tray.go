@@ -15,7 +15,9 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-//go:embed vista.png
+// Native windows use the bare mark, not the circular launcher badge.
+//
+//go:embed vista-mark.png
 var vistaIcon []byte
 
 //go:embed vista-tray.png

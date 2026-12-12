@@ -373,7 +373,7 @@ func (t *linuxTitlebar) initCallbacks() {
 	})
 }
 
-// Scale the visible mark, not the transparent padding in the launcher icon.
+// Scale the visible mark without its transparent padding.
 var captionMarkPNG = sync.OnceValue(func() []byte {
 	icon, err := png.Decode(bytes.NewReader(vistaIcon))
 	if err != nil {
