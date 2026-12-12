@@ -7,8 +7,8 @@
 
 | 入口 | 任务 | 用途 | 结果 |
 | --- | --- | --- | --- |
-| `make benchmark tb` | 三个固定的 Terminal-Bench 2.0 样本任务 | 比较 Vista 版本在数据处理、代码修复和依赖／构建任务上的表现 | [历史成绩与分析](./benchmarks/tb.zh-CN.md) |
-| `make benchmark gaia` | GAIA 验证集：三个难度级别，共 165 题，其中 38 题带附件 | 检查资料检索、推理、文件处理和工具使用，也可选择子集 | [历史成绩与分析](./benchmarks/gaia.zh-CN.md) |
+| `make benchmark tb` | 三个固定的 Terminal-Bench 2.0 样本任务 | 比较 Vista 版本在数据处理、代码修复和依赖／构建任务上的表现 | [成绩与分析](./benchmarks/tb.zh-CN.md) |
+| `make benchmark gaia` | GAIA 验证集：三个难度级别，共 165 题，其中 38 题带附件 | 检查资料检索、推理、文件处理和工具使用，也可选择子集 | [成绩与分析](./benchmarks/gaia.zh-CN.md) |
 
 **两套评测都使用 Harbor 执行框架。**
 真实模型评测独立于[自动化验证](./testing.zh-CN.md)，可能产生模型和搜索服务费用。

@@ -8,8 +8,8 @@ A score describes the tested combination of binary, model, services, and setting
 
 | Entry point | Tasks | Use | Results |
 | --- | --- | --- | --- |
-| `make benchmark tb` | Three pinned Terminal-Bench 2.0 sample tasks | Compare Vista builds on data processing, code repair, and dependency/build work | [History and analysis](./benchmarks/tb.md) |
-| `make benchmark gaia` | GAIA validation: 165 questions across three difficulty levels, including 38 attachments | Examine research, reasoning, file handling, and tool use; optionally select a subset | [History and analysis](./benchmarks/gaia.md) |
+| `make benchmark tb` | Three pinned Terminal-Bench 2.0 sample tasks | Compare Vista builds on data processing, code repair, and dependency/build work | [Results and analysis](./benchmarks/tb.md) |
+| `make benchmark gaia` | GAIA validation: 165 questions across three difficulty levels, including 38 attachments | Examine research, reasoning, file handling, and tool use; optionally select a subset | [Results and analysis](./benchmarks/gaia.md) |
 
 Harbor is the execution framework for **both** suites.
 These live-model runs are separate from [automated verification](./testing.md) and can incur model and search-service charges.
