@@ -118,7 +118,7 @@ func TestHiddenModelsRequireAnotherExplicitChoice(t *testing.T) {
 	if session, err := a.initializeSessionSelection(ctx, "fresh"); err != nil || session.ManualModelKey != known.Key {
 		t.Fatalf("hidden preference did not fall back: %+v %v", session, err)
 	}
-	if model, selected, err := a.resolveSelection(ctx, "fresh", selectionInput{ModelKey: "unknown", ReasoningEffort: "invalid-old-control"}); err == nil {
+	if model, selected, err := a.resolveSelection(ctx, "fresh", selectionInput{ModelKey: "unknown", ReasoningEffort: new("invalid-old-control")}); err == nil {
 		t.Fatalf("explicit unsupported effort silently changed choice: key=%s model=%s err=%v", selected, model.ID, err)
 	}
 	if _, _, err := a.resolveSelection(ctx, "fresh", selectionInput{ModelKey: "removed-connection"}); err == nil {

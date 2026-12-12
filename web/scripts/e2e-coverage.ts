@@ -60,6 +60,7 @@ const groups: Record<string, string[]> = {
   hostCapabilities: ['provider-import', 'extension-import', 'layer-navigation'],
 }
 const consumers: [RegExp, string[]][] = [
+  [/^web\/src\/(?:composables\/useInteractionPreferences\.ts|pages\/SettingsPage\.vue)|^internal\/store\/model_selection\.go$/, ['models', 'conversation']],
   [/^web\/src\/AppProvider\.vue$/, ['controls']],
   [/^web\/src\/composables\/serviceDrafts\.ts$/, ['conversation']],
   [/^web\/src\/DesktopTitlebar\.vue$/, ['desktopCaption']],

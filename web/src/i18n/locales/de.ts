@@ -1116,6 +1116,8 @@ export default {
   "viewQuoteSource": "Zur ursprünglichen Nachricht",
   "quoteSourceUnavailable": "Die ursprüngliche Nachricht ist nicht mehr verfügbar. Das ausgewählte Zitat bleibt erhalten.",
   "askAboutQuote": "Frage zum zitierten Text…",
+  "defaultReasoningEffort": "Standard-Denkintensität",
+  "defaultReasoningHint": "Gilt für dieses Modell in dieser Verbindung. Eigene Einstellungen einzelner Unterhaltungen bleiben erhalten.",
   "reasoningEffort": "Denkintensität",
   "reasoningOff": "Aus",
   "reasoningOn": "Ein",

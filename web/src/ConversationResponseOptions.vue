@@ -8,12 +8,13 @@ import { visibleModels } from './state/modelVisibility'
 
 const { t } = useI18n({ useScope: 'global' })
 const { conversation, busy, senderDisabled, route, mobileSessionsOpen, modelCatalog, modelChoices, modelsReady } = useWorkspace()
-const { selectedModel, selectedReasoning, reasoningChoices, selectedProcessingTier, processingTiers, chooseProcessingTier,
+const { selectedModel, selectedModelInfo, selectedReasoning, reasoningChoices, selectedProcessingTier, processingTiers, chooseProcessingTier,
   modelOverrideKey, chooseModelOverride, canChooseModel, pendingModelLocked, agentWorking } = conversation
 const open = ref(false)
 const modelID = useId()
 const modelHintID = useId()
 const effortID = useId()
+const effortHintID = useId()
 const tierID = useId()
 const hintID = useId()
 const badgeID = useId()
@@ -29,7 +30,9 @@ const modelOptions = computed(() => [
 ])
 const modelHint = computed(() => pendingModelLocked.value ? t('modelSelectionPendingInputs') : agentWorking.value ? t('modelSelectionNextRun') : '')
 const tierIsAvailable = computed(() => processingTiers.value.includes(selectedProcessingTier.value))
+const defaultEffort = computed(() => reasoningChoices.value.find(option => option.value === selectedModelInfo.value?.defaultReasoningEffort))
 const effortOptions = computed(() => [
+  { value: '', label: t('followDefaultModel') },
   ...reasoningChoices.value.filter(option => option.value === 'none'),
   ...reasoningChoices.value.filter(option => option.value !== 'none'),
 ])
@@ -59,9 +62,13 @@ watch([() => route.fullPath, mobileSessionsOpen, hasResponseOptions], () => { op
           <p v-if="modelHint" :id="modelHintID">{{ modelHint }}</p>
         </div>
         <div v-if="hasReasoningChoices" class="response-options-row">
-          <label :for="effortID">{{ t('reasoningEffort') }}</label>
-          <v-select :id="effortID" :value="selectedReasoning" :options="effortOptions"
-            :aria-label="t('reasoningEffort')" :disabled="senderDisabled || busy"
+          <div>
+            <label :for="effortID">{{ t('reasoningEffort') }}</label>
+            <small v-if="!selectedReasoning && defaultEffort" :id="effortHintID">{{ defaultEffort.label }}</small>
+          </div>
+          <v-select :id="effortID" :value="selectedReasoning" :options="effortOptions" wide-dropdown
+            :aria-label="t('reasoningEffort')" :aria-describedby="!selectedReasoning && defaultEffort ? effortHintID : undefined"
+            :disabled="senderDisabled || busy"
             @update:value="selectedReasoning = String($event ?? '')" />
         </div>
         <div v-if="hasProcessingTier" class="response-options-tier">
@@ -90,7 +97,8 @@ watch([() => route.fullPath, mobileSessionsOpen, hasResponseOptions], () => { op
 .response-options-badge{max-inline-size:6rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent);font-size:.75rem}
 .response-options-panel{display:grid;gap:.55rem}
 .response-options-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:.65rem}
-.response-options-row label{overflow-wrap:anywhere}
+.response-options-row label,.response-options-row small{overflow-wrap:anywhere}
+.response-options-row small{display:block;color:var(--muted)}
 .response-options-row .ui-select{width:100%}
 .response-options-cost,.response-options-model p{margin:.35rem 0 0;color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
 </style>

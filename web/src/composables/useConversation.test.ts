@@ -441,7 +441,7 @@ test('quoted selections preserve the draft and become ordinary persisted user co
   assert.deepEqual(JSON.parse(saved.get(quoteStoragePrefix + 'a')!).items, conversation.quotedTexts.value)
   await conversation.send()
   assert.deepEqual(sent, [{ content: 'Quote 1\n> First line\n> 第二行 café 🙂\n\nExplain this part.',
-    modelKey: 'example', reasoningEffort: 'low', processingTier: '', images: [] }])
+    modelKey: 'example', reasoningEffort: '', processingTier: '', images: [] }])
   assert.equal(conversation.messages.value.at(-1)?.content, sent[0]!.content)
   assert.equal(conversation.quotedTexts.value.length, 0)
   assert.equal(conversation.draft.value, '')
@@ -1208,51 +1208,54 @@ test('successful send dismisses Continue, while failed send preserves the draft 
   assert.equal(conversation.draft.value, '')
 })
 
-test('welcome view restores the last model, and reasoning after preferences and catalog become available', t => {
+test('welcome view follows the configured model without copying its default effort', t => {
   const { conversation, preferences, modelCatalog } = fixture(t)
   preferences.ready.value = false
   modelCatalog.value = { default: '', models: [] }
-  preferences.rememberedModel.value = { key: 'other', id: 'other-id', reasoningEffort: 'high' }
-  preferences.reasoningByModelId.value = { 'other-id': 'high' }
+  preferences.rememberedModel.value = { key: 'other' }
   modelCatalog.value = { default: 'example', models: [
     { key: 'example', id: 'model', provider: 'openai-chat', recognized: true },
-    { key: 'other', id: 'other-id', provider: 'openai-chat', recognized: true, reasoningOptions: ['low', 'high'] },
+    { key: 'other', id: 'other-id', provider: 'openai-chat', recognized: true, reasoningOptions: ['low', 'high'], defaultReasoningEffort: 'high' },
   ] }
   preferences.ready.value = true
   assert.equal(conversation.selected.value, null)
   assert.equal(conversation.selectedModel.value, 'example')
   modelCatalog.value = { ...modelCatalog.value, conversationDefault: 'other' }
   assert.equal(conversation.selectedModel.value, 'other')
-  assert.equal(conversation.selectedReasoning.value, 'high')
+  assert.equal(conversation.selectedReasoning.value, '')
+  assert.equal(conversation.selectedModelInfo.value?.defaultReasoningEffort, 'high')
 })
 
-test('explicit budget and toggle choices survive remembering, session selection and sending', async t => {
+test('budget and toggle overrides stay in one conversation, including when returning home', async t => {
   let requestBody: Record<string, unknown> = {}
-  const { conversation, modelCatalog, preferences, saved } = fixture(t, (path, options) => {
+  const { conversation, modelCatalog, saved } = fixture(t, (path, options) => {
     if (path.endsWith('/messages') && options?.method === 'POST') {
       requestBody = JSON.parse(String(options.body))
       return Promise.resolve({ message: message('reply', 2, 'run') })
     }
   })
   modelCatalog.value.models[0]!.reasoningOptions = ['off', 'on', 'budget:1024', 'budget:8192']
-  preferences.reasoningByModelId.value = { model: 'high' }
-  assert.equal(conversation.selectedReasoning.value, 'on')
+  modelCatalog.value.models[0]!.defaultReasoningEffort = 'on'
+  assert.equal(conversation.selectedReasoning.value, '')
   assert.deepEqual(conversation.reasoningChoices.value.map(option => option.label), [
     'reasoningOff', 'reasoningOn', 'reasoningBudget', 'reasoningBudget',
   ])
-  conversation.selectedReasoning.value = 'budget:8192'
-  assert.equal(preferences.reasoningByModelId.value.model, 'budget:8192')
-  assert.equal(JSON.parse(saved.get('vista-reasoning-by-model')!).model, 'budget:8192')
   await conversation.selectSession(session('a'))
+  conversation.selectedReasoning.value = 'budget:8192'
+  assert.equal(saved.has('vista-reasoning-by-model'), false)
   assert.equal(conversation.selectedReasoning.value, 'budget:8192')
   conversation.draft.value = 'Use this budget'
   await conversation.send()
   assert.equal(requestBody.reasoningEffort, 'budget:8192')
   conversation.selectedReasoning.value = 'off'
-  assert.equal(preferences.reasoningByModelId.value.model, 'off')
+  assert.equal(conversation.selectedModelInfo.value?.defaultReasoningEffort, 'on')
   conversation.draft.value = 'Disable thinking'
   await conversation.send()
   assert.equal(requestBody.reasoningEffort, 'off')
+  conversation.clearSession()
+  assert.equal(conversation.selectedReasoning.value, '')
+  await conversation.selectSession(session('b'))
+  assert.equal(conversation.selectedReasoning.value, '')
 })
 
 test('new conversation preparation creates no record and preserves the welcome text and attachments across sessions', async t => {

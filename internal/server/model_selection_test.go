@@ -63,7 +63,7 @@ func TestModelSelectionPreferencesAPI(t *testing.T) {
 	}
 }
 
-func TestModelSelectionSessionInitializationUsesUserMemory(t *testing.T) {
+func TestModelSelectionNewSessionFollowsRememberedDefault(t *testing.T) {
 	a := selectionApp(t)
 	ctx := context.Background()
 	key := "manual-luna"
@@ -77,8 +77,11 @@ func TestModelSelectionSessionInitializationUsesUserMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if session.ManualModelKey != key || session.ManualReasoningEffort != "low" {
+	if session.ManualModelKey != key || session.ManualReasoningEffort != "" {
 		t.Fatalf("new session lost user memory: %+v", session)
+	}
+	if model, _, err := a.resolveSelection(ctx, "session", selectionInput{}); err != nil || model.ReasoningEffort != "low" {
+		t.Fatalf("legacy default not used: %q %v", model.ReasoningEffort, err)
 	}
 	w := httptest.NewRecorder()
 	a.sessionSelection(w, httptest.NewRequest(http.MethodPatch, "/api/sessions/session/selection", strings.NewReader(`{"manualReasoningEffort":"high"}`)), "session")
@@ -106,7 +109,7 @@ func TestModelSelectionRestoresDefaultModelAndValidEffort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if session.ManualModelKey != a.models.Default || session.ManualReasoningEffort != firstEffort {
+	if session.ManualModelKey != a.models.Default || session.ManualReasoningEffort != "" {
 		t.Fatalf("stale preferences did not fall back: %+v", session)
 	}
 	// Saved session state can outlive a change in supported effort options.
@@ -121,7 +124,7 @@ func TestModelSelectionRestoresDefaultModelAndValidEffort(t *testing.T) {
 	if key != a.models.Default || model.ReasoningEffort != firstEffort {
 		t.Fatalf("restored session effort did not fall back: key=%s effort=%s", key, model.ReasoningEffort)
 	}
-	if _, _, err := a.resolveSelection(ctx, "session", selectionInput{ReasoningEffort: invalid}); err == nil {
+	if _, _, err := a.resolveSelection(ctx, "session", selectionInput{ReasoningEffort: &invalid}); err == nil {
 		t.Fatal("explicit invalid effort was silently accepted")
 	}
 }
@@ -179,4 +182,53 @@ func TestConversationModelOverrideIsScopedAndPreservesActiveAndQueuedWork(t *tes
 	if cleared.ModelOverrideKey != "" || cleared.ModelOverrideRevision != 2 || cleared.ManualModelKey != "manual-luna" {
 		t.Fatalf("did not restore follow-default: %+v", cleared)
 	}
+}
+
+func TestReasoningDefaultsFollowByConnectionUntilOverridden(t *testing.T) {
+	a := selectionApp(t)
+	ctx := t.Context()
+	other := a.models.Models[0]
+	other.Key, other.ProviderID = "second", "custom"
+	a.models.Models = append(a.models.Models, other)
+	if _, err := a.store.Create(ctx, "chat", "new"); err != nil {
+		t.Fatal(err)
+	}
+	patch := func(body string, status int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		a.preferences(w, httptest.NewRequest(http.MethodPatch, "/api/preferences", strings.NewReader(body)))
+		if w.Code != status {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body.String())
+		}
+	}
+	resolve := func(key string, override *string, want, saved string) {
+		t.Helper()
+		model, _, err := a.resolveSelection(ctx, "chat", selectionInput{ModelKey: key, ReasoningEffort: override})
+		if err != nil || model.ReasoningChoice != want {
+			t.Fatalf("%s resolved %q, want %q: %v", key, model.ReasoningChoice, want, err)
+		}
+		item, err := a.store.Get(ctx, "chat")
+		if err != nil || item.ManualReasoningEffort != saved {
+			t.Fatalf("%s saved %q, want %q: %v", key, item.ManualReasoningEffort, saved, err)
+		}
+	}
+	before := a.updates.snapshot()
+	patch(`{"reasoningByModelKey":{"second":"low","manual-luna":"high"}}`, 200)
+	point, err := a.stateUpdate(ctx, "localhost", before)
+	if err != nil || point.Models == nil || point.Sessions != nil || len(point.Models.Models) != 2 || point.Models.Models[0].DefaultReasoningEffort != "high" || point.Models.Models[1].DefaultReasoningEffort != "low" {
+		t.Fatalf("missing connection-specific defaults: %+v %v", point.Models, err)
+	}
+	patch(`{"reasoningByModelKey":{"missing":"low"}}`, 400)
+	patch(`{"reasoningByModelKey":{"manual-luna":"low","second":"invalid"}}`, 400)
+	resolve("manual-luna", nil, "high", "")
+	resolve("second", nil, "low", "")
+	patch(`{"reasoningByModelKey":{"second":"high"}}`, 200)
+	resolve("second", nil, "high", "")
+	resolve("second", new("default"), "default", "default")
+	patch(`{"reasoningByModelKey":{"second":"low"}}`, 200)
+	resolve("second", nil, "default", "default")
+	resolve("second", new(""), "low", "")
+	resolve("second", new("high"), "high", "high")
+	resolve("manual-luna", nil, "high", "")
+	resolve("second", nil, "low", "")
 }

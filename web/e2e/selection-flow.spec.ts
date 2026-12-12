@@ -40,7 +40,7 @@ test('response options fit the viewport and keep the composer clear', { tag: ['@
       await reasoning.press('ArrowDown')
     }
     const list = page.locator('.ui-select-dropdown:visible')
-    await expect(list.getByRole('option')).toHaveCount(choices.length)
+    await expect(list.getByRole('option')).toHaveCount(choices.length + 1)
     await page.keyboard.press('Escape')
     await expect(list).toBeHidden()
     await expect(panel).toBeVisible()
@@ -56,6 +56,47 @@ test('response options fit the viewport and keep the composer clear', { tag: ['@
     await expect(panel).toBeHidden()
     await expect(draft).toHaveValue('Draft stays ready while adjusting the next response.')
   }
+})
+
+test('model defaults update following conversations without replacing independent effort choices', { tag: '@responsive' }, async ({ page, vista }) => {
+  const catalog = await vista.api('/models')
+  const key = catalog.conversationDefault
+  const chat = await vista.api('/sessions', { method: 'POST', body: '{}' })
+  await page.goto(`${vista.origin}/sessions/${chat.id}`)
+  const trigger = page.getByRole('button', { name: 'Response options', exact: true })
+  const effort = page.getByRole('combobox', { name: 'Reasoning effort', exact: true })
+  const settings = await page.context().newPage()
+  await settings.goto(`${vista.origin}/settings/models`)
+  const setting = settings.getByRole('combobox', { name: 'Default reasoning effort', exact: true })
+  const chooseDefault = async (label: string) => {
+    await setting.click()
+    await settings.getByRole('option', { name: label, exact: true }).click()
+    await expect(setting).toHaveValue(label)
+  }
+  await trigger.click()
+  await expect(effort).toHaveValue(/^Follow default/)
+  await chooseDefault('High')
+  await expect(effort).toHaveAccessibleDescription('High')
+  await effort.click()
+  await page.getByRole('option', { name: 'Low', exact: true }).click()
+  const selection = async () => (await vista.api(`/sessions/${chat.id}/checkpoint`)).session.manualReasoningEffort
+  await expect.poll(selection).toBe('low')
+  expect((await vista.api('/preferences')).reasoningByModelKey[key]).toBe('high')
+  await chooseDefault('Max')
+  await expect(effort).toHaveValue('Low')
+  await effort.click()
+  await page.getByRole('option', { name: 'Follow default', exact: true }).click()
+  await expect.poll(selection).toBe('')
+  await page.reload()
+  await trigger.click()
+  await expect(effort).toHaveValue('Follow default')
+  await expect(effort).toHaveAccessibleDescription('Max')
+  await page.keyboard.press('Escape')
+  await page.locator('.sender-card textarea').fill('Follow the model default')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect.poll(() => vista.modelRequests.at(-1)?.reasoning_effort).toBe('max')
+  expect(await selection()).toBe('')
+  await settings.close()
 })
 
 test.describe('explicit reasoning budgets and toggles', () => {
@@ -77,7 +118,8 @@ test.describe('explicit reasoning budgets and toggles', () => {
       await picker.click()
       await page.locator('.ui-select-dropdown:visible').getByRole('option', { name: label, exact: true }).click()
       await expect(picker).toHaveValue(label)
-      await expect.poll(async () => (await vista.api('/preferences')).reasoningByModelId[model.id]).toBe(choice)
+      await expect.poll(async () => (await vista.api(`/sessions/${session.id}/checkpoint`)).session.manualReasoningEffort).toBe(choice)
+      expect((await vista.api('/preferences')).reasoningByModelKey[model.key]).toBeUndefined()
     }
     for (const [choice, label, wire] of [
       ['budget:8192', '8192 tokens', { max_tokens: 8192 }],
@@ -128,6 +170,15 @@ test.describe('conversation model override', () => {
       return { width, inside: left >= 0 && right <= innerWidth + 1 }
     })
     await page.goto(`${vista.origin}/settings/models`)
+    const defaults = page.locator('.default-reasoning-setting')
+    await defaults.getByRole('combobox', { name: 'Model', exact: true }).click()
+    await dropdown.getByRole('option', { name: /astra/i }).click()
+    const setting = defaults.getByRole('combobox', { name: 'Default reasoning effort', exact: true })
+    await setting.click()
+    await dropdown.getByRole('option', { name: 'High', exact: true }).click()
+    await expect(setting).toHaveValue('High')
+    expect((await vista.api('/preferences')).reasoningByModelKey[alternate.key]).toBe('high')
+    expect((await vista.api('/models')).conversationDefault).toBe(defaultKey)
     await page.locator('.default-model-setting').getByRole('combobox').click()
     await expect.poll(async () => (await geometry()).inside).toBe(true)
     const settingsWidth = (await geometry()).width
@@ -163,6 +214,7 @@ test.describe('conversation model override', () => {
     try {
       await page.getByRole('button', { name: 'Send', exact: true }).click()
       await expect.poll(() => vista.modelRequests.at(-1)?.model).toBe(otherID)
+      expect(vista.modelRequests.at(-1)?.reasoning_effort).toBe('high')
       await expect(page).toHaveURL(/\/sessions\/[^/]+$/)
       id = new URL(page.url()).pathname.split('/').at(-1)!
       const active = { modelOverrideKey: alternate.key, modelKey: alternate.key, executing: true }

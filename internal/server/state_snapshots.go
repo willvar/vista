@@ -33,7 +33,12 @@ func (a *App) publicModelsSnapshot(ctx context.Context) (publicModelCatalog, err
 		configured.Default = a.baseModels.Default
 	}
 	a.modelMu.RUnlock()
-	return publicModelCatalog{Default: initialVisibleModelKey(models, prefs.ShowUnrecognizedModels), ConversationDefault: configuredChatKey(configured, prefs.ShowUnrecognizedModels), Models: models.Public(), ShowUnrecognizedModels: prefs.ShowUnrecognizedModels, SettingsRevision: a.modelSettingsVersion(revision)}, nil
+	items := models.Public()
+	for i := range items {
+		m := &items[i]
+		m.DefaultReasoningEffort = defaultReasoningEffort(prefs, m.Key, m.ID, m.ReasoningOptions)
+	}
+	return publicModelCatalog{Default: initialVisibleModelKey(models, prefs.ShowUnrecognizedModels), ConversationDefault: configuredChatKey(configured, prefs.ShowUnrecognizedModels), Models: items, ShowUnrecognizedModels: prefs.ShowUnrecognizedModels, SettingsRevision: a.modelSettingsVersion(revision)}, nil
 }
 
 func (a *App) addStateSnapshots(ctx context.Context, host string, point *stateCheckpoint, previous stateCheckpoint) error {

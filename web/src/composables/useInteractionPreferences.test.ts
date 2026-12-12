@@ -17,12 +17,11 @@ test('remembering the current model does not rewrite its key but changing models
   t.after(() => scope.stop())
   const preferences = scope.run(() => useInteractionPreferences(client))!
   await preferences.load()
-  preferences.rememberedModel.value = { key: 'first', id: 'model-a', reasoningEffort: 'low' }
-  preferences.rememberedModel.value = { key: 'first', id: 'model-a', reasoningEffort: 'high' }
+  preferences.rememberedModel.value = { key: 'first' }
   await preferences.flush()
   assert.deepEqual(patches, [])
-  preferences.rememberedModel.value = { key: 'second', id: 'model-b', reasoningEffort: 'high' }
+  preferences.rememberedModel.value = { key: 'second' }
   await preferences.flush()
   assert.deepEqual(patches, [{ manualModelKey: 'second' }])
-  assert.equal(preferences.rememberedModel.value.reasoningEffort, 'high')
+  assert.deepEqual(preferences.rememberedModel.value, { key: 'second' })
 })

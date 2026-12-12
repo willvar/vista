@@ -2,10 +2,10 @@ import { workspaceStorageKey } from '../client/workspaceScope.ts'
 import { ref, watch } from 'vue'
 import type { VistaClient } from '@vista/client'
 
-export type RememberedModel = { key: string; id: string; reasoningEffort: string }
+export type RememberedModel = { key: string }
 export type UserPreferences = {
   userId: string
-  manualModelKey: string; reasoningByModelId: Record<string, string>
+  manualModelKey: string
 }
 
 function readPreference(key: string): string | null {
@@ -25,7 +25,6 @@ function readJSON<T>(key: string, fallback: T): T {
 
 export function useInteractionPreferences(client?: VistaClient, report: (error: unknown) => void = () => {}, workspaceId = 'default') {
   const rememberedModel = ref<RememberedModel | null>(readJSON(workspaceStorageKey('vista-last-model', workspaceId), null))
-  const reasoningByModelId = ref<Record<string, string>>(readJSON(workspaceStorageKey('vista-reasoning-by-model', workspaceId), {}))
   const ready = ref(!client)
   let hydrating = false
   let saving = Promise.resolve()
@@ -39,20 +38,16 @@ export function useInteractionPreferences(client?: VistaClient, report: (error: 
       if (value.key !== previous?.key) persist({ manualModelKey: value.key })
     }
   }, { flush: 'sync' })
-  watch(reasoningByModelId, value => {
-    savePreference(workspaceStorageKey('vista-reasoning-by-model', workspaceId), JSON.stringify(value)); persist({ reasoningByModelId: value })
-  }, { flush: 'sync' })
   async function load(signal?: AbortSignal) {
     if (!client || ready.value) return
     try {
       const saved = await client.request<UserPreferences>('/preferences', { signal })
       if (signal?.aborted) return
       hydrating = true
-      rememberedModel.value = saved.manualModelKey ? { key: saved.manualModelKey, id: '', reasoningEffort: '' } : null
-      reasoningByModelId.value = saved.reasoningByModelId || {}
+      rememberedModel.value = saved.manualModelKey ? { key: saved.manualModelKey } : null
     } catch (error) { if (!signal?.aborted) report(error) }
     finally { hydrating = false; ready.value = true }
   }
-  return { rememberedModel, reasoningByModelId, ready, load, flush: () => saving }
+  return { rememberedModel, ready, load, flush: () => saving }
 }
 export type InteractionPreferences = ReturnType<typeof useInteractionPreferences>

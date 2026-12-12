@@ -1113,6 +1113,8 @@ export default {
   "viewQuoteSource": "Go to original message",
   "quoteSourceUnavailable": "The original message is no longer available. The selected quote is still preserved.",
   "askAboutQuote": "Ask about the quoted text…",
+  "defaultReasoningEffort": "Default reasoning effort",
+  "defaultReasoningHint": "Applies to this model on this connection. Conversations with their own setting keep it.",
   "reasoningEffort": "Reasoning effort",
   "reasoningOff": "Off",
   "reasoningOn": "On",

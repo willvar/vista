@@ -533,6 +533,15 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
     } catch (e) { settingsError.value = String(e) }
     finally { settingsBusy.value = false }
   }
+  async function setDefaultReasoning(key: string, effort: string) {
+    if (settingsBusy.value) return
+    settingsBusy.value = true
+    settingsError.value = ''
+    try {
+      await api('/preferences', { method: 'PATCH', body: JSON.stringify({ reasoningByModelKey: { [key]: effort } }) })
+    } catch (e) { settingsError.value = String(e) }
+    finally { settingsBusy.value = false }
+  }
   async function confirmDisconnectProvider() {
     const target = providerDisconnectTarget.value
     if (target) await disconnectProvider(target.key)
@@ -564,6 +573,6 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
     modelCredentials, modelCredentialsSchema, modelCredentialsUISchema, modelCredentialsValid, showModelCredentials,
     updateSelectedModels, changeProvider, clearCustomModels,
     startProviderConnection, cancelModelForm, loadModelSettings, editProvider, providerGroups,
-    saveProvider, setDefaultModel, setProviderEnabled, changingProvider, confirmDisconnectProvider, updateProviderDisconnect,
+    saveProvider, setDefaultModel, setDefaultReasoning, setProviderEnabled, changingProvider, confirmDisconnectProvider, updateProviderDisconnect,
   }
 }

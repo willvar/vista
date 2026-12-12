@@ -1116,6 +1116,8 @@ export default {
   "viewQuoteSource": "Ir à mensagem original",
   "quoteSourceUnavailable": "A mensagem original não está mais disponível. O texto citado foi preservado.",
   "askAboutQuote": "Pergunte sobre o texto citado…",
+  "defaultReasoningEffort": "Nível de raciocínio padrão",
+  "defaultReasoningHint": "Aplica-se a este modelo nesta conexão. As conversas com configuração própria a mantêm.",
   "reasoningEffort": "Nível de raciocínio",
   "reasoningOff": "Desativado",
   "reasoningOn": "Ativado",

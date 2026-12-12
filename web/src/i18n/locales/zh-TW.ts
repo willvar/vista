@@ -1024,6 +1024,8 @@ export default { ...base, ...{
   "viewQuoteSource": "定位到原訊息",
   "quoteSourceUnavailable": "原訊息已無法定位，選中的引用內容仍然保留。",
   "askAboutQuote": "針對引用內容提問…",
+  "defaultReasoningEffort": "預設推理強度",
+  "defaultReasoningHint": "僅適用於此連線下的這個模型。已單獨設定推理強度的會話不受影響。",
   "reasoningEffort": "推理強度",
   "reasoningOff": "關閉",
   "reasoningOn": "開啟",

@@ -1116,6 +1116,8 @@ export default {
   "viewQuoteSource": "定位到原消息",
   "quoteSourceUnavailable": "原消息已无法定位，选中的引用内容仍然保留。",
   "askAboutQuote": "针对引用内容提问…",
+  "defaultReasoningEffort": "默认推理强度",
+  "defaultReasoningHint": "仅适用于此连接下的这个模型。已单独设置推理强度的会话不受影响。",
   "reasoningEffort": "推理强度",
   "reasoningOff": "关闭",
   "reasoningOn": "开启",

@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
-	"vista/internal/modelcatalog"
 	"vista/internal/platform"
 	"vista/internal/store"
 	"vista/internal/workerproto"
@@ -23,8 +22,8 @@ func (a *App) compactionStatus(w http.ResponseWriter, r *http.Request, sessionID
 
 func (a *App) compactSession(w http.ResponseWriter, r *http.Request, sessionID string) {
 	var input struct {
-		ModelKey        string `json:"modelKey"`
-		ReasoningEffort string `json:"reasoningEffort"`
+		ModelKey        string  `json:"modelKey"`
+		ReasoningEffort *string `json:"reasoningEffort"`
 	}
 	if !decodeSelectionBody(w, r, &input) {
 		return
@@ -35,7 +34,7 @@ func (a *App) compactSession(w http.ResponseWriter, r *http.Request, sessionID s
 		return
 	}
 	if input.ModelKey == "" {
-		input.ModelKey = session.ModelKey
+		input.ModelKey = sessionModelKey(session, "")
 	}
 	prefs, err := a.store.Preferences(r.Context())
 	if err != nil {
@@ -48,18 +47,17 @@ func (a *App) compactSession(w http.ResponseWriter, r *http.Request, sessionID s
 		return
 	}
 	if key != input.ModelKey {
-		input.ReasoningEffort = ""
+		input.ReasoningEffort = nil
 	}
 	model, key, err := a.resolveForRun(r.Context(), key)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
-	if input.ReasoningEffort != "" {
-		if err := modelcatalog.ApplyReasoningEffort(&model, input.ReasoningEffort); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
+	model.Key = key
+	if _, err := applySelectedReasoning(&model, session, input.ReasoningEffort, prefs); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
 	}
 	if !a.saveReplyLanguage(w, r, sessionID) {
 		return
@@ -69,7 +67,7 @@ func (a *App) compactSession(w http.ResponseWriter, r *http.Request, sessionID s
 		http.Error(w, "could not load reply language", 500)
 		return
 	}
-	model.Key, model.SessionID = key, sessionID
+	model.SessionID = sessionID
 	runID := uuid.NewString()
 	a.admissionLock().Lock()
 	available, err := platform.AvailableMemory()

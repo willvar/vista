@@ -16,16 +16,18 @@ import (
 type Preferences struct {
 	UserID string `json:"userId"`
 
-	ManualModelKey     string            `json:"manualModelKey"`
-	ReasoningByModelID map[string]string `json:"reasoningByModelId"`
+	ManualModelKey      string            `json:"manualModelKey"`
+	ReasoningByModelID  map[string]string `json:"reasoningByModelId"` // Legacy model-wide fallback.
+	ReasoningByModelKey map[string]string `json:"reasoningByModelKey"`
 
 	ShowUnrecognizedModels bool `json:"showUnrecognizedModels"`
 	Branching              bool `json:"branching"`
 }
 
 type PreferencesPatch struct {
-	ManualModelKey     *string           `json:"manualModelKey"`
-	ReasoningByModelID map[string]string `json:"reasoningByModelId"`
+	ManualModelKey      *string           `json:"manualModelKey"`
+	ReasoningByModelID  map[string]string `json:"reasoningByModelId"` // Legacy model-wide fallback.
+	ReasoningByModelKey map[string]string `json:"reasoningByModelKey"`
 
 	ShowUnrecognizedModels *bool `json:"showUnrecognizedModels"`
 	Branching              *bool `json:"branching"`
@@ -35,8 +37,9 @@ type preferenceRow struct {
 	ID     string `gorm:"primaryKey"`
 	UserID string `gorm:"uniqueIndex;not null"`
 
-	ManualModelKey string
-	ReasoningJSON  string
+	ManualModelKey        string
+	ReasoningJSON         string
+	ReasoningDefaultsJSON string `gorm:"not null;default:'{}'"`
 
 	ShowUnrecognizedModels bool `gorm:"not null;default:false"`
 	Branching              bool `gorm:"not null;default:false"`
@@ -113,6 +116,9 @@ func preferences(tx *gorm.DB) (Preferences, error) {
 	if result.ReasoningByModelID == nil {
 		result.ReasoningByModelID = map[string]string{}
 	}
+	if err := json.Unmarshal([]byte(row.ReasoningDefaultsJSON), &result.ReasoningByModelKey); err != nil {
+		return Preferences{}, err
+	}
 	return result, nil
 }
 
@@ -146,6 +152,13 @@ func (s *Store) PatchPreferences(ctx context.Context, patch PreferencesPatch) (P
 		for id, value := range patch.ReasoningByModelID {
 			result.ReasoningByModelID[id] = value
 		}
+		for key, value := range patch.ReasoningByModelKey {
+			result.ReasoningByModelKey[key] = value
+		}
+		defaults, err := json.Marshal(result.ReasoningByModelKey)
+		if err != nil {
+			return err
+		}
 		encoded, err := json.Marshal(result.ReasoningByModelID)
 		if err != nil {
 			return err
@@ -153,6 +166,7 @@ func (s *Store) PatchPreferences(ctx context.Context, patch PreferencesPatch) (P
 		return tx.Model(&preferenceRow{}).Where("id = ?", "local").Updates(map[string]any{
 			"manual_model_key":         result.ManualModelKey,
 			"reasoning_json":           string(encoded),
+			"reasoning_defaults_json":  string(defaults),
 			"show_unrecognized_models": result.ShowUnrecognizedModels,
 			"branching":                result.Branching,
 		}).Error
@@ -209,6 +223,10 @@ func (s *Store) PatchSessionSelection(ctx context.Context, id string, patch Sess
 		}
 		if patch.ManualReasoningEffort != nil {
 			values["manual_reasoning_effort"] = *patch.ManualReasoningEffort
+		}
+		// The model and its effort are restored together by session snapshots.
+		if effort, ok := values["manual_reasoning_effort"]; ok && effort != current.ManualReasoningEffort {
+			values["model_override_revision"] = current.ModelOverrideRevision + 1
 		}
 		if patch.ProcessingTier != nil {
 			values["processing_tier"] = *patch.ProcessingTier

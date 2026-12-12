@@ -35,7 +35,7 @@ func TestSelectionPreferencesPersistIdentityAndIndependentMemories(t *testing.T)
 	if _, err := s.PatchPreferences(ctx, PreferencesPatch{ManualModelKey: stringValue("manual-model"), ReasoningByModelID: map[string]string{"model-a": "low"}, ShowUnrecognizedModels: &seen}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.PatchPreferences(ctx, PreferencesPatch{ReasoningByModelID: map[string]string{"model-b": "max"}}); err != nil {
+	if _, err := s.PatchPreferences(ctx, PreferencesPatch{ReasoningByModelID: map[string]string{"model-b": "max"}, ReasoningByModelKey: map[string]string{"connection-a": "high"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -50,7 +50,7 @@ func TestSelectionPreferencesPersistIdentityAndIndependentMemories(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prefs.UserID != initial.UserID || prefs.ManualModelKey != "manual-model" || prefs.ReasoningByModelID["model-a"] != "low" || prefs.ReasoningByModelID["model-b"] != "max" {
+	if prefs.UserID != initial.UserID || prefs.ManualModelKey != "manual-model" || prefs.ReasoningByModelID["model-a"] != "low" || prefs.ReasoningByModelID["model-b"] != "max" || prefs.ReasoningByModelKey["connection-a"] != "high" {
 		t.Fatalf("preferences lost: %+v", prefs)
 	}
 	if !prefs.ShowUnrecognizedModels {
@@ -69,5 +69,32 @@ func TestSelectionPreferencesPersistIdentityAndIndependentMemories(t *testing.T)
 	item, err := s.PatchSessionSelection(ctx, "session", SessionSelectionPatch{ManualModelKey: stringValue("second")})
 	if err != nil || item.ManualModelKey != "second" || item.ProcessingTier != "" || item.ManualReasoningEffort != "" {
 		t.Fatalf("selection carried over to another model: %+v %v", item, err)
+	}
+}
+
+func TestReasoningDefaultsUpgradePreservesLegacyChoices(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "selection.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PatchPreferences(ctx, PreferencesPatch{ReasoningByModelID: map[string]string{"model": "high"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.orm.WithContext(ctx).Exec("ALTER TABLE model_selection_preferences DROP COLUMN reasoning_defaults_json").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	prefs, err := s.PatchPreferences(ctx, PreferencesPatch{ReasoningByModelKey: map[string]string{"connection": "low"}})
+	if err != nil || prefs.ReasoningByModelID["model"] != "high" || prefs.ReasoningByModelKey["connection"] != "low" {
+		t.Fatalf("upgrade lost defaults: %+v %v", prefs, err)
 	}
 }

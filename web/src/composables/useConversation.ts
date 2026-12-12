@@ -38,7 +38,7 @@ function mergeOutputSnapshot<T extends { id: string }>(snapshot: T[], current: T
 }
 
 export function useConversation({ client, sessions, modelCatalog, error, busy, refresh, translate: t, workspaceId = 'default', interactionPreferences = useInteractionPreferences(undefined, undefined, workspaceId), serverDrafts = false, acceptResolvedSession, onSessionStarted }: ConversationOptions) {
-  const { rememberedModel, reasoningByModelId: reasoningByModel } = interactionPreferences
+  const { rememberedModel } = interactionPreferences
   const draftPrefix = workspaceStorageKey(draftStoragePrefix, workspaceId)
   const welcomeKey = workspaceStorageKey(welcomeDraftStorageKey, workspaceId)
   const quotePrefix = workspaceStorageKey(quoteStoragePrefix, workspaceId)
@@ -90,23 +90,19 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   const inputQueue = computed(() => projectInputQueue(state))
   const pendingInputs = computed(() => inputQueue.value.items)
   const inputQueuePaused = computed(() => inputQueue.value.paused)
-  const selectedReasoningKey = computed(() => selectedModelInfo.value?.id || '')
   // A session snapshot restores the selected effort, but a delayed list
   // projection must not undo a newer local keyboard or pointer change.
   const localReasoning = ref<{ modelKey: string; effort: string }>()
   const selectedReasoning = computed({
     get: () => {
-      const choices = selectedModelInfo.value?.reasoningOptions || []
-      const remembered = (localReasoning.value?.modelKey === selectedModel.value ? localReasoning.value.effort : undefined) || reasoningByModel.value[selectedReasoningKey.value]
-        || (rememberedModel.value?.id === selectedReasoningKey.value ? rememberedModel.value.reasoningEffort : '')
-      return choices.includes(remembered) ? remembered : choices.find(value => value !== 'off') || ''
+      const choice = localReasoning.value
+      return choice?.modelKey === selectedModel.value && selectedModelInfo.value?.reasoningOptions?.includes(choice.effort) ? choice.effort : ''
     },
     set: (effort: string) => {
-      if (!selectedReasoningKey.value || !selectedModelInfo.value?.reasoningOptions?.includes(effort)) return
-      localReasoning.value = { modelKey: selectedModel.value, effort }
-      reasoningByModel.value = { ...reasoningByModel.value, [selectedReasoningKey.value]: effort }
-      void saveSelection({ manualReasoningEffort: effort })
-      rememberSelectedModel()
+      const model = selectedModelInfo.value
+      if (!model || (effort && !model.reasoningOptions?.includes(effort))) return
+      localReasoning.value = { modelKey: model.key, effort }
+      void saveSelection({ manualModelKey: model.key, manualReasoningEffort: effort })
     },
   })
   const reasoningChoices = computed(() => (selectedModelInfo.value?.reasoningOptions || []).map(value => ({ label: reasoningChoiceLabel(value, t), value })))
@@ -167,7 +163,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   }
   function rememberSelectedModel() {
     const model = selectedModelInfo.value
-    if (model) rememberedModel.value = { key: model.key, id: model.id, reasoningEffort: selectedReasoning.value }
+    if (model) rememberedModel.value = { key: model.key }
   }
   let selectionVersion = 0
   let selectionSave = Promise.resolve()
@@ -180,8 +176,9 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       const update = selectionSave.then(() => request<Session>(scope, `/sessions/${scope.id}/selection`, { method: 'PATCH', body: JSON.stringify(patch) }))
       selectionSave = update.then(() => {}, () => {})
       const updated = await update
-      if (current(scope) && version === selectionVersion && updated?.id) {
-        const choice = { manualModelKey: updated.manualModelKey, manualReasoningEffort: updated.manualReasoningEffort, processingTier: updated.processingTier }
+      if (current(scope) && version === selectionVersion && updated?.id && (updated.modelOverrideRevision || 0) >= (selected.value?.modelOverrideRevision || 0)) {
+        const choice = { modelOverrideKey: updated.modelOverrideKey, modelOverrideRevision: updated.modelOverrideRevision,
+          manualModelKey: updated.manualModelKey, manualReasoningEffort: updated.manualReasoningEffort, processingTier: updated.processingTier }
         selected.value = { ...selected.value!, ...choice }
         sessions.value = sessions.value.map(item => item.id === updated.id ? { ...item, ...choice } : item)
         if (!selected.value.executing) void refreshContextUsage()
@@ -193,7 +190,11 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     (!selected.value || selected.value.open && snapshotReady.value))
   async function chooseModelOverride(key: string) {
     if (!canChooseModel.value || key === modelOverrideKey.value || key && !chosenModel(key)) return
-    if (!selected.value) { welcomeModelOverrideKey.value = key; return }
+    if (!selected.value) {
+      if (chosenModel(key) !== selectedModel.value) localReasoning.value = undefined
+      welcomeModelOverrideKey.value = key
+      return
+    }
     const scope = currentScope
     if (!scope || !current(scope)) return
     const owner = startBusy()
@@ -596,6 +597,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     cancelEditMessage()
     rollbackFailure.value = ''
     if (!selected.value) welcomeImages = [...attachedImages.value]
+    else localReasoning.value = undefined
     firstSendController?.abort()
     firstSendController = null
     currentScope?.controller.abort()

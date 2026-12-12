@@ -54,12 +54,22 @@ func (a *App) preferences(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if len(patch.ReasoningByModelKey) != 0 {
+			catalog := a.modelsSnapshot()
+			for key, effort := range patch.ReasoningByModelKey {
+				model, _, err := catalog.ResolveEnabled(key)
+				if key == "" || effort == "" || err != nil || modelcatalog.ApplyReasoningEffort(&model, effort) != nil {
+					http.Error(w, "invalid model reasoning default", http.StatusBadRequest)
+					return
+				}
+			}
+		}
 		value, err := a.store.PatchPreferences(r.Context(), patch)
 		if err != nil {
 			http.Error(w, "could not save preferences", 500)
 			return
 		}
-		if patch.ShowUnrecognizedModels != nil {
+		if patch.ShowUnrecognizedModels != nil || len(patch.ReasoningByModelKey) > 0 || len(patch.ReasoningByModelID) > 0 {
 			a.updates.notify("models")
 		}
 		if patch.Branching != nil {
@@ -76,22 +86,20 @@ func (a *App) initializeSessionSelection(ctx context.Context, id string) (store.
 	if err != nil {
 		return store.Session{}, err
 	}
-	effort := ""
 	key := ""
 	catalog := a.modelsSnapshot()
 	preferred := visibleModelKey(catalog, prefs.ManualModelKey, prefs.ShowUnrecognizedModels)
-	model, selected, resolveErr := catalog.Resolve(preferred)
+	_, selected, resolveErr := catalog.Resolve(preferred)
 	if preferred == "" || resolveErr != nil {
 		preferred = initialVisibleModelKey(catalog, prefs.ShowUnrecognizedModels)
 		if preferred != "" {
-			model, selected, resolveErr = catalog.Resolve(preferred)
+			_, selected, resolveErr = catalog.Resolve(preferred)
 		}
 	}
 	if resolveErr == nil && preferred != "" {
 		key = selected
-		effort = restoredManualEffort(model, prefs.ReasoningByModelID[model.ID])
 	}
-	return a.store.PatchSessionSelection(ctx, id, store.SessionSelectionPatch{ManualModelKey: &key, ManualReasoningEffort: &effort})
+	return a.store.PatchSessionSelection(ctx, id, store.SessionSelectionPatch{ManualModelKey: &key})
 }
 
 func configuredChatKey(catalog modelCatalog, showUnrecognized bool) string {
@@ -136,21 +144,37 @@ func visibleModelKey(catalog modelCatalog, key string, showUnrecognized bool) st
 	return key
 }
 
-func restoredManualEffort(model modelcfg.Model, effort string) string {
-	options := provider.SessionReasoningOptions(model)
+// Resolve at execution time, not when a session is created. Older installations
+// remembered one choice per ID; a connection-specific choice takes precedence.
+func defaultReasoningEffort(prefs store.Preferences, key, id string, options []string) string {
 	if len(options) == 0 {
 		return ""
 	}
-	if !slices.Contains(options, effort) {
-		effort = options[0]
-		if effort == "off" && len(options) > 1 {
-			effort = options[1]
-		}
+	effort, found := prefs.ReasoningByModelKey[key]
+	if !found {
+		effort = prefs.ReasoningByModelID[id]
 	}
-	if modelcatalog.ApplyReasoningEffort(&model, effort) != nil {
-		return ""
+	if slices.Contains(options, effort) {
+		return effort
 	}
-	return effort
+	if options[0] == "off" && len(options) > 1 {
+		return options[1]
+	}
+	return options[0]
+}
+
+// Return only the override for persistence, never the resolved default. An
+// explicit empty value follows Vista; "default" selects the provider's default.
+func applySelectedReasoning(model *modelcfg.Model, session store.Session, input *string, prefs store.Preferences) (string, error) {
+	if input != nil && *input != "" {
+		return *input, modelcatalog.ApplyReasoningEffort(model, *input)
+	}
+	options := provider.SessionReasoningOptions(*model)
+	if input == nil && model.Key == session.ManualModelKey && slices.Contains(options, session.ManualReasoningEffort) {
+		return session.ManualReasoningEffort, modelcatalog.ApplyReasoningEffort(model, session.ManualReasoningEffort)
+	}
+	effort := defaultReasoningEffort(prefs, model.Key, model.ID, options)
+	return "", modelcatalog.ApplyReasoningEffort(model, effort)
 }
 
 // conversationOverride resolves only an eligible enabled chat model. Clearing
@@ -205,8 +229,23 @@ func (a *App) sessionSelection(w http.ResponseWriter, r *http.Request, id string
 		http.Error(w, "a processing tier requires an explicit model", 400)
 		return
 	}
-	if hasExplicitModel {
-		model, _, err := a.modelsSnapshot().ResolveEnabled(*patch.ManualModelKey)
+	hasEffort := patch.ManualReasoningEffort != nil && *patch.ManualReasoningEffort != ""
+	if hasExplicitModel || hasEffort {
+		var key string
+		if hasExplicitModel {
+			key = *patch.ManualModelKey
+		} else {
+			session, err := a.store.Get(r.Context(), id)
+			if err != nil {
+				http.Error(w, "could not load session", 500)
+				return
+			}
+			key = sessionModelKey(session, "")
+		}
+		model, _, err := a.modelsSnapshot().ResolveEnabled(key)
+		if err == nil && hasEffort {
+			err = modelcatalog.ApplyReasoningEffort(&model, *patch.ManualReasoningEffort)
+		}
 		if err == nil && hasTier {
 			model.Key = *patch.ManualModelKey
 			model = a.processingTierMetadata(r.Context(), model)
@@ -232,25 +271,20 @@ func (a *App) sessionSelection(w http.ResponseWriter, r *http.Request, id string
 
 type selectionInput struct {
 	ModelKey        string
-	ReasoningEffort string
+	ReasoningEffort *string
 	ProcessingTier  *string // Nil inherits only for the same selected model.
 }
 
-func applyManualSelection(model *modelcfg.Model, key string, session store.Session, input selectionInput) (string, error) {
-	effort, tier := input.ReasoningEffort, ""
-	if key == session.ManualModelKey {
+func applyManualSelection(model *modelcfg.Model, session store.Session, input selectionInput, prefs store.Preferences) (string, error) {
+	tier := ""
+	if model.Key == session.ManualModelKey {
 		tier = session.ProcessingTier
 	}
 	if input.ProcessingTier != nil {
 		tier = *input.ProcessingTier
 	}
-	if effort == "" {
-		if key == session.ManualModelKey {
-			effort = session.ManualReasoningEffort
-		}
-		effort = restoredManualEffort(*model, effort)
-	}
-	if err := modelcatalog.ApplyReasoningEffort(model, effort); err != nil {
+	effort, err := applySelectedReasoning(model, session, input.ReasoningEffort, prefs)
+	if err != nil {
 		return "", err
 	}
 	return effort, provider.ApplyProcessingTier(model, tier)
@@ -291,7 +325,7 @@ func (a *App) resolveSelection(ctx context.Context, sessionID string, input sele
 	if input.ProcessingTier != nil && *input.ProcessingTier != "" || session.ManualModelKey == key && session.ProcessingTier != "" {
 		model = a.processingTierMetadata(ctx, model)
 	}
-	effort, err := applyManualSelection(&model, key, session, input)
+	effort, err := applyManualSelection(&model, session, input, prefs)
 	if err != nil {
 		return modelcfg.Model{}, "", err
 	}

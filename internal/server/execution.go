@@ -46,7 +46,7 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 		Content           string              `json:"content"`
 		Mode              string              `json:"mode"` // Legacy immediate sends remain accepted.
 		ModelKey          string              `json:"modelKey"`
-		ReasoningEffort   string              `json:"reasoningEffort"`
+		ReasoningEffort   *string             `json:"reasoningEffort"`
 		ProcessingTier    *string             `json:"processingTier"`
 
 		Draft         *store.DraftVersion `json:"draft,omitempty"`
@@ -158,7 +158,7 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 			if input.ProcessingTier != nil && *input.ProcessingTier != "" || item.ManualModelKey == resolved && item.ProcessingTier != "" {
 				model = a.processingTierMetadata(r.Context(), model)
 			}
-			if _, err := applyManualSelection(&model, resolved, item, selectionInput{ReasoningEffort: input.ReasoningEffort, ProcessingTier: input.ProcessingTier}); err != nil {
+			if _, err := applyManualSelection(&model, item, selectionInput{ReasoningEffort: input.ReasoningEffort, ProcessingTier: input.ProcessingTier}, store.Preferences{}); err != nil {
 				http.Error(w, err.Error(), 400)
 				return
 			}
@@ -222,8 +222,10 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 	if input.QuestionReply == nil && runningErr == nil {
 		// Queue acceptance does not mutate an
 		// active execution. Model preferences apply when a new run starts.
-		key, effort := sessionModelKey(item, input.ModelKey), input.ReasoningEffort
-		if effort == "" && key == item.ManualModelKey {
+		key, effort := sessionModelKey(item, input.ModelKey), ""
+		if input.ReasoningEffort != nil {
+			effort = *input.ReasoningEffort
+		} else if key == item.ManualModelKey {
 			effort = item.ManualReasoningEffort
 		}
 		if slices.ContainsFunc(images, func(i store.Image) bool { return !i.ReferenceOnly }) {

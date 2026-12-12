@@ -1116,6 +1116,8 @@ export default {
   "viewQuoteSource": "원본 메시지로 이동",
   "quoteSourceUnavailable": "원본 메시지를 찾을 수 없습니다. 선택한 인용 내용은 유지됩니다.",
   "askAboutQuote": "인용한 내용에 대해 질문하세요…",
+  "defaultReasoningEffort": "기본 추론 강도",
+  "defaultReasoningHint": "이 연결의 해당 모델에만 적용됩니다. 대화별로 지정한 설정은 유지됩니다.",
   "reasoningEffort": "추론 강도",
   "reasoningOff": "끄기",
   "reasoningOn": "켜기",

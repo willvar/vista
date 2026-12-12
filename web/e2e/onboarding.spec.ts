@@ -223,7 +223,7 @@ test.describe('first launch without a provider', () => {
     await responseOptions.click()
     const reasoningList = page.locator('.ui-select-dropdown:visible')
     await reasoningPicker.click()
-    await expect(reasoningList.getByRole('option')).toHaveText(['Service default', 'Low', 'High', 'Max'])
+    await expect(reasoningList.getByRole('option')).toHaveText(['Follow default', 'Service default', 'Low', 'High', 'Max'])
     await reasoningList.getByRole('option', { name: reasoningLabel, exact: true }).click()
 
     await page.keyboard.press('Escape')

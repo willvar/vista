@@ -1116,6 +1116,8 @@ export default {
   "viewQuoteSource": "Перейти к исходному сообщению",
   "quoteSourceUnavailable": "Исходное сообщение больше недоступно. Выбранная цитата сохранена.",
   "askAboutQuote": "Вопрос о выделенном тексте…",
+  "defaultReasoningEffort": "Интенсивность рассуждений по умолчанию",
+  "defaultReasoningHint": "Действует для этой модели в этом подключении. Настройки отдельных диалогов сохраняются.",
   "reasoningEffort": "Интенсивность рассуждений",
   "reasoningOff": "Выключено",
   "reasoningOn": "Включено",

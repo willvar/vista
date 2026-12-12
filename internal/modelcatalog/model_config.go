@@ -131,6 +131,8 @@ type Info struct {
 	DiscoverySource  string   `json:"discoverySource,omitempty"`
 	ProcessingTiers  []string `json:"processingTiers,omitempty"`
 	ReasoningOptions []string `json:"reasoningOptions,omitempty"`
+
+	DefaultReasoningEffort string `json:"defaultReasoningEffort,omitempty"`
 }
 
 func Load(dir string) (Catalog, error) {

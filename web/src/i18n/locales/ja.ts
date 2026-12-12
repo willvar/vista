@@ -1116,6 +1116,8 @@ export default {
   "viewQuoteSource": "元のメッセージへ移動",
   "quoteSourceUnavailable": "元のメッセージは見つかりません。選択した引用は保持されています。",
   "askAboutQuote": "引用について質問する…",
+  "defaultReasoningEffort": "既定の推論レベル",
+  "defaultReasoningHint": "この接続のこのモデルにのみ適用されます。会話ごとに指定した設定は変わりません。",
   "reasoningEffort": "推論レベル",
   "reasoningOff": "オフ",
   "reasoningOn": "オン",

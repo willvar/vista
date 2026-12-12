@@ -49,7 +49,7 @@ func (a *App) launchRuntimeContinuation(sessionID string) {
 	if err := a.admitWorkspaceRun(a.ctx, available, counts.Running); err != nil {
 		return
 	}
-	model, _, err := a.resolveSelection(a.ctx, sessionID, selectionInput{ModelKey: selection.ManualModelKey, ReasoningEffort: selection.ManualReasoningEffort})
+	model, _, err := a.resolveSelection(a.ctx, sessionID, selectionInput{ModelKey: selection.ManualModelKey})
 	if err != nil {
 		log.Printf("session %s completion model unavailable: %v", sessionID, err)
 		return

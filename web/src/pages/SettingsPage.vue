@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import GenerationSettings from '../GenerationSettings.vue'
+import { visibleModels } from '../state/modelVisibility'
+import { reasoningChoiceLabel } from '../ui/reasoning'
 import BranchingSettings from '../BranchingSettings.vue'
 import { computed, defineAsyncComponent, h, nextTick, reactive, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -177,9 +179,23 @@ const {
   modelCredentials, modelCredentialsSchema, modelCredentialsUISchema, modelCredentialsValid, showModelCredentials,
   updateSelectedModels, changeProvider,
   startProviderConnection, cancelModelForm, loadModelSettings, editProvider, providerGroups,
-  saveProvider, clearCustomModels, setDefaultModel, setProviderEnabled, changingProvider, confirmDisconnectProvider, updateProviderDisconnect,
+  saveProvider, clearCustomModels, setDefaultModel, setDefaultReasoning, setProviderEnabled, changingProvider, confirmDisconnectProvider, updateProviderDisconnect,
 } = useProviderSettings(workspace)
 const missingDefaultModel = computed(() => !!settings.value.default && !modelCatalog.value.models.some(model => model.key === settings.value.default))
+// Browsing reasoning defaults must never change the conversation model.
+const reasoningTarget = ref('')
+const adjustableModels = computed(() => visibleModels(modelCatalog.value).filter(model => (model.reasoningOptions?.length || 0) > 1))
+const reasoningModel = computed(() => {
+  const key = modelCatalog.value.conversationDefault ?? modelCatalog.value.default
+  return adjustableModels.value.find(model => model.key === reasoningTarget.value)
+    ?? adjustableModels.value.find(model => model.key === key) ?? adjustableModels.value[0]
+})
+const reasoningModelChoices = computed(() => {
+  const keys = new Set(adjustableModels.value.map(model => model.key))
+  return defaultModelChoices.value.map(group => ({ ...group, options: group.options.filter(option => keys.has(option.value)) }))
+    .filter(group => group.options.length)
+})
+const effortChoices = computed(() => (reasoningModel.value?.reasoningOptions || []).map(value => ({ value, label: reasoningChoiceLabel(value, t) })))
 const networkConfigData = useNetworkConfig(workspace, () => route.name === 'settings')
 const providerLayer = useRouteLayer('connection', to => to.name === 'settings')
 const usageLayer = useRouteLayer('connection-usage', to => to.name === 'settings')
@@ -430,6 +446,18 @@ watch([() => route.name, () => route.query.session], () => {
               </div>
             </div>
           </GenerationSettings>
+          <section v-if="reasoningModel" class="default-reasoning-setting" aria-labelledby="default-reasoning-heading">
+            <h3 id="default-reasoning-heading">{{ t('defaultReasoningEffort') }}</h3>
+            <div class="reasoning-controls">
+              <v-select v-if="modelCatalog.models.length > 1" :value="reasoningModel.key" :options="reasoningModelChoices"
+                :aria-label="t('model')" show-search wide-dropdown option-filter-prop="searchText" option-label-prop="fullLabel"
+                :disabled="settingsBusy" @update:value="reasoningTarget = String($event)" />
+              <v-select :value="reasoningModel.defaultReasoningEffort" :options="effortChoices"
+                :disabled="settingsBusy" aria-labelledby="default-reasoning-heading" aria-describedby="default-reasoning-hint"
+                @update:value="setDefaultReasoning(reasoningModel.key, String($event))" />
+            </div>
+            <p id="default-reasoning-hint" class="provider-help">{{ t('defaultReasoningHint') }}</p>
+          </section>
           <div v-if="providerGroups.length" class="configured-providers">
             <h3>{{ t('connectedProviders') }}</h3>
             <p v-if="settings.models.some(model => model.connectionKey)" id="provider-availability-hint" class="provider-availability-hint">{{ t('providerAvailabilityHint') }}</p>
@@ -592,6 +620,9 @@ watch([() => route.name, () => route.query.session], () => {
 .settings-nav { overflow-y: auto; }
 .settings-nav > a { flex: none; }
 .chat-model-controls { display: grid; gap: 8px; min-width: 0; }
+.reasoning-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.reasoning-controls .ui-select:first-child:not(:last-child) { flex: 1 1 16rem; }
+.reasoning-controls .ui-select:last-child { flex: 1 1 9rem; }
 .model-visibility-setting { margin: 0; gap: 8px; }
 .provider-kind-select,.provider-kind-field,.provider-public-config,.provider-auth-info,.provider-login-workflow { grid-column: 1 / -1; min-width: 0; }
 .provider-proxy-field { grid-column: 1 / -1; min-width: 0; }
