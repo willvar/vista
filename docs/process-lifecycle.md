@@ -2,13 +2,15 @@
 
 [简体中文](./process-lifecycle.zh-CN.md)
 
+This page describes the desktop service. The [Android](./android.md) and [iOS](./ios.md) apps have their own process and lifecycle rules.
+
 A separate MCP host process, supervised by the Server, owns all shared MCP connections. Local MCP children belong to its process session or Windows Job rather than an individual conversation. Finishing an execution releases its version leases; closing the browser leaves connections running. Host exit cleans its local process tree; unexpected exit triggers bounded restart with backoff without replaying interrupted calls. `state/mcp-host.json` preserves process identity for startup/reset cleanup. Temporary results and authorization snapshots under `state/mcp-host-data/` are cleaned on release or recovery. Measured host memory counts toward the total budget and uses the same per-process soft limit as conversation Workers.
 
 On Linux and macOS, each conversation Worker leads a separate process session. Shell processes have their own process groups and retain membership in the Worker's session; local MCP processes instead belong to the MCP host's session. The Worker cleans up its children on normal exit; the Server cleans up and reaps a Worker after an unexpected exit. Linux checks identity using `/proc` start times and pidfds; macOS uses `sysctl` start times and session IDs. The Server persists Worker PIDs and start identities, then checks them and handles leftovers at the next startup. macOS has no Linux parent-death signal: IPC EOF triggers Worker cleanup after Server exit, and subsequent startup also checks persisted Worker identities.
 
 Windows uses Job Objects with `KILL_ON_JOB_CLOSE`. Before launching managed children, the current process enters an outer Job that children inherit at creation. Workers, the MCP host, shells, and local MCP processes also start suspended and enter their own Jobs before resuming. This covers parent failure during startup and prevents rapidly spawned descendants from escaping registration. Job handles are not inherited by children; the OS terminates the Job's process tree when its owning parent exits or crashes. Explicit stops also terminate the tree. Persisted identity uses Windows process creation time to avoid killing a reused PID. The CLI detaches the Server from its console and from terminal/SSH Jobs that permit breakaway, so the service survives closure of the startup connection. Managed Workers and tools remain in Vista Jobs.
 
-On Windows, double-clicking `vista.exe` opens or restores the native window and reuses the registered service. Only the launcher console started by Explorer is hidden; terminal commands retain normal output. Use `vista web` for the browser or `vista serve` under a service manager.
+On Windows, double-clicking `vista.exe` opens or restores the native window and reuses the registered service. Windows 11 24H2 and later honor Vista’s manifest policy not to allocate a new console for this start. Earlier versions may briefly show a console before the launcher detaches; terminal commands retain normal output. Use `vista web` for the browser or `vista serve` under a service manager.
 
 On Windows the [desktop app](./desktop.md) owns the notification-area icon; the Server does not create native windows. Closing the desktop or hiding its window leaves the Server running. The tray sends confirmed restart and stop requests to the existing local service API.
 
@@ -20,12 +22,12 @@ Closing a Vista conversation stops its Worker. Switching pages or closing the br
 
 Before upgrading, stop the service and make a private, consistent backup of the entire Vista configuration directory, including its database, configuration, credentials, resources, and all workspace directories. Include any attachment storage configured outside that directory in the backup procedure.
 Existing data stays in the default workspace without moving its session database. Old `/profiles/{id}/…` bookmarks redirect to `/workspaces/{id}/…`; the `profiles` registry key, workspace IDs, and data directories are unchanged.
-Do not use an older binary to open data already changed by a newer version: for example, Vista v0.2.4 cannot read the `profiles` setting written when a workspace is created or renamed. To return to an older build, stop the newer service and use a separate restoration of the pre-upgrade backup; do not overwrite or merge the two data directories in place. Changes made after the backup are not part of the restored data.
+Do not assume older builds can read configuration or state already written by a newer build. To return to an older build, stop the newer service and use a separate restoration of the pre-upgrade backup; do not overwrite or merge the two data directories in place. Changes made after the backup are not part of the restored data.
 
 ## Port-change restart
 
 `PUT /api/server-config` with a port different from the live socket requires `confirmRestart: true` after a dedicated WebUI confirmation.
-The hidden `serve-reserved` successor binds the new port on the configured IPv4 address (`0.0.0.0` by default, or `VISTA_HOST`) before configuration is saved; readiness and commit use bounded stdin/stdout control messages, not inherited socket descriptors.
+The hidden `serve-reserved` successor binds the new port with the service’s existing IPv4 bind configuration before configuration is saved; readiness and commit use bounded stdin/stdout control messages, not inherited socket descriptors.
 On reservation failure, no configuration is saved and the old process keeps running. Section revision conflicts cancel the prepared successor. An arming failure restores only the section written by this request using compare-and-swap; it never overwrites a concurrent edit.
 The successor holds the socket while waiting up to 45 seconds for the old instance lock, then performs normal startup on that same listener. It never releases and rebinds the target port. This avoids an ownership gap and uses the same mechanism on Linux, macOS and Windows.
 The accepted response supplies the new address and old process identity before the old process shuts down. Startup after acceptance can still fail; a late failure is not represented as success or automatically reverted over newer configuration.

@@ -6,7 +6,7 @@
 
 ## 构建与安装
 
-`make build` 构建 `bin/vista`（Windows：`bin/vista.exe`）；`make package` 生成一个压缩包。两者都需要 Python 3。交付产物统一使用 `CGO_ENABLED=0`。macOS 包中的可执行文件位于 `Vista.app/Contents/MacOS/vista`。
+`make build` 构建 `bin/vista`（Windows：`bin/vista.exe`）；`make package` 生成一个压缩包。两者都需要 Python 3。桌面版发布的可执行文件使用 `CGO_ENABLED=0`。macOS 包中的可执行文件位于 `Vista.app/Contents/MacOS/vista`。
 
 在 Windows 11 24H2 及以后版本中，从资源管理器打开 Vista 不会新建控制台。较早的 Windows 版本仍可能短暂显示控制台。从终端调用同一个 `vista.exe` 时，命令行用法不变。
 
@@ -37,7 +37,7 @@ Linux 服务继承了用户消息总线但没有继承显示变量时，如果�
 
 ## 窗口与服务生命周期
 
-在 macOS、Windows 和 Linux Wayland 下，主窗口标题栏与 WebUI 工作区对话框标题栏使用相同的字号、留白和配色。标志与字标字号同步，窗口按钮沿用对话框关闭键的样式和尺寸。对话框遮罩也会压暗标题栏，不改变窗口操作。拖动留白可移动窗口，右侧按钮用于最小化、最大化或还原、关闭。在 Windows 上，最大化按钮接入系统命中检测以支持贴靠布局；WebUI 上报标题栏布局前，仍保留系统标题栏。macOS 保留左侧的原生红黄绿，与 Vista 标志放在同一行。其他窗口和平台保留原有标题栏。
+在 macOS、Windows 和 Linux Wayland 下，主窗口标题栏沿用 WebUI 工作区对话框的样式。拖动标题栏留白可移动窗口。Windows 和 Linux Wayland 将窗口按钮放在右侧；macOS 保留左侧的系统红黄绿按钮。Windows 的最大化按钮支持贴靠布局，WebUI 提供标题栏布局前仍使用系统标题栏。其他窗口和 Linux X11 保留原有标题栏。
 
 Vista 保存主窗口的普通尺寸和最大化状态，不把最小化或隐藏到托盘记为下次打开的状态。窗口位置由桌面环境管理。托盘菜单和弹窗跟随桌面窗口的 Vista 语言，不受另一个浏览器标签页影响。
 

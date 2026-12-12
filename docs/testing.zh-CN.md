@@ -6,7 +6,7 @@
 
 ## Make 目标
 
-在仓库根目录运行，需要 Go 1.26+、支持直接运行 TypeScript 的 Node.js、npm 和 Make。竞态检查另需受支持的 C 编译工具链；直接执行 Go 命令时设置 `GOWORK=off`。
+在仓库根目录运行，需要 Go 1.26.1 或以上版本、支持直接运行 TypeScript 的 Node.js、npm、Python 3 和 Make。竞态检查另需受支持的 C 编译工具链；直接执行 Go 命令时设置 `GOWORK=off`。
 
 ```sh
 make test
@@ -25,7 +25,7 @@ make test all
 | `test`（不带其他目标） | Go／前端检查、固定浏览器核心流程，以及受影响模块和消费者 |
 | `go` | Go 单测、`go vet`、`go test -race` |
 | `frontend` | Node 单测、UA 版本同步脚本检查、Vue／TypeScript 检查、国际化校验及内嵌资源构建 |
-| `e2e` | 桌面执行全部 Playwright 场景；手机竖屏／横屏覆盖响应式、触控和滚动 |
+| `e2e` | 桌面浏览器执行所有适用的 Playwright 场景；手机横屏和竖屏视口执行选定的响应式、触控和滚动用例 |
 | `integration` | CLI／Server／Worker 原生应用测试，以及持久化、工具、队列、压缩、冲突和故障 smoke 脚本 |
 | `mcp` | SDK stdio／HTTP fixture 及锁定版本的上游 Filesystem／Everything 服务 |
 | `memory` | 20 个打开会话，同一常驻 Worker 追加 200 轮及内存回归检查 |
@@ -64,7 +64,7 @@ Make 在 `.vista/test-state/bin` 构建隔离测试产物，使用独立配置�
 
 [`validate.yml`](../.github/workflows/validate.yml) 对 `main` 的推送运行 Go／前端检查和固定浏览器冒烟。对 PR，`Merge gate` 要求受测合并结果上的选定浏览器场景和原生目标通过。`Fast CI` 单独通过不构成候选认证。
 
-候选把一个提交和版本与六个桌面包、两份本机已签名 APK、一份未配置描述文件的 IPA 及验证清单绑定。浏览器分片使用 Linux amd64 包解出的可执行文件。原生窗口和托盘检查需要桌面会话。打包报告记录架构、可执行文件元数据及包内容；原生报告还记录实际执行的运行检查。
+候选把一个提交和版本与六个桌面包、两份本机已签名 APK、一份未配置描述文件的 IPA 及验证清单绑定。浏览器分片使用 Linux amd64 包解出的可执行文件。原生窗口和托盘检查需要桌面会话。打包报告记录架构、可执行文件元数据及包内容；原生运行报告记录实际执行的检查。具体版本的覆盖范围以对应发布说明为准；包校验不能代替未完成的原生桌面或设备验证。
 
 发布时由本机 Linux 构建全部桌面包，并在送测前签好 macOS 和 Android 包。GitHub 独立验证同一批文件，不重新构建或签名。手动启动的 [Codemagic 工作流](../codemagic.yaml) `release-apple` 构建 IPA。两端使用相同的完整签名提交 `source` 和版本 `release_version`。日常 PR 检查不变。云端不发布版本，也不持有 Android 签名密钥。
 
@@ -78,7 +78,7 @@ python3 scripts/ci_release.py --assemble "$GITHUB_RUN_ID" --apple-build "$CM_BUI
 
 输出目录必须尚不存在。本机使用已认证的 `gh`，并将 `VISTA_CODEMAGIC_APP_ID` 设为可信 Vista 应用 ID。Codemagic 读取凭据只保存在本机（`CODEMAGIC_API_TOKEN` 或仅所有者可读的 `~/.config/codemagic/token`）。工具核对官方仓库、两端执行记录、必需步骤、相同的内嵌前端及产物哈希。汇总和验收时从两端独立读取回执；公开发布只核对已保存的候选包，不访问构建服务。
 
-`scripts/ci_release.py --verify-inputs` 检查候选输入。`--accept-mobile` 核对已签好的 APK、IPA 及对应候选记录，不改动任何文件。`v0.0.1` 和 `v0.0.2` 的记录只包含 `source`、`version` 和 `run`，不要求设备验收回执。`--verify-bundle` 检查最终清单和 `SHA256SUMS`。
+`scripts/ci_release.py --verify-inputs` 检查候选输入。`--accept-mobile` 核对已签好的 APK、IPA 和所提供的验收记录，并写入验收后的清单和校验表，不重新构建或修改发布包。`v0.0.1` 和 `v0.0.2` 的记录只包含 `source`、`version` 和 `run`，不要求设备验收回执。`--verify-bundle` 检查最终清单和 `SHA256SUMS`。
 
 发布命令的 `--source` 为完整提交 SHA，`--version` 为发布标签，`--output` 为候选包目录。`--publish OWNER/REPO` 要求签名注释标签通过 `Vista-Candidate-SHA256` 绑定最终清单。发布工具使用已经验证的压缩包，不重新构建或覆盖已有附件。
 
@@ -139,4 +139,4 @@ Windows 在 PowerShell 设置对应环境变量，路径使用 `.exe`。也可�
 
 运行 `sh scripts/ci_linux_desktop.sh --target linux/amd64 --version dev`，在隔离的 KDE Wayland 会话验收解包产物（目标架构须匹配本机）。Windows 验收使用 Explorer 托盘。macOS 在 GitHub 的 Aqua 会话运行 `python3 scripts/ci_native.py --target darwin/arm64`（或 Intel 目标）。同一个无 CGO 解包程序必须通过 CLI、服务/Worker、端口恢复和原生桌面检查。
 
-macOS runner 解包后验证应用签名，并经 Launch Services 打开窗口。没有发布凭据时使用临时签名（ad hoc），并用 `syspolicy_check` 确认产物缺少分发信任。带正式版本号的任务若已配置 Developer ID Application 和公证凭据，则验证公证票据。系统策略评估不是对带下载隔离标记的应用点击「仍要打开」；原生检查也不模拟这一操作、菜单栏实操或实际重新登录。
+macOS runner 解包后验证应用签名，并经 Launch Services 打开窗口。发布验证直接检查本机签好的原包，不重新签名。对于 ad hoc 签名，使用 `syspolicy_check` 确认产物缺少分发信任。原生运行器自行构建且不接收预制产物时，带版本号的任务可以使用已配置的 Developer ID Application 和公证凭据，再验证公证票据。系统策略评估不是对带下载隔离标记的应用点击「仍要打开」；原生检查也不模拟这一操作、菜单栏实操或实际重新登录。

@@ -25,18 +25,21 @@ Terminal-Bench 样本镜像为 Linux/amd64；GAIA 的容器与二进制也须使
 同一 Python 环境可以运行两套评测：
 
 ```sh
+umask 077
 python3 -m venv .vista/benchmarks/harbor/venv
 .vista/benchmarks/harbor/venv/bin/python -m pip install -r benchmarks/gaia/requirements.lock
 mkdir -p .vista/benchmarks/profile
-cp benchmarks/harbor/models.example.json .vista/benchmarks/profile/models.json
+(set -C; cat benchmarks/harbor/models.example.json > .vista/benchmarks/profile/models.json)
 make build
 ```
 
 只运行 Terminal-Bench 时，可改为安装 `benchmarks/harbor/requirements.lock`。
 在 Make 命令中设置 `HARBOR_PYTHON` 可使用其他已准备好的环境。
 
-编辑被 Git 忽略的 `models.json`，填写 API 格式、地址、密钥和模型 ID；也可将现有 Vista 的 `models.json` 复制到这个隔离目录。
-Codex 连接还需复制对应的 `codex-auth/<connectionId>.json`。
+编辑私密评测配置目录中的示例 `models.json`，填写专用测试连接的 API 格式、地址、密钥和模型 ID。
+这是评测输入，不是在用应用的设置文件。适配器不接受当前 Vista 配置的所有分区，不要把它指向在用配置目录。
+Codex 评测在该私密目录内使用专用测试连接的对应授权文件。
+评测配置和运行产物均可能含敏感数据，须保持私密。
 目标模型不是配置默认项时，传入 `--model-key`。
 不传 `--reasoning-effort` 时沿用 Vista 的默认值，也可明确指定模型支持的档位。
 
@@ -106,7 +109,7 @@ make benchmark gaia BENCHMARK_ARGS='--binary candidate=bin/vista --profile .vist
 ### 产物与适配器检查
 
 两套评测均支持 `--help` 和 `--dry-run`。
-预检验证准备好的数据、二进制和选中配置，不启动 Docker、不调用模型。
+预检检查准备好的数据、Linux ELF 文件头和选中配置，不运行容器或调用模型；它不能证明二进制兼容、镜像可用或账号有权限。
 Terminal-Bench 结果默认保存在 `.vista/benchmarks/harbor/runs/<时间戳>/`，GAIA 结果保存在 `.vista/benchmarks/gaia/runs/<时间戳>/`；`--output` 必须指定 `.vista/` 内尚不存在的目录。
 
 `plan.json` 记录任务选择、二进制／配置／适配器哈希、数据集版本、模型、档位和运行命令。

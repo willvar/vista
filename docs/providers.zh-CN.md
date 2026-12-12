@@ -94,9 +94,9 @@ models.dev 的输入／输出模态和专用类别独立于对话协议准入。
 
 ## HTTP 客户端身份
 
-关于 Vista 在模型目录下方提供通用请求的 `User-Agent` 设置，可选 Vista、Codex、OpenCode、OhMyPi、Claude Code、Gemini CLI、Kimi Code、Cline、GitHub Copilot 或自定义。选择后先预览通用请求的完整默认请求头，保存后生效。默认格式为 `vista/<版本> (<操作系统>; <架构>)`，例如 `vista/0.1.0 (Linux; x86_64)`；开发构建使用 `dev`。其它预设采用随 Vista 提供的兼容字符串，不实时探测客户端版本。Gemini CLI 预设仅包含产品名和版本前缀，不附带模型相关信息。自定义值允许单行、最多 512 个可打印 ASCII 字符。
+「关于 Vista → 高级设置」提供通用请求的 `User-Agent` 设置，可选 Vista、Codex、OpenCode、OhMyPi、Claude Code、Gemini CLI、Kimi Code、Cline、GitHub Copilot 或自定义。选择后先预览通用请求的完整默认请求头，保存后生效。默认格式为 `vista/<版本> (<操作系统>; <架构>)`，例如 `vista/0.1.0 (Linux; x86_64)`；开发构建使用 `dev`。其它预设采用随 Vista 提供的兼容字符串，不实时探测客户端版本。Gemini CLI 预设仅包含产品名和版本前缀，不附带模型相关信息。自定义值允许单行、最多 512 个可打印 ASCII 字符。
 
-[配置和 HTTP 公用实现](../internal/useragent/useragent.go)在每次新的通用请求时读取配置目录下的 `user-agent.json`，常驻 Worker 也会读取最新设置。可配置的默认值用于普通模型 API、模型发现、目录下载、网络搜索／网页读取及远程 MCP 工具请求；连接中显式配置的请求头优先。网页读取遵循所选 UA，失败后尝试排序中的下一个读取服务。
+[配置和 HTTP 公用实现](../internal/useragent/useragent.go)在每次发起新的通用请求时读取 `config.json` 的 `userAgent` 分区，常驻 Worker 也会读取最新设置。旧的 `user-agent.json` 仅供启动迁移。可配置的默认值用于普通模型 API、模型发现、目录下载、网络搜索／网页读取及远程 MCP 工具请求；连接中显式配置的请求头优先。外部网页阅读器按配置顺序回退；本地读取失败时，不把 URL 交给外部阅读器。
 
 登录、令牌交换及特殊渠道的身份不受此设置影响。Codex 授权、刷新及账号模型请求共用随 Vista 提供的 `codex_cli_rs` 标识和版本；Copilot 设备授权使用其 OAuth 标识，账号查询、模型发现及请求使用随 Vista 提供的 Copilot CLI 标识及配套的编辑器／集成请求头。AWS Bedrock 保留 SDK UA，除非连接明确覆盖；Vertex 凭据及实例元数据、GitLab／SAP／IBM 令牌交换和 MCP OAuth 保留各自 HTTP 客户端或 SDK 的行为。这些路径不读取通用 UA 设置，因此修改或损坏该配置文件不会替换其身份或阻断令牌交换。浏览器请求及独立启动的命令使用各自的 HTTP 客户端。兼容配置和模拟验证不代表已确认真实服务商接受请求或允许相应账号用法。
 

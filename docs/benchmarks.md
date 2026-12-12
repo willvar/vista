@@ -27,19 +27,21 @@ Choose the same architecture for the GAIA containers and binary.
 One Python environment can run both suites:
 
 ```sh
+umask 077
 python3 -m venv .vista/benchmarks/harbor/venv
 .vista/benchmarks/harbor/venv/bin/python -m pip install -r benchmarks/gaia/requirements.lock
 mkdir -p .vista/benchmarks/profile
-cp benchmarks/harbor/models.example.json .vista/benchmarks/profile/models.json
+(set -C; cat benchmarks/harbor/models.example.json > .vista/benchmarks/profile/models.json)
 make build
 ```
 
 For Terminal-Bench alone, install `benchmarks/harbor/requirements.lock` instead.
 Set `HARBOR_PYTHON` on Make commands to use another prepared environment.
 
-Edit the ignored `models.json` with the desired API format, endpoint, key, and model ID.
-Alternatively, copy an existing Vista `models.json` into that isolated profile.
-For a Codex connection, also copy its matching `codex-auth/<connectionId>.json`.
+Edit the example `models.json` in the private benchmark profile with a dedicated test connection's API format, endpoint, key, and model ID.
+This is benchmark input, not the live application's settings file. The adapter does not accept every section in a current Vista configuration; do not point it at a live configuration directory.
+For Codex, use the matching authorization file from a dedicated test connection in this private profile.
+Keep profile files and run output private; both can contain sensitive data.
 Supply `--model-key` if the intended model is not the profile's default.
 Omit `--reasoning-effort` to use Vista's default or provide a supported value explicitly.
 
@@ -111,7 +113,7 @@ This runner does not produce a contamination-controlled GAIA score.**
 ### Outputs and adapter checks
 
 Both suites support `--help` and `--dry-run`.
-Dry runs validate the prepared data, binary, and selected configuration without starting Docker or calling models.
+Dry runs check the prepared data, Linux ELF header, and selected configuration without running containers or calling models. They do not prove binary compatibility, image availability, or account access.
 Results default to `.vista/benchmarks/harbor/runs/<timestamp>/` for Terminal-Bench or `.vista/benchmarks/gaia/runs/<timestamp>/` for GAIA; `--output` must name a new directory under `.vista/`.
 
 `plan.json` records task selection, binary/configuration/adapter hashes, dataset revision, model, effort, and execution commands.

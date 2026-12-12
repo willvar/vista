@@ -6,12 +6,17 @@
 
 ![Vista desktop interface comparing Samsung Galaxy S26 Ultra, OnePlus 15, and iPhone Pro Max for gaming in the US](./docs/assets/vista-hero.png)
 
-Vista is a general-purpose agent for Linux, Windows, and macOS. Describe a goal in its browser interface and let the agent use files, shell commands, web queries, MCP tools, and skills to complete the work. Each open conversation has its own Worker process; conversations and their history are stored where Vista runs.
+Vista is a general-purpose AI agent with a web interface. Describe a goal and give it relevant files or links. It works with a model you connect and can use tools to search the web, work with files, and deliver results. Conversation history is stored where Vista runs.
 
 ## Getting started
 
-Use the archive for your operating system and architecture from [GitHub Releases](https://github.com/willvar/vista/releases), if available. Otherwise [build Vista from source](#build-from-source).
-Desktop downloads cover Linux (x86-64 and ARM64), Windows (x86-64 and ARM64), and macOS (Intel and Apple Silicon).
+Check [GitHub Releases](https://github.com/willvar/vista/releases) for downloads and known limitations for your version.
+
+- **Desktop:** Choose the download that matches your system: Linux or Windows (x64 or ARM64), or macOS (Intel or Apple silicon).
+- **Mobile:** See the [Android APK](./docs/android.md) and [iOS app package](./docs/ios.md) instructions. The iOS package requires signing before installation. App capabilities differ by platform.
+
+If no matching download is available, see [building from source](#build-from-source).
+
 Each desktop archive contains one Vista executable with the service, WebUI, CLI, native window and tray. Double-click `vista` (`vista.exe` on Windows, `Vista.app` on macOS) to open the [desktop window](./docs/desktop.md). With a tray available, closing the window hides it and leaves the service running.
 
 If the release notes say the macOS app is not notarized, see [first launch on macOS](./docs/desktop.md#first-launch-on-macos).
@@ -22,12 +27,12 @@ If the release notes say the macOS app is not notarized, see [first launch on ma
 | `vista web` | Start or reuse the service and open the default browser |
 | `vista serve` | Run the service in the foreground without opening an interface |
 | `vista status` | Show the service state without starting it |
-| `vista stop` / `vista restart` | Stop or restart the service, keeping history |
+| `vista stop` / `vista restart` | Stop or restart the desktop service, keeping history |
 | `vista --help` | Show command help |
 
-On macOS, the command-line executable is `Vista.app/Contents/MacOS/vista`. If opening the browser fails, `vista web` still prints the address. Desktop and browser launches bind a new service to loopback by default; reusing a service keeps its listener. Standalone `vista serve` continues to listen on IPv4 interfaces unless `VISTA_HOST` restricts it; configure HTTPS with a reverse proxy.
+On macOS, the command-line executable is `Vista.app/Contents/MacOS/vista`. If opening the browser fails, `vista web` still prints the address. Desktop and browser launches bind a new service to loopback by default; reusing a service keeps its listener. Standalone `vista serve` listens on all IPv4 interfaces by default; set `VISTA_HOST` to restrict the bind address. For network access, configure access control and HTTPS in your deployment or reverse proxy.
 
-Replacing the executable does not remove the configuration and state directories.
+Replacing the desktop executable does not delete the configuration or history. Follow the [upgrade and backup instructions](./docs/process-lifecycle.md#upgrading-and-restoring-an-older-version) before changing versions.
 
 Connect a model provider in Settings before sending the first message. Supported models depend on the connected service and account.
 
@@ -46,14 +51,13 @@ make build
 
 `make build` builds and embeds the frontend with version `dev`; use `make build VERSION=v0.1.0` for a release version. Development rules are in [AGENTS.md](./AGENTS.md); build checks and test commands are in [verification](./docs/testing.md).
 
-For a desktop window that uses the same interface, see the [Wails desktop build](./docs/desktop.md).
-For the architecture-specific APKs or the iOS IPA that you sign on your device’s behalf, see the [Android](./docs/android.md) and [iOS](./docs/ios.md) installation instructions.
+See the [desktop runtime requirements](./docs/desktop.md#build-and-install) for opening the native window.
 
 ## Configuration and state directories
 
 Settings manages service connections, model web access, MCP, global instructions, skills, and resource storage.
 
-Configuration and conversations are stored under these directories, with runtime data in `state/`:
+On desktop hosts, configuration and conversations use these directories, with runtime data in `state/`. The Android and iOS apps keep their configuration and conversations in app-private storage.
 
 | Platform | Configuration root |
 | --- | --- |

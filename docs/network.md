@@ -10,7 +10,7 @@ Direct means no Vista application proxy; operating-system routes, transparent ga
 Vista does not delete or inject these variables in the environments inherited by shell commands, external programs, or stdio MCP servers.
 Their networking, and browser-side authorization pages, are outside this configuration.
 
-The Global requests selection governs search, page reading, catalog downloads, remote HTTP MCP, and its OAuth traffic.
+The Global requests selection governs search, page reading, catalog downloads, remote HTTP MCP and its OAuth traffic, and resource object-storage requests.
 Each model connection independently selects Direct or a profile, including inference, inventory, server-side sign-in, token renewal, titles, compaction, and delegated model work.
 A model connection does not inherit the Global requests proxy.
 Internal control traffic stays direct.

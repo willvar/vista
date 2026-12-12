@@ -118,3 +118,5 @@ The table summarizes published validation scores obtained with different models,
 The [ACP run table](https://github.com/OpenHands/benchmarks/issues/576) reports 140/165 passes for Codex, 123/165 for Claude Code, and 146/165 for Gemini CLI.
 Gemini's run covered 159/165 tasks; the reported score still uses 165 as its denominator.
 These are third-party evaluations, not scores published by the clients' vendors.
+
+**2026-12-12 correction:** The statement above applies to the independent evaluations in the table, not to Tabloy, whose score comes from its own vendor report. The recorded scores and run conditions are unchanged.

@@ -6,7 +6,7 @@ The `vista` executable includes the local service, WebUI, CLI, and Wails desktop
 
 ## Build and install
 
-`make build` builds `bin/vista` (Windows: `bin/vista.exe`); `make package` creates one archive. Both use Python 3. All delivery builds use `CGO_ENABLED=0`. macOS packages place the executable at `Vista.app/Contents/MacOS/vista`.
+`make build` builds `bin/vista` (Windows: `bin/vista.exe`); `make package` creates one archive. Both use Python 3. The desktop release executables use `CGO_ENABLED=0`. macOS packages place the executable at `Vista.app/Contents/MacOS/vista`.
 
 On Windows 11 24H2 and later, opening Vista from Explorer does not allocate a console. Earlier Windows versions may briefly show one. The same `vista.exe` still works as a console application when invoked from a terminal.
 
@@ -37,7 +37,7 @@ Release notes identify downloads that are signed ad hoc and not notarized by App
 
 ## Window and service lifetime
 
-On macOS, Windows, and Linux Wayland, the main window uses the same title size, padding, and colors as the WebUI workspace dialog header. The mark is sized with the title text, and the window buttons match the dialog close button. Modal backdrops dim the title bar without changing window controls. Drag the empty part to move the window; use the buttons on the right to minimize, maximize or restore, and close. On Windows, the maximize button is a native non-client target for Snap Layouts, and the system title bar remains available until the WebUI reports its caption layout. On macOS the system traffic lights remain on the left, in the same row as the Vista mark. Other windows and platforms retain their existing decorations.
+On macOS, Windows, and Linux Wayland, the main window’s title bar follows the WebUI’s workspace dialog style. Drag an empty part of the title bar to move the window. Windows and Linux Wayland place the window controls on the right; macOS keeps the system traffic lights on the left. On Windows, the maximize button supports Snap Layouts, and the system title bar remains available until the WebUI supplies its caption layout. Other windows and Linux X11 keep their existing decorations.
 
 Vista remembers the main window’s normal size and maximized state. Minimized or hidden windows reopen like normal windows, and the window manager places them. The tray menu and its dialogs follow the language selected in the desktop window, not a separate browser tab.
 

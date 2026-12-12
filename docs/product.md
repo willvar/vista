@@ -2,7 +2,7 @@
 
 [简体中文](./product.zh-CN.md)
 
-Vista is a general-purpose agent with a browser interface. Users describe a goal, provide relevant paths or attachments, and work with a model that can call tools. The executable contains the Go service, conversation Workers, and embedded Vue interface.
+Vista is a general-purpose agent with a browser interface. Users describe a goal, provide relevant paths or attachments, and work with a model that can call tools. Desktop builds bundle the service, conversation Workers, and web interface in one executable. The [Android](./android.md) and [iOS](./ios.md) apps run the service on the device with platform-specific capabilities.
 
 ## Audience and design baseline
 
@@ -186,7 +186,7 @@ About Vista presents these sections in order:
 1. Brand, version, and introduction.
 2. The [model catalog](./providers.md#download-and-installation), which is empty until Vista downloads it.
 3. Full reset, visible only in Debug mode.
-4. Restart Vista, visible whether or not Debug mode is enabled.
+4. Restart Vista on deployments that expose it in this page, independent of Debug mode. The Android and iOS apps do not offer this control; a desktop app with a service tray uses the tray for restart.
 5. Build information.
 
 The adjustments button in the top right opens **Advanced settings** in a secondary dialog with vertical tabs on the left for client identity (User-Agent), memory and capacity, service configuration, and Debug mode. These editors load only while the dialog is open. Switching tabs retains every draft; an invalid draft locks the other tabs until corrected; **Save changes** applies all changed tabs, including Debug mode. Invalid fields open their tab before any write, and dismissing unsaved changes requires confirmation. A port change is confirmed before saving any tab and is submitted last; a failed section keeps its draft for retry, while earlier successful sections remain saved.
@@ -211,7 +211,9 @@ Success requires the shared state SSE connection to be ready with an `instanceId
 A timeout or lost response leaves the result unconfirmed rather than automatically sending another restart request.
 Retry connection only reconnects to check the result; it does not send another restart POST or replay interrupted work.
 
-With Debug mode enabled, About Vista offers a confirmed full reset. It stops running tasks, managed background processes and logins, then deletes all conversations, attached resources, connections and credentials, user skills, global instructions and other Vista settings. Embedded system skills remain available. The current browser's Vista preferences and drafts are cleared, the application runtime restarts inside the same Server process, and the page opens the first-use screen at its new address. External files and services, including files previously changed by tools, are not reverted. The listener uses the default port after reset, or the port specified by the process environment; the previous launch port is discarded. Browser preferences in other clients and settings supplied through the process environment are outside this reset.
+With Debug mode enabled, About Vista offers a confirmed full reset. It stops running tasks, managed background processes and logins, then deletes local Vista data, including conversations, local attachment originals, connections and credentials, user skills, global instructions and other settings. Embedded system skills remain available. External files and services are not reverted. If you use [object storage](./resources.md#storage-location), reset deletes the local metadata and keys, not the stored remote objects.
+
+The current browser's Vista preferences and drafts are cleared, the application runtime restarts inside the same Server process, and the page opens the first-use screen at its new address. The listener uses the default port after reset, or the port specified by the process environment; the previous launch port is discarded. Browser preferences in other clients and settings supplied through the process environment are outside this reset.
 
 ## Activity and usage
 
@@ -235,6 +237,8 @@ Conversation deletion or withdrawal does not deduct retained consumption; a conf
 
 ## Current boundaries
 
-Vista listens on all IPv4 interfaces (`0.0.0.0`) by default, accepts any request Host and browser Origin, and permits credentialed cross-origin access. Set the optional startup environment variable `VISTA_HOST` to a specific IPv4 address to restrict listening. Access restrictions belong to the deployment environment or reverse proxy; the service has no user login or per-client data isolation and does not terminate HTTPS. Tools run with the service user's permissions, without per-tool approval or filesystem rollback. Conversations share the real filesystem and have no fixed project directory; tools require explicit target paths. Optimistic checks in file-writing tools do not cover arbitrary shell writes.
+A standalone `vista serve` listens on all IPv4 interfaces (`0.0.0.0`) unless `VISTA_HOST` selects a specific IPv4 address. Opening the desktop or running `vista web` normally starts a new service on loopback; neither changes an existing service’s listener. The ordinary service has no user login, per-client data isolation, or HTTPS listener. It accepts any request Host and browser Origin, so do not expose it to untrusted clients without deployment-level access controls. The Android and iOS apps use a private loopback listener with app authentication instead.
+
+Available tools run with the service user’s or app’s permissions. There is no general per-tool approval gate or filesystem rollback. Conversations share the real filesystem and have no fixed project directory; tools require explicit target paths. Optimistic checks in file-writing tools do not cover arbitrary shell writes.
 
 When the conversation composer is active, select or drop files to attach them without sending. Browser uploads are kept with the draft; Linux desktop file drops carry their original paths without uploading the files. Sending delivers references, regardless of model vision capabilities. The agent can explicitly request supported originals with `read_resource`. There is no built-in LSP, dedicated Git workflow, or terminal UI. Model/protocol metadata and local simulations do not certify every upstream account or model; see [providers](./providers.md) and [verification](./testing.md).

@@ -157,13 +157,7 @@ baseline and appends instruction or reply-language updates. Compaction checkpoin
 preserve the corresponding metadata. Changing protocol, provider, endpoint or model strips
 provider-owned signatures while preserving portable text/resource references/tool pairs.
 Visible chat messages and tool artifacts are never rewritten by compaction.
-Only newly submitted attachments or explicit `read_resource` results load
-originals into the next request copy, subject to the model's image capability.
-After a successful request, later requests retain metadata and hashes until the
-model explicitly reads an original again. Switching to a text-only model does
-not remove the canonical references. An image omitted
-by compaction remains accessible through `list_resources` and `read_resource`;
-see [resource storage](resources.md).
+The WebUI sends attachment references. Originals explicitly activated by API image input or `read_resource` belong to the next compatible model request and are not automatically resent. Switching to a text-only model does not remove the canonical references. An owned original whose hash is known remains available through `read_resource`; `list_resources` lists retained outputs only. See [resource storage](resources.md).
 
 ## Manual flow and frontend
 

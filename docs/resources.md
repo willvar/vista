@@ -6,7 +6,7 @@ Vista stores immutable originals in the selected local or encrypted object-stora
 The fixed local location is `state/resources/<first 2 hash characters>/<full SHA-256>`.
 Identical bytes share one active original across all Sessions; retained physical copies are accounted separately. Originals are not resized or
 recompressed. PNG/JPEG/WebP/GIF originals are limited to 50 MiB per image in both the UI and Worker.
-Uploads retain original bytes of any file format, up to 50 MiB each. `read_resource` reads an accessible path without publishing a retained copy.
+Uploads retain original bytes of any file format, up to 50 MiB each. `read_resource` can read an accessible path for the next request without storing it in the library.
 This library is separate from project working directories and output/process logs.
 
 Generated image and video originals reuse the same backends, SHA-256 IDs and Session ownership. Generated MP4/WebM originals are limited to 128 MiB and remain available by resource ID after the upstream URL expires. The original video is retained as a result; direct input requires a compatible model and adapter. The tool reports success only after the Session owns the original. Decisions retain their structured result as a tool artifact, not a media resource. `list_resources` lists generated media and files delivered through `publish_resource`, not user inputs. `stage_resource` makes an owned original available as a local path for other tools without publishing an output. `read_resource` accepts inputs and outputs; Gemini adapters can also inline PDF, audio, or video when declared by the model.
@@ -34,6 +34,7 @@ Originals are staged with bounded buffers in private `state/resource-staging/` f
 Temporary copies still need local disk capacity; normal completion and startup recovery remove them.
 Recovering object-backed resources requires the Vista database, matching DOFS metadata and encryption keys as well as encrypted objects.
 Back up these local files consistently; object storage alone is not a conversation backup.
+Full reset removes local metadata and keys, not remote objects. Plan any backup or remote cleanup before resetting.
 
 ## References and retention
 
@@ -49,19 +50,12 @@ Conversation rollback also releases ownership held only by discarded history; th
 Earlier tool imports/rereads retain their ownership through later rollbacks; replacement messages retain only their explicitly submitted, already-owned image references.
 There is no automatic cleanup or action to strip attachments while retaining chat text.
 
-New user attachments are materialized from references into a temporary copy for
-the next request, subject to the current model's visual-input capability. After
-that request succeeds, later requests retain resource metadata and hashes only.
-The model explicitly calls `read_resource` when it needs to inspect an original
-again. A text-only model sees metadata and an omission notice; switching models
-does not automatically resend earlier attachments or modify canonical history.
-`read_resource` accepts exactly one of `path` (an absolute local file path) or `hash` (an exact hash owned by the conversation).
-Path reads copy the original into the library before activating it; later reads survive source-file changes or deletion.
-Both tools return a session-owned HTTP `url` alongside each resource reference. Replies can display it with `![description](url)`; local filesystem paths and `file:` URLs are not browser image URLs. These URLs reuse the existing ownership-checked original download route. Previously saved replies with incorrect paths are not rewritten.
-Summaries include resource hashes. `list_resources` lists retained originals with
-a hash cursor, and `read_resource` supplies an authorized original as visual input
-to the next request only. The model can recover images omitted by compaction without
-relying on the summary to preserve every hash. Runtime image input is projected
+The current WebUI sends references to uploaded attachments, not their original bytes as model input. API clients that explicitly submit direct-input image references can still activate them for a compatible model. Later requests keep the references; changing models does not resend old attachments.
+
+`read_resource` takes exactly one of `path` (an accessible absolute local file path) or `hash` (an exact hash owned by the conversation). A path read uses the file’s current bytes only for the next compatible model request and returns no retained resource hash or browser URL. A hash read uses the stored original without changing its ownership. To deliver a local file as an output, use `publish_resource`.
+
+`publish_resource` and `list_resources` return ownership-checked browser URLs for retained outputs. Hash-based `read_resource` can return this URL for an already owned original. Use the returned URL in `![description](url)`; local paths and `file:` URLs cannot display an image in the browser. `list_resources` pages outputs by hash, not user attachments or temporary reads.
+Runtime image input is projected
 after the complete tool-result group, without persisting an artificial user message.
 The one-request activation is not serialized into history or checkpoints. Live
 context-overflow recovery preserves pending attachments until the request succeeds;
@@ -82,7 +76,7 @@ Only the Worker materializes complete image payloads in memory and assembles ima
 The Server streams original downloads after bounded size/hash verification, and draft/rollback APIs return references.
 The browser downloads a sent message's originals before withdrawing it, so releasing discarded ownership does not prevent restoring the attachments to the draft.
 
-- `POST /api/sessions/:id/resources?name=<filename>` takes a raw image body and its image `Content-Type`, up to 50 MiB, for an open conversation with a ready Worker. It returns `{hash, name, mediaType, bytes}` after ownership commits.
+- `POST /api/sessions/:id/resources?name=<filename>` takes a raw body of up to 50 MiB for an open conversation with a ready Worker. Without `attachment=1` it requires a supported image `Content-Type`; `attachment=1` accepts a general file as a reference only. It returns the reference after ownership commits.
 - Message submissions include these references in `images`; Base64 image bodies are not accepted by the message API.
 
 - `GET /api/resource-storage` returns the current asynchronous operation and last

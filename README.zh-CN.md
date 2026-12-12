@@ -6,12 +6,17 @@
 
 ![Vista 中文桌面界面与荣耀 WIN、一加 15、iPhone Pro Max 的游戏手机对比](./docs/assets/vista-hero.zh-CN.png)
 
-Vista 是适用于 Linux、Windows 和 macOS 的通用型智能体。在浏览器界面描述目标，智能体可使用文件、shell 命令、网络查询、MCP 工具及技能完成工作。每个已打开的会话拥有独立的 Worker 进程，会话和历史保存在 Vista 的运行环境中。
+Vista 是带网页界面的通用型 AI 智能体。告诉它你要做什么，并提供相关文件或链接。它使用你连接的模型，可调用工具查资料、处理文件并交付结果。会话历史保存在 Vista 的运行环境中。
 
 ## 开始使用
 
-如果 [GitHub Releases](https://github.com/willvar/vista/releases) 提供与系统和架构匹配的下载包，可直接使用；否则请[从源码构建](#从源码构建)。
-桌面下载支持 Linux（x86-64 和 ARM64）、Windows（x86-64 和 ARM64）和 macOS（Intel 和 Apple Silicon）。
+在 [GitHub Releases](https://github.com/willvar/vista/releases) 查看各版本的下载包和已知限制。
+
+- **桌面：**按系统和架构选择下载包：Linux 或 Windows（x64 或 ARM64），或 macOS（Intel 或 Apple 芯片）。
+- **移动端：**参见 [Android APK](./docs/android.zh-CN.md) 和 [iOS 应用包](./docs/ios.zh-CN.md) 的安装说明。iOS 包需签名后才能安装。各平台的应用能力并不完全相同。
+
+如果没有匹配的下载包，请参阅[从源码构建](#从源码构建)。
+
 每个桌面压缩包包含一个 Vista 可执行文件，自带服务、WebUI、CLI、原生窗口和托盘。双击 `vista`（Windows 上是 `vista.exe`，macOS 上打开 `Vista.app`）即可打开[桌面窗口](./docs/desktop.zh-CN.md)。托盘可用时关窗只隐藏，服务继续运行。
 
 如果发布说明注明 macOS 应用未经公证，请参阅 [macOS 上的首次启动](./docs/desktop.zh-CN.md#macos-上的首次启动)。
@@ -22,12 +27,12 @@ Vista 是适用于 Linux、Windows 和 macOS 的通用型智能体。在浏览�
 | `vista web` | 启动或复用服务，打开默认浏览器 |
 | `vista serve` | 前台运行服务，不打开任何界面 |
 | `vista status` | 查询服务状态，不启动服务 |
-| `vista stop` / `vista restart` | 停止或重启服务，保留历史 |
+| `vista stop` / `vista restart` | 停止或重启桌面版服务，保留历史 |
 | `vista --help` | 查看命令帮助 |
 
-macOS 上的命令行入口是 `Vista.app/Contents/MacOS/vista`。浏览器打不开时，`vista web` 仍会打印访问地址。桌面与浏览器入口默认将新服务绑定到回环地址；复用服务不改变现有监听地址。独立运行 `vista serve` 时仍默认监听 IPv4 网卡，可用 `VISTA_HOST` 限制地址；HTTPS 由反向代理提供。
+macOS 上的命令行入口是 `Vista.app/Contents/MacOS/vista`。浏览器打不开时，`vista web` 仍会打印访问地址。桌面与浏览器入口默认将新服务绑定到回环地址；复用服务不改变现有监听地址。独立运行 `vista serve` 时默认监听所有 IPv4 网卡，可用 `VISTA_HOST` 限制监听地址。如需通过网络访问，请在部署环境或反向代理配置访问控制和 HTTPS。
 
-替换可执行文件不会移除配置与状态目录。
+替换桌面可执行文件不会删除配置或历史。更换版本前请参阅[升级与备份说明](./docs/process-lifecycle.zh-CN.md#升级与恢复旧版本)。
 
 发送第一条消息前，在设置里连接模型服务商。可用模型取决于连接的服务及账号。
 
@@ -46,14 +51,13 @@ make build
 
 `make build` 会构建并内嵌前端，版本号默认为 `dev`；发布版本使用 `make build VERSION=v0.1.0`。开发约束见 [AGENTS.md](./AGENTS.md)，构建检查与测试命令见[验证](./docs/testing.zh-CN.md)。
 
-如需在桌面窗口中使用同一套界面，参见 [Wails 桌面构建](./docs/desktop.zh-CN.md)。
-Android 分架构 APK 和需自行签名的 iOS IPA 的安装说明见 [Android](./docs/android.zh-CN.md) 和 [iOS](./docs/ios.zh-CN.md)。
+打开原生窗口所需的组件见[桌面运行要求](./docs/desktop.zh-CN.md#构建与安装)。
 
 ## 配置与状态目录
 
 设置中可管理服务连接、模型联网、MCP、全局提示词、技能和资源占用。
 
-配置与会话保存在以下目录，运行数据位于其中的 `state/` 子目录：
+桌面版的配置与会话使用下列目录，运行数据位于 `state/` 子目录。Android 和 iOS 应用将各自的配置与会话保存在应用私有目录。
 
 | 平台 | 配置根目录 |
 | --- | --- |

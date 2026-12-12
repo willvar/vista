@@ -6,7 +6,7 @@ The [Makefile](../Makefile) groups checks by behavior. The sections below descri
 
 ## Make targets
 
-Run from the repository root with Go 1.26+, Node.js with native TypeScript support, npm, and Make. The race target also needs a supported C compiler/toolchain. Direct Go commands use `GOWORK=off`.
+Run from the repository root with Go 1.26.1 or later, Node.js with native TypeScript support, npm, Python 3, and Make. The race target also needs a supported C compiler/toolchain. Direct Go commands use `GOWORK=off`.
 
 ```sh
 make test
@@ -25,7 +25,7 @@ make test all
 | `test` (without another goal) | Go/frontend checks, fixed browser smoke flows, and affected modules plus their consumers |
 | `go` | Go unit tests, `go vet`, and `go test -race` |
 | `frontend` | Node unit tests, UA version updater checks, Vue/TypeScript checking, i18n validation, and embedded asset build |
-| `e2e` | Every Playwright scenario on desktop; responsive, touch and scrolling checks on mobile portrait/landscape |
+| `e2e` | All desktop-applicable Playwright scenarios in a desktop browser; selected responsive, touch, and scrolling scenarios in mobile browser viewports |
 | `integration` | Native CLI/Server/Worker application test and smoke scripts for persistence, tools, queues, compaction, conflicts, and faults |
 | `mcp` | SDK stdio/HTTP fixtures and pinned upstream Filesystem/Everything servers |
 | `memory` | 20 open conversations plus 200 additional turns in one persistent Worker, with memory regression checks |
@@ -64,7 +64,7 @@ Pure state/protocol checks also run through Node and Go tests rather than depend
 
 [`validate.yml`](../.github/workflows/validate.yml) runs Go/frontend checks and fixed browser smoke flows on `main` pushes. On pull requests, `Merge gate` requires the selected browser scenarios and native targets against the tested merge result. `Fast CI` by itself does not certify a release candidate.
 
-A candidate binds one commit and version to six desktop archives, two locally signed APKs, one unprovisioned IPA, and their verification manifest. Browser shards use the executable unpacked from the Linux amd64 archive. Native window and tray checks require a desktop session. A package report covers architecture, executable metadata and archive contents; a native report also records the executed runtime checks.
+A candidate binds one commit and version to six desktop archives, two locally signed APKs, one unprovisioned IPA, and their verification manifest. Browser shards use the executable unpacked from the Linux amd64 archive. Native window and tray checks require a desktop session. A package report covers architecture, executable metadata and archive contents; native runtime reports describe the checks actually run. For the coverage of a specific release, see its release notes. Package checks do not replace incomplete native desktop or device testing.
 
 For a release dispatch, the local Linux builder creates all desktop archives and signs macOS and Android packages before verification. GitHub independently verifies those files without rebuilding or re-signing them. The manual [Codemagic workflow](../codemagic.yaml) `release-apple` builds the IPA. Both receive the same full signed `source` and `release_version`. Ordinary pull-request checks are unchanged. No cloud workflow publishes or holds the Android signing identity.
 
@@ -78,7 +78,7 @@ python3 scripts/ci_release.py --assemble "$GITHUB_RUN_ID" --apple-build "$CM_BUI
 
 The output directory must be new. Use an authenticated `gh` client and set `VISTA_CODEMAGIC_APP_ID` to the trusted Vista application ID. Keep Codemagic read access local (`CODEMAGIC_API_TOKEN` or the owner-only file `~/.config/codemagic/token`). The verifier checks the official repository, runs, required steps, matching embedded frontend and artifact digests. Assembly and acceptance read the independent receipts from both providers; publication verifies the saved bundle without calling either build service.
 
-`scripts/ci_release.py --verify-inputs` checks the candidate input bundle. `--accept-mobile` checks the already signed APKs, the IPA, and their candidate record without changing any of them. For `v0.0.1` and `v0.0.2`, the record contains only `source`, `version`, and `run`; no device receipts are required. `--verify-bundle` checks the final manifest and `SHA256SUMS`.
+`scripts/ci_release.py --verify-inputs` checks the candidate input bundle. `--accept-mobile` checks the signed APKs, the IPA, and the supplied acceptance record. It writes the accepted manifest and checksum list without rebuilding or modifying the archives. For `v0.0.1` and `v0.0.2`, the record contains only `source`, `version`, and `run`; no device receipts are required. `--verify-bundle` checks the final manifest and `SHA256SUMS`.
 
 The release commands use `--source` for the full commit SHA, `--version` for the release tag, and `--output` for the bundle directory. `--publish OWNER/REPO` requires a signed annotated tag bound to the final manifest by `Vista-Candidate-SHA256`. It reads the verified archives without rebuilding or overwriting release attachments.
 
@@ -139,4 +139,4 @@ For a suite that may exceed the foreground timeout, use a managed background job
 
 Run `sh scripts/ci_linux_desktop.sh --target linux/amd64 --version dev` for the unpacked executable in an isolated KDE Wayland session (match the native architecture). Windows validation uses an Explorer tray. On macOS, the GitHub native jobs run `python3 scripts/ci_native.py --target darwin/arm64` (or the Intel target) in an Aqua session. The same unpacked executable must pass the CLI, service/Worker, port recovery and native desktop checks without CGO.
 
-The macOS runner validates the bundle signature after unpacking and opens the app through Launch Services. Without release credentials it signs ad hoc and uses `syspolicy_check` to verify that the bundle is missing distribution trust. With both a preconfigured Developer ID Application identity and a notarization profile, a versioned run verifies the notarization ticket instead. The policy assessment is separate from clicking **Open Anyway** on a quarantined download; the native checks do not simulate that click, menu-bar interaction, or an actual new login.
+The macOS runner validates the bundle signature after unpacking and opens the app through Launch Services. Release validation checks the locally signed bundle as received; it does not re-sign it. For ad hoc signatures it uses `syspolicy_check` to verify that the bundle lacks distribution trust. When the native runner builds its own archive instead of consuming prepared inputs, a versioned run can use a configured Developer ID Application identity and notarization profile; it then validates the notarization ticket. The policy assessment is separate from clicking **Open Anyway** on a quarantined download; the native checks do not simulate that click, menu-bar interaction, or an actual new login.
