@@ -152,7 +152,7 @@ func TestBedrockConverseStreamToolContinuation(t *testing.T) {
 func TestBedrockSignedReasoningContinuesWithTool(t *testing.T) {
 	signature := strings.Repeat("signed-token", 2048)
 	requests := 0
-	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	endpoint := bedrockEventFixture(func(w http.ResponseWriter, r *http.Request) {
 		requests++
 		var body struct {
 			Additional map[string]any `json:"additionalModelRequestFields"`
@@ -210,10 +210,15 @@ func TestBedrockSignedReasoningContinuesWithTool(t *testing.T) {
 			send("contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": "done"}})
 			send("messageStop", map[string]any{"stopReason": "end_turn"})
 		}
-	}))
-	defer endpoint.Close()
+	})
+	// Keep AWS request serialization and event decoding in this replay check.
+	// The tool continuation and large-body tests separately use real TCP.
+	previous := bedrockHTTPClient.Transport
+	bedrockHTTPClient.Transport = bedrockTransport{base: endpoint}
+	t.Cleanup(func() { bedrockHTTPClient.Transport = previous })
+
 	requested := 4096
-	model := modelcfg.Model{Provider: "bedrock", ID: "anthropic.claude-haiku-4-5", AWSRegion: "us-east-1", AWSAccessID: "test-access", AWSSecret: "test-secret", BaseURL: endpoint.URL, OutputLimit: 4096, Thinking: &modelcfg.ThinkingOption{Type: "enabled", BudgetTokens: &requested}}
+	model := modelcfg.Model{Provider: "bedrock", ID: "anthropic.claude-haiku-4-5", AWSRegion: "us-east-1", AWSAccessID: "test-access", AWSSecret: "test-secret", BaseURL: "http://127.0.0.1:1", OutputLimit: 4096, Thinking: &modelcfg.ThinkingOption{Type: "enabled", BudgetTokens: &requested}}
 	schemas := []map[string]any{{"type": "function", "function": map[string]any{"name": "read_file", "parameters": map[string]any{"type": "object"}}}}
 	messages := []ChatMessage{{Role: "user", Content: "read"}}
 	var visible strings.Builder
@@ -226,6 +231,15 @@ func TestBedrockSignedReasoningContinuesWithTool(t *testing.T) {
 	if err != nil || second.Text != "done" || requests != 2 {
 		t.Fatalf("Bedrock signed reasoning continuation: %+v, requests=%d, err=%v", second, requests, err)
 	}
+}
+
+type bedrockEventFixture http.HandlerFunc
+
+func (h bedrockEventFixture) RoundTrip(r *http.Request) (*http.Response, error) {
+	defer r.Body.Close()
+	w := httptest.NewRecorder()
+	h(w, r)
+	return w.Result(), nil
 }
 
 func TestBedrockLargeReasoningAndReplay(t *testing.T) {
