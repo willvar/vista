@@ -352,7 +352,11 @@ def main():
         }[system]
         required = ["TestDesktopInstanceID", "TestLoginFileOwnsOnlyItsEntry", *platform_tests]
         pattern = "^(" + "|".join(required) + ")$"
-        desktop_log = run([str(test), "-test.v", "-test.timeout=135s", "-test.run=" + pattern], test_env)
+        # Leave up to 240s for hosted ARM64 handoff before the tray test's reserved 135s.
+        hosted_arm = (args.target == "windows/arm64" and env.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                      and env.get("GITHUB_ACTIONS") == "true")
+        timeout = "375s" if hosted_arm else "135s"
+        desktop_log = run([str(test), "-test.v", "-test.timeout=" + timeout, "-test.run=" + pattern], test_env)
         (output / "desktop-test.log").write_text(desktop_log, encoding="utf-8")
         for name in required:
             if not re.search(r"^--- PASS: " + name + " ", desktop_log, re.M):
