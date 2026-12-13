@@ -57,6 +57,9 @@ test('scheduled task UI sends a plain message into a new session and updates the
   await expect(row.getByText('succeeded', { exact: true })).toBeVisible()
   expect((await vista.api('/schedules')).items[0].nextAt).toBe(initial.nextAt)
   expect(snapshots).toBe(1)
+  const [scheduled] = await vista.api('/sessions?open=true')
+  expect(scheduled.open).toBe(true)
+  expect(scheduled.latestReplySequence).toBeGreaterThan(scheduled.readSequence ?? 0)
   await row.getByRole('button', { name: 'Run history' }).click()
   await expect(create).toHaveCount(0)
   await panel.getByRole('button', { name: 'Open', exact: true }).click()
@@ -70,12 +73,19 @@ test('scheduled task UI sends a plain message into a new session and updates the
   await expect(page.locator('article.assistant')).toContainText('Review the project release notes.')
   const sessions = await vista.api('/sessions')
   expect(sessions).toHaveLength(1)
-  expect(sessions[0].open).toBe(false)
+  expect(sessions[0].open).toBe(true)
   const posted = await vista.api(`/sessions/${sessions[0].id}/messages`)
   expect(posted.filter((message: { role: string }) => message.role === 'user').map((message: { content: string }) => message.content)).toEqual([prompt])
   await page.reload()
   await expect(page.locator('article.assistant')).toContainText('Review the project release notes.')
-  expect((await vista.api('/sessions'))[0].open).toBe(false)
+  expect((await vista.api('/sessions'))[0].open).toBe(true)
+  const composer = page.locator('.sender-card textarea')
+  await expect(composer).toBeEnabled()
+  await composer.fill('Follow up in this conversation.')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.locator('article.assistant').last()).toContainText('Follow up in this conversation.')
+  expect(await vista.api('/sessions')).toHaveLength(1)
+  expect((await vista.api(`/schedules/${initial.id}/history`)).items).toHaveLength(1)
   const sent = vista.modelRequests.flatMap(request => request.messages ?? []).filter(message => message.role === 'user')
   expect(sent.map(message => message.content)).toContain('Review the project release notes.')
 })
@@ -218,7 +228,7 @@ test('native restart activates due work in a named workspace without a client op
 const post = (body: object) => ({ method: 'POST', body: JSON.stringify(body) })
 const periodic = { kind: 'interval', minutes: 60, timezone: 'UTC' }
 
-test('a crashed scheduled execution is closed and not replayed after a service restart', async ({ vista }) => {
+test('a crashed scheduled Worker leaves its conversation open without replaying the trigger', async ({ vista }) => {
   const note = 'Hold this scheduled reply for the crash check.'
   const plan = await vista.api('/schedules', post({ name: 'Crash check', prompt: note, rule: periodic }))
   const release = vista.pauseModelReplies()
@@ -235,9 +245,9 @@ test('a crashed scheduled execution is closed and not replayed after a service r
     await expect.poll(async () => (await vista.api('/schedules')).items[0].latest.state).toBe('interrupted')
     await vista.restart()
     const recovered = (await vista.api('/schedules')).items[0]
-    expect(recovered.enabled).toBe(false)
+    expect(recovered.enabled).toBe(true)
     expect(recovered.latest.sessionId).toBe(latest.sessionId)
-    expect((await vista.api(`/sessions/${latest.sessionId}/checkpoint`)).session.open).toBe(false)
+    expect((await vista.api(`/sessions/${latest.sessionId}/checkpoint`)).session.open).toBe(true)
     expect((await vista.api(`/schedules/${plan.id}/history`)).items).toHaveLength(1)
     expect(vista.modelRequests.filter(request => request.messages?.some(message => message.role === 'user' && message.content === note))).toHaveLength(1)
   } finally { release() }
@@ -246,37 +256,40 @@ test('a crashed scheduled execution is closed and not replayed after a service r
 test.describe('scheduled questions', () => {
   test.use({ questionTool: true })
 
-  test('answering uses the same conversation and occurrence; the plan stays paused', async ({ vista }) => {
+  test('an unanswered question belongs to the conversation and does not pause the plan', async ({ vista }) => {
     const plan = await vista.api('/schedules', post({ name: 'Question', prompt: 'Ask me about the setup', rule: periodic }))
     const item = async () => (await vista.api('/schedules')).items[0]
     await vista.api(`/schedules/${plan.id}/run-now`, post({ requestId: '65e98967-e3ab-456c-9f21-c1ec51be734c' }))
-    await expect.poll(async () => (await item()).latest?.state).toBe('waiting_reply')
-    const waiting = await item()
-    expect(waiting.enabled).toBe(false)
-    const session = waiting.latest.sessionId
-    expect((await vista.api(`/sessions/${session}/checkpoint`)).session.open).toBe(true)
-    await vista.api(`/sessions/${session}/messages`, post({ content: 'Use the source folder' }))
     await expect.poll(async () => (await item()).latest?.state).toBe('succeeded')
-    const answered = await item()
-    expect(answered.enabled).toBe(false)
-    expect(answered.latest.sessionId).toBe(session)
-    expect((await vista.api(`/schedules/${plan.id}/history`)).items).toHaveLength(1)
+    const waiting = await item()
+    expect(waiting.enabled).toBe(true)
+    const session = waiting.latest.sessionId
+    const checkpoint = async () => (await vista.api(`/sessions/${session}/checkpoint`)).session
+    expect(await checkpoint()).toMatchObject({ open: true, pendingReply: { kind: 'question' } })
+    await vista.api(`/schedules/${plan.id}/run-now`, post({ requestId: '7e0527e1-b7c4-40eb-8d7d-efa159fa8be9' }))
+    await expect.poll(async () => (await item()).latest?.sessionId).not.toBe(session)
+    await vista.api(`/sessions/${session}/messages`, post({ content: 'Use the source folder' }))
+    await expect.poll(async () => (await checkpoint()).latestRunStatus).toBe('succeeded')
+    expect(await checkpoint()).toMatchObject({ open: true })
+    expect((await checkpoint()).pendingReply).toBeFalsy()
+    expect((await vista.api(`/schedules/${plan.id}/history`)).items).toHaveLength(2)
   })
 })
 
 test.describe('scheduled background work', () => {
   test.use({ backgroundProcess: true })
 
-  test('existing background tools run normally and are drained on conversation close', async ({ vista }) => {
+  test('background work survives the scheduled reply until an ordinary conversation close', async ({ vista }) => {
     const plan = await vista.api('/schedules', post({ name: 'Background', prompt: 'Start process', rule: periodic }))
     const item = async () => (await vista.api('/schedules')).items[0]
     await vista.api(`/schedules/${plan.id}/run-now`, post({ requestId: '73651c35-d798-4ec0-aacd-af76e331229f' }))
     await expect.poll(async () => (await item()).latest?.state).toBe('succeeded')
     const executed = (await item()).latest.sessionId
     const read = () => vista.api(`/sessions/${executed}/jobs`)
+    expect((await read()).map((job: { status: string }) => job.status)).toEqual(['running'])
+    expect((await vista.api(`/sessions/${executed}/checkpoint`)).session.open).toBe(true)
+    await vista.api(`/sessions/${executed}/close`, { method: 'POST' })
     await expect.poll(async () => (await read()).map((job: { status: string }) => job.status)).not.toContain('running')
-    expect(await read()).toHaveLength(1) // The tool was allowed, not filtered out.
-    expect((await vista.api(`/sessions/${executed}/checkpoint`)).session.open).toBe(false)
     await expect.poll(async () => (await vista.api('/status')).workerMetrics.some((entry: { sessionId: string }) => entry.sessionId === executed)).toBe(false)
   })
 })

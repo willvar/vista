@@ -9,10 +9,7 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-const (
-	Grace    = 10 * time.Minute
-	RunLimit = 30 * time.Minute
-)
+const Grace = 10 * time.Minute
 
 var ErrRule = errors.New("invalid timing rule")
 

@@ -451,7 +451,7 @@ The UI separates the excerpts with an ellipsis, and exit status, cancellation, t
 
 ## Scheduled work
 
-`internal/server/schedules.go` drives workspace-scoped `schedules` and `schedule_runs`. A natural slot or manual request key is unique, and the normal message and Run are committed with the occurrence binding before Worker dispatch. The existing Run transactions record completion, interruption and a pending answer. Only started scheduled work is excluded from restart continuation; a queued occurrence retains its original grace deadline. Named Profile databases are probed read-only at startup so due work does not depend on visiting a page. `schedules` uses the shared state stream only while subscribed; prompts and paged run history are individual HTTP reads.
+`internal/server/schedules.go` drives workspace-scoped `schedules` and `schedule_runs`. A natural slot or manual request key is unique, and the normal message and Run are committed with the occurrence binding before Worker dispatch. The ordinary Run lifecycle owns the conversation, including questions, cancellation, and restart continuation. Run transactions record the initial Run’s terminal status and time in occurrence history; they do not close the conversation, pause the plan, or bind later replies to the occurrence. A queued occurrence retains its original grace deadline. Named Profile databases are probed read-only at startup so due work does not depend on visiting a page. `schedules` uses the shared state stream only while subscribed; prompts and paged run history are individual HTTP reads.
 
 ## Workspace routing
 

@@ -293,9 +293,6 @@ func (s *Store) beginRunInTx(ctx context.Context, tx *gorm.DB, sessionID, runID,
 	if err = consumeDraft(ctx, tx, draft); err != nil {
 		return Message{}, Event{}, err
 	}
-	if err := rebindScheduleAnswer(tx, sessionID, pendingRunID, runID, time.Now().UnixMilli()); err != nil {
-		return Message{}, Event{}, err
-	}
 	return m, e, nil
 }
 
@@ -482,7 +479,7 @@ func (s *Store) FinishRunWithPending(ctx context.Context, sessionID, runID, mess
 			return nil, err
 		}
 	}
-	if err := finishScheduledRun(ctx, tx, runID, status, pending != nil, unknown, time.Now().UnixMilli()); err != nil {
+	if err := recordScheduledRunEnd(ctx, tx, runID, status, time.Now().UnixMilli()); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit().Error; err != nil {
@@ -596,7 +593,7 @@ func interruptRunning(ctx context.Context, tx *gorm.DB, sessionID string, reason
 			return nil, err
 		}
 		events = append(events, e)
-		if err := finishScheduledRun(ctx, tx, x.id, "interrupted", false, unknown, time.Now().UnixMilli()); err != nil {
+		if err := recordScheduledRunEnd(ctx, tx, x.id, "interrupted", time.Now().UnixMilli()); err != nil {
 			return nil, err
 		}
 		if err := interruptRunInputs(ctx, tx, x.session, x.id, true); err != nil {

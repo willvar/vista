@@ -32,9 +32,10 @@ func prepareRestart(ctx context.Context, tx *gorm.DB) error {
  AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.session_id=runtime_events.session_id AND r.status='running')`); err != nil {
 		return err
 	}
+	// Older scheduled executions recorded a stop in schedule_runs rather than as a cancel event.
 	rows, err := tx.WithContext(ctx).Raw(`SELECT r.id,r.session_id FROM runs r JOIN sessions s ON s.id=r.session_id
  WHERE r.status='running' AND s.is_open=1 AND s.pending_kind=''
-  AND NOT EXISTS(SELECT 1 FROM schedule_runs sr WHERE sr.run_id=r.id AND sr.state='running')
+ AND NOT EXISTS(SELECT 1 FROM schedule_runs sr WHERE sr.run_id=r.id AND sr.state='running' AND sr.stop_reason<>'')
  AND NOT EXISTS(SELECT 1 FROM events e WHERE e.session_id=r.session_id AND e.kind='run_cancel_requested' AND json_extract(e.data,'$.runId')=r.id)
  AND NOT EXISTS(SELECT 1 FROM runtime_events e WHERE e.session_id=r.session_id AND e.event_id='restart/'||r.id)`).Rows()
 	if err != nil {
@@ -93,6 +94,9 @@ func (s *Store) RecoverExecutions(ctx context.Context) error {
 		return err
 	}
 	if _, err := interruptRunning(ctx, tx, ""); err != nil {
+		return err
+	}
+	if err := retireLegacyScheduleState(ctx, tx); err != nil {
 		return err
 	}
 	if _, err := execSQL(ctx, tx, `UPDATE runtime_events SET status='pending' WHERE status='restart'

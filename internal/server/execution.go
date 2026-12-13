@@ -437,15 +437,6 @@ func (a *App) dispatchRun(ctx context.Context, sessionID, runID string, message 
 	if message.Role == "runtime" {
 		command.Action = "resume"
 	}
-	if _, ok := a.scheduledSessions.Load(sessionID); ok {
-		deadline, err := a.store.ScheduledDeadline(ctx, runID)
-		if err != nil {
-			failureReason = "Could not read scheduled execution deadline"
-			return err
-		}
-		command.DeadlineUnixMilli = deadline
-		a.scheduleSessionChanged(sessionID)
-	}
 	command.Debug = len(debug) > 0 && debug[0]
 	if err := a.dispatchWorker(ctx, sessionID, command); err != nil {
 		failureReason = "Message saved, but execution could not start in the conversation Worker"
@@ -490,18 +481,6 @@ func (a *App) dispatchWorker(ctx context.Context, id string, command workerproto
 	if err != nil {
 		return err
 	}
-	if _, ok := a.scheduledSessions.Load(id); ok {
-		deadline, err := a.store.ScheduledDeadline(ctx, command.RunID)
-		if err != nil {
-			return err
-		}
-		if deadline < 0 || deadline == 0 && command.DeadlineUnixMilli > 0 {
-			return nil
-		} // Stopped during preparation.
-		if deadline > 0 {
-			command.DeadlineUnixMilli = deadline
-		}
-	}
 	if err := w.send(command); err != nil {
 		return err
 	}
@@ -525,6 +504,7 @@ func (a *App) cancelRun(ctx context.Context, id, runID string) error {
 	event, err := a.store.FinishRun(ctx, id, runID, "", "interrupted", "Cancelled by user before execution started")
 	if event != nil {
 		a.notifySession(id)
+		a.scheduleSessionChanged(id)
 	}
 	return err
 }

@@ -64,7 +64,7 @@ type App struct {
 	memoryConfig           memoryConfig
 	background             sync.WaitGroup
 	scheduleWake           chan struct{}
-	scheduledSessions      sync.Map // Wakeup hint; durable ownership is in the Store.
+	scheduledSessions      sync.Map // First Run completion wakes the scheduler and updates history.
 	closeContext           context.CancelFunc
 	sessionMutations       sync.Map // Per-session HTTP/queued-dispatch serialization.
 	sessionActionMu        sync.Mutex
@@ -397,14 +397,7 @@ func (a *App) start() error {
 	if err != nil {
 		return err
 	}
-	scheduled, err := a.store.ActiveScheduledSessions(a.ctx)
-	if err != nil {
-		return err
-	}
 	a.scheduleWake = make(chan struct{}, 1)
-	for _, id := range scheduled {
-		a.scheduledSessions.Store(id, struct{}{})
-	}
 	a.background.Go(a.cleanModelDiagnostics)
 	a.background.Go(a.backfillMessageSearch)
 	// Failed replenishment must not prevent read-only access or cleanup. A

@@ -116,7 +116,7 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
   let disposed = false
   const scopeActive = () => !disposed && routeWorkspaceId(route.params) === workspaceId
   let stopActivity: (() => void) | undefined
-  // Schedule history is an explicit read-only entry, not a request to reopen a session.
+  // A history link allows a closed conversation to be viewed without reopening it.
   const readingHistory = () => route.name === 'session' && route.query.history === '1'
   const conversation = useConversation({ client, sessions, modelCatalog, error, busy, refresh: refreshSessions, translate: t, workspaceId, interactionPreferences, serverDrafts: true,
     acceptResolvedSession: session => {

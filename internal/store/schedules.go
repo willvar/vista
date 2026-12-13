@@ -2,10 +2,8 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -34,27 +32,24 @@ type Schedule struct {
 }
 
 const scheduleColumns = "id,name,model_key,rule,enabled,blocked,revision,next_at,anchor_at"
-const scheduleActive = "(state IN ('queued','running','waiting_reply') OR close_pending=1)"
+const scheduleActive = "state IN ('queued','running')"
 
 type ScheduleRun struct {
-	ID           string `json:"id"`
-	ScheduleID   string `json:"-"`
-	SessionID    string `json:"sessionId,omitempty"`
-	RunID        string `json:"-"`
-	Slot         string `json:"-"`
-	Manual       bool   `json:"manual"`
-	DueAt        int64  `json:"dueAt"`
-	StartedAt    int64  `json:"startedAt,omitempty"`
-	FinishedAt   int64  `json:"finishedAt,omitempty"`
-	State        string `json:"state"`
-	Reason       string `json:"reason,omitempty"`
-	StopReason   string `json:"-"`
-	ClosePending bool   `json:"-"`
-	DeadlineAt   int64  `json:"-"`
-	Sequence     int64  `json:"-" gorm:"column:rowid;->"`
+	ID         string `json:"id"`
+	ScheduleID string `json:"-"`
+	SessionID  string `json:"sessionId,omitempty"`
+	RunID      string `json:"-"`
+	Slot       string `json:"-"`
+	Manual     bool   `json:"manual"`
+	DueAt      int64  `json:"dueAt"`
+	StartedAt  int64  `json:"startedAt,omitempty"`
+	FinishedAt int64  `json:"finishedAt,omitempty"`
+	State      string `json:"state"`
+	Reason     string `json:"reason,omitempty"`
+	Sequence   int64  `json:"-" gorm:"column:rowid;->"`
 }
 
-const scheduleRunColumns = "id,schedule_id,session_id,run_id,slot,manual,due_at,started_at,finished_at,state,reason,stop_reason,close_pending,deadline_at"
+const scheduleRunColumns = "id,schedule_id,session_id,run_id,slot,manual,due_at,started_at,finished_at,state,reason"
 
 func (s *Store) ScheduleList(ctx context.Context) ([]Schedule, error) {
 	items := []Schedule{}
@@ -287,23 +282,14 @@ func (s *Store) StageSchedule(ctx context.Context, id string, now int64) (bool, 
 func (s *Store) ScheduleWork(ctx context.Context, now int64) (due []string, runs []ScheduleRun, next int64, err error) {
 	db := s.orm.WithContext(ctx)
 	available := `enabled=1 AND next_at>0 AND NOT EXISTS(SELECT 1 FROM schedule_runs r
-	 WHERE r.schedule_id=schedules.id AND r.manual=0 AND (r.state IN ('running','waiting_reply') OR r.close_pending=1))`
+	 WHERE r.schedule_id=schedules.id AND r.manual=0 AND r.state='running')`
 	if err = db.Table("schedules").Where(available+" AND next_at<=?", now).Order("next_at,id").Limit(32).Pluck("id", &due).Error; err != nil {
 		return
 	}
 	if err = db.Table("schedules").Where(available).Select("COALESCE(MIN(next_at),0)").Row().Scan(&next); err != nil {
 		return
 	}
-	err = db.Where("state='queued' OR close_pending=1 OR (state='running' AND (deadline_at<=? OR stop_reason<>''))", now).
-		Order("CASE WHEN state='queued' THEN 1 ELSE 0 END, due_at,id").Limit(32).Find(&runs).Error
-	if err != nil {
-		return
-	}
-	var deadline int64
-	err = db.Model(&ScheduleRun{}).Where("state='running'").Select("COALESCE(MIN(deadline_at),0)").Row().Scan(&deadline)
-	if deadline > 0 && (next == 0 || deadline < next) {
-		next = deadline
-	}
+	err = db.Where("state='queued'").Order("due_at,id").Limit(32).Find(&runs).Error
 	return
 }
 
@@ -357,7 +343,7 @@ func (s *Store) BeginScheduledRun(ctx context.Context, item Schedule, occurrence
 			return ErrScheduleChanged
 		}
 		updated := tx.Model(&ScheduleRun{}).Where("id=? AND schedule_id=? AND state='queued'", occurrence.ID, item.ID).Updates(map[string]any{
-			"state": "running", "session_id": sessionID, "run_id": runID, "started_at": now, "deadline_at": now + schedule.RunLimit.Milliseconds(),
+			"state": "running", "session_id": sessionID, "run_id": runID, "started_at": now,
 		})
 		if updated.Error != nil {
 			return updated.Error
@@ -399,149 +385,33 @@ func blockSchedule(tx *gorm.DB, id, reason string) error {
 	}).Error
 }
 
-func (s *Store) StopScheduledRun(ctx context.Context, id, runID string, now int64) error {
-	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var run ScheduleRun
-		if err := tx.Where("id=? AND schedule_id=?", runID, id).Take(&run).Error; errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrNotFound
-		} else if err != nil {
-			return err
-		}
-		switch run.State {
-		case "queued":
-			return tx.Model(&run).Updates(map[string]any{"state": "cancelled", "finished_at": now}).Error
-		case "running":
-			return tx.Model(&run).Where("stop_reason='' AND state='running'").Update("stop_reason", "stopped").Error
-		case "waiting_reply":
-			return setSessionOpen(tx, run.SessionID, false)
-		default:
-			return ErrScheduleChanged
-		}
-	})
+// CancelQueuedScheduleRun only controls the trigger. After it sends a message,
+// cancellation belongs to the conversation's ordinary Stop action.
+func (s *Store) CancelQueuedScheduleRun(ctx context.Context, id, occurrenceID string, now int64) error {
+	result := s.orm.WithContext(ctx).Model(&ScheduleRun{}).Where("id=? AND schedule_id=? AND state='queued'", occurrenceID, id).
+		Updates(map[string]any{"state": "cancelled", "finished_at": now})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrScheduleChanged
+	}
+	return nil
 }
 
-// BeginScheduleCleanup fences a late dispatch/reply at the hard deadline, or
-// identifies a durably closed Session whose owner still needs to be drained.
-func (s *Store) BeginScheduleCleanup(ctx context.Context, id string, now int64) (bool, error) {
-	close := false
-	err := s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var run ScheduleRun
-		if err := tx.Where("id=?", id).Take(&run).Error; err != nil {
-			return err
-		}
-		if run.ClosePending {
-			close = true
-			return nil
-		}
-		if run.State != "running" || run.StopReason == "" && run.DeadlineAt > now {
-			return nil
-		}
-		if run.StopReason == "" {
-			if err := tx.Model(&run).Update("stop_reason", "timeout").Error; err != nil {
-				return err
-			}
-		}
-		cause := "Stopped by user"
-		if run.StopReason == "" || run.StopReason == "timeout" {
-			cause = "Execution reached its time limit"
-		}
-		if _, err := interruptRunning(ctx, tx, run.SessionID, cause); err != nil {
-			return err
-		}
-		close = true
-		return nil
-	})
-	return close && err == nil, err
-}
-
-func (s *Store) CompleteScheduleCleanup(ctx context.Context, id string) error {
-	return s.orm.WithContext(ctx).Model(&ScheduleRun{}).Where("id=?", id).Update("close_pending", false).Error
-}
-
-func finishScheduledRun(ctx context.Context, tx *gorm.DB, runID, status string, pending bool, unknown int, now int64) error {
-	var run ScheduleRun
-	if err := tx.Where("run_id=? AND state='running'", runID).Take(&run).Error; errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	reason, blocked := "", ""
-	switch {
-	case run.StopReason == "timeout" || now >= run.DeadlineAt:
-		status, reason, blocked = "interrupted", "timeout", "interrupted"
-	case run.StopReason == "stopped":
-		status = "cancelled"
-	case status == "interrupted" && unknown == 0:
-		var requested bool
-		if err := tx.WithContext(ctx).Raw(`SELECT EXISTS(SELECT 1 FROM events WHERE session_id=? AND kind='run_cancel_requested' AND json_extract(data,'$.runId')=?)`, run.SessionID, runID).Row().Scan(&requested); err != nil {
-			return err
-		}
-		if requested {
-			status = "cancelled"
-		} else {
-			blocked = "interrupted"
-		}
-	case unknown > 0 || status == "interrupted":
-		status, blocked = "interrupted", "interrupted"
-	case pending:
-		status, blocked = "waiting_reply", "question"
-	}
-	if blocked != "" {
-		if err := blockSchedule(tx, run.ScheduleID, blocked); err != nil {
-			return err
-		}
-	}
-	if status == "waiting_reply" {
-		return tx.Model(&run).Update("state", status).Error
-	}
-	if err := tx.Model(&run).Updates(map[string]any{"state": status, "reason": reason, "finished_at": now, "close_pending": true}).Error; err != nil {
-		return err
-	}
-	if pending {
-		if _, err := execSQL(ctx, tx, "UPDATE sessions SET pending_kind='',pending_content='',pending_run_id='' WHERE id=? AND pending_run_id=?", run.SessionID, runID); err != nil {
-			return err
-		}
-	}
-	return setSessionOpen(tx, run.SessionID, false)
-}
-
-func rebindScheduleAnswer(tx *gorm.DB, sessionID, pendingRunID, newRunID string, now int64) error {
-	if pendingRunID == "" {
-		return nil
-	}
-	return tx.Model(&ScheduleRun{}).Where("session_id=? AND run_id=? AND state='waiting_reply'", sessionID, pendingRunID).
-		Updates(map[string]any{"state": "running", "run_id": newRunID, "deadline_at": now + schedule.RunLimit.Milliseconds()}).Error
-}
-
-// Closing an unanswered run abandons the occurrence, not the future plan.
-func closeScheduleQuestion(tx *gorm.DB, id string) error {
-	return tx.Model(&ScheduleRun{}).Where("session_id=? AND state='waiting_reply'", id).Updates(map[string]any{
-		"state": "cancelled", "finished_at": time.Now().UnixMilli(), "close_pending": true,
-	}).Error
-}
-
-func checkScheduleClosing(tx *gorm.DB, id string) error {
-	var count int64
-	err := tx.Model(&ScheduleRun{}).Where("session_id=? AND close_pending=1", id).Count(&count).Error
-	if count != 0 {
-		return fmt.Errorf("scheduled execution is closing: %w", ErrBusy)
-	}
+// Record the initial ordinary Run's outcome in the trigger history. An answer
+// or other follow-up never becomes part of this occurrence.
+func recordScheduledRunEnd(ctx context.Context, tx *gorm.DB, runID, status string, now int64) error {
+	_, err := execSQL(ctx, tx, "UPDATE schedule_runs SET state=?,finished_at=? WHERE run_id=? AND state='running'", status, now, runID)
 	return err
 }
 
-// Scheduling uses the persisted absolute deadline, including during context
-// preparation and when a human answer creates a new ordinary Run.
-func (s *Store) ScheduledDeadline(ctx context.Context, runID string) (int64, error) {
-	var deadline int64
-	err := s.orm.WithContext(ctx).Model(&ScheduleRun{}).Where("run_id=? AND state='running'", runID).Select("CASE WHEN stop_reason='' THEN deadline_at ELSE -1 END").Row().Scan(&deadline)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	}
-	return deadline, err
-}
-
-func (s *Store) ActiveScheduledSessions(ctx context.Context) ([]string, error) {
-	var ids []string
-	err := s.orm.WithContext(ctx).Model(&ScheduleRun{}).Where("session_id<>'' AND "+scheduleActive).Pluck("session_id", &ids).Error
-	return ids, err
+// Older builds delegated pending answers and closing to the scheduler. Retire
+// those markers without reopening sessions, changing prompts or enabling plans.
+func retireLegacyScheduleState(ctx context.Context, tx *gorm.DB) error {
+	_, err := execSQL(ctx, tx, `UPDATE schedule_runs SET
+	 finished_at=CASE WHEN state='waiting_reply' THEN COALESCE((SELECT CAST(unixepoch(r.finished_at,'subsec')*1000 AS INTEGER) FROM runs r WHERE r.id=run_id), started_at) ELSE finished_at END,
+	 state=CASE WHEN state='waiting_reply' THEN 'succeeded' ELSE state END, close_pending=0
+	 WHERE state='waiting_reply' OR close_pending=1`)
+	return err
 }

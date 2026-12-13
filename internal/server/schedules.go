@@ -209,7 +209,7 @@ func (a *App) schedulesHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid occurrence ID", http.StatusBadRequest)
 			return
 		}
-		err = a.store.StopScheduledRun(ctx, id, input.OccurrenceID, now)
+		err = a.store.CancelQueuedScheduleRun(ctx, id, input.OccurrenceID, now)
 	default:
 		http.NotFound(w, r)
 		return
@@ -231,7 +231,7 @@ func (a *App) schedulesChanged() {
 }
 
 func (a *App) scheduleSessionChanged(id string) {
-	if _, ok := a.scheduledSessions.Load(id); ok {
+	if _, ok := a.scheduledSessions.LoadAndDelete(id); ok {
 		a.schedulesChanged()
 	}
 }
@@ -288,11 +288,7 @@ func (a *App) stepSchedules() (int64, error) {
 		}
 	}
 	for _, run := range runs {
-		if run.State == "queued" {
-			if err := a.tryScheduledRun(run); err != nil {
-				return 0, err
-			}
-		} else if err := a.closeScheduledExecution(run); err != nil {
+		if err := a.tryScheduledRun(run); err != nil {
 			return 0, err
 		}
 	}
@@ -359,15 +355,14 @@ func (a *App) tryScheduledRun(occurrence store.ScheduleRun) error {
 	a.schedulesChanged()
 	a.notifySession(sessionID)
 	a.background.Go(func() {
-		// The Session is now durable and closed by the normal lifecycle on all
-		// terminal paths. No automatic retry after this admission boundary.
+		// This trigger is already bound to an ordinary conversation and input.
+		// Only that Run owns dispatch and recovery from here.
 		launchCtx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
 		defer cancel()
-		model, key, err := a.resolveForRun(launchCtx, selected)
+		model, _, err := a.resolveSelection(launchCtx, sessionID, selectionInput{ModelKey: selected})
 		cause := "Scheduled model is unavailable"
 		if err == nil {
-			model.Key = key
-			cause = "Could not start the scheduled execution Worker"
+			cause = "Could not start the conversation Worker"
 			err = a.startWorkerUsing(sessionID, a.launchOpenWorker)
 		}
 		if err == nil {
@@ -381,32 +376,6 @@ func (a *App) tryScheduledRun(occurrence store.ScheduleRun) error {
 			a.scheduleSessionChanged(sessionID)
 		}
 	})
-	return nil
-}
-
-func (a *App) closeScheduledExecution(run store.ScheduleRun) error {
-	unlock := a.lockSessionMutation(run.SessionID)
-	defer unlock()
-	a.mu.Lock()
-	w := a.workers[run.SessionID]
-	a.mu.Unlock()
-	if w != nil {
-		w.runMu.Lock()
-	}
-	close, err := a.store.BeginScheduleCleanup(a.ctx, run.ID, time.Now().UnixMilli())
-	if w != nil {
-		w.runMu.Unlock()
-	}
-	if err != nil || !close {
-		return err
-	}
-	a.stopWorker(run.SessionID)
-	if err := a.store.CompleteScheduleCleanup(a.ctx, run.ID); err != nil {
-		return err
-	}
-	a.scheduledSessions.Delete(run.SessionID)
-	a.notifySession(run.SessionID)
-	a.schedulesChanged()
 	return nil
 }
 

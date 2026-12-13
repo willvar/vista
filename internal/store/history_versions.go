@@ -106,7 +106,6 @@ func checkHistoryChange(ctx context.Context, tx *gorm.DB, sessionID string, expe
  OR EXISTS(SELECT 1 FROM jobs WHERE session_id=s.id AND status IN ('starting','running'))
  OR EXISTS(SELECT 1 FROM artifacts WHERE session_id=s.id AND status='started' AND run_id IS NOT active.id)
  OR EXISTS(SELECT 1 FROM runtime_events WHERE session_id=s.id AND status IN ('pending','restart'))
- OR EXISTS(SELECT 1 FROM schedule_runs WHERE session_id=s.id AND (state IN ('queued','running','waiting_reply') OR close_pending=1))
  FROM sessions s LEFT JOIN runs active ON active.session_id=s.id AND active.status='running' WHERE s.id=?`, sessionID).Row().Scan(&open, &through, &running, &busy)
 	if err != nil {
 		return "", err

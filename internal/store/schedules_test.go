@@ -61,9 +61,9 @@ func beginScheduledStoreRun(t *testing.T, db *Store, item Schedule) (ScheduleRun
 	return runs[0], m
 }
 
-func TestScheduledReplyRebindsAndClosesOnlyAfterAnswer(t *testing.T) {
+func TestScheduledQuestionKeepsSessionAndPlanOpen(t *testing.T) {
 	db, item := newScheduledStore(t)
-	run, m := beginScheduledStoreRun(t, db, item)
+	occurrence, m := beginScheduledStoreRun(t, db, item)
 	ctx := t.Context()
 	qs := []question.Question{{Question: "Which file?", Options: []question.Option{{Label: "First"}, {Label: "Second"}}}}
 	pending := &PendingReply{CallID: "ask", Kind: "question", Content: question.Format(qs), Questions: qs}
@@ -71,11 +71,11 @@ func TestScheduledReplyRebindsAndClosesOnlyAfterAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap, err := db.ScheduleList(ctx)
-	if err != nil || len(snap) != 1 || snap[0].Enabled || snap[0].Prompt != "" || snap[0].Latest == nil || snap[0].Latest.State != "waiting_reply" {
+	if err != nil || len(snap) != 1 || !snap[0].Enabled || snap[0].Prompt != "" || snap[0].Latest == nil || snap[0].Latest.State != "succeeded" {
 		t.Fatalf("scheduled question snapshot: %+v %v", snap, err)
 	}
-	if err := db.SetScheduleEnabled(ctx, item.ID, snap[0].Revision, true, time.Now().UnixMilli()); !errors.Is(err, ErrScheduleBusy) {
-		t.Fatalf("resumed unanswered task: %v", err)
+	if staged, err := db.StageSchedule(ctx, item.ID, snap[0].NextAt); err != nil || !staged {
+		t.Fatalf("pending answer stopped the next slot: %v %v", staged, err)
 	}
 	session, err := db.Get(ctx, m.SessionID)
 	if err != nil || !session.Open || session.Pending == nil {
@@ -84,35 +84,21 @@ func TestScheduledReplyRebindsAndClosesOnlyAfterAnswer(t *testing.T) {
 	if _, _, err := db.BeginRun(ctx, m.SessionID, "answer-run", "answer", "First", "my-model"); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := db.ScheduledDeadline(ctx, "answer-run"); err != nil || got <= time.Now().UnixMilli() {
-		t.Fatalf("answer deadline %d %v", got, err)
-	}
 	if _, err := db.FinishRun(ctx, m.SessionID, "answer-run", "answer-output", "succeeded", "Done"); err != nil {
 		t.Fatal(err)
 	}
 	session, err = db.Get(ctx, m.SessionID)
-	if err != nil || session.Open {
-		t.Fatalf("terminal session is not closed: %+v %v", session, err)
+	if err != nil || !session.Open || session.Pending != nil {
+		t.Fatalf("follow-up did not leave an ordinary open session: %+v %v", session, err)
 	}
-	if err := db.SetOpen(ctx, m.SessionID, true); !errors.Is(err, ErrBusy) {
-		t.Fatalf("reopened before drain: %v", err)
-	}
-	if closed, err := db.BeginScheduleCleanup(ctx, run.ID, time.Now().UnixMilli()); err != nil || !closed {
-		t.Fatalf("not draining: %v %v", closed, err)
-	}
-	if err := db.CompleteScheduleCleanup(ctx, run.ID); err != nil {
-		t.Fatal(err)
-	}
-	snap, err = db.ScheduleList(ctx)
-	if err != nil || snap[0].Enabled || snap[0].Latest.State != "succeeded" {
-		t.Fatalf("answer did not finish the same occurrence: %+v %v", snap, err)
-	}
-	if err := db.SetScheduleEnabled(ctx, item.ID, snap[0].Revision, true, time.Now().UnixMilli()); err != nil {
-		t.Fatal(err)
+	history, _, err := db.ScheduleHistory(ctx, item.ID, 0)
+	if err != nil || len(history) != 2 || history[0].State != "queued" || history[1].ID != occurrence.ID ||
+		history[1].RunID != m.RunID || history[1].State != "succeeded" || history[1].FinishedAt != snap[0].Latest.FinishedAt {
+		t.Fatalf("follow-up changed the trigger history: %+v %v", history, err)
 	}
 }
 
-func TestScheduledRestartDoesNotResumeUnknownWork(t *testing.T) {
+func TestScheduledRestartUsesOrdinaryRecovery(t *testing.T) {
 	db, item := newScheduledStore(t)
 	run, m := beginScheduledStoreRun(t, db, item)
 	ctx := t.Context()
@@ -128,7 +114,7 @@ func TestScheduledRestartDoesNotResumeUnknownWork(t *testing.T) {
 	if err := db.RecoverExecutions(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[string]bool{"normal": true, m.SessionID: false} {
+	for id, want := range map[string]bool{"normal": true, m.SessionID: true} {
 		got, err := db.HasPendingRuntimeEvents(ctx, id)
 		if err != nil || got != want {
 			t.Fatalf("pending %s=%v (%v), want %v", id, got, err, want)
@@ -139,8 +125,23 @@ func TestScheduledRestartDoesNotResumeUnknownWork(t *testing.T) {
 		t.Fatalf("recovered history: %+v %v", history, err)
 	}
 	cur, err := db.Schedule(ctx, item.ID)
-	if err != nil || cur.Enabled || cur.Blocked != "interrupted" {
+	if err != nil || !cur.Enabled || cur.Blocked != "" {
 		t.Fatalf("recovered schedule: %+v %v", cur, err)
+	}
+}
+
+func TestRestartDoesNotResumeLegacyScheduledStop(t *testing.T) {
+	db, item := newScheduledStore(t)
+	occurrence, m := beginScheduledStoreRun(t, db, item)
+	ctx := t.Context()
+	if _, err := execSQL(ctx, db.orm, "UPDATE schedule_runs SET stop_reason='stopped' WHERE id=?", occurrence.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecoverExecutions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := db.HasPendingRuntimeEvents(ctx, m.SessionID); err != nil || pending {
+		t.Fatalf("an explicitly stopped legacy Run became resumable: %v %v", pending, err)
 	}
 }
 
@@ -163,7 +164,7 @@ func TestScheduledManualAndNaturalHistory(t *testing.T) {
 	if err != nil || len(history) != 1 || !history[0].Manual {
 		t.Fatalf("manual duplicate: %+v %v", history, err)
 	}
-	if err := db.StopScheduledRun(ctx, item.ID, history[0].ID, now); err != nil {
+	if err := db.CancelQueuedScheduleRun(ctx, item.ID, history[0].ID, now); err != nil {
 		t.Fatal(err)
 	}
 	cur, err := db.Schedule(ctx, item.ID)
@@ -189,26 +190,38 @@ func TestScheduledManualAndNaturalHistory(t *testing.T) {
 	}
 }
 
-func TestScheduledDeadlineClosesAndPausesWithoutRetry(t *testing.T) {
+func TestRecoverLegacyScheduledQuestionWithoutEnablingItsPlan(t *testing.T) {
 	db, item := newScheduledStore(t)
-	run, m := beginScheduledStoreRun(t, db, item)
+	occurrence, m := beginScheduledStoreRun(t, db, item)
 	ctx := t.Context()
-	deadline, err := db.ScheduledDeadline(ctx, m.RunID)
-	if err != nil || deadline == 0 {
-		t.Fatalf("deadline %d: %v", deadline, err)
+	qs := []question.Question{{Question: "Continue?", Options: []question.Option{{Label: "Yes"}, {Label: "No"}}}}
+	pending := &PendingReply{CallID: "ask", Kind: "question", Content: question.Format(qs), Questions: qs}
+	if _, err := db.FinishRunWithPending(ctx, m.SessionID, m.RunID, "question-message", "succeeded", pending.Content, pending); err != nil {
+		t.Fatal(err)
 	}
-	if closing, err := db.BeginScheduleCleanup(ctx, run.ID, deadline-1); err != nil || closing {
-		t.Fatalf("early timeout %v %v", closing, err)
+	if _, err := execSQL(ctx, db.orm, "UPDATE schedule_runs SET state='waiting_reply', finished_at=0, close_pending=1 WHERE id=?", occurrence.ID); err != nil {
+		t.Fatal(err)
 	}
-	if closing, err := db.BeginScheduleCleanup(ctx, run.ID, deadline); err != nil || !closing {
-		t.Fatalf("not stopped at deadline %v %v", closing, err)
+	if err := blockSchedule(db.orm.WithContext(ctx), item.ID, "question"); err != nil {
+		t.Fatal(err)
 	}
-	items, err := db.ScheduleList(ctx)
-	if err != nil || items[0].Enabled || items[0].Latest.State != "interrupted" || items[0].Latest.Reason != "timeout" {
-		t.Fatalf("unexpected timed-out schedule %+v %v", items, err)
+	if err := db.RecoverExecutions(ctx); err != nil {
+		t.Fatal(err)
 	}
-	if event, err := db.FinishRun(ctx, m.SessionID, m.RunID, "late", "succeeded", "Late result"); err != nil || event != nil {
-		t.Fatalf("late result won after timeout %v %v", event, err)
+	history, _, err := db.ScheduleHistory(ctx, item.ID, 0)
+	if err != nil || len(history) != 1 || history[0].State != "succeeded" || history[0].FinishedAt < history[0].StartedAt {
+		t.Fatalf("legacy history: %+v %v", history, err)
+	}
+	session, err := db.Get(ctx, m.SessionID)
+	if err != nil || !session.Open || session.Pending == nil {
+		t.Fatalf("legacy pending session: %+v %v", session, err)
+	}
+	plan, err := db.Schedule(ctx, item.ID)
+	if err != nil || plan.Enabled {
+		t.Fatalf("legacy paused plan: %+v %v", plan, err)
+	}
+	if err := db.QueueScheduleNow(ctx, item.ID, "new-manual", time.Now().UnixMilli()); err != nil {
+		t.Fatalf("legacy state blocked a new trigger: %v", err)
 	}
 }
 

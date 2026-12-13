@@ -38,6 +38,7 @@ func (s *Store) initializeSchema() error {
    revision INTEGER NOT NULL, next_at INTEGER NOT NULL, anchor_at INTEGER NOT NULL
   )`,
 		`CREATE INDEX IF NOT EXISTS schedules_due ON schedules(next_at) WHERE enabled=1 AND next_at>0`,
+		// Legacy stop and close fields remain readable for startup reconciliation.
 		`CREATE TABLE IF NOT EXISTS schedule_runs (
    id TEXT PRIMARY KEY, schedule_id TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
    session_id TEXT NOT NULL DEFAULT '', run_id TEXT NOT NULL DEFAULT '', slot TEXT NOT NULL,

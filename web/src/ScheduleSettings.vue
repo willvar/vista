@@ -54,7 +54,7 @@ const runLabels: Record<ScheduleRun['state'], string> = {
   queued: 'scheduleQueued', running: 'running', waiting_reply: 'awaitingAnswer', succeeded: 'statusSucceeded',
   failed: 'executionFailed', interrupted: 'statusInterrupted', cancelled: 'scheduleStopped', missed: 'scheduleMissed',
 }
-function active(run?: ScheduleRun) { return run && ['queued', 'running', 'waiting_reply'].includes(run.state) }
+function active(run?: ScheduleRun) { return run && ['queued', 'running'].includes(run.state) }
 function runLabel(run: ScheduleRun) { return t(run.reason === 'timeout' ? 'scheduleTimeout' : run.reason === 'model' ? 'scheduleModelUnavailable' : runLabels[run.state]) }
 function problem(cause: unknown) {
   return cause instanceof VistaAPIError && cause.status === 409 ? t('scheduleConflict') : String(cause)
@@ -231,8 +231,8 @@ defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
             <Button :disabled="busy" @click="historyLayer.open(item.id)">{{ t('scheduleHistory') }}</Button>
             <Button v-if="item.enabled" :disabled="busy" @click="act(item, 'pause')">{{ t('schedulePause') }}</Button>
             <Button v-else :disabled="busy || !!active(item.latest)" @click="act(item, 'resume')">{{ t('resumePending') }}</Button>
-            <Button v-if="active(item.latest)" :disabled="busy" @click="act(item, 'stop')">{{ t('scheduleStop') }}</Button>
-            <Button v-else :disabled="busy" @click="act(item, 'run-now')">{{ t('scheduleRunNow') }}</Button>
+            <Button v-if="item.latest?.state === 'queued'" :disabled="busy" @click="act(item, 'stop')">{{ t('scheduleStop') }}</Button>
+            <Button v-else :disabled="busy || !!active(item.latest)" @click="act(item, 'run-now')">{{ t('scheduleRunNow') }}</Button>
           </div>
         </li>
       </ul>

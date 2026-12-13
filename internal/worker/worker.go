@@ -387,13 +387,7 @@ func runIO(parent context.Context, configDir string, commands io.Reader, results
 				return errors.New("worker received overlapping runs")
 			}
 		}
-		var runCtx context.Context
-		var cancel context.CancelFunc
-		if command.DeadlineUnixMilli > 0 {
-			runCtx, cancel = context.WithDeadline(sessionCtx, time.UnixMilli(command.DeadlineUnixMilli))
-		} else {
-			runCtx, cancel = context.WithCancel(sessionCtx)
-		}
+		runCtx, cancel := context.WithCancel(sessionCtx)
 		activeID = command.RunID
 		activeCancel = cancel
 		activeDone = make(chan struct{})
@@ -487,9 +481,6 @@ func runIO(parent context.Context, configDir string, commands io.Reader, results
 			if runCtx.Err() != nil {
 				result.Status = "interrupted"
 				result.Content = "Cancelled by user"
-				if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-					result.Content = "Execution reached its time limit"
-				}
 			}
 			if result.Status != "succeeded" {
 				result.Content = workerproto.TextPreview(result.Content, workerproto.MaxPromptBytes)
