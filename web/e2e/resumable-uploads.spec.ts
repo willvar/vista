@@ -182,3 +182,51 @@ test('edit and withdrawal restore the full message, not the automatic attachment
   await expect(page.locator('.sender-attachment')).toHaveCount(0)
   expect(downloads).toEqual([])
 })
+
+test('a second tab tracks reserved and used capacity over shared SSE across reload and verified resume', { tag: '@responsive' }, async ({ page, context, vista }) => {
+  const observer = await context.newPage()
+  const { usage, assertShared } = await configureStorage(observer, vista.origin)
+  const buffer = Buffer.concat([Buffer.alloc(mib, 65), Buffer.alloc(mib, 66)])
+  const file = { name: 'split.bin', mimeType: 'application/octet-stream', buffer }
+  const hash = createHash('sha256').update(buffer).digest('hex')
+  const calls: string[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname.startsWith(path)) calls.push(request.method() + url.search)
+    if (url.pathname.includes('/drafts/home/images/')) calls.push('download')
+  })
+  await page.goto(vista.origin)
+  const input = page.locator('.sender-card input[type=file]'), notice = page.locator('.upload-status')
+  const { patch, release } = await holdChunk(page, mib)
+  try {
+    await input.setInputFiles(file)
+    const held = await patch
+    await expect(notice).toContainText('Uploading 50%')
+    expect((await vista.api('/resource-storage')).capacity).toMatchObject({ usedBytes: 0, reservedBytes: 2 * mib, availableBytes: mib })
+    // Continue to check recovery and integrity even on a missing reservation event.
+    await expect.soft(usage).toHaveText(['1 MiB', '0 B', '2 MiB'])
+    assertShared()
+    const checkpoint = await page.evaluate(() => JSON.parse(sessionStorage.getItem('vista-upload:home')!))
+    expect(checkpoint).toEqual({ id: new URL(held.url()).pathname.split('/').at(-1), name: file.name, bytes: buffer.length, revision: 0, sha256: hash })
+    await page.reload()
+  } finally { release() }
+  await expect(notice).toContainText('Select the original file')
+  await input.setInputFiles({ ...file, buffer: Buffer.alloc(buffer.length, 66) })
+  await expect(notice).toContainText('File contents differ')
+  expect(calls).toEqual(['POST', 'PATCH?offset=0', `PATCH?offset=${mib}`])
+  const resumed = page.waitForResponse(response => response.url().includes(path) && response.request().method() === 'GET')
+  await input.setInputFiles(file)
+  expect(await (await resumed).json()).toMatchObject({ offset: mib, bytes: buffer.length })
+  await expect(notice).toHaveCount(0)
+  expect(await page.evaluate(() => sessionStorage.getItem('vista-upload:home'))).toBeNull()
+  expect(await vista.api('/drafts/home')).toMatchObject({ revision: 1, images: [{ name: file.name, hash, bytes: buffer.length, referenceOnly: true }] })
+  const download = await page.request.get(`${vista.origin}/api/drafts/home/images/${hash}`)
+  expect(download.ok()).toBe(true)
+  expect(createHash('sha256').update(await download.body()).digest('hex')).toBe(hash)
+  await page.reload()
+  await expect(page.locator('.sender-attachment')).toContainText('2048 KiB')
+  expect(calls).toEqual(['POST', 'PATCH?offset=0', `PATCH?offset=${mib}`, 'GET', `PATCH?offset=${mib}`, 'POST'])
+  expect.soft((await vista.api('/resource-storage')).capacity).toMatchObject({ usedBytes: 2 * mib, reservedBytes: 0, availableBytes: mib })
+  await expect(usage).toHaveText(['1 MiB', '2 MiB', '0 B'])
+  assertShared()
+})
