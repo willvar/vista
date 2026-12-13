@@ -18,10 +18,7 @@ const MaxImageBytes = resources.MaxImageBytes
 
 func ValidateImages(images []Image) error {
 	for _, image := range images {
-		if image.ReferenceOnly && resources.ValidAttachmentRef(image.Ref()) {
-			continue
-		}
-		if len(image.Data) == 0 && resources.ValidHash(image.Hash) && image.Bytes > 0 && image.Bytes <= MaxImageBytes && resources.ValidImageType(image.MediaType) && len(image.Name) <= 1024 {
+		if len(image.Data) == 0 && resources.ValidMessageRef(image.Ref()) {
 			continue
 		}
 		if len(image.Data) == 0 || len(image.Data) > MaxImageBytes {

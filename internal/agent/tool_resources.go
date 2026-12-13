@@ -181,8 +181,8 @@ func (r *toolRuntime) publishResource(ctx context.Context, call provider.ToolCal
 	if err != nil {
 		return "", err
 	}
-	if !info.Mode().IsRegular() || info.Size() > resources.MaxAttachmentBytes {
-		return "", errors.New("output must be a regular file of at most 50 MiB")
+	if !info.Mode().IsRegular() {
+		return "", errors.New("output must be a regular file")
 	}
 	dir, err := instance.DirFor(ctx)
 	if err != nil {

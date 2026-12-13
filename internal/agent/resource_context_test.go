@@ -190,6 +190,52 @@ func resourceCall(name, arguments string) provider.ToolCall {
 	return call
 }
 
+func TestPublishLargeOutputRetainsReferenceWithoutActivatingModelInput(t *testing.T) {
+	db, ctx := checkpointFixture(t)
+	if _, _, err := db.BeginRunWithImages(ctx, "session", "publish-run", "input", "Deliver", nil); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "large.png")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.Write(resourcePNG(t)); err != nil {
+		t.Fatal(err)
+	}
+	const size = resources.MaxImageBytes + 1
+	if err = f.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var output resources.Ref
+	rt := &toolRuntime{parent: workerproto.Command{SessionID: "session", RunID: "publish-run"}, emit: func(result workerproto.Result) error {
+		if result.Resource == nil || !result.ResourceOutput || result.ResourceStorage == nil {
+			t.Fatalf("unexpected publication: %+v", result)
+		}
+		output = *result.Resource
+		return db.AttachResource(ctx, "session", output, &result, *result.ResourceStorage)
+	}}
+	args, _ := json.Marshal(map[string]string{"path": path})
+	published, err := rt.publishResource(ctx, resourceCall("publish_resource", string(args)))
+	if err != nil || !output.ReferenceOnly || output.Bytes != size || !strings.Contains(published, output.Hash) {
+		t.Fatalf("publication: %+v %v", output, err)
+	}
+	outputs, err := db.SessionOutputs(ctx, "session", "", 2)
+	if err != nil || len(outputs) != 1 || outputs[0].Hash != output.Hash {
+		t.Fatalf("outputs: %+v %v", outputs, err)
+	}
+	if !resources.ValidMessageRef(output) {
+		t.Fatal("stored attachment was refused as a reference")
+	}
+	output.ReferenceOnly = false
+	if resources.ValidMessageRef(output) {
+		t.Fatal("storage size incorrectly used as direct image budget")
+	}
+}
+
 func TestStageResourceRetainsOriginalOutsideTextOutput(t *testing.T) {
 	db, ctx := checkpointFixture(t)
 	original := resourcePNG(t)

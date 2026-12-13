@@ -91,10 +91,7 @@ func (a *App) drafts(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, ref := range value.Images {
-			if ref.ReferenceOnly && resources.ValidAttachmentRef(ref) {
-				continue
-			}
-			if !resources.ValidHash(ref.Hash) || !resources.ValidImageType(ref.MediaType) || ref.Bytes < 1 || ref.Bytes > resources.MaxImageBytes || len(ref.Name) > 1024 || strings.ContainsAny(ref.Name, "\r\n\x00") {
+			if !resources.ValidMessageRef(ref) {
 				http.Error(w, "invalid draft attachment", 400)
 				return
 			}

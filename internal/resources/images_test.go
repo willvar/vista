@@ -12,6 +12,26 @@ import (
 	"testing"
 )
 
+func TestReferenceOnlySizesDoNotRelaxImageInputLimits(t *testing.T) {
+	ref := Ref{Hash: fmt.Sprintf("%x", sha256.Sum256(nil)), Name: "sample.png", MediaType: "image/png"}
+	for _, tt := range []struct {
+		size              int64
+		attachment, image bool
+	}{
+		{-1, false, false}, {0, true, false}, {1, true, true}, {MaxImageBytes, true, true}, {MaxImageBytes + 1, true, false}, {1 << 40, true, false}, {1 << 53, false, false},
+	} {
+		ref.Bytes = tt.size
+		ref.ReferenceOnly = true
+		if ValidMessageRef(ref) != tt.attachment {
+			t.Errorf("attachment size %d", tt.size)
+		}
+		ref.ReferenceOnly = false
+		if ValidMessageRef(ref) != tt.image {
+			t.Errorf("image size %d", tt.size)
+		}
+	}
+}
+
 func TestImportImagePreservesFiftyMiBOriginalAndRejectsOversize(t *testing.T) {
 	ctx := context.Background()
 	library := Library{StateDir: t.TempDir()}

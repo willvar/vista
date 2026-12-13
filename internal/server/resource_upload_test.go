@@ -87,6 +87,25 @@ func TestImageUploadUsesRealWorkerAndBoundedReferences(t *testing.T) {
 	if err != nil || len(entries) != 0 {
 		t.Fatal("staged upload leaked", err)
 	}
+	// The raw generic path stores a reference even when those same bytes
+	// would not fit the direct image-input budget. Verify the final byte too.
+	large := int64(resources.MaxImageBytes + 1)
+	generic := httptest.NewRequest(http.MethodPost, "/resources?attachment=1&name=payload.bin",
+		io.MultiReader(io.LimitReader(zeroImageReader{}, large-1), strings.NewReader("!")))
+	generic.ContentLength = large
+	stored := httptest.NewRecorder()
+	app.uploadResource(stored, generic, session)
+	var attachment resources.Ref
+	if stored.Code != 200 || stored.Body.Len() > 2048 || json.Unmarshal(stored.Body.Bytes(), &attachment) != nil || !attachment.ReferenceOnly || attachment.Bytes != large {
+		t.Fatalf("large upload: %d %s", stored.Code, stored.Body.String())
+	}
+	read := httptest.NewRequest(http.MethodGet, "/resources/"+attachment.Hash, nil)
+	read.Header.Set("Range", "bytes=-1")
+	ranged := httptest.NewRecorder()
+	app.sessionResource(ranged, read, session, attachment.Hash)
+	if ranged.Code != http.StatusPartialContent || ranged.Body.String() != "!" {
+		t.Fatalf("last byte: status=%d bytes=%d", ranged.Code, ranged.Body.Len())
+	}
 	// Capacity rejection happens before consuming or staging the request body.
 	app.memoryMu.Lock()
 	app.memoryConfig = memoryConfig{BudgetMiB: 256, WorkerMiB: 128, ConcurrentRuns: 1}

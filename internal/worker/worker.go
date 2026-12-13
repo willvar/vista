@@ -26,7 +26,6 @@ import (
 	"vista/internal/platform"
 	"vista/internal/provider"
 	"vista/internal/resources"
-	"vista/internal/store"
 	"vista/internal/tools"
 	"vista/internal/workerproto"
 )
@@ -270,14 +269,14 @@ func runIO(parent context.Context, configDir string, commands io.Reader, results
 			return errors.New("invalid worker command fields")
 		}
 		for _, image := range command.Images {
-			if !resources.ValidHash(image.Hash) || image.Bytes <= 0 || image.Bytes > store.MaxImageBytes {
-				return errors.New("invalid worker image size")
+			if !resources.ValidMessageRef(image) {
+				return errors.New("invalid worker resource reference")
 			}
 		}
 		for _, message := range command.History {
 			for _, image := range message.Images {
-				if !resources.ValidHash(image.Hash) || image.Bytes <= 0 || image.Bytes > store.MaxImageBytes {
-					return errors.New("invalid worker history image size")
+				if !resources.ValidMessageRef(image) {
+					return errors.New("invalid worker history resource reference")
 				}
 			}
 		}

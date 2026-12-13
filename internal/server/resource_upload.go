@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -51,17 +52,30 @@ func (a *App) uploadResource(w http.ResponseWriter, r *http.Request, sessionID s
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
-	r.Body = http.MaxBytesReader(w, r.Body, resources.MaxImageBytes)
+	limit := int64(resources.MaxImageBytes)
+	if attachment {
+		limit = resources.MaxAttachmentBytes
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if _, err = io.Copy(file, r.Body); err != nil {
-		http.Error(w, "image upload failed or exceeds 50 MiB", http.StatusRequestEntityTooLarge)
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "upload exceeds its input limit", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "could not stage upload", http.StatusInternalServerError)
+		}
 		return
 	}
 	if err = file.Close(); err != nil {
 		http.Error(w, "could not save upload", 500)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
-	defer cancel()
+	ctx := r.Context()
+	if !attachment {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+	}
 	result, err := worker.rpc(ctx, workerproto.Command{Action: "import_resource", SessionID: sessionID, ResourcePath: file.Name(), ResourceName: name, ResourceReferenceOnly: attachment, ResourceType: r.Header.Get("Content-Type")})
 	if err != nil {
 		http.Error(w, err.Error(), 400)
