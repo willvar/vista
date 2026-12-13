@@ -2,8 +2,10 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 
 	"vista/internal/configstore"
@@ -86,13 +88,13 @@ func (a *App) memorySettingsHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "budgetMiB: 256–1048576; workerMiB: 128–budgetMiB; concurrentRuns: 1–128; backgroundJobsPerSession: 1–1024", 400)
 		return
 	}
-	a.workerLimitsMu.Lock()
-	defer a.workerLimitsMu.Unlock()
 	data, err := json.Marshal(input)
 	if err != nil {
 		http.Error(w, "could not save memory settings", 500)
 		return
 	}
+	a.workerLimitsMu.Lock()
+	previous := a.memorySettings()
 	a.memoryMu.Lock()
 	err = configstore.Write(a.configDir, configstore.Capacity, data)
 	if err == nil {
@@ -100,6 +102,7 @@ func (a *App) memorySettingsHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	a.memoryMu.Unlock()
 	if err != nil {
+		a.workerLimitsMu.Unlock()
 		http.Error(w, "could not save memory settings", 500)
 		return
 	}
@@ -109,6 +112,25 @@ func (a *App) memorySettingsHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, app := range list {
 		app.publishWorkerLimits(input)
+	}
+	a.workerLimitsMu.Unlock()
+	if previous.ConcurrentRuns != input.ConcurrentRuns {
+		// Already committed device-wide. Each live profile samples the
+		// latest setting under its publication lock. Closed profiles catch
+		// up on startup; a cancelled HTTP request must not strand siblings.
+		for _, app := range list {
+			if app.store == nil {
+				continue
+			}
+			ctx := app.ctx
+			if ctx == nil {
+				ctx = context.WithoutCancel(r.Context())
+			}
+			if err := app.reconcileCapacity(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("could not reconcile local storage capacity: %v", err)
+			}
+			app.updates.notify("storage")
+		}
 	}
 	jsonOut(w, input)
 }

@@ -13,6 +13,7 @@ import (
 )
 
 type resourceStorageStatus struct {
+	gate         *storageWriteGate          // private to the profile; survives scans
 	Capacity     *resourceStorageCapacity   `json:"capacity,omitempty"`
 	CheckError   string                     `json:"checkError,omitempty"`
 	Config       *resourceStorageConfigView `json:"config,omitempty"`
@@ -68,8 +69,7 @@ func (a *App) resourceStorage(w http.ResponseWriter, r *http.Request) {
 	}
 	switch input.Action {
 	case "capacity":
-		pool, _ := any(a.store.ResourceControl().Library).(poolController)
-		a.configureStorageCapacity(w, r, input, pool)
+		a.configureStorageCapacity(w, r, input, a.store.ResourceControl().Library)
 		return
 	case "check", "save", "remove", "migrate":
 		a.configureResourceStorage(w, r, input)
@@ -98,7 +98,7 @@ func (a *App) resourceStorage(w http.ResponseWriter, r *http.Request) {
 	}
 	a.storageMu.Lock()
 	if a.storageStatus.Phase != "running" {
-		a.storageStatus = resourceStorageStatus{Phase: "running", Action: input.Action, Stats: a.storageStatus.Stats}
+		a.storageStatus = resourceStorageStatus{Phase: "running", Action: input.Action, Stats: a.storageStatus.Stats, gate: a.storageStatus.gate}
 		a.background.Go(func() { a.runResourceStorage(input.Action) })
 	}
 	result := a.storageStatus
@@ -135,6 +135,9 @@ func (a *App) runResourceStorageContext(ctx context.Context, action string) {
 		a.storageMu.Lock()
 		a.storageStatus.DeletedCount, a.storageStatus.DeletedBytes = count, freed
 		a.storageMu.Unlock()
+		if err == nil && a.reconcileCapacity(ctx) != nil {
+			err = errStoragePoolUnavailable
+		}
 	}
 	stats, scanErr := a.store.ResourceStorage(ctx)
 	a.storageMu.Lock()
