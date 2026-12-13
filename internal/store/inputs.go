@@ -508,7 +508,14 @@ func (s *Store) UpdateInput(ctx context.Context, sessionID, inputID, content str
 	if _, err := execSQL(ctx, tx, "UPDATE queued_inputs SET content=?,run_id=?,image_count=? WHERE id=?", input.Content, input.RunID, input.ImageCount, input.ID); err != nil {
 		return QueuedInput{}, Event{}, err
 	}
-	event, err := appendEvent(ctx, tx, sessionID, "input_updated", input)
+	// Updates merge into the previous queue item. Explicitly clear both
+	// fields when an edit moves the message back inline.
+	update := struct {
+		QueuedInput
+		MessageText bool `json:"messageText"`
+		ImageCount  int  `json:"imageCount"`
+	}{input, input.MessageText, input.ImageCount}
+	event, err := appendEvent(ctx, tx, sessionID, "input_updated", update)
 	if err != nil {
 		return QueuedInput{}, Event{}, err
 	}

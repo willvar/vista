@@ -131,3 +131,51 @@ test('delivered input never returns to pending when its HTTP confirmation arrive
     expect(snapshotReads).toBe(1)
   } finally { releaseModel(); releaseHTTP() }
 })
+
+test('long message: interrupted queue keeps full editable text and returns it to a durable draft', { tag: '@responsive' }, async ({ page, vista }) => {
+  const { id } = await vista.api('/sessions', { method: 'POST', body: '{}' })
+  const root = `/sessions/${id}`
+  const release = vista.pauseModelReplies(true)
+  const input = page.locator('.sender-card textarea')
+  const pending = page.locator('.pending-input')
+  const text = '  original\n' + '🙂界'.repeat(10000) + ' unseen tail  \n'
+  const reads: string[] = []
+  page.on('request', request => {
+    if (request.method() === 'GET' && /\/inputs\/[^/]+\/draft$/.test(request.url())) reads.push(request.url())
+  })
+  try {
+    await page.goto(vista.origin + root)
+    await input.fill('First question')
+    await input.press('Control+Enter')
+    await expect(page.locator('.live-response')).toContainText('Mock reply: First question')
+    await input.fill(text)
+    await input.press('Control+Enter')
+    await expect(pending).toContainText('original')
+    await expect(pending).not.toContainText('unseen tail')
+    await expect(pending.locator('.pending-input-label small')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Stop current execution', exact: true }).click()
+    await expect(pending.locator('.pending-input-label')).toHaveText('Paused')
+  } finally { release() }
+  await page.reload()
+  await expect(pending.locator('.pending-input-label')).toHaveText('Paused')
+  const [item] = (await vista.api(root + '/snapshot')).queuedInputs
+  expect(item).toMatchObject({ messageText: true, imageCount: 1, status: 'paused' })
+  expect(Buffer.byteLength(item.content)).toBeLessThanOrEqual(512)
+  expect(reads).toEqual([])
+  const path = `${root}/inputs/${item.id}`
+  const draft = await vista.api(path + '/draft')
+  expect(draft.input.content).toBe(text)
+  expect(draft.images).toEqual([])
+  const edited = 'Edited: ' + draft.input.content + 'more  \n'
+  const update = await vista.api(path, { method: 'PATCH', body: JSON.stringify({ content: edited }) })
+  expect(Buffer.byteLength(JSON.stringify(update))).toBeLessThan(8192)
+  await expect(pending).toContainText('Edited:')
+  await pending.getByRole('button', { name: 'Move back to draft' }).click()
+  await expect(pending).toHaveCount(0)
+  await expect(input).toHaveValue(edited)
+  await expect(page.locator('.sender-attachment')).toHaveCount(0)
+  await expect.poll(async () => (await vista.api(`/drafts/${id}`)).text === edited).toBe(true)
+  await page.reload()
+  await expect(input).toHaveValue(edited)
+  await expect(page.locator('.message-size-hint')).toContainText('message.txt')
+})

@@ -545,3 +545,39 @@ test('a real mouse drag can quote text without changing the existing question', 
   await expect(page.locator('.sender-quote p')).toHaveText(selected)
   await expect(input).toHaveValue('Keep this question.')
 })
+
+test('long message: quoted text and escaped paths share the exact inline byte limit', { tag: '@responsive' }, async ({ page, vista }) => {
+  const { id } = await vista.api('/sessions', { method: 'POST', body: '{}' })
+  const root = `/sessions/${id}`
+  const paths = ['/folder/a&b<界>.txt']
+  const suffix = '\n\nLocal file attachments (read with tools if needed): ["/folder/a\\u0026b\\u003c界\\u003e.txt"]'
+  const prefix = 'Quote 1\n> selected 🙂\n> second line\n\n'
+  const start = ' \t界🙂\n', end = ' end  \n'
+  const inline = start + 'x'.repeat(65536 - Buffer.byteLength(prefix + start + end + suffix)) + end
+  await vista.api(`/drafts/${id}`, { method: 'PUT', body: JSON.stringify({ revision: 0, text: inline, paths, images: [],
+    quote: { items: [{ id: 1, role: 'user', text: 'selected 🙂\nsecond line', hint: { side: 'before', text: 'context' } }], nextId: 2 } }) })
+  await page.goto(vista.origin + root)
+  const input = page.locator('.sender-card textarea')
+  await expect(input).toHaveValue(inline)
+  await expect(page.locator('.sender-attachment')).toContainText(paths[0]!)
+  // A nearby cue is optional; it cannot force an otherwise inline message into a file.
+  const hint = page.locator('.message-size-hint')
+  await expect(hint).toHaveCount(0)
+  const text = inline + ' '
+  await input.fill(text)
+  await expect(hint).toContainText('message.txt')
+  await page.locator('.composer-send').click()
+  const user = page.locator('article.user')
+  await expect(user.locator('.message-file')).toContainText('Full message')
+  const [message] = await vista.api(`${root}/messages`)
+  expect(Buffer.byteLength(message.content)).toBeLessThanOrEqual(512)
+  const [file] = await vista.api(`${root}/messages/${message.id}/attachments`)
+  expect(file).toMatchObject({ messageText: true, name: 'message.txt', bytes: 65537 })
+  const data = await page.request.get(`${vista.origin}/api${root}/resources/${file.hash}`)
+  expect(await data.text()).toBe(prefix + text + suffix)
+  await expect.poll(async () => (await vista.api(`${root}/checkpoint`)).session.executing).toBe(false)
+  await user.hover()
+  await user.getByRole('button', { name: 'Edit message', exact: true }).click()
+  await expect(input).toHaveValue(prefix + text + suffix)
+  await expect(page.locator('.sender-attachment, .sender-quote')).toHaveCount(0)
+})

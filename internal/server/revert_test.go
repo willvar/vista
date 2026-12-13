@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -201,5 +203,61 @@ func TestSameSessionRevertRequiresTheDisplayedPolicy(t *testing.T) {
 	post(body, http.StatusNotFound)
 	if versions, err := a.store.HistoryVersions(ctx, message.SessionID, 0); err != nil || len(versions.Items) != 1 {
 		t.Fatalf("repeated withdrawal changed saved versions: %+v %v", versions, err)
+	}
+}
+
+func TestWithdrawBranchRetainsOnlyEditableAttachmentReferences(t *testing.T) {
+	app, source := inputQueueFixture(t)
+	ctx := t.Context()
+	enabled := true
+	if _, err := app.store.PatchPreferences(ctx, store.PreferencesPatch{Branching: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.store.FinishRun(ctx, source, "run", "reply", "succeeded", "done"); err != nil {
+		t.Fatal(err)
+	}
+	text := " \t" + strings.Repeat("中文🙂", 7000) + "\r\nend \n"
+	attachment := store.Image{Name: "message.txt", MediaType: "image/png", ReferenceOnly: true, Data: testPNG(t)}
+	target, _, err := app.store.BeginRunWithImages(ctx, source, "long", uuid.NewString(), text, []store.Image{attachment})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.store.FinishRun(ctx, source, "long", "finished", "succeeded", "done"); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := app.store.MessageResources(ctx, source, target.ID)
+	if err != nil || len(refs) != 2 || refs[0].MessageText || !refs[1].MessageText {
+		t.Fatalf("source refs: %+v %v", refs, err)
+	}
+	if err := app.store.SetOpen(ctx, source, false); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/sessions/" + source + "/messages/" + target.ID + "/revert"
+	w := httptest.NewRecorder()
+	app.session(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"branching":true}`)))
+	var result revertedConversation
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Session == nil || result.Message.Content != text || len(result.Images) != 1 || result.Images[0] != refs[0] {
+		t.Fatalf("withdrawal status=%d text=%d refs=%+v", w.Code, len(result.Message.Content), result.Images)
+	}
+	child := result.Session.ID
+	if _, err := app.store.SessionResource(ctx, child, refs[1].Hash); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("synthetic text became a normal attachment: %v", err)
+	}
+	if _, err := app.store.SaveDraft(ctx, child, store.Draft{Text: result.Message.Content, Images: result.Images}); err != nil {
+		t.Fatalf("could not save withdrawn attachment by reference: %v", err)
+	}
+	// Removing all files while editing must not grant the same permissions
+	// as withdrawing the complete original message.
+	replacement, err := app.revertConversation(ctx, source, target.ID, result.HistoryChange)
+	if err != nil || replacement.Session == nil {
+		t.Fatalf("replacement: %v", err)
+	}
+	for _, ref := range refs {
+		if _, err := app.store.SessionResource(ctx, replacement.Session.ID, ref.Hash); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("replacement inherited discarded reference %s: %v", ref.Hash, err)
+		}
+	}
+	if _, err := app.revertConversation(ctx, replacement.Session.ID, "first", result.HistoryChange, refs[0]); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("fork accepted a different session's attachment: %v", err)
 	}
 }
