@@ -58,6 +58,12 @@ func (t *transfer) save(dir string) error {
 }
 
 func (a *App) createTransfer(ctx context.Context, t *transfer) (err error) {
+	library := a.store.ResourceControl().Library
+	unlock, err := library.LockUpload(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	dir := a.transferDir(t.ID)
 	root := filepath.Dir(dir)
 	if err := os.MkdirAll(root, 0700); err != nil {
@@ -71,7 +77,7 @@ func (a *App) createTransfer(ctx context.Context, t *transfer) (err error) {
 	}
 	defer func() {
 		if err != nil {
-			_ = a.removeTransfer(ctx, dir, t.ID)
+			_ = a.removeTransfer(context.WithoutCancel(ctx), dir, t.ID)
 		}
 	}()
 	// A crash after reserving but before the manifest commit must leave a
@@ -82,12 +88,22 @@ func (a *App) createTransfer(ctx context.Context, t *transfer) (err error) {
 	if err := syncTransferDir(a.dir); err != nil {
 		return err
 	}
-	if capacity := a.transferCapacity(); capacity != nil {
-		if err := capacity.Reserve(ctx, t.Stamp, t.ID, t.Bytes); err != nil {
+	if err = library.Reserve(ctx, t.Stamp, t.ID, t.Bytes); err != nil {
+		return err
+	}
+	if t.Stamp.BackendID == resources.LocalBackend {
+		t.Pooled, err = library.HoldPoolUpload(ctx, t.ID, t.Bytes)
+		if err != nil {
 			return err
 		}
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "data"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	// Pooled uploads need only a zero-byte marker so the sweep can tell
+	// which receipts still have an unsettled reservation without opening SQL.
+	name := "data"
+	if t.Pooled {
+		name = "held"
+	}
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
@@ -115,20 +131,32 @@ func (a *App) loadTransfer(ctx context.Context, dir, id string) (*transfer, erro
 		return nil, err
 	}
 	var t transfer
-	if err := json.Unmarshal(data, &t); err != nil || t.ID != id || t.Offset < 0 || t.Offset > t.Bytes || t.Stamp == (resources.Stamp{}) {
+	if err := json.Unmarshal(data, &t); err != nil || t.ID != id || t.Offset < 0 || t.Offset > t.Bytes || t.Bytes > resources.MaxAttachmentBytes ||
+		t.Stamp == (resources.Stamp{}) || t.Pooled && t.Stamp.BackendID != resources.LocalBackend || t.Done && t.Prepared == nil ||
+		t.Prepared != nil && (t.Offset != t.Bytes || t.Prepared.Bytes != t.Bytes || !resources.ValidAttachmentRef(*t.Prepared)) {
 		return nil, errTransferConflict
 	}
 	return &t, nil
 }
 
 func (a *App) releaseTransfer(ctx context.Context, dir, id string) error {
-	if capacity := a.transferCapacity(); capacity != nil {
-		if err := capacity.Release(ctx, id); err != nil {
+	library := a.store.ResourceControl().Library
+	// An interrupted create may have neither manifest nor marker. The ID
+	// alone identifies both reservations. Free physical space first.
+	if _, err := os.Lstat(filepath.Join(dir, "data")); errors.Is(err, os.ErrNotExist) {
+		if err := library.DiscardPoolUpload(ctx, id); err != nil {
 			return err
 		}
-	}
-	if err := os.Remove(filepath.Join(dir, "data")); err != nil && !errors.Is(err, os.ErrNotExist) {
+	} else if err != nil {
 		return err
+	}
+	if err := library.Release(ctx, id); err != nil {
+		return err
+	}
+	for _, name := range []string{"data", "held"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
 }
@@ -179,20 +207,52 @@ func (a *App) sweepTransfers(ctx context.Context, now time.Time) {
 			if err != nil {
 				continue
 			}
-			dir := a.transferDir(id)
-			info, err := os.Lstat(filepath.Join(dir, "manifest"))
-			if errors.Is(err, os.ErrNotExist) || err == nil && now.Sub(info.ModTime()) >= transferLifetime {
-				_ = a.removeTransfer(ctx, dir, id)
-			} else if _, err := os.Lstat(filepath.Join(dir, "data")); err == nil {
-				// Crash or cancellation after the receipt but before release.
-				if t, err := a.loadTransfer(ctx, dir, id); err == nil && len(t.Result) > 0 {
-					_ = a.releaseTransfer(ctx, dir, id)
-				}
-			}
+			a.sweepTransfer(ctx, id, now)
 			unlock()
 		}
 		if err != nil {
 			return
 		}
+	}
+}
+
+func (a *App) sweepTransfer(ctx context.Context, id string, now time.Time) {
+	unlock, err := a.store.ResourceControl().Library.LockUpload(ctx, id)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	dir := a.transferDir(id)
+	if !privateTransferDir(dir) {
+		return
+	}
+	info, err := os.Lstat(filepath.Join(dir, "manifest"))
+	if errors.Is(err, os.ErrNotExist) || err == nil && now.Sub(info.ModTime()) >= transferLifetime {
+		_ = a.removeTransfer(ctx, dir, id)
+		return
+	}
+	for _, name := range []string{"data", "held"} {
+		if _, err = os.Lstat(filepath.Join(dir, name)); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return
+	}
+	t, err := a.loadTransfer(ctx, dir, id)
+	if err != nil {
+		return
+	}
+	if t.Done {
+		_ = a.releaseTransfer(ctx, dir, id)
+		return
+	}
+	if t.Prepared != nil && t.Draft {
+		if _, ok, err := a.recoverDraftTransfer(ctx, dir, t); ok || err != nil {
+			return
+		}
+	}
+	if terminalTransferError(a.checkTransferTarget(ctx, t)) {
+		_ = a.removeTransfer(ctx, dir, id)
 	}
 }

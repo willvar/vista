@@ -27,6 +27,7 @@ type poolIndex struct {
 	Emergency int64
 	Migrating bool
 	Files     map[string]poolFile
+	Staged    map[string]poolFile `json:",omitempty"` // upload ID, never a published hash
 	free      []segment
 }
 
@@ -39,13 +40,13 @@ type poolFile struct {
 type segment struct{ Offset, Bytes int64 }
 
 func (p *poolIndex) validate() error {
-	if p.Version != 1 || p.Capacity < 0 || p.Emergency < 0 || p.Capacity >= math.MaxInt64-p.Emergency || p.Files == nil ||
-		p.Capacity == 0 && (len(p.Files) != 0 || p.Emergency != 0) {
+	if p.Version != 1 && p.Version != 2 || p.Capacity < 0 || p.Emergency < 0 || p.Capacity >= math.MaxInt64-p.Emergency || p.Files == nil ||
+		p.Capacity == 0 && (len(p.Files) != 0 || len(p.Staged) != 0 || p.Emergency != 0) {
 		return errPoolDamaged
 	}
 	var used []segment
-	for hash, f := range p.Files {
-		if !ValidHash(hash) || !strings.HasPrefix(f.ID, "pool:") || f.Bytes < 0 {
+	count := func(f poolFile) error {
+		if !strings.HasPrefix(f.ID, "pool:") || f.Bytes < 0 {
 			return errPoolDamaged
 		}
 		left := f.Bytes
@@ -57,6 +58,17 @@ func (p *poolIndex) validate() error {
 			used = append(used, part)
 		}
 		if left != 0 {
+			return errPoolDamaged
+		}
+		return nil
+	}
+	for hash, f := range p.Files {
+		if !ValidHash(hash) || count(f) != nil {
+			return errPoolDamaged
+		}
+	}
+	for id, f := range p.Staged {
+		if p.Version != 2 || id == "" || count(f) != nil {
 			return errPoolDamaged
 		}
 	}

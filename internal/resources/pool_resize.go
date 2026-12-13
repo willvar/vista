@@ -34,7 +34,19 @@ func (l Library) ResizePool(ctx context.Context, capacityBytes, emergencyBytes i
 	if p.Capacity == capacityBytes && p.Emergency == emergencyBytes {
 		return nil
 	}
+	// Never relocate a live upload. Its verifier can be reading the held
+	// positions without either the writer or the publication lock.
 	left := capacityBytes
+	if capacityBytes < p.Capacity {
+		for _, f := range p.Staged {
+			left -= f.Bytes
+			for _, part := range f.Parts {
+				if part.Offset+part.Bytes > capacityBytes {
+					return ErrPoolFull
+				}
+			}
+		}
+	}
 	for _, f := range p.Files {
 		left -= f.Bytes
 		if left < 0 {
