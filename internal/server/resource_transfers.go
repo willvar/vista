@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
+	"crypto/sha256"
+	"encoding"
 	"errors"
+	"hash"
 	"io"
 	"net/http"
 	"os"
@@ -22,15 +25,15 @@ import (
 const transferChunkBytes = 1 << 20
 
 var (
+	errTransferDigest   = errors.New("upload content does not match")
 	errTransferConflict = errors.New("upload offset or content does not match")
 	errTransferBusy     = errors.New("upload unavailable; try again later")
 	errTransferInput    = errors.New("invalid upload")
 )
 
 type resourceTransfers struct {
-	active   sync.Map // Only while handling a request; the filesystem owns idle uploads.
-	writers  atomic.Int64
-	capacity transferReservations
+	active  sync.Map // Only while handling a request; the filesystem owns idle uploads.
+	writers atomic.Int64
 }
 
 type transferStatus struct {
@@ -42,14 +45,17 @@ type transferStatus struct {
 
 type transfer struct {
 	transferStatus
+	verified resources.VerifiedPoolUpload // request-local; never trust an on-disk proof
 	Draft    bool
 	Key      string
 	Revision int64
 	Name     string
 	SHA256   string
 	Stamp    resources.Stamp
-	Prepared *resources.Ref  `json:",omitempty"`
-	Result   json.RawMessage `json:",omitempty"`
+	Prepared *resources.Ref `json:",omitempty"`
+	Pooled   bool           `json:",omitempty"`
+	Digest   []byte         `json:",omitempty"`
+	Done     bool           `json:",omitempty"`
 }
 
 func transferUUID(value string) bool {
@@ -90,7 +96,7 @@ func (a *App) resourceTransfer(w http.ResponseWriter, r *http.Request) {
 		}
 	case errors.Is(err, store.ErrNotFound):
 		http.NotFound(w, r)
-	case errors.Is(err, store.ErrDraftConflict), errors.Is(err, resources.ErrStorageChanged), errors.Is(err, store.ErrClosed), errors.Is(err, errTransferConflict):
+	case errors.Is(err, resources.ErrReservationConflict), errors.Is(err, store.ErrDraftConflict), errors.Is(err, resources.ErrStorageChanged), errors.Is(err, store.ErrClosed), errors.Is(err, errTransferConflict), errors.Is(err, errTransferDigest):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, errTransferInput), errors.Is(err, store.ErrDraftImage), errors.Is(err, io.ErrUnexpectedEOF):
 		http.Error(w, "invalid attachment upload", http.StatusBadRequest)
@@ -98,7 +104,7 @@ func (a *App) resourceTransfer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upload chunk is too large", http.StatusRequestEntityTooLarge)
 	case errors.Is(err, errTransferBusy):
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
-	case transferNoSpace(err):
+	case errors.Is(err, resources.ErrQuotaExceeded), errors.Is(err, resources.ErrPoolFull), transferNoSpace(err):
 		http.Error(w, "insufficient storage for attachment", http.StatusInsufficientStorage)
 	default:
 		http.Error(w, "could not transfer attachment", http.StatusInternalServerError)
@@ -128,6 +134,32 @@ func (a *App) handleTransfer(w http.ResponseWriter, r *http.Request) (any, error
 		return nil, err
 	}
 	defer unlock()
+	// Admission above is per-token, not a storage lock. Never hold a file,
+	// writer or publication lock while receiving a network frame. Check the
+	// authoritative offset under the cross-process lock *after* that read.
+	var offset int64
+	var chunk []byte
+	if r.Method == http.MethodPatch {
+		device := a
+		if a.namedWorkspace {
+			device = a.workspaces.device
+		}
+		writers := &device.transfers.writers
+		active := writers.Add(1)
+		defer writers.Add(-1)
+		if active > int64(a.memorySettings().ConcurrentRuns) || a.admitHeavy() != nil {
+			return nil, errTransferBusy
+		}
+		offset, chunk, err = readTransferChunk(w, r)
+		if err != nil {
+			return nil, err
+		}
+	}
+	release, err := a.store.ResourceControl().Library.LockUpload(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	dir := a.transferDir(id)
 	t, err := a.loadTransfer(ctx, dir, id)
 	if err != nil {
@@ -139,55 +171,49 @@ func (a *App) handleTransfer(w http.ResponseWriter, r *http.Request) (any, error
 	if r.Method == http.MethodDelete {
 		return nil, a.removeTransfer(ctx, dir, id)
 	}
-	if len(t.Result) != 0 {
-		// A lost completion response must not append a second reference or
-		// advance the draft again. Never replay a deleted session's data.
-		if key != store.HomeDraft {
-			if _, err := a.store.Get(ctx, key); err != nil {
-				return nil, err
-			}
-		}
-		if complete {
-			return t.Result, nil
-		}
-		if r.Method != http.MethodGet {
-			return nil, errTransferConflict
-		}
-		return t.transferStatus, nil
+	if t.Done {
+		return a.replayTransfer(ctx, t, r.Method)
 	}
 	if t.Prepared != nil && draft {
-		d, err := a.store.Draft(ctx, key)
-		if err != nil {
+		if d, ok, err := a.recoverDraftTransfer(ctx, dir, t); err != nil {
 			return nil, err
-		}
-		// SQL committed but the process stopped before saving the receipt.
-		if d.Revision == t.Revision+1 && len(d.Images) > 0 && d.Images[len(d.Images)-1] == *t.Prepared {
-			if r.Method == http.MethodGet {
-				return t.transferStatus, nil
+		} else if ok {
+			if complete {
+				return d, nil
 			}
-			if !complete {
-				return nil, errTransferConflict
-			}
-			return a.finishTransfer(ctx, dir, t, d)
+			return a.replayTransfer(ctx, t, r.Method)
 		}
 	}
-	if info, err := os.Lstat(filepath.Join(dir, "data")); err != nil || !info.Mode().IsRegular() || info.Size() < t.Offset {
-		return nil, errTransferConflict
+	if !t.Pooled {
+		if info, err := os.Lstat(filepath.Join(dir, "data")); err != nil || !info.Mode().IsRegular() || info.Size() < t.Offset {
+			return nil, errTransferConflict
+		}
 	}
-	if err := a.checkTransferTarget(ctx, t); err != nil {
-		return nil, err
+	var result any
+	if err = a.checkTransferTarget(ctx, t); err == nil {
+		switch r.Method {
+		case http.MethodGet:
+			return t.transferStatus, nil
+		case http.MethodPatch:
+			err = a.writeTransferChunk(ctx, dir, t, offset, chunk)
+			result = t.transferStatus
+		case http.MethodPost:
+			result, err = a.completeTransfer(ctx, dir, t)
+		default:
+			return nil, store.ErrNotFound
+		}
 	}
-	switch r.Method {
-	case http.MethodGet:
-		return t.transferStatus, nil
-	case http.MethodPatch:
-		err := a.writeTransferChunk(w, r, dir, t)
-		return t.transferStatus, err
-	case http.MethodPost:
-		return a.completeTransfer(ctx, dir, t)
-	default:
-		return nil, store.ErrNotFound
+	// A failed revision/stamp CAS cannot become valid again. Transient
+	// errors, closed sessions and offset races retain the acknowledged data.
+	if terminalTransferError(err) {
+		_ = a.removeTransfer(ctx, dir, id)
 	}
+	return result, err
+}
+
+func terminalTransferError(err error) bool {
+	return errors.Is(err, store.ErrDraftConflict) || errors.Is(err, store.ErrNotFound) ||
+		errors.Is(err, resources.ErrStorageChanged) || errors.Is(err, errTransferDigest)
 }
 
 func (a *App) checkTransferTarget(ctx context.Context, t *transfer) error {
@@ -230,7 +256,8 @@ func (a *App) startTransfer(w http.ResponseWriter, r *http.Request, key string, 
 	}
 	if decodeSettingsRequest(http.MaxBytesReader(w, r.Body, 8<<10), &input) != nil ||
 		strings.TrimSpace(input.Name) == "" || len(input.Name) > 1024 || strings.ContainsAny(input.Name, "\r\n\x00") ||
-		input.Bytes == nil || *input.Bytes < 0 || draft && input.Revision == nil || input.Revision != nil && *input.Revision < 0 ||
+		input.Bytes == nil || *input.Bytes < 0 || *input.Bytes > resources.MaxAttachmentBytes ||
+		draft && input.Revision == nil || input.Revision != nil && *input.Revision < 0 ||
 		input.SHA256 != nil && !resources.ValidHash(*input.SHA256) {
 		return nil, errTransferInput
 	}
@@ -256,60 +283,82 @@ func (a *App) startTransfer(w http.ResponseWriter, r *http.Request, key string, 
 	return t.transferStatus, a.createTransfer(ctx, t)
 }
 
-func (a *App) writeTransferChunk(w http.ResponseWriter, r *http.Request, dir string, t *transfer) error {
+func readTransferChunk(w http.ResponseWriter, r *http.Request) (int64, []byte, error) {
 	values := r.URL.Query()["offset"]
 	if len(values) != 1 {
-		return errTransferInput
+		return 0, nil, errTransferInput
 	}
 	offset, err := strconv.ParseInt(values[0], 10, 64)
-	if err != nil || offset < 0 {
-		return errTransferInput
+	if err != nil || offset < 0 || offset > resources.MaxAttachmentBytes {
+		return 0, nil, errTransferInput
 	}
-	if offset != t.Offset || offset == t.Bytes {
-		return errTransferConflict
-	}
-	limit := min(t.Bytes-offset, int64(transferChunkBytes))
-	if r.ContentLength > limit {
-		return &http.MaxBytesError{Limit: limit}
-	}
-	// Only receiving and persisting a chunk consumes a device-wide writer.
-	device := a
-	if a.namedWorkspace {
-		device = a.workspaces.device
-	}
-	writers := &device.transfers.writers
-	active := writers.Add(1)
-	defer writers.Add(-1)
-	if active > int64(a.memorySettings().ConcurrentRuns) || a.admitHeavy() != nil {
-		return errTransferBusy
+	if r.ContentLength > transferChunkBytes {
+		return 0, nil, &http.MaxBytesError{Limit: transferChunkBytes}
 	}
 	controller := http.NewResponseController(w)
 	if controller.SetReadDeadline(time.Now().Add(2*time.Minute)) == nil {
 		defer controller.SetReadDeadline(time.Time{})
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "data"), os.O_WRONLY, 0)
-	if err != nil {
-		return err
+	var buf bytes.Buffer
+	if r.ContentLength > 0 {
+		buf.Grow(int(r.ContentLength) + bytes.MinRead)
 	}
-	defer f.Close()
-	// A crash before the manifest rename can leave an unacknowledged tail.
-	if err := f.Truncate(offset); err != nil {
-		return err
-	}
-	n, err := io.Copy(io.NewOffsetWriter(f, offset), http.MaxBytesReader(w, r.Body, limit))
-	if err == nil && (n == 0 || r.ContentLength > 0 && n != r.ContentLength) {
+	_, err = buf.ReadFrom(http.MaxBytesReader(w, r.Body, transferChunkBytes))
+	chunk := buf.Bytes()
+	if err == nil && (len(chunk) == 0 || r.ContentLength > 0 && int64(len(chunk)) != r.ContentLength) {
 		err = errTransferInput
 	}
-	if err == nil {
-		err = f.Sync()
+	return offset, chunk, err
+}
+
+// Go's SHA-256 digest supports saving and resuming a partial block. Bind it to
+// the same manifest commit as the offset, never to data beyond the last ACK.
+func (t *transfer) poolDigest() (hash.Hash, error) {
+	sum := sha256.New()
+	if t.Offset != 0 {
+		if err := sum.(encoding.BinaryUnmarshaler).UnmarshalBinary(t.Digest); err != nil {
+			return nil, errTransferConflict
+		}
 	}
-	if err != nil {
-		_ = f.Truncate(offset)
-		return err
+	return sum, nil
+}
+
+func (a *App) writeTransferChunk(ctx context.Context, dir string, t *transfer, offset int64, chunk []byte) error {
+	if offset != t.Offset || offset == t.Bytes {
+		return errTransferConflict
 	}
-	if err := f.Close(); err != nil {
-		return err
+	if int64(len(chunk)) > t.Bytes-offset {
+		return &http.MaxBytesError{Limit: t.Bytes - offset}
 	}
-	t.Offset += n
+	if t.Pooled {
+		sum, err := t.poolDigest()
+		if err != nil {
+			return err
+		}
+		sum.Write(chunk)
+		t.Digest, err = sum.(encoding.BinaryMarshaler).MarshalBinary()
+		if err != nil {
+			return err
+		}
+		if err = a.store.ResourceControl().Library.WritePoolChunk(ctx, t.ID, t.Bytes, offset, chunk); err != nil {
+			return err
+		}
+	} else {
+		f, err := os.OpenFile(filepath.Join(dir, "data"), os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		// A crash before manifest replacement can leave an unacknowledged tail.
+		if err = f.Truncate(offset); err == nil {
+			_, err = f.WriteAt(chunk, offset)
+		}
+		if err == nil {
+			err = f.Sync()
+		}
+		if err = errors.Join(err, f.Close()); err != nil {
+			return err
+		}
+	}
+	t.Offset += int64(len(chunk))
 	return t.save(dir)
 }

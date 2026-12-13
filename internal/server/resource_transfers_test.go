@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -14,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -122,8 +120,9 @@ func TestResourceTransferDraftRecoveryAndReceipt(t *testing.T) {
 	if _, err := app.store.SaveDraft(ctx, store.HomeDraft, saved); err != nil {
 		t.Fatal(err)
 	}
-	if replay := transferRequest(t, app.handler(), "POST", path+"/complete", nil, 200); !bytes.Equal(replay, result) {
-		t.Fatal("lost receipt after restart")
+	var latest store.Draft
+	if replay := transferRequest(t, app.handler(), "POST", path+"/complete", nil, 200); json.Unmarshal(replay, &latest) != nil || latest.Revision != 3 || latest.Text != "edited" || len(latest.Images) != 1 || latest.Images[0] != saved.Images[0] {
+		t.Fatal("stale or missing receipt after restart")
 	}
 	if current, err := app.store.Draft(ctx, store.HomeDraft); err != nil || current.Text != "edited" || current.Revision != 3 || len(current.Images) != 1 {
 		t.Fatal("replay overwrote a newer draft", err)
@@ -182,7 +181,7 @@ func TestResourceTransferValidationAndConflicts(t *testing.T) {
 	app := transferApp(t, t.TempDir())
 	h := app.handler()
 	ctx := t.Context()
-	for _, body := range []string{`{"bytes":2,"revision":0}`, `{"name":"a","bytes":1}`, `{"name":"a","revision":0}`, `{"name":"bad\nfile","bytes":2,"revision":0}`, `{"name":"a","bytes":-1,"revision":0}`, `{"name":"a","bytes":1,"revision":0,"sha256":"xyz"}`} {
+	for _, body := range []string{`{"bytes":2,"revision":0}`, `{"name":"a","bytes":1}`, `{"name":"a","revision":0}`, `{"name":"bad\nfile","bytes":2,"revision":0}`, `{"name":"a","bytes":-1,"revision":0}`, `{"name":"a","bytes":9007199254740992,"revision":0}`, `{"name":"a","bytes":1,"revision":0,"sha256":"xyz"}`} {
 		transferRequest(t, h, "POST", homeTransfers, strings.NewReader(body), 400)
 	}
 	transferRequest(t, h, "POST", homeTransfers, strings.NewReader(`{"name":"a","bytes":1,"revision":1}`), 409)
@@ -217,38 +216,28 @@ func TestResourceTransferValidationAndConflicts(t *testing.T) {
 	}
 }
 
-type testTransferReservations map[string]int64
-
-func (c testTransferReservations) Reserve(_ context.Context, stamp resources.Stamp, id string, size int64) error {
-	if stamp.BackendID == "" || stamp.Epoch < 1 {
-		return resources.ErrStorageChanged
+func checkTransferQuota(t *testing.T, app *App, used, reserved int64) {
+	t.Helper()
+	_, u, r, err := app.store.ResourceControl().Library.Quota(t.Context(), resources.LocalBackend)
+	if err != nil || u != used || r != reserved {
+		t.Fatalf("used/reserved = %d/%d (%v), want %d/%d", u, r, err, used, reserved)
 	}
-	if size > 1024 {
-		return fmt.Errorf("reserve: %w", syscall.ENOSPC)
-	}
-	c[id] = size
-	return nil
-}
-func (c testTransferReservations) Release(_ context.Context, id string) error {
-	delete(c, id)
-	return nil
 }
 
 func TestResourceTransferReservationAndCleanup(t *testing.T) {
 	app := transferApp(t, t.TempDir())
 	h := app.handler()
-	capacity := testTransferReservations{}
-	app.transfers.capacity = capacity
+	if err := app.store.ResourceControl().Library.SetQuota(t.Context(), resources.LocalBackend, 1024); err != nil {
+		t.Fatal(err)
+	}
 	transferRequest(t, h, "POST", homeTransfers, strings.NewReader(`{"name":"a","bytes":1025,"revision":0}`), 507)
 	create := func() string {
 		r := transferRequest(t, h, "POST", homeTransfers, strings.NewReader(`{"name":"a","bytes":1,"revision":0}`), 200)
 		id := checkTransferStatus(t, r, 1, 0)
-		if capacity[id] != 1 {
-			t.Fatal("missing reservation")
-		}
 		return homeTransfers + "/" + id
 	}
-	cancelled, expired, abandoned, completed := create(), create(), create(), create()
+	cancelled, expired, _, completed := create(), create(), create(), create()
+	checkTransferQuota(t, app, 0, 4)
 	transferRequest(t, h, "DELETE", cancelled, nil, 204)
 	transferRequest(t, h, "GET", cancelled, nil, 404)
 	old := time.Now().Add(-25 * time.Hour)
@@ -258,11 +247,10 @@ func TestResourceTransferReservationAndCleanup(t *testing.T) {
 	transferRequest(t, h, "GET", expired, nil, 404)
 	transferRequest(t, h, "PATCH", completed+"?offset=0", strings.NewReader("x"), 200)
 	transferRequest(t, h, "POST", completed+"/complete", nil, 200)
-	if len(capacity) != 1 || capacity[filepath.Base(abandoned)] != 1 {
-		t.Fatal("reservation leaked after cancellation, expiry or publication")
-	}
+	checkTransferQuota(t, app, 1, 1)
 	app.sweepTransfers(t.Context(), time.Now().Add(25*time.Hour))
-	if files, err := os.ReadDir(app.transferDir("")); err != nil || len(files) != 0 || len(capacity) != 0 {
+	checkTransferQuota(t, app, 1, 0)
+	if files, err := os.ReadDir(app.transferDir("")); err != nil || len(files) != 0 {
 		t.Fatal("sweep leaked transfer files or capacity", err)
 	}
 }
