@@ -159,12 +159,18 @@ func TestResourceMigrationCopiesNewPublicationsAndFencesLateCommit(t *testing.T)
 		}
 	}
 	stats, err := f.Store.ResourceStorage(ctx)
-	if err != nil || stats.ReferencedCount != 1 || stats.CleanableCount != 3 {
-		t.Fatalf("physical duplicate accounting: %+v %v", stats, err)
+	if err != nil || stats.TotalCount != 2 || stats.ReferencedCount != 1 || stats.CleanableCount != 1 {
+		t.Fatalf("retired copies included in manual cleanup: %+v %v", stats, err)
+	}
+	if count, err := f.Store.ResourceControl().ReclaimStorage(ctx); err != nil || count != 2 {
+		t.Fatalf("retired copy cleanup: %d %v", count, err)
+	}
+	if _, err = f.Library.Read(extra); err != nil {
+		t.Fatal("unreferenced original removed automatically", err)
 	}
 	count, _, err := f.Store.CleanResources(ctx, nil)
-	if err != nil || count != 3 {
-		t.Fatalf("retired/orphan cleanup: %d %v", count, err)
+	if err != nil || count != 1 {
+		t.Fatalf("manual original cleanup: %d %v", count, err)
 	}
 	if _, err = f.Store.MessageImages(ctx, "owner", "message"); err != nil {
 		t.Fatal("cleanup removed active resource identity", err)
@@ -247,10 +253,16 @@ func TestResourceMigrationCancelAndDeleteRetryKeepSourceAndRecoveryRecords(t *te
 		}
 		return 0
 	})
-	if _, _, err := f.Store.CleanResources(t.Context(), nil); err == nil {
+	if n, err := f.Store.ResourceControl().ReclaimStorage(t.Context()); err == nil || n != 0 {
 		t.Fatal("failed deletion was reported as reclaimed")
 	}
 	f.S3.SetHook(nil)
+	if _, err := f.Store.ResourceControl().ReclaimStorage(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Library.Read(ref); err != nil {
+		t.Fatal("cancelled transfer removed its authoritative source", err)
+	}
 	if _, _, err := f.Store.CleanResources(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -327,10 +339,10 @@ func TestResourceCleanupFindsUnjournaledOwnedObjectsWithoutTouchingOtherNamespac
 	f.S3.PutUntracked(owned, []byte("uncertain late PUT"))
 	f.S3.PutUntracked(foreign, []byte("must remain"))
 	stats, err := f.Store.ResourceStorage(t.Context())
-	if err != nil || stats.CleanableCount != 1 {
-		t.Fatalf("untracked owned object was not discovered: %+v %v", stats, err)
+	if err != nil || stats.CleanableCount != 0 {
+		t.Fatalf("untracked object offered to user: %+v %v", stats, err)
 	}
-	if count, _, err := f.Store.CleanResources(t.Context(), nil); err != nil || count != 1 {
+	if count, err := f.Store.ResourceControl().ReclaimStorage(t.Context()); err != nil || count != 1 {
 		t.Fatal("untracked object cleanup failed", count, err)
 	}
 	if f.S3.Count() != 1 || string(f.S3.Raw(foreign)) != "must remain" {

@@ -3,10 +3,11 @@ package store
 import (
 	"context"
 	"errors"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 	"io/fs"
 	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"vista/internal/resources"
 )
 
@@ -37,10 +38,6 @@ func (s *Store) ResourceStorage(ctx context.Context) (ResourceStorage, error) {
 	if err != nil {
 		return ResourceStorage{}, err
 	}
-	ids, err := control.BackendIDs(ctx)
-	if err != nil {
-		return ResourceStorage{}, err
-	}
 	rows, err := s.orm.WithContext(ctx).Raw(`SELECT hash FROM session_resources UNION SELECT hash FROM message_resources UNION SELECT hash FROM queued_input_resources UNION SELECT hash FROM draft_resources`).Rows()
 	if err != nil {
 		return ResourceStorage{}, err
@@ -62,118 +59,96 @@ func (s *Store) ResourceStorage(ctx context.Context) (ResourceStorage, error) {
 	release()
 	release = nil
 	var result ResourceStorage
-	// Statistics are a revision-recovered snapshot, not a cutover proof. Do not
-	// hold the publication lock or an SQL cursor over remote inventory requests.
-	for _, id := range ids {
-		protected, err := control.Protected(ctx, id)
-		if err != nil {
-			return result, err
-		}
-		files, err := s.library.BackendFiles(ctx, id, true)
-		if err != nil {
-			return result, err
-		}
-		for _, file := range files {
-			result.TotalCount++
-			result.TotalBytes += file.Bytes
-			if protected || id == stamp.BackendID && !file.Pending && used[file.Hash] {
-				result.ReferencedCount++
-				result.ReferencedBytes += file.Bytes
-			} else {
-				result.CleanableCount++
-				result.CleanableBytes += file.Bytes
-			}
+	// The three user-facing counters cover originals at the active location.
+	// Temporary data and secondary copies affect physical accounting only.
+	protected, err := control.Protected(ctx, stamp.BackendID)
+	if err != nil {
+		return result, err
+	}
+	files, err := s.library.BackendFiles(ctx, stamp.BackendID, false)
+	if err != nil {
+		return result, err
+	}
+	for _, file := range files {
+		result.TotalCount++
+		result.TotalBytes += file.Bytes
+		if protected || used[file.Hash] {
+			result.ReferencedCount++
+			result.ReferencedBytes += file.Bytes
+		} else {
+			result.CleanableCount++
+			result.CleanableBytes += file.Bytes
 		}
 	}
 	result.ScannedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	return result, nil
 }
 
-// One user-facing unreferenced category includes inactive physical copies and
-// incomplete uploads. Identity rows are not removed when a retired copy is.
+// CleanResources is exclusively the user-confirmed deletion of unreferenced
+// originals. Pin the selected location so a switch cannot change its scope.
 func (s *Store) CleanResources(ctx context.Context, progress func(int, int64)) (int, int64, error) {
 	control := s.ResourceControl()
-	ids, err := control.BackendIDs(ctx)
+	stamp, err := control.Current(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	files, err := s.library.BackendFiles(ctx, stamp.BackendID, false)
 	if err != nil {
 		return 0, 0, err
 	}
 	var count int
 	var freed int64
-	for _, id := range ids {
-		files, err := s.library.BackendFiles(ctx, id, true)
+	for _, file := range files {
+		removed, err := s.cleanOriginal(ctx, stamp, file)
 		if err != nil {
 			return count, freed, err
 		}
-		for _, file := range files {
-			release, err := s.library.Lock(ctx)
-			if err != nil {
-				return count, freed, err
-			}
-			removed := false
-			err = func() error {
-				allowed := false
-				var stamp resources.Stamp
-				var used bool
-				err := s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-					// Serialize with delayed ownership commits, but never hold
-					// this transaction across the remote physical deletion.
-					if err := tx.Model(&resources.RuntimeState{}).Where("id = ?", 1).Update("epoch", gorm.Expr("epoch")).Error; err != nil {
-						return err
-					}
-					protected, err := (resources.Control{DB: tx, Library: s.library}).Protected(ctx, id)
-					if err != nil || protected {
-						return err
-					}
-					stamp, err = resources.ReadStamp(ctx, tx)
-					if err != nil {
-						return err
-					}
-					if file.Hash != "" {
-						if err = tx.WithContext(ctx).Raw("SELECT "+resourceReferenced, file.Hash, file.Hash, file.Hash, file.Hash).Row().Scan(&used); err != nil {
-							return err
-						}
-					}
-					if id == stamp.BackendID && !file.Pending && used {
-						return nil
-					}
-					allowed = true
-					if file.Hash != "" && !file.Pending {
-						return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&resources.Deletion{BackendID: id, Hash: file.Hash, Identity: file.ID}).Error
-					}
-					return nil
-				})
-				if err != nil || !allowed {
-					return err
-				}
-				err = s.library.RemoveFile(ctx, file)
-				if err != nil && !errors.Is(err, fs.ErrNotExist) {
-					return err
-				}
-				removed = err == nil
-				return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-					if id == stamp.BackendID && file.Hash != "" && !used {
-						if _, err := execSQL(ctx, tx, "DELETE FROM resources WHERE hash=? AND NOT ("+resourceReferenced+")", file.Hash, file.Hash, file.Hash, file.Hash, file.Hash); err != nil {
-							return err
-						}
-					}
-					if file.Hash != "" && !file.Pending {
-						return tx.Where("backend_id = ? AND hash = ? AND identity = ?", id, file.Hash, file.ID).Delete(&resources.Deletion{}).Error
-					}
-					return nil
-				})
-			}()
-			release()
-			if err != nil {
-				return count, freed, err
-			}
-			if removed {
-				count++
-				freed += file.Bytes
-				if progress != nil {
-					progress(count, freed)
-				}
+		if removed {
+			count++
+			freed += file.Bytes
+			if progress != nil {
+				progress(count, freed)
 			}
 		}
 	}
 	return count, freed, nil
+}
+
+func (s *Store) cleanOriginal(ctx context.Context, stamp resources.Stamp, f resources.File) (bool, error) {
+	if f.Pending || f.BackendID != stamp.BackendID || !resources.ValidHash(f.Hash) {
+		return false, nil
+	}
+	unlock, err := s.ResourceControl().LockCleanup(ctx, stamp, f.BackendID)
+	if err != nil || unlock == nil {
+		return false, err
+	}
+	defer unlock()
+	var used bool
+	err = s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Serialize with delayed ownership commits, but do not hold SQL over I/O.
+		if err := resources.CheckStamp(ctx, tx, stamp); err != nil {
+			return err
+		}
+		if err := tx.Raw("SELECT "+resourceReferenced, f.Hash, f.Hash, f.Hash, f.Hash).Row().Scan(&used); err != nil || used {
+			return err
+		}
+		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&resources.Deletion{BackendID: f.BackendID, Hash: f.Hash, Identity: f.ID}).Error
+	})
+	if err != nil || used {
+		return false, err
+	}
+	err = s.library.RemoveFile(ctx, f)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	removed := err == nil
+	err = s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if removed {
+			if _, err := execSQL(ctx, tx, "DELETE FROM resources WHERE hash=? AND NOT ("+resourceReferenced+")", f.Hash, f.Hash, f.Hash, f.Hash, f.Hash); err != nil {
+				return err
+			}
+		}
+		return tx.Where("backend_id = ? AND hash = ? AND identity = ?", f.BackendID, f.Hash, f.ID).Delete(&resources.Deletion{}).Error
+	})
+	return removed, err
 }

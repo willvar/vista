@@ -247,6 +247,7 @@ func (a *App) verifyStorage(ctx context.Context, cfg resources.BackendConfig) er
 	defer cancel()
 	dir := a.store.ResourceControl().Library.StateDir
 	if resources.Prepare(ctx, dir, cfg) != nil || resources.CheckBackend(ctx, dir, cfg) != nil {
+		a.wakeStorageReclaim()
 		return errStorageVerification
 	}
 	return nil
@@ -480,6 +481,7 @@ func (a *App) runResourceMigration() {
 	}
 	if job.Phase == "cancelling" {
 		_ = control.FinishCancellation(a.ctx, job.ID)
+		a.wakeStorageReclaim()
 		a.invalidateResourceStorage()
 		a.updates.notify("storage")
 		return
@@ -498,6 +500,9 @@ func (a *App) runResourceMigration() {
 		a.storageMigrationID = ""
 		a.storageMigrationCancel = nil
 		a.storageMigrationMu.Unlock()
+		// A cancellation can surface as a transport error, not necessarily
+		// context.Canceled. Reclamation itself skips protected migrations.
+		a.wakeStorageReclaim()
 		a.invalidateResourceStorage()
 		a.updates.notify("storage")
 	}()

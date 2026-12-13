@@ -136,6 +136,9 @@ func (a *App) publishAndAttach(ctx context.Context, dir string, t *transfer, f *
 		}
 		defer backend.Close()
 		if err := backend.PutFile(ctx, f, ref.Hash, ref.Bytes); err != nil {
+			if t.Stamp.BackendID != resources.LocalBackend {
+				a.wakeStorageReclaim()
+			}
 			return nil, err
 		}
 	}

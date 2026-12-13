@@ -236,13 +236,21 @@ func TestResourceStorageLiveS3(t *testing.T) {
 				t.Fatal("duplicate or inaccurate multipart accounting")
 			}
 			found = true
-			if err = lib.RemoveFile(ctx, file); err != nil {
-				t.Fatal("real incomplete upload reclamation failed", err)
-			}
 		}
 	}
 	if !found {
 		t.Fatal("managed incomplete upload was not detected")
+	}
+	// Exercise the maintenance path, not a direct, user-initiated delete.
+	// The other eligible file is the now redundant local migration source.
+	if count, err := control.ReclaimStorage(ctx); err != nil || count != 2 {
+		t.Fatalf("automatic recovery: %d reclaimed, error %v", count, err)
+	}
+	if count, err := control.ReclaimStorage(ctx); err != nil || count != 0 {
+		t.Fatalf("repeated recovery: %d reclaimed, error %v", count, err)
+	}
+	if data, err := lib.ReadContext(ctx, original); err != nil || int64(len(data)) != original.Bytes {
+		t.Fatal("active migrated original lost", err)
 	}
 	remaining, err := core.ListMultipartUploads(ctx, cfg.Bucket, multipartKey, "", "", "", 1000)
 	if err != nil || remaining.IsTruncated {

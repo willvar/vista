@@ -142,7 +142,7 @@ func TestWithdrawnAndDiscardedInputResourcesRemainSessionOwned(t *testing.T) {
 	}
 }
 
-func TestFailedResourceTransactionAndInterruptedUploadAreManuallyCleanable(t *testing.T) {
+func TestManualCleanupOnlyOffersUnreferencedOriginals(t *testing.T) {
 	s := selectionStore(t)
 	ctx := context.Background()
 	if _, err := s.Create(ctx, "session", "rollback"); err != nil {
@@ -176,14 +176,20 @@ func TestFailedResourceTransactionAndInterruptedUploadAreManuallyCleanable(t *te
 		t.Fatal(err)
 	}
 	stats, err := s.ResourceStorage(ctx)
-	if err != nil || stats.TotalCount != 2 || stats.CleanableCount != 2 || stats.ReferencedCount != 0 {
-		t.Fatalf("failed writes were not reclaimable: %+v %v", stats, err)
+	if err != nil || stats.TotalCount != 1 || stats.CleanableCount != 1 || stats.ReferencedCount != 0 || stats.CleanableBytes != int64(len(image.Data)) {
+		t.Fatalf("temporary files appeared in manual cleanup: %+v %v", stats, err)
 	}
-	if count, freed, err := s.CleanResources(ctx, nil); err != nil || count != 2 || freed != int64(len(image.Data)+len("incomplete")) {
+	if count, freed, err := s.CleanResources(ctx, nil); err != nil || count != 1 || freed != int64(len(image.Data)) {
 		t.Fatalf("failed write cleanup: %d %d %v", count, freed, err)
 	}
+	if _, err := os.Stat(temp); err != nil {
+		t.Fatalf("manual cleanup touched a system file: %v", err)
+	}
+	if n, err := s.ResourceControl().ReclaimStorage(ctx); err != nil || n != 1 {
+		t.Fatalf("temporary file not reclaimed: %d %v", n, err)
+	}
 	if _, err := os.Stat(temp); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("staged upload remained: %v", err)
+		t.Fatal("staged upload remained", err)
 	}
 }
 

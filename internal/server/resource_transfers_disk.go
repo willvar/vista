@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"vista/internal/resources"
@@ -179,16 +181,50 @@ func (a *App) removeTransfer(ctx context.Context, dir, id string) error {
 	return os.RemoveAll(dir)
 }
 
+// Maintenance is independent of the storage panel. Coalesce wakeups and use
+// the existing hourly sweep for interrupted operations and retryable failures.
+func (a *App) wakeStorageReclaim() {
+	select {
+	case a.reclaimWake <- struct{}{}:
+	default:
+	}
+}
+
 func (a *App) cleanResourceTransfers() {
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()
-	for {
-		a.sweepTransfers(a.ctx, time.Now())
+	a.sweepTransfers(a.ctx, time.Now())
+	// A cancelled PUT can still reach storage after its first confirmed
+	// deletion. Schedule one coalesced follow-up; the hourly sweep handles
+	// later arrivals without polling the UI or retrying indefinitely.
+	var followUp <-chan time.Time
+	for a.ctx.Err() == nil {
+		a.reclaimStorage()
 		select {
 		case <-a.ctx.Done():
 			return
 		case <-tick.C:
+			a.sweepTransfers(a.ctx, time.Now())
+		case <-a.reclaimWake:
+			followUp = time.After(2 * time.Second)
+		case <-followUp:
+			followUp = nil
 		}
+	}
+}
+
+func (a *App) reclaimStorage() {
+	n, err := a.store.ResourceControl().ReclaimStorage(a.ctx)
+	if a.ctx.Err() != nil {
+		return
+	}
+	if err != nil && !errors.Is(err, resources.ErrStorageChanged) {
+		// Never surface keys, endpoint URLs or diagnostic bodies in shared state.
+		log.Print("resource maintenance incomplete; will retry")
+	}
+	if n > 0 {
+		a.invalidateResourceStorage()
+		a.updates.notify("storage")
 	}
 }
 
@@ -230,6 +266,15 @@ func (a *App) sweepTransfer(ctx context.Context, id string, now time.Time) {
 	dir := a.transferDir(id)
 	if !privateTransferDir(dir) {
 		return
+	}
+	// LockUpload excludes a concurrent manifest rename. Only the committed
+	// manifest defines the durable offset; never remove the held data here.
+	if entries, e := os.ReadDir(dir); e == nil {
+		for _, entry := range entries {
+			if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), "pending-") {
+				_ = os.Remove(filepath.Join(dir, entry.Name()))
+			}
+		}
 	}
 	info, err := os.Lstat(filepath.Join(dir, "manifest"))
 	if errors.Is(err, os.ErrNotExist) || err == nil && now.Sub(info.ModTime()) >= transferLifetime {

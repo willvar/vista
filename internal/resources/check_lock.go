@@ -51,19 +51,31 @@ func (l Library) lockBackendCheck(ctx context.Context, id string) (func(), error
 	}
 }
 func (l Library) BackendBusy(id string) (bool, error) {
+	unlock, err := l.tryCheckLock(id)
+	if unlock != nil {
+		unlock()
+	}
+	return unlock == nil && err == nil, err
+}
+
+// Keep the check lock until deletion finishes. Observing an idle backend
+// alone would allow a connection probe to start immediately afterwards.
+func (l Library) tryCheckLock(id string) (func(), error) {
 	if id == LocalBackend {
-		return false, nil
+		return func() {}, nil
 	}
 	file, err := l.openCheckLock(id)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	defer file.Close()
-	err = platform.TryLock(file)
-	if platform.IsLockBusy(err) {
-		return true, nil
+	if err = platform.TryLock(file); err != nil {
+		file.Close()
+		if platform.IsLockBusy(err) {
+			return nil, nil
+		}
+		return nil, err
 	}
-	return false, err
+	return func() { _ = file.Close() }, nil
 }
 
 func syncResourceDirectory(path string) error {

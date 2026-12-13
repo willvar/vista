@@ -88,6 +88,7 @@ type App struct {
 	storageGeneration      uint64
 	storageScanned         uint64
 	storageWake            chan struct{}
+	reclaimWake            chan struct{}
 	storageScanCancel      context.CancelFunc
 	credentialCache        provider.CredentialCache
 	processingInventory    processingInventoryCache
@@ -417,6 +418,7 @@ func (a *App) start() error {
 	a.storageWake = make(chan struct{}, 1)
 	a.background.Go(a.syncResourceStorage)
 	a.migrationWake = make(chan struct{}, 1)
+	a.reclaimWake = make(chan struct{}, 1)
 	a.background.Go(a.cleanResourceTransfers)
 	a.background.Go(a.runResourceMigrations)
 	a.wakeResourceMigration()

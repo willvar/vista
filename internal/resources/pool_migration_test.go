@@ -33,8 +33,14 @@ func TestPoolMigrationAndRetiredCopyCleanup(t *testing.T) {
 	if got, err := f.Library.Read(put); err != nil || !bytes.Equal(got, []byte("123456789")) {
 		t.Fatalf("remote bytes: %q %v", got, err)
 	}
-	if n, freed, err := f.Store.CleanResources(ctx, nil); err != nil || n != 2 || freed != 18 {
-		t.Fatalf("retired and unowned copies: %d, %d, %v", n, freed, err)
+	if n, err := control.ReclaimStorage(ctx); err != nil || n != 1 {
+		t.Fatalf("retired copy: %d, %v", n, err)
+	}
+	if got, err := f.Library.Read(put); err != nil || !bytes.Equal(got, []byte("123456789")) {
+		t.Fatal("active original lost", err)
+	}
+	if n, freed, err := f.Store.CleanResources(ctx, nil); err != nil || n != 1 || freed != 9 {
+		t.Fatalf("unowned original: %d, %d, %v", n, freed, err)
 	}
 	if n, e, err := f.Library.PoolSize(); n != 9 || e != 5 || err != nil {
 		t.Fatalf("cleanup changed capacity: %d, %d, %v", n, e, err)

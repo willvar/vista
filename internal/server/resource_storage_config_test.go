@@ -109,6 +109,9 @@ func TestResourceStorageDraftCheckKeepsEditorRevision(t *testing.T) {
 	if err != nil || len(settings.Backends) != 1 || !settings.Backends[0].Unused {
 		t.Fatalf("no private probe backend recorded while checking: %v", err)
 	}
+	if count, err := app.store.ResourceControl().ReclaimStorage(ctx); err != nil || count != 0 {
+		t.Fatalf("maintenance interfered with an active probe: %d %v", count, err)
+	}
 	_, during, _ := storageRequest(t, app, nil)
 	if during.Config == nil || during.Config.Revision != revision || len(during.Config.Presets) != 0 {
 		t.Error("a temporary probe invalidated the editor revision or appeared as a saved choice")
@@ -192,7 +195,7 @@ func TestResourceStoragePresetsSeparateChecksSavingAndCutover(t *testing.T) {
 		t.Fatal("unverified destination started a migration")
 	}
 	s3.SetHook(nil)
-	if _, _, err := app.store.CleanResources(app.ctx, nil); err != nil {
+	if _, err := app.store.ResourceControl().ReclaimStorage(app.ctx); err != nil {
 		t.Fatal(err)
 	}
 	request("migrate", first, nil, 200)
@@ -297,7 +300,7 @@ func TestResourceStoragePresetProbeRecoveryAndDormantStatistics(t *testing.T) {
 		t.Fatalf("failed test altered configuration or did not exercise recovery: %d %s (objects: %d)", code, raw, s3.Count())
 	}
 	s3.SetHook(nil)
-	if n, _, err := app.store.CleanResources(app.ctx, nil); err != nil || n != 1 || s3.Count() != 0 {
+	if n, err := app.store.ResourceControl().ReclaimStorage(app.ctx); err != nil || n != 1 || s3.Count() != 0 {
 		t.Fatalf("failed check payload could not be reclaimed: %d %v", n, err)
 	}
 	for _, input := range []string{`{"action":"migrate","config":{"kind":"s3","masterKey":"not-a-user-setting"}}`, `{"action":"check"}`} {
