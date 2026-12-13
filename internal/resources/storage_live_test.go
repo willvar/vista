@@ -213,6 +213,18 @@ func TestResourceStorageLiveS3(t *testing.T) {
 	if _, err = (minio.Core{Client: client}).PutObjectPart(ctx, cfg.Bucket, multipartKey, uploadID, 1, bytes.NewReader(part), int64(len(part)), minio.PutObjectPartOptions{}); err != nil {
 		t.Fatal("real incomplete part upload failed", err)
 	}
+	// A second attempt for the same immutable key belongs to the same
+	// reservation. A prefix sibling is not another attempt for that key.
+	core := minio.Core{Client: client}
+	if _, err = core.NewMultipartUpload(ctx, cfg.Bucket, multipartKey, minio.PutObjectOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	sibling := multipartKey + ".other"
+	otherID, err := core.NewMultipartUpload(ctx, cfg.Bucket, sibling, minio.PutObjectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer core.AbortMultipartUpload(ctx, cfg.Bucket, sibling, otherID)
 	pendingFiles, err := lib.BackendFiles(ctx, cfg.ID, true)
 	if err != nil {
 		t.Fatal(err)
@@ -220,6 +232,9 @@ func TestResourceStorageLiveS3(t *testing.T) {
 	found := false
 	for _, file := range pendingFiles {
 		if file.ObjectKey == reservation.ObjectKey {
+			if found || !file.Pending || file.Bytes != reservation.Size {
+				t.Fatal("duplicate or inaccurate multipart accounting")
+			}
 			found = true
 			if err = lib.RemoveFile(ctx, file); err != nil {
 				t.Fatal("real incomplete upload reclamation failed", err)
@@ -229,9 +244,20 @@ func TestResourceStorageLiveS3(t *testing.T) {
 	if !found {
 		t.Fatal("managed incomplete upload was not detected")
 	}
-	remaining, err := (minio.Core{Client: client}).ListMultipartUploads(ctx, cfg.Bucket, multipartKey, "", "", "", 1000)
-	if err != nil || len(remaining.Uploads) != 0 {
-		t.Fatal("real incomplete upload was not physically aborted", err)
+	remaining, err := core.ListMultipartUploads(ctx, cfg.Bucket, multipartKey, "", "", "", 1000)
+	if err != nil || remaining.IsTruncated {
+		t.Fatal("could not verify incomplete upload deletion", err)
+	}
+	for _, u := range remaining.Uploads {
+		if u.Key == multipartKey {
+			t.Fatal("real incomplete upload was not physically aborted")
+		}
+	}
+	if _, err := core.ListObjectParts(ctx, cfg.Bucket, sibling, otherID, 0, 1); err != nil {
+		t.Fatal("unrelated multipart upload was removed", err)
+	}
+	if data, err := lib.ReadContext(ctx, produced); err != nil || string(data) != "new immutable model output after cutover" {
+		t.Fatal("published original changed during upload recovery", err)
 	}
 	files, err := lib.BackendFiles(ctx, cfg.ID, false)
 	if err != nil {
