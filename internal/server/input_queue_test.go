@@ -317,3 +317,19 @@ func TestQueuedRunUsesCurrentSelectionInsteadOfOldSubmissionPreferences(t *testi
 		})
 	}
 }
+
+func TestShorteningQueuedMessageClearsPreviewMarkerInUpdate(t *testing.T) {
+	app, session := inputQueueFixture(t)
+	const id = "00000000-0000-4000-8000-000000000056"
+	if _, _, err := app.store.QueueInput(t.Context(), session, id, strings.Repeat("x", 65537)); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	app.inputQueue(w, httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(`{"content":" short "}`)), session, []string{id})
+	var updated struct {
+		Event struct{ Data map[string]any }
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &updated) != nil || updated.Event.Data["messageText"] != false || updated.Event.Data["imageCount"] != float64(0) || updated.Event.Data["content"] != " short " {
+		t.Fatalf("incomplete queue update: %d %.500s", w.Code, w.Body.String())
+	}
+}

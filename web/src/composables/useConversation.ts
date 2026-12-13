@@ -89,7 +89,10 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   const indexedRuns = new Map<string, { request: Promise<boolean> }>()
   const displayMessages = computed(() => conversationItems(messages.value, state.mainOutputs, state.hasOlder, state.hasNewer))
   const inputQueue = computed(() => projectInputQueue(state))
-  const pendingInputs = computed(() => inputQueue.value.items)
+  // The generated text resource isn't an attachment the user can keep
+  // when clearing the text in the queue editor.
+  const pendingInputs = computed(() => inputQueue.value.items.map(input => input.messageText
+    ? { ...input, imageCount: Math.max(0, (input.imageCount ?? 0) - 1) } : input))
   const inputQueuePaused = computed(() => inputQueue.value.paused)
   // A session snapshot restores the selected effort, but a delayed list
   // projection must not undo a newer local keyboard or pointer change.
@@ -112,8 +115,9 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   const attachedPreviewURLs = ref<string[]>([])
   const draft = ref(readWelcomeDraft())
   const quotedReply = ref<QuotedReply | null>(null)
-  const formattedDraft = computed(() => formatQuotedReply(draft.value, quotedReply.value, t))
-  const longMessage = computed(() => messageBecomesFile(formattedDraft.value.content, attachmentPaths(attachedImages.value)))
+  const draftPaths = computed(() => attachmentPaths(attachedImages.value))
+  const formattedDraft = computed(() => formatQuotedReply(draft.value, quotedReply.value, t, draftPaths.value))
+  const longMessage = computed(() => messageBecomesFile(formattedDraft.value.content, draftPaths.value))
   const quotedTexts = computed(() => formattedDraft.value.items)
   const editingMessage = ref<Message | null>(null)
   const editingHistory = ref<HistoryChange>()
@@ -945,13 +949,14 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
         endBusy(scope, owner)
         await selectSession(result.session)
         if (selected.value?.id !== result.session.id) return false
-        // A fork retains ownership of the withdrawn attachments. Carry over
-        // metadata-only files without creating empty duplicate uploads.
+        // The fork owns the withdrawn references, including files with a
+        // local preview. Legacy inline images still need to be uploaded.
         for (const file of files) {
           const image = persisted?.sessionRef(scope.id, file)
-          if (image && !file.size) persisted?.sessionFile(result.session.id, file, image)
+          if (image?.referenceOnly) persisted?.sessionFile(result.session.id, file, image)
         }
         await onSessionStarted?.(result.session)
+        if (selected.value?.id !== result.session.id) return false
       }
       draft.value = result.message.content
       quotedReply.value = null
@@ -1294,11 +1299,24 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     } catch (failure) { report(scope, failure) }
     finally { endBusy(scope, owner) }
   }
-  async function mutateInput(input: QueuedInput, action: 'edit' | 'delete' | 'withdraw', patch?: { content?: string }) {
+  async function mutateInput(input: QueuedInput, action: 'draft'): Promise<string | false>
+  async function mutateInput(input: QueuedInput, action: 'edit' | 'delete' | 'withdraw', patch?: { content?: string }): Promise<boolean>
+  async function mutateInput(input: QueuedInput, action: 'draft' | 'edit' | 'delete' | 'withdraw', patch?: { content?: string }) {
     const scope = currentScope
     if (!scope || !current(scope) || pendingBusy.value[input.id]) return false
     pendingBusy.value = { ...pendingBusy.value, [input.id]: true }
     try {
+      if (action === 'draft') {
+        if (!input.messageText) return input.content
+        // Never put full bodies into the bounded queue projection. A late
+        // response must not reopen a delivered input or replace a later edit.
+        const original = inputQueue.value.items.find(item => item.id === input.id)
+        if (!original) return false
+        const result = await request<{ input: QueuedInput }>(scope, `/sessions/${scope.id}/inputs/${input.id}/draft`)
+        if (!current(scope) || !inputQueue.value.items.includes(original) || result.input.id !== input.id) return false
+        error.value = ''
+        return result.input.content
+      }
       const result = await request<{ input: QueuedInput; event: StreamEvent; images?: ImageRef[] }>(scope,
         `/sessions/${scope.id}/inputs/${input.id}${action === 'withdraw' ? '/withdraw' : ''}`,
         { method: action === 'edit' ? 'PATCH' : action === 'delete' ? 'DELETE' : 'POST', ...(patch ? { body: JSON.stringify(patch) } : {}) })

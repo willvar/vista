@@ -1,4 +1,4 @@
-import { inlineMessageBytes } from '@vista/client'
+import { inlineMessageBytes, messageBecomesFile } from '@vista/client'
 import { workspaceStorageKey } from '../client/workspaceScope.ts'
 
 export type QuoteSource = { key: string; sequence: number; createdAt: string }
@@ -83,7 +83,7 @@ export function sentMessageBody(content: string): string {
 
 const quoteLines = (text: string) => text.replace(/\r\n?/g, '\n').split('\n').map(line => `> ${line}`).join('\n')
 
-export function formatQuotedReply(text: string, reply: QuotedReply | null, t: TranslateQuote) {
+export function formatQuotedReply(text: string, reply: QuotedReply | null, t: TranslateQuote, paths: string[] = []) {
   if (!reply?.items.length) return { content: text, items: reply?.items ?? [] }
   const headers = reply.items.map((_, i) => t('quoteNumber', { number: i + 1 }))
   const blocks = reply.items.map((quote, i) => `${headers[i]}\n${quoteLines(quote.text)}`)
@@ -98,11 +98,15 @@ export function formatQuotedReply(text: string, reply: QuotedReply | null, t: Tr
     const hint = readHint(quote.hint)
     if (hint && budget > 0) {
       const block = `${headers[i]}\n${quoteLines(quoteHintLabel(hint, t))}\n${quoteLines(t('quoteSelectedOriginal', { text: quote.text }))}`
-      const extra = size(block) - size(blocks[i]!)
+      const original = blocks[i]!
+      const extra = size(block) - size(original)
       if (extra <= budget) {
-        budget -= extra
         blocks[i] = block
-        return quote
+        if (!paths.length || !messageBecomesFile(blocks.join('\n\n') + suffix, paths)) {
+          budget -= extra
+          return quote
+        }
+        blocks[i] = original
       }
     }
     return { ...quote, hint: undefined }

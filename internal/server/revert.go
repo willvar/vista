@@ -35,12 +35,11 @@ func (a *App) messageDraft(ctx context.Context, sessionID, messageID string) (re
 }
 
 func (a *App) revertConversation(ctx context.Context, sessionID, messageID string, change store.HistoryChange, retain ...resources.Ref) (revertedConversation, error) {
-	result, err := a.messageDraft(ctx, sessionID, messageID)
-	if err != nil {
-		return result, err
-	}
+	// Replacements pass only the attachments the user kept. Do not load the
+	// old (possibly large) message or infer a withdrawal from an empty list.
+	var result revertedConversation
 	if !change.WantsBranch() {
-		_, err = a.store.WithdrawInPlace(ctx, sessionID, messageID, change)
+		_, err := a.store.WithdrawInPlace(ctx, sessionID, messageID, change)
 		if err == nil {
 			a.notifySession(sessionID, "sessions")
 		}
@@ -86,12 +85,27 @@ func (a *App) revertMessage(w http.ResponseWriter, r *http.Request, sessionID, m
 		http.Error(w, "invalid history change", http.StatusBadRequest)
 		return
 	}
-	result, err := a.revertConversation(r.Context(), sessionID, messageID, change)
+	draft, err := a.messageDraft(r.Context(), sessionID, messageID)
 	if err != nil {
 		revertHTTPError(w, err)
 		return
 	}
-	jsonOut(w, result)
+	// A reference-only attachment need not have any bytes on the client.
+	// Transfer only the target's ordinary references, validated by the fork
+	// transaction. Legacy inline images are restored from their bytes as before.
+	var retain []resources.Ref
+	for _, ref := range draft.Images {
+		if ref.ReferenceOnly {
+			retain = append(retain, ref)
+		}
+	}
+	result, err := a.revertConversation(r.Context(), sessionID, messageID, change, retain...)
+	if err != nil {
+		revertHTTPError(w, err)
+		return
+	}
+	draft.Session = result.Session
+	jsonOut(w, draft)
 }
 
 func (a *App) historyVersions(w http.ResponseWriter, r *http.Request, sessionID string, tail []string) {

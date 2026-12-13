@@ -2532,3 +2532,30 @@ test('a covered input acknowledgement does not overwrite a newer workspace summa
   assert.equal(conversation.selected.value!.inputQueuePaused, true)
   assert.deepEqual(conversation.pendingInputs.value, [])
 })
+
+test('queued text is fetched only for editing and never replaces the queue preview', async t => {
+  const full = '  \t' + '界🙂'.repeat(10000) + '\r\nend  '
+  const item = { id: 'long', status: 'paused', content: 'preview', imageCount: 1, messageText: true }
+  const short = { id: 'short', status: 'paused', content: 'inline', imageCount: 1 }
+  const reads: string[] = []
+  const { conversation, streams } = fixture(t, path => {
+    if (path.endsWith('/snapshot')) return Promise.resolve(queueSnapshot('a', [item, short]))
+    if (path.includes('/inputs/')) {
+      reads.push(path)
+      return Promise.resolve({ input: { ...item, content: full }, images: [] })
+    }
+  })
+  await conversation.selectSession(session('a'))
+  const [long, inline] = conversation.pendingInputs.value
+  assert.equal(long!.imageCount, 0)
+  assert.equal(inline!.imageCount, 1)
+  assert.equal(await conversation.mutateInput(inline!, 'draft'), short.content)
+  assert.deepEqual(reads, [])
+  assert.equal(await conversation.mutateInput(long!, 'draft'), full)
+  assert.deepEqual(reads, ['/sessions/a/inputs/long/draft'])
+  assert.equal(conversation.pendingInputs.value[0]!.content, 'preview')
+  const reading = conversation.mutateInput(long!, 'draft')
+  streams.get('a')!.onEvent({ sequence: 2, kind: 'input_delivered', data: { id: item.id } })
+  assert.equal(await reading, false)
+  assert.equal(conversation.pendingBusy.value[item.id], false)
+})

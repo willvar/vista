@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures'
+import { scrollToMessage } from './conversation-scroll'
 
 const original = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPQDmj8DwADogH8oe96jAAAAABJRU5ErkJggg==','base64')
 
@@ -319,5 +320,79 @@ for (const reading of [true, false]) {
       await expect(input).toHaveValue(after, { timeout: 5_000 })
     } finally { release() }
     await expect.poll(() => vista.api(path)).toMatchObject({ revision: 2, text: after })
+  })
+}
+
+for (const branching of [false, true]) {
+  test(`long message: edit, withdraw and resend preserve normal files ${branching ? 'on new branches' : 'in place'}`, { tag: '@responsive' }, async ({ page, vista }) => {
+    await vista.api('/preferences', { method: 'PATCH', body: JSON.stringify({ branching }) })
+    const source = await vista.api('/sessions', { method: 'POST', body: '{}' })
+    const root = `/sessions/${source.id}`
+    const ordinary = 'This is an ordinary uploaded file.'
+    const ref = await vista.api(root + '/resources?attachment=1&name=message.txt', {
+      method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: ordinary,
+    })
+    const text = '   original\n' + 'café 界🙂 '.repeat(5200) + '\noriginal tail  '
+    const revised = text + '\nreplacement end  \n'
+    const { message } = await vista.api(root + '/messages', { method: 'POST', body: JSON.stringify({ content: text, images: [{ ...ref, referenceOnly: true }] }) })
+    const idle = (path: string) => expect.poll(async () => (await vista.api(path + '/checkpoint')).session.executing).toBe(false)
+    await idle(root)
+    const uploads: string[] = []
+    page.on('request', request => {
+      if (request.method() === 'POST' && /\/(transfers|images|resources)(\?|$)/.test(request.url())) uploads.push(request.url())
+    })
+    await page.goto(vista.origin + root)
+    const user = page.locator('article.user'), input = page.locator('.sender-card textarea')
+    await scrollToMessage(page, message.sequence)
+    await expect(user.locator('.message-file')).toHaveCount(2)
+    await user.hover()
+    await user.getByRole('button', { name: 'Edit message', exact: true }).click()
+    await expect(input).toHaveValue(text)
+    await expect(page.locator('.sender-attachment')).toHaveCount(1)
+    await input.fill(revised)
+    await page.locator('.composer-send').click()
+    await expect(page.locator('.sender-editing')).toHaveCount(0)
+    if (branching) await expect(page).not.toHaveURL(vista.origin + root)
+    const edited = new URL(page.url()).pathname
+    await idle(edited)
+    const [replacement] = await vista.api(edited + '/messages')
+    expect(replacement.id).not.toBe(message.id)
+    const draft = await vista.api(`${edited}/messages/${replacement.id}/draft`)
+    expect(draft.message.content).toBe(revised)
+    expect(draft.images).toEqual([{ ...ref, referenceOnly: true }])
+    const files = await vista.api(`${edited}/messages/${replacement.id}/attachments`)
+    expect(files).toHaveLength(2)
+    expect(files[1]).toMatchObject({ messageText: true, bytes: Buffer.byteLength(revised) })
+    await page.reload()
+    await scrollToMessage(page, replacement.sequence)
+    await user.hover()
+    await user.getByRole('button', { name: 'Withdraw message', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Withdraw message' }).click()
+    await expect(input).toHaveValue(revised)
+    const withdrawn = new URL(page.url()).pathname
+    if (branching) {
+      expect(withdrawn).not.toBe(edited)
+      const previousText = await page.request.get(`${vista.origin}/api${withdrawn}/resources/${files[1].hash}`)
+      expect(previousText.status()).toBe(404)
+      expect((await vista.api(`${root}/messages/${message.id}/draft`)).message.content).toBe(text)
+    } else expect(withdrawn).toBe(root)
+    expect(await vista.api(withdrawn + '/messages')).toEqual([])
+    const key = `/drafts/${withdrawn.split('/').at(-1)}`
+    await expect.poll(async () => (await vista.api(key)).images).toEqual(draft.images)
+    expect((await vista.api(key)).text).toBe(revised)
+    await page.reload()
+    await expect(input).toHaveValue(revised)
+    await expect(page.locator('.sender-attachment')).toHaveCount(1)
+    await page.locator('.composer-send').click()
+    await expect(input).toHaveValue('')
+    const [resent] = await vista.api(withdrawn + '/messages')
+    await scrollToMessage(page, resent.sequence)
+    await expect(user.locator('.message-file')).toHaveCount(2)
+    const sent = await vista.api(`${withdrawn}/messages/${resent.id}/draft`)
+    expect(sent.message.content).toBe(revised)
+    expect(sent.images).toEqual(draft.images)
+    const download = await page.request.get(`${vista.origin}/api${withdrawn}/resources/${ref.hash}`)
+    expect(await download.text()).toBe(ordinary)
+    expect(uploads).toEqual([])
   })
 }
