@@ -30,10 +30,10 @@ async function storageFixture() {
   },
  }
 }
-const addLabel = 'Add DOFS configuration'
-const editLabel = 'Edit DOFS configuration'
-const switchLabel = 'Switch storage location…'
-const saved = 'Save changes'
+const addLabel = 'Add storage configuration'
+const editLabel = 'Edit storage configuration'
+const saved = 'Save configuration'
+const storageLocation = 'Storage location'
 const check = 'Test connection'
 const checked = 'Storage read, write and deletion checks passed.'
 const primary = 'Media archive'
@@ -58,14 +58,13 @@ async function savePreset(dialog: Awaited<ReturnType<typeof fillPreset>>) {
  await dialog.getByRole('button', { name: saved, exact: true }).click()
  await expect(dialog).toBeHidden()
 }
-async function switchStorage(page: Page, label: string, byKeyboard = false) {
- await page.getByRole('button', { name: switchLabel, exact: true }).click()
- const dialog = page.getByRole('dialog', { name: switchLabel })
- const confirm = dialog.getByRole('button', { name: 'Confirm and migrate', exact: true })
- await expect(confirm).toBeDisabled()
- const combo = dialog.getByRole('combobox', { name: 'Destination storage', exact: true })
+function locations(page: Page) { return page.locator('.storage-destination').getByRole('combobox', { name: storageLocation, exact: true }) }
+function locationLabel(name: string) { return name === 'Local storage' ? name : `${name} · DOFS` }
+async function chooseStorage(page: Page, name: string, byKeyboard = false) {
+ const before = page.url(), combo = locations(page)
+ await expect(combo).toBeEnabled()
  await combo.click()
- const option = page.getByRole('option', { name: label, exact: true })
+ const option = page.getByRole('option', { name: locationLabel(name), exact: true })
  if (byKeyboard) {
   const current = page.getByRole('option', { selected: true })
   await expect(current).toBeVisible()
@@ -74,15 +73,84 @@ async function switchStorage(page: Page, label: string, byKeyboard = false) {
   await expect(combo).toHaveAttribute('aria-activedescendant', (await option.getAttribute('id'))!)
   await combo.press('Enter')
  } else await option.click()
- await expect(dialog).toContainText('Conversations keep reading and writing')
- await expect(dialog.locator('strong')).toContainText(label)
- await expect(dialog.getByLabel('Bucket', { exact: true })).toHaveCount(0)
- const sent = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/resource-storage' && request.postDataJSON().action === 'migrate')
- await confirm.click()
- if (label === 'Local storage') expect((await sent).postDataJSON().presetId).toBe('')
- else await sent
- await expect(dialog).toBeHidden()
+ await expect(combo).toHaveValue(locationLabel(name))
+ // Choosing an option is an inline draft, not a dialog or navigation.
+ await expect(page).toHaveURL(before)
+ await expect(page.locator('.storage-selection')).toContainText('Conversations keep reading and writing')
 }
+async function switchStorage(page: Page, name: string, byKeyboard = false) {
+ await chooseStorage(page, name, byKeyboard)
+ const sent = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/resource-storage' && request.postDataJSON().action === 'migrate')
+ await page.locator('.storage-selection').getByRole('button', { name: 'Save changes', exact: true }).click()
+ if (name === 'Local storage') expect((await sent).postDataJSON().presetId).toBe('')
+ else await sent
+ await expect(page.locator('.storage-selection')).toHaveCount(0)
+}
+
+test('the storage type editor restores its route without changing the active location', { tag: '@responsive' }, async ({ page, vista }) => {
+ const parent = vista.origin + '/settings/storage'
+ await page.goto(parent + '?layer=storage-config%3A')
+ const dialog = page.getByRole('dialog', { name: addLabel, exact: true })
+ const type = dialog.getByRole('combobox', { name: 'Storage type', exact: true })
+ async function checkEditor() {
+  await expect(dialog).toBeVisible()
+  await expect.poll(() => dialog.evaluate(el => el.contains(el.ownerDocument.activeElement))).toBe(true)
+  await expect(type).toHaveValue('DOFS')
+  await type.click()
+  await expect(page.getByRole('option')).toHaveText(['DOFS'])
+  await page.getByRole('option', { name: 'DOFS', exact: true }).click()
+  await expect(dialog.getByLabel('Bucket', { exact: true })).toBeEditable()
+ }
+ await checkEditor()
+ await page.reload()
+ await checkEditor()
+ // A direct link dismisses to Storage instead of navigating away.
+ await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+ await expect(page).toHaveURL(parent)
+ await expect(locations(page)).toHaveValue('Local storage')
+ await page.getByRole('button', { name: addLabel, exact: true }).click()
+ await checkEditor()
+ await page.goBack()
+ await expect(dialog).toBeHidden()
+ await expect(page).toHaveURL(parent)
+ await page.goForward()
+ await checkEditor()
+ const status = await vista.api('/resource-storage')
+ expect(status.config.activePresetId).toBe('')
+ expect(status.config.presets).toEqual([])
+ expect(status.config.migration).toBeUndefined()
+})
+
+test('selecting storage preserves a pending choice but never applies it on an updated revision', { tag: '@responsive' }, async ({ page, vista }) => {
+ const service = await storageFixture()
+ try {
+  const location = '/resource-storage'
+  const initial = await vista.api(location)
+  await vista.api(location, { method: 'POST', body: JSON.stringify({ action: 'save', revision: initial.config.revision, config: { name: primary, endpoint: service.endpoint, bucket: 'resources', region: 'us-east-1', ...credentials } }) })
+  await page.goto(vista.origin + '/settings/storage')
+  const writes: string[] = []
+  page.on('request', request => {
+   if (request.method() === 'POST' && new URL(request.url()).pathname === '/api' + location) writes.push(request.postDataJSON().action)
+  })
+  await chooseStorage(page, primary)
+  const before = await vista.api(location)
+  expect(before.config.activePresetId).toBe('')
+  expect(before.config.migration).toBeUndefined()
+  await vista.api(location, { method: 'POST', body: JSON.stringify({ action: 'save', revision: before.config.revision, config: { name: spare, endpoint: service.endpoint, bucket: 'resources', prefix: 'other', region: 'us-east-1', ...credentials } }) })
+  const inline = page.locator('.storage-selection')
+  await expect(inline.getByRole('alert')).toBeVisible()
+  await expect(locations(page)).toHaveValue(locationLabel(primary))
+  await expect(locations(page)).toBeDisabled()
+  await expect(inline.getByRole('button', { name: 'Save changes', exact: true })).toHaveCount(0)
+  await inline.getByRole('button', { name: 'Reload current values', exact: true }).click()
+  await expect(locations(page)).toHaveValue('Local storage')
+  await chooseStorage(page, spare)
+  await inline.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(locations(page)).toHaveValue('Local storage')
+  expect(writes).toEqual([])
+  expect((await vista.api(location)).config.migration).toBeUndefined()
+ } finally { await service.stop() }
+})
 
 test('an intermediate connection check snapshot does not invalidate a DOFS draft', async ({ page, vista }) => {
  test.setTimeout(45_000)
@@ -122,7 +190,11 @@ test('storage migration keeps conversations active, follows new originals and re
   page.on('request', request => { if (new URL(request.url()).pathname === '/api/resource-storage' && request.method() === 'GET') browserReads++ })
   await page.goto(vista.origin + '/settings/storage')
   await expect(page.locator('.storage-current')).toHaveText('Current storage: Local storage')
-  await expect(page.getByRole('button', { name: switchLabel, exact: true })).toBeDisabled()
+  await expect(locations(page)).toHaveValue('Local storage')
+  await locations(page).click()
+  await expect(page.getByRole('option')).toHaveText(['Local storage'])
+  await page.getByRole('option', { name: 'Local storage', exact: true }).click()
+  await expect(page.locator('.storage-selection')).toHaveCount(0)
   const editor = await fillPreset(page, primary, service.endpoint)
   await editor.getByRole('button', { name: check, exact: true }).click()
   await expect(editor.getByText(checked, { exact: true })).toBeVisible()
@@ -137,8 +209,10 @@ test('storage migration keeps conversations active, follows new originals and re
   expect(preconfigured.config.presets.map((preset: { name: string }) => preset.name)).toEqual([primary, spare])
   expect(preconfigured.config.migration).toBeUndefined()
   expect(preconfigured.config.activePresetId).toBe('')
+  await expect(locations(page)).toHaveValue('Local storage')
   await row(primary).getByRole('button', { name: 'Edit', exact: true }).click()
   const savedEditor = page.getByRole('dialog', { name: editLabel })
+  await expect(savedEditor.getByRole('combobox', { name: 'Storage type', exact: true })).toBeDisabled()
   await expect(savedEditor.getByLabel('Secret key', { exact: true })).toHaveValue('')
   await savedEditor.getByRole('button', { name: check, exact: true }).click()
   await expect(savedEditor.getByText(checked, { exact: true })).toBeVisible()
@@ -160,12 +234,15 @@ test('storage migration keeps conversations active, follows new originals and re
   await expect.poll(async () => (await service.controlRequest('/status')).blocked).toBeGreaterThan(0)
   await expect(page.locator('.storage-current')).toHaveText('Current storage: Local storage')
   await expect(page.locator('.storage-migration')).toContainText('Synchronizing resources')
+  await expect(locations(page)).toBeDisabled()
+  await expect(locations(page)).toHaveValue('Local storage')
   const secondBytes = Buffer.concat([original, Buffer.from('additional immutable bytes')])
   const second = await upload('second.png', secondBytes)
   const sourceRead = await page.request.get(vista.origin + `/api/sessions/${session.id}/resources/${first.hash}`)
   expect(await sourceRead.body()).toEqual(original)
   await service.controlRequest('/release')
   await expect(page.locator('.storage-current')).toHaveText(`Current storage: ${primary}`)
+  await expect(locations(page)).toHaveValue(locationLabel(primary))
   await expect(row(primary).getByRole('button', { name: 'Delete', exact: true })).toBeDisabled()
   await expect(page.locator('.storage-migration')).toHaveCount(0)
   const status = await vista.api('/resource-storage')

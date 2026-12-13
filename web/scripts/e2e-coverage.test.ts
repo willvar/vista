@@ -10,7 +10,7 @@ test('storage maintenance covers destination transitions and explicit cleanup', 
 
 test('capacity and transfer consumers cover cross-tab upload recovery', () => {
   const upload = 'resumable-uploads.spec.ts'
-  for (const path of ['internal/resources/quota.go', 'internal/resources/pool_io.go', 'internal/server/resource_storage_config.go', 'internal/server/resource_transfers.go', 'sdk/src/uploads.ts', 'web/src/ResourceStorageSettings.vue', 'web/src/composables/serviceDrafts.ts', 'web/src/composables/attachmentUploads.ts']) {
+  for (const path of ['internal/resources/quota.go', 'internal/resources/pool_io.go', 'internal/server/resource_storage_config.go', 'internal/server/resource_transfers.go', 'sdk/src/uploads.ts', 'web/src/ResourceStorageSettings.vue', 'web/src/ResourceStorageDestination.vue', 'web/src/composables/serviceDrafts.ts', 'web/src/composables/attachmentUploads.ts']) {
     assert.deepEqual(browserScope([path], [upload, 'statistics.spec.ts']), { full: false, files: [upload] })
   }
 })
