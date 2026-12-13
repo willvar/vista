@@ -66,6 +66,9 @@ async function holdChunk(page: Page, offset: number) {
 
 const mib = 1048576
 async function configureStorage(page: Page, origin: string) {
+  // The default fixture already navigates to Home. End that document before
+  // counting the single shared stream owned by the new settings document.
+  if (page.url() !== 'about:blank') await page.goto('about:blank')
   const requests = { streams: 0, reads: 0 }
   page.on('request', request => {
     const route = new URL(request.url()).pathname
