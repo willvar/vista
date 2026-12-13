@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, onScopeDispose, ref, shallowRef, watch 
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { DialogDescription } from '@ark-ui/vue/dialog'
-import type { ImageRef } from '@vista/client'
+import { imagePreviewBytes, type ImageRef } from '@vista/client'
 import { IconChevronLeft, IconChevronRight, IconCode, IconDownload } from '@tabler/icons-vue'
 import { Button, Modal } from './ui'
 import { createWorkspaceClient, routeWorkspaceId } from './client/workspaceScope'
@@ -70,9 +70,13 @@ const page = ref(1)
 const pager = ref<{ pages: number; pageBusy: boolean } | null>(null)
 const loading = ref(false)
 const failed = ref(false)
-const type = computed(() => file.value && filePreviewType(file.value.mediaType))
+const type = computed(() => {
+  if (!file.value) return
+  const kind = filePreviewType(file.value.mediaType)
+  if (kind !== 'image' || file.value.bytes <= imagePreviewBytes) return kind
+})
 // Use the stored MIME type without replacing the file link's history entry.
-const image = computed(() => shown.value?.image === true || (type.value === 'image' && !failed.value))
+const image = computed(() => !failed.value && (type.value === 'image' || shown.value?.image === true && !file.value))
 const markdown = computed(() => !image.value && type.value === 'text' && !!file.value && isMarkdownFile(file.value.name, file.value.mediaType))
 const title = computed(() => file.value?.name || t(image.value ? 'imagePreviewTitle' : 'filePreviewTitle'))
 const caption = computed(() => image.value && file.value?.name && shown.value?.caption !== file.value.name ? shown.value?.caption : undefined)
@@ -171,7 +175,7 @@ watch(media, (element, _, onCleanup) => {
       <!-- The dialog captures description IDs on open, before file metadata arrives. -->
       <DialogDescription v-if="shown?.caption" :hidden="!caption" class="message-image-caption" tabindex="0">{{ caption }}</DialogDescription>
       <div class="message-image-stage" @click.self="close">
-        <img :key="href" :src="href" :alt="title" class="message-image-full" @load="imageReady = true" @error="imageFailed" @click="close" />
+        <img v-if="!loading" :key="href" :src="href" :alt="title" class="message-image-full" @load="imageReady = true" @error="imageFailed" @click="close" />
       </div>
     </template>
     <p v-else-if="loading" role="status">{{ t('uiLoading') }}</p>

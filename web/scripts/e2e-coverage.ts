@@ -39,7 +39,7 @@ export const responsiveGrep = new RegExp([
 
 const groups: Record<string, string[]> = {
   navigation: ['layer-navigation', 'settings-navigation', 'modal-header', 'modal-motion', 'drawer-swipe', 'images', 'follow-up'],
-  conversation: ['service-drafts', 'generation-tools', 'background-process', 'compaction', 'composer-sizing', 'conversation-sync', 'detached', 'empty-reply', 'execution-flow', 'failure-analysis', 'follow-up', 'images', 'interjection', 'iteration', 'layout', 'main-outputs', 'message-revert', 'conversation-history-versions', 'model-diagnostics', 'model-retry', 'provider-output', 'question', 'quoted-reply', 'usage', 'worker-status'],
+  conversation: ['service-drafts', 'resumable-uploads', 'generation-tools', 'background-process', 'compaction', 'composer-sizing', 'conversation-sync', 'detached', 'empty-reply', 'execution-flow', 'failure-analysis', 'follow-up', 'images', 'interjection', 'iteration', 'layout', 'main-outputs', 'message-revert', 'conversation-history-versions', 'model-diagnostics', 'model-retry', 'provider-output', 'question', 'quoted-reply', 'usage', 'worker-status'],
   sessions: ['background-process', 'workspaces', 'branch-workspace', 'management-pagination', 'session-actions', 'agent-session-tools', 'session-batch', 'session-bulk', 'session-close', 'session-flow', 'session-manager', 'session-sidebar', 'session-reminders', 'session-scope', 'state-sync'],
   models: ['generation-tools', 'codex-login', 'model-catalog', 'model-names', 'model-visibility', 'onboarding', 'provider-errors', 'provider-import', 'provider-setup', 'selection-flow', 'selection-stats'],
   personalization: ['conversation-history-versions', 'agent-settings', 'long-term-instructions', 'extension-import', 'settings-batch'],
@@ -62,7 +62,8 @@ const groups: Record<string, string[]> = {
 const consumers: [RegExp, string[]][] = [
   [/^web\/src\/(?:composables\/useInteractionPreferences\.ts|pages\/SettingsPage\.vue)|^internal\/store\/model_selection\.go$/, ['models', 'conversation']],
   [/^web\/src\/AppProvider\.vue$/, ['controls']],
-  [/^web\/src\/composables\/serviceDrafts\.ts$/, ['conversation']],
+  [/^web\/src\/composables\/attachmentUploads\.ts$|^sdk\/src\/(?:uploads|messageBody)\.ts$|^internal\/(?:server|store)\/(?:uploads?|resource_transfers|message_text|long_message).*\.go$/, ['conversation', 'sidebar']],
+  [/^web\/src\/ResourceStorageSettings\.vue$|^internal\/(?:server|store|resources)\/.*(?:capacity|reservation).*\.go$/, ['about', 'conversation']],
   [/^web\/src\/DesktopTitlebar\.vue$/, ['desktopCaption']],
   [/^web\/src\/(?:MessageUsage\.vue|ui\/replyUsagePreferences\.ts|pages\/SettingsPage\.vue)$|^internal\/store\/reply_timing\.go$/, ['replyUsage']],
   [/^web\/(?:index\.html|src\/(?:VistaMark\.vue|VistaStartupMark\.vue|brand\/))/, ['brand', 'about']],
@@ -70,7 +71,7 @@ const consumers: [RegExp, string[]][] = [
   [/^internal\/(?:provider\/(?:reasoning_controls|session_reasoning|omp_catalog(?:_update)?)\.go|modelcatalog\/custom_model_metadata\.go)$/, ['models', 'about', 'conversation']],
   [/^web\/src\/composables\/routeLayers\.ts$|^web\/e2e\/controls\/LayerNavigation\.vue$/, ['navigation', 'about', 'models', 'skills', 'network', 'search', 'mcp', 'personalization']],
   [/^web\/src\/composables\/useDrawerSwipe\.ts$/, ['sidebar', 'navigation']],
-  [/^web\/src\/(?:android-host-state\.ts|MessageFilePreview\.vue|File(?:Pdf|Text)Preview\.vue|composables\/(?:useMessage(?:Image|File)Route|useReplyImageNames)\.ts|ui\/(?:(?:filePreview|fileTextMarkup|imageDownload|markdown)\.ts|messageFile\.(?:ts|css)))$/, ['navigation', 'conversation']],
+  [/^web\/src\/(?:android-host-state\.ts|Message(?:File(?:Preview)?|Images)\.vue|File(?:Pdf|Text)Preview\.vue|composables\/(?:useMessage(?:Image|File)Route|useReplyImageNames)\.ts|ui\/(?:(?:filePreview|fileTextMarkup|imageDownload|markdown)\.ts|messageFile\.(?:ts|css)))$/, ['navigation', 'conversation']],
   [/^internal\/(?:server\/resource_storage|store\/images)\.go$/, ['about', 'conversation']],
   [/^internal\/(?:schedule\/|(?:server|store)\/schedules\.go$)|^web\/src\/(?:Schedule(?:Settings|ClockInput|DateTimeInput)\.vue|state\/scheduleTiming\.ts|pages\/(?:Schedules|Settings)Page\.vue)$/, ['schedules']],
   [/^web\/src\/state\/clientRuntime\.ts$/, ['about']],

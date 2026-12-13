@@ -967,8 +967,12 @@ test('withdrawing a multi-image input retains all images alongside an existing a
   assert.deepEqual(conversation.attachedImages.value.slice(3).map(file => file.name), ['original-0.png', 'original-1.png', 'original-2.png', 'original-3.png'])
   assert.equal(conversation.pendingInputs.value.length, 0)
   conversation.addImages([new File([new Uint8Array(50 * 1048576 + 1)], 'oversized.png', { type: 'image/png' })])
+  assert.equal(error.value, '')
+  assert.equal(conversation.attachedImages.value.length, 8)
+  assert.equal(conversation.attachedPreviewURLs.value[7], '')
+  conversation.addImages(Array.from({ length: 25 }, () => new File([], 'excess')))
   assert.equal(error.value, 'imageLimit')
-  assert.equal(conversation.attachedImages.value.length, 7)
+  assert.equal(conversation.attachedImages.value.length, 8)
 })
 
 for (const fail of [false, true]) {
@@ -1289,12 +1293,12 @@ test('the first welcome send creates one session and sends the exact chosen mode
   const destinations: string[] = []
   const created = { ...session('first'), modelKey: 'second', manualModelKey: 'second' }
   const { conversation, modelCatalog, saved, busy } = fixture(t, (path, options) => {
-    if (options?.method !== 'POST') return
-    if (path.includes('/resources?')) {
-      const file = options.body as File
-      posts.push({ path, body: { name: file.name, bytes: file.size } })
-      return Promise.resolve({ hash: 'a'.repeat(64), mediaType: file.type, name: file.name, bytes: file.size })
+    if (path.includes('/uploads')) {
+      posts.push({ path, body: path.endsWith('/uploads') ? JSON.parse(String(options?.body)) : options?.body })
+      if (path.endsWith('/complete')) return Promise.resolve({ hash: 'a'.repeat(64), mediaType: 'image/png', name: 'welcome.png', bytes: 3 })
+      return Promise.resolve({ id: 'upload', bytes: 3, chunkBytes: 3, offset: options?.method === 'PATCH' ? 3 : 0 })
     }
+    if (options?.method !== 'POST') return
     posts.push({ path, body: JSON.parse(String(options.body)) })
     if (path === '/sessions') { requested.resolve(); return creating.promise }
     if (path === '/sessions/first/messages') return Promise.resolve({ runId: 'first-run', message: message('first-user', 1, 'first-run') })
@@ -1311,10 +1315,11 @@ test('the first welcome send creates one session and sends the exact chosen mode
   assert.equal(posts.length, 1)
   creating.resolve(created)
   await sending
-  assert.deepEqual(posts.map(item => item.path), ['/sessions', '/sessions/first/resources?name=welcome.png', '/sessions/first/messages'])
-  assert.deepEqual(posts[1].body, { name: 'welcome.png', bytes: 3 })
-  assert.deepEqual(posts[2].body, {
-    content: 'Exact first message', images: [{ hash: 'a'.repeat(64), mediaType: 'image/png', name: 'welcome.png', bytes: 3 }],
+  assert.deepEqual(posts.map(item => item.path), ['/sessions', '/sessions/first/uploads', '/sessions/first/uploads/upload?offset=0', '/sessions/first/uploads/upload/complete', '/sessions/first/messages'])
+  assert.deepEqual(posts[1].body, { name: 'welcome.png', bytes: 3, sha256: '8f8cbb7dcf46e0bc7d53265749a6c17d116093a6ba95e442764060c76fd4a86c' })
+  assert.equal(await (posts[2].body as Blob).text(), 'png')
+  assert.deepEqual(posts[4].body, {
+    content: 'Exact first message', images: [{ hash: 'a'.repeat(64), mediaType: 'image/png', name: 'welcome.png', bytes: 3, referenceOnly: true }],
     modelKey: 'second', reasoningEffort: 'high', processingTier: '',
   })
   assert.deepEqual(destinations, ['first'])
@@ -1481,6 +1486,8 @@ test('a failed first message keeps the created session and retry sends without c
   let creates = 0
   let sends = 0
   const { conversation, error, saved } = fixture(t, (path, options) => {
+    if (path.endsWith('/complete')) return Promise.resolve({ hash: 'a'.repeat(64), mediaType: 'image/png', name: 'keep.png', bytes: 3 })
+    if (path.includes('/uploads')) return Promise.resolve({ id: 'upload', bytes: 3, chunkBytes: 3, offset: options?.method === 'PATCH' ? 3 : 0 })
     if (options?.method !== 'POST') return
     if (path === '/sessions') { creates++; return Promise.resolve(session('first')) }
     if (path === '/sessions/first/messages') {
@@ -2092,7 +2099,7 @@ test('failed attachment recovery leaves sent history and the current draft intac
   const original = { ...message('original', 2, 'run'), imageCount: 1 }
   let mutations = 0
   const { conversation, client } = fixture(t, (path, options) => {
-    if (path.endsWith('/original/draft')) return Promise.resolve({ message: original, images: [{ hash: 'a'.repeat(64) }] })
+    if (path.endsWith('/original/draft')) return Promise.resolve({ message: original, images: [{ hash: 'a'.repeat(64), mediaType: 'image/png', name: 'original.png', bytes: 5 }] })
     if (options?.method === 'POST') mutations++
     if (path.endsWith('/messages')) return Promise.resolve([original])
   })
@@ -2111,7 +2118,7 @@ test('switching conversations during attachment recovery cannot withdraw the pre
   const download = deferred<Blob>(), started = deferred<void>()
   let mutations = 0
   const { conversation, client } = fixture(t, (path, options) => {
-    if (path.endsWith('/original/draft')) return Promise.resolve({ message: original, images: [{ hash: 'a'.repeat(64) }] })
+    if (path.endsWith('/original/draft')) return Promise.resolve({ message: original, images: [{ hash: 'a'.repeat(64), mediaType: 'image/png', name: 'original.png', bytes: 5 }] })
     if (options?.method === 'POST') mutations++
   })
   client.image = async () => { started.resolve(); return download.promise }

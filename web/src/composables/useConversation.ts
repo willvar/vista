@@ -1,7 +1,8 @@
 import { workspaceStorageKey } from '../client/workspaceScope.ts'
-import { attachmentPaths, nativeAttachment, nativeAttachmentPath, serviceDrafts, type DraftInput } from './serviceDrafts.ts'
+import { attachmentPaths, nativeAttachment, nativeAttachmentPath, previewImage, serviceDrafts, type DraftInput } from './serviceDrafts.ts'
 import { computed, onScopeDispose, reactive, ref, shallowRef, toRefs, watch, type Ref } from 'vue'
-import { VistaAPIError, mergeSessionMetadata, restoreConversationSnapshot, createConversationSync, appendMessage, createConversationState, messageResults, runResults, pruneConversationWindow, reduceConversationEvent, replyTraceSegments, trailingTraceSegment, conversationItems, displayBodyVersion, displayOutputKey, hydrateMainOutput, mainOutputKey, mainOutputText, mergeMainOutputs, confirmInputEvent, projectInputQueue, jobActive } from '@vista/client'
+import { attachmentUploads, UploadInterrupted } from './attachmentUploads.ts'
+import { messageBecomesFile, VistaAPIError, mergeSessionMetadata, restoreConversationSnapshot, createConversationSync, appendMessage, createConversationState, messageResults, runResults, pruneConversationWindow, reduceConversationEvent, replyTraceSegments, trailingTraceSegment, conversationItems, displayBodyVersion, displayOutputKey, hydrateMainOutput, mainOutputKey, mainOutputText, mergeMainOutputs, confirmInputEvent, projectInputQueue, jobActive } from '@vista/client'
 import type { VistaClient, MessageDraft, HistoryChange, ImageRef, ConversationSyncStatus, ConversationSyncDiagnostics, Artifact, ConversationSnapshot, CompactionStatus, ContextUsage, Job, MainOutput, Message, ModelCatalog, OutputView, QuestionAnswer, QueuedInput, SendMessageResult, Session, SessionActionPreview, StreamEvent, ReplyTraceSegment, ConversationItem, MainOutputRecord } from '@vista/client'
 import { toolOperationLabelKey, compactTraceText, toolSummaryText } from '../state/runTrace.ts'
 import { useInteractionPreferences, type InteractionPreferences } from './useInteractionPreferences.ts'
@@ -112,6 +113,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   const draft = ref(readWelcomeDraft())
   const quotedReply = ref<QuotedReply | null>(null)
   const formattedDraft = computed(() => formatQuotedReply(draft.value, quotedReply.value, t))
+  const longMessage = computed(() => messageBecomesFile(formattedDraft.value.content, attachmentPaths(attachedImages.value)))
   const quotedTexts = computed(() => formattedDraft.value.items)
   const editingMessage = ref<Message | null>(null)
   const editingHistory = ref<HistoryChange>()
@@ -133,6 +135,17 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     draft.value = value.text; quotedReply.value = value.quote; attachedImages.value = value.files
     restoringDraft = false
   }, workspaceId) : undefined
+  const transfers = persisted?.uploads ?? attachmentUploads(client, workspaceId)
+  const uploadKey = computed(() => editingMessage.value ? `edit:${draftKey()}:${editingMessage.value.id}` : draftKey())
+  const upload = computed(() => transfers.current(uploadKey.value))
+  async function cancelAttachment() {
+    const key = uploadKey.value, item = upload.value
+    if (!item) return
+    const target = editingMessage.value || !persisted ? { sessionId: draftKey() } : { draftKey: draftKey(), revision: item.resume?.revision ?? 0 }
+    if (await transfers.cancel(key, target) && key === uploadKey.value) {
+      attachedImages.value = attachedImages.value.filter(file => file !== item.file)
+    }
+  }
   let loadedDraftKey: string | undefined
   let draftLoad: Promise<void> | undefined
   function selectDraft() {
@@ -520,7 +533,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   }, { flush: 'sync' })
   watch(attachedImages, files => {
     for (const url of attachedPreviewURLs.value) URL.revokeObjectURL(url)
-    attachedPreviewURLs.value = files.map(file => ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type) ? URL.createObjectURL(file) : '')
+    attachedPreviewURLs.value = files.map(file => file.size > 0 && previewImage(file.type, file.size) ? URL.createObjectURL(file) : '')
     stageDraft()
   }, { flush: 'sync' })
   watch(sessions, list => {
@@ -839,17 +852,23 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     return output.content
   }
 
-  async function draftFiles(scope: Scope, result: MessageDraft) {
+  async function draftFiles(scope: Scope, images: ImageRef[]) {
     const files: File[] = []
-    for (const [index, image] of result.images.entries()) {
+    for (const [index, image] of images.entries()) {
       if (!current(scope)) break
-      const blob = await client.image(`/sessions/${encodeURIComponent(scope.id)}/resources/${encodeURIComponent(image.hash)}`, scope.controller.signal)
-      files.push(new File([blob], image.name || `image-${index + 1}`, { type: image.mediaType }))
+      if (image.messageText) continue
+      const blob = previewImage(image.mediaType, image.bytes ?? 0)
+        ? await client.image(`/sessions/${encodeURIComponent(scope.id)}/resources/${encodeURIComponent(image.hash)}`, scope.controller.signal)
+        : new Blob()
+      const file = new File([blob], image.name || `image-${index + 1}`, { type: image.mediaType })
+      persisted?.sessionFile(scope.id, file, image)
+      files.push(file)
     }
     return files
   }
   function cancelEditMessage() {
     if (!editingMessage.value) return
+    if (upload.value) void cancelAttachment()
     if (editBackup) {
       draft.value = editBackup.draft
       quotedReply.value = editBackup.quote
@@ -866,7 +885,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     try {
       const result = await request<MessageDraft>(scope, `/sessions/${scope.id}/messages/${message.id}/draft`)
       if (!current(scope)) return false
-      const files = await draftFiles(scope, result)
+      const files = await draftFiles(scope, result.images)
       if (!current(scope)) return false
       editBackup ||= { draft: draft.value, quote: quotedReply.value, images: [...attachedImages.value] }
       editingMessage.value = result.message
@@ -913,7 +932,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       if (message.imageCount) {
         const original = preview ?? await request<MessageDraft>(scope, `/sessions/${scope.id}/messages/${message.id}/draft`)
         if (!current(scope)) return false
-        files = await draftFiles(scope, original)
+        files = await draftFiles(scope, original.images)
         if (!current(scope)) return false
       }
       const result = await request<MessageDraft>(scope, `/sessions/${scope.id}/messages/${message.id}/revert`, {
@@ -926,6 +945,12 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
         endBusy(scope, owner)
         await selectSession(result.session)
         if (selected.value?.id !== result.session.id) return false
+        // A fork retains ownership of the withdrawn attachments. Carry over
+        // metadata-only files without creating empty duplicate uploads.
+        for (const file of files) {
+          const image = persisted?.sessionRef(scope.id, file)
+          if (image && !file.size) persisted?.sessionFile(result.session.id, file, image)
+        }
         await onSessionStarted?.(result.session)
       }
       draft.value = result.message.content
@@ -953,8 +978,12 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       while (canRestore()) {
         const message = page.filter(item => item.role === 'user').at(-1)
         if (message) {
-          if (!message.content) return false
-          draft.value = message.content
+          // Long messages keep a bounded history excerpt. Recall text only, not ordinary files.
+          const text = persisted && message.imageCount
+            ? (await request<MessageDraft>(scope, `/sessions/${scope.id}/messages/${message.id}/draft`)).message.content
+            : message.content
+          if (!text || !canRestore()) return false
+          draft.value = text
           return true
         }
         if (!hasOlder || !page[0] || page[0].sequence >= before) return false
@@ -974,8 +1003,9 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   }
   function addImages(files: File[]) {
     if (!files.length) return true
-    const next = [...attachedImages.value, ...files]
-    if (persisted ? next.length > 32 || next.some(file => file.size > 50 * 1048576) : next.some(file => file.size < 1 || file.size > 50 * 1048576 || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type))) { error.value = t('imageLimit'); return false }
+    const reselected = upload.value?.notice === 'uploadMismatch' ? upload.value.file : undefined
+    const next = [...attachedImages.value.filter(file => file !== reselected), ...files]
+    if (next.length > 32) { error.value = t('imageLimit'); return false }
     attachedImages.value = next
     error.value = ''
     return true
@@ -988,7 +1018,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (!active() || loadedDraftKey !== key || draftKey() !== key || editingMessage.value || busy.value) return false
     if (persisted.phase.value !== 'idle') return false
     const nextText = text ? [draft.value, text].filter(Boolean).join('\n\n') : draft.value
-    if (new TextEncoder().encode(nextText).byteLength > 128 * 1024 || !addImages(files)) return false
+    if (!addImages(files)) return false
     draft.value = nextText
     return true
   }
@@ -1006,7 +1036,10 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (persisted || canAttachImage.value) addImages(files)
     else error.value = t('imageUnsupported')
   }
-  function removeImage(index: number) { attachedImages.value = attachedImages.value.filter((_, item) => item !== index) }
+  function removeImage(index: number) {
+    if (attachedImages.value[index] === upload.value?.file) void cancelAttachment()
+    else attachedImages.value = attachedImages.value.filter((_, item) => item !== index)
+  }
   function quoteSelection(quote: QuotedText) {
     if (!selected.value?.open || busy.value || !quote.text.trim()) return
     const id = quotedReply.value?.nextId || 1
@@ -1034,6 +1067,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     error.value = ''
   }
   async function send() {
+    if (upload.value?.cancelling || (upload.value && !upload.value.file && !attachedImages.value.some(file => !nativeAttachmentPath(file) && !persisted?.sessionRef(draftKey(), file)))) return
     if (busy.value || manualCompacting.value || compactionRequestPending.value || (!draft.value.trim() && !attachedImages.value.length)) return
     let scope = currentScope
     let session = selected.value
@@ -1086,10 +1120,10 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       const images: ImageRef[] = saved?.images.map(image => ({ ...image, referenceOnly: true })) || []
       for (const file of saved ? [] : files) {
         if (nativeAttachmentPath(file)) continue
-        images.push(await request<ImageRef>(scope, `/sessions/${scope.id}/resources?name=${encodeURIComponent(file.name)}${persisted ? '&attachment=1' : ''}`, {
-          method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file,
-        }))
+        const image = persisted?.sessionRef(scope.id, file) ?? await transfers.session(uploadKey.value, scope.id, file, scope.controller.signal)
         if (!current(scope)) return
+        persisted?.sessionFile(scope.id, file, image)
+        images.push({ ...image, referenceOnly: true })
       }
       const result = await request<SendMessageResult>(scope, `/sessions/${scope.id}/messages`, { method: 'POST', body: JSON.stringify({ content, images, ...(attachmentPaths(files).length ? { attachmentPaths: attachmentPaths(files) } : {}), modelKey, reasoningEffort, processingTier, ...(edited ? { replacesMessageId: edited.id, historyChange: editingHistory.value } : {}), ...(saved ? { draft: {key:saved.key,revision:saved.revision} } : {}) }) })
       if (!current(scope)) return
@@ -1121,6 +1155,11 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
         } else await reloadAfterRollback()
       } else await applySentMessage(scope, result)
     } catch (failure) {
+      if (failure instanceof UploadInterrupted) return
+      if (failure instanceof VistaAPIError && failure.status === 507) {
+        if (generation === startedGeneration) error.value = t('storageFull')
+        return
+      }
       if (scope && edited && current(scope)) {
         const message = String(failure)
         let removed = false
@@ -1260,17 +1299,14 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (!scope || !current(scope) || pendingBusy.value[input.id]) return false
     pendingBusy.value = { ...pendingBusy.value, [input.id]: true }
     try {
-      const result = await request<{ input: QueuedInput; event: StreamEvent; images?: Array<{ mediaType: string; hash: string; name?: string }> }>(scope,
+      const result = await request<{ input: QueuedInput; event: StreamEvent; images?: ImageRef[] }>(scope,
         `/sessions/${scope.id}/inputs/${input.id}${action === 'withdraw' ? '/withdraw' : ''}`,
         { method: action === 'edit' ? 'PATCH' : action === 'delete' ? 'DELETE' : 'POST', ...(patch ? { body: JSON.stringify(patch) } : {}) })
       if (!current(scope)) return false
       applyInputConfirmation(result.event)
       if (action === 'withdraw') {
         draft.value = [draft.value, result.input.content].filter(Boolean).join('\n\n')
-        const files = await Promise.all((result.images || []).map(async (image, index) => {
-          const blob = await client.image(`/sessions/${encodeURIComponent(scope.id)}/resources/${encodeURIComponent(image.hash)}`, scope.controller.signal)
-          return new File([blob], image.name || `image-${index + 1}`, { type: image.mediaType })
-        }))
+        const files = await draftFiles(scope, result.images || [])
         if (!current(scope)) return false
         attachedImages.value = [...attachedImages.value, ...files]
       }
@@ -1380,7 +1416,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
 
   return {
     editingMessage, editingHistory, beginEditMessage, cancelEditMessage, previewWithdrawal, withdrawMessage, rollbackFailure, sessionAction, decideSessionAction,
-    draftPhase: persisted?.phase, refreshDraft, retryDraft, flushDrafts: () => persisted?.flush(),
+    longMessage, upload, cancelAttachment, draftPhase: persisted?.phase, refreshDraft, retryDraft, flushDrafts: () => persisted?.flush(),
     ...refs, openingRuns, displayMessages, readOutputIndexes, readDisplayOutput, releaseDisplayOutput, olderActivity, hasOlderActivity, activityPaging, paging, selectedModel, selectedModelInfo,
     selectedReasoning, reasoningChoices, canAttachImage, attachedImages, attachedPreviewURLs,
     selectedProcessingTier, processingTiers, chooseProcessingTier, modelOverrideKey, chooseModelOverride, canChooseModel, pendingModelLocked,

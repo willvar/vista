@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Alert as VAlert, Button as VButton, Spin as VSpin } from './ui'
+import { Alert as VAlert, Button as VButton, Input as VInput, Spin as VSpin } from './ui'
 import { IconTrash } from '@tabler/icons-vue'
 import { useWorkspace } from './composables/useWorkspace'
 import { formatDateTime } from './ui/datetime.ts'
 import BatchOperationModal from './BatchOperationModal.vue'
 import ResourceStorageDestination from './ResourceStorageDestination.vue'
-import type { ResourceStorageStatus as Status } from '@vista/client'
+import { VistaAPIError, type ResourceStorageRequest, type ResourceStorageStatus as Status } from '@vista/client'
 
 const emit = defineEmits<{ 'modal-open': [open: boolean] }>()
 const { t, locale } = useI18n({ useScope: 'global' })
@@ -82,6 +82,39 @@ const unsubscribe = stateSync.subscribe(['storage'], async (_, signal, snapshots
   else await readStorage(signal, true)
 })
 
+const capacity = computed(() => status.value.capacity)
+const remote = computed(() => status.value.config?.current.kind === 's3')
+const unlimited = computed(() => remote.value && capacity.value?.limitBytes === 0)
+const editing = ref<string>(), amount = ref(''), resizing = ref(false), feedback = ref('')
+const minimum = computed(() => Math.max(1, Math.ceil(((capacity.value?.usedBytes || 0) + (capacity.value?.reservedBytes || 0)) / 1048576)))
+const stale = computed(() => editing.value !== status.value.config?.revision)
+const bytes = computed(() => Number(amount.value) * 1048576)
+const valid = computed(() => /^\d+$/.test(amount.value) && Number.isSafeInteger(bytes.value) &&
+  (Number(amount.value) >= minimum.value || remote.value && bytes.value === 0))
+const blocked = computed(() => busy.value || resizing.value || ['syncing', 'failed', 'cancelling'].includes(status.value.config?.migration?.phase || ''))
+function editCapacity() {
+  editing.value = status.value.config?.revision
+  amount.value = capacity.value?.limitBytes ? String(Math.ceil(capacity.value.limitBytes / 1048576)) : remote.value ? '0' : ''
+  feedback.value = ''
+}
+async function resize() {
+  if (blocked.value || stale.value || !valid.value || editing.value === undefined) return
+  const input: ResourceStorageRequest = { action: 'capacity', revision: editing.value, capacityBytes: bytes.value }
+  const epoch = snapshotEpoch.value
+  resizing.value = true
+  feedback.value = ''
+  try {
+    const result = await client.request<Status>('/resource-storage', { method: 'POST', body: JSON.stringify(input), signal: controller.signal })
+    acceptDestination(result, epoch)
+    editing.value = undefined
+    feedback.value = 'storageResized'
+  } catch (failure) {
+    const code = failure instanceof VistaAPIError && failure.status
+    feedback.value = code === 507 ? 'storageFull' : code === 409 ? 'storageChanged' : 'storageResizeFailed'
+    if (code === 409 && epoch === snapshotEpoch.value) await readStorage()
+  } finally { resizing.value = false }
+}
+
 async function start(action: 'scan' | 'clean') {
   if (busy.value) return
   if (action === 'scan') cleanOpen.value = false
@@ -119,6 +152,28 @@ const cards = computed(() => [
   <div class="settings-content resource-storage-settings">
     <ResourceStorageDestination :configuration="status.config" :snapshot-epoch="snapshotEpoch" @changed="acceptDestination" @modal-open="destinationOpen = $event" />
     <div><h3>{{ t('resourceStorageTitle') }}</h3><p class="storage-description">{{ t('resourceStorageHint') }}</p></div>
+    <section v-if="capacity" class="storage-capacity">
+      <div class="storage-actions">
+        <strong>{{ t('storageCapacity') }} · {{ unlimited ? t('storageUnlimited') : capacity.configured ? size(capacity.limitBytes) : t('networkUnconfigured') }}</strong>
+        <v-button v-if="editing === undefined && status.config" size="small" :disabled="blocked" @click="editCapacity">{{ t('storageResize') }}</v-button>
+      </div>
+      <dl>
+        <div><dt>{{ t('storageAvailable') }}</dt><dd>{{ unlimited ? t('storageUnlimited') : size(capacity.availableBytes) }}</dd></div>
+        <div><dt>{{ t('storageUsed') }}</dt><dd>{{ size(capacity.usedBytes) }}</dd></div>
+        <div><dt>{{ t('storageReserved') }}</dt><dd>{{ size(capacity.reservedBytes) }}</dd></div>
+      </dl>
+      <small v-if="!remote || capacity.emergencyTargetBytes" class="storage-description">{{ t('storageOverhead', { size: size(capacity.emergencyBytes), target: size(capacity.emergencyTargetBytes) }) }}</small>
+      <template v-if="editing !== undefined">
+        <div class="storage-actions">
+          <label>{{ t('storageCapacity') }} (MiB) <v-input v-model:value="amount" inputmode="numeric" :disabled="resizing" :aria-invalid="!valid" @update:value="feedback = ''" @keydown.enter="resize" /></label>
+          <v-button variant="primary" :disabled="blocked || stale || !valid || bytes === capacity.limitBytes" :loading="resizing" @click="resize">{{ t('saveChanges') }}</v-button>
+          <v-button :disabled="resizing" @click="editing = undefined; feedback = ''">{{ t('cancel') }}</v-button>
+        </div>
+        <small class="storage-description">{{ t('storageMinimum', { size: minimum }) }} {{ remote ? t('storageZero') : '' }}</small>
+      </template>
+      <small v-if="editing !== undefined && stale && !resizing" role="alert">{{ t('storageChanged') }}</small>
+      <small v-else-if="feedback" :role="editing === undefined ? 'status' : 'alert'">{{ t(feedback) }}</small>
+    </section>
     <div class="storage-cards">
       <div v-for="card in cards" :key="card.label" class="storage-card">
         <span>{{ t(card.label) }}</span><strong>{{ card.bytes === undefined ? '—' : size(card.bytes) }}</strong>
@@ -153,7 +208,15 @@ const cards = computed(() => [
 .storage-card>span,.storage-card>small{color:var(--text-secondary)}
 .storage-card>small,small.storage-description{font-size:var(--font-size-small)}
 .storage-card>strong{font-size:24px;font-weight:bold;overflow-wrap:anywhere}
-.storage-actions{display:flex;flex-wrap:wrap;gap:10px}
+.storage-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.storage-capacity{display:grid;min-width:0;gap:12px;overflow-wrap:anywhere}
+.storage-capacity dl{display:flex;flex-wrap:wrap;gap:10px 24px;margin:0}
+.storage-capacity dl>div{display:flex;gap:.4rem;flex-wrap:wrap}
+.storage-capacity dt{color:var(--text-secondary)}
+.storage-capacity dd{margin:0;font-weight:600}
+.storage-capacity label{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.storage-capacity .ui-input{width:min(10rem,100%)}
+.storage-capacity [role=alert]{color:var(--danger)}
 .storage-actions>.ui-btn{max-width:100%;height:auto;min-height:var(--control-height);white-space:normal}
 .storage-progress{display:flex;align-items:center;gap:10px;min-height:24px;color:var(--text-secondary)}
 .clean-confirmation{margin:0 0 1rem;overflow-wrap:anywhere}

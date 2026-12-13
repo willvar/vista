@@ -1,3 +1,4 @@
+import { imagePreviewBytes } from './messageBody.js'
 import { parseSSE, streamSessionEvents, type EventStreamOptions } from './sse.js'
 
 export type VistaClientOptions = {
@@ -105,12 +106,12 @@ export function createVistaClient(options: VistaClientOptions = {}): VistaClient
         await result.body?.cancel()
         throw new Error('invalid image response')
       }
-      if (Number(result.headers.get('Content-Length')) > 50 * 1_048_576) {
+      if (Number(result.headers.get('Content-Length')) > imagePreviewBytes) {
         await result.body?.cancel()
         throw new Error('image response exceeds 50 MiB')
       }
       const blob = await result.blob()
-      if (blob.size > 50 * 1_048_576) throw new Error('image response exceeds 50 MiB')
+      if (blob.size > imagePreviewBytes) throw new Error('image response exceeds 50 MiB')
       return blob
     },
     streamEvents(sessionId, options) {

@@ -20,7 +20,7 @@ export async function readAndroidShareFiles(share: AndroidShare, signal: AbortSi
     if (!name) throw new Error('Shared attachment metadata unavailable')
     const blob = await response.blob()
     const size = Number(response.headers.get('X-Vista-File-Size') ?? -1)
-    if (blob.size > 50 * 1048576 || size >= 0 && size !== blob.size) throw new Error('Shared attachment is incomplete or too large')
+    if (size >= 0 && size !== blob.size) throw new Error('Shared attachment is incomplete')
     files.push(new File([blob], decodeURIComponent(name), { type }))
   }
   return files
@@ -38,7 +38,7 @@ window.addEventListener('message', event => {
     try {
       const item = JSON.parse(data)
       if (item?.type !== 'share' || typeof item.id !== 'string' || !/^[a-f0-9-]{36}$/.test(item.id)
-        || typeof item.text !== 'string' || item.text.length > 8192 || !Number.isInteger(item.files)
+        || typeof item.text !== 'string' || !Number.isInteger(item.files)
         || item.files < 0 || item.files > 32 || (!item.text && !item.files) || androidShare.value?.id === item.id) return
       androidShare.value = { id: item.id, text: item.text, files: item.files }
     } catch { /* Ignore invalid host messages. */ }

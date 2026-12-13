@@ -1,3 +1,4 @@
+import { inlineMessageBytes } from '@vista/client'
 import { workspaceStorageKey } from '../client/workspaceScope.ts'
 
 export type QuoteSource = { key: string; sequence: number; createdAt: string }
@@ -90,8 +91,8 @@ export function formatQuotedReply(text: string, reply: QuotedReply | null, t: Tr
   const base = blocks.join('\n\n') + suffix
   if (!reply.items.some(quote => quote.hint)) return { content: base, items: reply.items }
   // Optional text (including labels) must not spend more than 288 bytes or push
-  // an otherwise valid message over the server's 8 KiB input limit.
-  let budget = Math.min(288, 8192 - size(base))
+  // an inline message into an attachment.
+  let budget = Math.min(288, inlineMessageBytes - size(base))
   const items = reply.items.map((quote, i) => {
     if (!quote.hint) return quote
     const hint = readHint(quote.hint)

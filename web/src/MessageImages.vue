@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { previewImage } from './composables/serviceDrafts'
 import type { ImageRef } from '@vista/client'
 import { useI18n } from 'vue-i18n'
 import { Button as VButton } from './ui'
@@ -26,7 +27,6 @@ function retry(index: number) {
 const attachments = ref<ImageRef[]>()
 const listFailed = ref(false)
 const listRetry = ref(0)
-const isImage = (item: ImageRef) => ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(item.mediaType)
 watch(() => [props.sessionId, props.messageId, props.count, listRetry.value] as const, async ([session, message], _, cleanup) => {
   const controller = new AbortController()
   cleanup(() => controller.abort())
@@ -45,7 +45,7 @@ watch(() => [props.sessionId, props.messageId, props.count, listRetry.value] as 
   <div class="message-images">
     <v-button v-if="listFailed" @click="listRetry++">{{ t('retry') }}</v-button>
     <template v-for="(item, index) in attachments" :key="`${item.hash}:${index}`">
-      <MessageFile v-if="!isImage(item)" :href="sources[index]!" :name="item.name" :media-type="item.mediaType" :bytes="item.bytes" download />
+      <MessageFile v-if="!previewImage(item.mediaType, item.bytes)" :href="sources[index]!" :name="item.name" :label="item.messageText ? t('messageTextFile') : undefined" :media-type="item.mediaType" :bytes="item.bytes" download />
       <div v-else-if="failed[index]" class="message-image-error">
         <span>{{ t('imageLoadFailed') }}</span><v-button @click="retry(index)">{{ t('retry') }}</v-button>
       </div>
