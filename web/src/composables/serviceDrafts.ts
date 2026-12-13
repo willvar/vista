@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, toRaw } from 'vue'
 import { imagePreviewBytes, VistaAPIError, type ImageRef, type SavedDraft, type UploadTarget, type VistaClient } from '@vista/client'
 import { workspaceStorageKey } from '../client/workspaceScope.ts'
 import { attachmentUploads, UploadInterrupted } from './attachmentUploads.ts'
@@ -20,7 +20,10 @@ export const nativeAttachmentPath = (file: File) => nativePaths.get(file)
 export const attachmentPaths = (files: File[]) => files.flatMap(file => { const path = nativeAttachmentPath(file); return path ? [path] : [] })
 const referenceSizes = new WeakMap<File, number>()
 export const attachmentSize = (file: File) => referenceSizes.get(file) ?? file.size
-function sameInput(a: DraftInput | undefined,b: DraftInput) { return !!a && a.text===b.text && a.quote===b.quote && a.files.length===b.files.length && a.files.every((file,i)=>file===b.files[i]) }
+function sameInput(a: DraftInput | undefined, b: DraftInput) {
+  // The composer wraps a restored quote in a reactive proxy.
+  return !!a && a.text === b.text && toRaw(a.quote) === toRaw(b.quote) && a.files.length === b.files.length && a.files.every((file, i) => file === b.files[i])
+}
 
 type Pending = Omit<Saved, 'images'> & { images?: ImageRef[] }
 function readPending(storageKey: string): Pending | undefined {
@@ -293,11 +296,13 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
     // An accepted send either clears this revision or leaves a newer one.
     // A response with the old revision can never refill the composer.
     e.sentThrough = Math.max(e.sentThrough ?? 0, sentRevision)
-    if (e.current && !sameInput(e.current,input)) return // A newer local edit is still pending.
+    if ((e.saved?.revision ?? 0) > sentRevision || (e.current && !sameInput(e.current,input))) return
     if (e.saved?.revision === sentRevision) e.saved = undefined
     e.current = { text: '', quote: null, files: [] }
     e.dirty = false
+    clearTimeout(e.timer)
     forget(key)
+    if (currentKey.value === key) apply(key, e.current)
     void refresh(key)
   }
   // A workspace switch unmounts this editor. Commit only dirty drafts, including

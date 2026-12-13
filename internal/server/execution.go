@@ -390,7 +390,8 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 	a.background.Go(func() {
 		a.generateSessionTitle(sessionID, message.ID, model, modeltrace.Scope{Enabled: debug, SessionID: sessionID, RunID: runID, Purpose: "title"})
 	})
-	if err := a.dispatchRun(r.Context(), sessionID, runID, message, model, debug); err != nil {
+	// The message is durable. Discarding its HTTP response must not cancel dispatch.
+	if err := a.dispatchRun(a.ctx, sessionID, runID, message, model, debug); err != nil {
 		http.Error(w, err.Error(), 503)
 		return
 	}
@@ -447,7 +448,9 @@ func (a *App) dispatchRun(ctx context.Context, sessionID, runID string, message 
 	}
 	command.Debug = len(debug) > 0 && debug[0]
 	if err := a.dispatchWorker(ctx, sessionID, command); err != nil {
-		return errors.New("Worker is unavailable; message was saved and execution interrupted")
+		failureReason = "Message saved, but execution could not start in the conversation Worker"
+		log.Printf("session %s dispatch failed: %v", sessionID, err)
+		return errors.New(failureReason)
 	}
 	return nil
 }

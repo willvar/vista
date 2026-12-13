@@ -22,7 +22,7 @@ func selectionApp(t *testing.T) *App {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	return &App{dir: stateDir, store: s, models: modelCatalog{Default: "manual-luna", Models: []configuredModel{{Key: "manual-luna", ID: "gpt-6-luna", Provider: "openai-responses", ProviderID: "openai", BaseURL: "https://models.example/v1", Context: 128000}}}}
+	return &App{ctx: t.Context(), dir: stateDir, store: s, models: modelCatalog{Default: "manual-luna", Models: []configuredModel{{Key: "manual-luna", ID: "gpt-6-luna", Provider: "openai-responses", ProviderID: "openai", BaseURL: "https://models.example/v1", Context: 128000}}}}
 }
 
 func TestModelSelectionPreferencesAPI(t *testing.T) {

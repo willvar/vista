@@ -285,6 +285,7 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
     const { sessionIds } = await client.request<{ sessionIds: string[] }>(`/sessions/${item.id}/group${kind === 'close' ? '/close' : ''}`, {
       method: kind === 'delete' ? 'DELETE' : 'POST',
     })
+    conversation.cancelPendingSends(sessionIds)
     if (scopeActive()) sidebar.acknowledgeRemoval(sessionIds)
     if (kind === 'delete') for (const id of sessionIds) forgetLocalDraft(id)
     return sessionIds

@@ -49,7 +49,7 @@ func TestImageSubmissionDispatchAndReadWithoutToken(t *testing.T) {
 	if err := modelcatalog.Validate(models); err != nil {
 		t.Fatal(err)
 	}
-	app := &App{dir: stateDir, store: s, models: models, workers: map[string]*worker{session: {input: sink}}}
+	app := &App{ctx: t.Context(), dir: stateDir, store: s, models: models, workers: map[string]*worker{session: {input: sink}}}
 	data := testPNG(t)
 	data = append(data, make([]byte, store.MaxImageBytes-len(data))...)
 	image := seedImageRef(t, app, session, data)
@@ -132,7 +132,7 @@ func TestImageSubmissionRejectsUnsupportedModelAndInvalidPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	models := modelCatalog{Default: "text", Models: []configuredModel{{Key: "text", Provider: "openai-chat", ID: "test", APIKey: "key", InputModalities: []string{"text"}}}}
-	app := &App{dir: stateDir, store: s, models: models, workers: map[string]*worker{session: {input: &imageCommandSink{}}}}
+	app := &App{ctx: t.Context(), dir: stateDir, store: s, models: models, workers: map[string]*worker{session: {input: &imageCommandSink{}}}}
 	image := seedImageRef(t, app, session, testPNG(t))
 	for _, tc := range []struct {
 		name, mediaType, want string

@@ -131,6 +131,8 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   const analysisImageDrafts = new Map<string, File[]>()
   let restoringDraft = false
   let firstSendController: AbortController | null = null
+  const sendLifetime = new AbortController()
+  const pendingSends = new Map<string, { uploadKey: string; cancelled?: boolean }>()
   const draftKey = () => selected.value?.id || 'home'
   const inputs = (): DraftInput => ({ text: draft.value, quote: quotedReply.value, files: [...attachedImages.value] })
   const persisted = serverDrafts ? serviceDrafts(client, (key, value) => {
@@ -657,6 +659,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (loadDraft) selectDraft()
   }
   onScopeDispose(() => {
+    sendLifetime.abort()
     persisted?.dispose()
     clearSession(false)
     for (const url of attachedPreviewURLs.value) URL.revokeObjectURL(url)
@@ -872,7 +875,8 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   }
   function cancelEditMessage() {
     if (!editingMessage.value) return
-    if (upload.value) void cancelAttachment()
+    // Leaving a submitted edit releases its editor, not its attachment transfer.
+    if (upload.value && pendingSends.get(draftKey())?.uploadKey !== uploadKey.value) void cancelAttachment()
     if (editBackup) {
       draft.value = editBackup.draft
       quotedReply.value = editBackup.quote
@@ -884,7 +888,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   }
   async function beginEditMessage(message: Message) {
     const scope = currentScope
-    if (!scope || !current(scope) || !selected.value?.open || message.role !== 'user' || busy.value) return false
+    if (!scope || !current(scope) || !selected.value?.open || message.role !== 'user' || busy.value || pendingSends.has(scope.id)) return false
     const owner = startBusy()
     try {
       const result = await request<MessageDraft>(scope, `/sessions/${scope.id}/messages/${message.id}/draft`)
@@ -1076,14 +1080,17 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (busy.value || manualCompacting.value || compactionRequestPending.value || (!draft.value.trim() && !attachedImages.value.length)) return
     let scope = currentScope
     let session = selected.value
-    if (session && (!scope || !current(scope) || !session.open)) return
+    const sourceID = session?.id
+    if (session && (!scope || !current(scope) || !session.open || pendingSends.has(session.id))) return
     if (!session && (!interactionPreferences.ready.value || !modelCatalog.value.models.some(model => model.key === selectedModel.value && !!model.provider))) return
     const text = draft.value
     const quote = quotedReply.value
     const { content } = formattedDraft.value
     const files = [...attachedImages.value]
+    const paths = attachmentPaths(files)
     const edited = editingMessage.value
-    const sentInput: DraftInput = {text,quote,files}
+    const historyChange = editingHistory.value
+    const sentInput: DraftInput = { text, quote, files }
     const modelKey = selectedModel.value
     if (!selectedModelInfo.value) { error.value = t('chooseModelBeforeSending'); return }
     const reasoningEffort = selectedReasoning.value
@@ -1091,12 +1098,17 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     // Submitting also commits the displayed choice while initial loading is pending.
     if (scope) delete scope.initialSelectionVersion
     rememberSelectedModel()
+    // Existing-session sends own their input through saving/uploading and the POST.
+    // The view scope still owns presentation, and home still owns session creation.
+    const pending = sourceID ? { uploadKey: uploadKey.value, cancelled: false } : undefined
+    if (sourceID && pending) pendingSends.set(sourceID, pending)
+    const canPost = () => pending ? !pending.cancelled && !sendLifetime.signal.aborted : !!scope && current(scope)
     const owner = startBusy()
     const startedGeneration = generation
     try {
-      const saved = !edited && persisted ? await persisted.save(session?.id || 'home',sentInput) : undefined
-      if (generation !== startedGeneration) return
+      const saved = !edited && persisted ? await persisted.save(sourceID || 'home', sentInput) : undefined
       if (!session) {
+        if (generation !== startedGeneration) return
         const controller = new AbortController()
         firstSendController = controller
         await interactionPreferences.flush()
@@ -1119,31 +1131,42 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
         await connectStream(scope)
         if (!persisted) await onSessionStarted?.(session)
       }
-      if (!scope) return
-      if (!current(scope)) return
+      if (!scope || !canPost()) return
+      const signal = pending ? sendLifetime.signal : scope.controller.signal
       // Older drafts can hold direct-input images; the composer sends references only.
       const images: ImageRef[] = saved?.images.map(image => ({ ...image, referenceOnly: true })) || []
       for (const file of saved ? [] : files) {
         if (nativeAttachmentPath(file)) continue
-        const image = persisted?.sessionRef(scope.id, file) ?? await transfers.session(uploadKey.value, scope.id, file, scope.controller.signal)
-        if (!current(scope)) return
+        const image = persisted?.sessionRef(scope.id, file) ?? await transfers.session(pending?.uploadKey ?? scope.id, scope.id, file, signal)
+        if (!canPost()) return
         persisted?.sessionFile(scope.id, file, image)
         images.push({ ...image, referenceOnly: true })
       }
-      const result = await request<SendMessageResult>(scope, `/sessions/${scope.id}/messages`, { method: 'POST', body: JSON.stringify({ content, images, ...(attachmentPaths(files).length ? { attachmentPaths: attachmentPaths(files) } : {}), modelKey, reasoningEffort, processingTier, ...(edited ? { replacesMessageId: edited.id, historyChange: editingHistory.value } : {}), ...(saved ? { draft: {key:saved.key,revision:saved.revision} } : {}) }) })
-      if (!current(scope)) return
-      if (persisted) restoringDraft = true
-      if (draft.value === text) draft.value = ''
-      if (quotedReply.value === quote) quotedReply.value = null
-      if (attachedImages.value.length === files.length && files.every((file, index) => attachedImages.value[index] === file)) attachedImages.value = []
-      restoringDraft = false
-      if (saved) {
-        persisted?.sent(saved.key,saved.revision,sentInput)
-        if (saved.key === 'home' && session) {
-          welcomeImages = []
-          selectDraft()
-          await onSessionStarted?.(session)
-        }
+      const result = await client.request<SendMessageResult>(`/sessions/${scope.id}/messages`, {
+        method: 'POST', signal, body: JSON.stringify({ content, images, ...(paths.length ? { attachmentPaths: paths } : {}),
+          modelKey, reasoningEffort, processingTier, ...(edited ? { replacesMessageId: edited.id, historyChange } : {}),
+          ...(saved ? { draft: { key: saved.key, revision: saved.revision } } : {}) }),
+      })
+      if (signal.aborted) return
+      if (saved) persisted?.sent(saved.key, saved.revision, sentInput)
+      if (!current(scope)) {
+        if (!persisted && !edited && readDraft(scope.id) === text && JSON.stringify(readQuotedReply(scope.id, workspaceId)) === JSON.stringify(quote)) try {
+          localStorage.removeItem(draftPrefix + scope.id)
+          localStorage.removeItem(quotePrefix + scope.id)
+        } catch { /* The send already succeeded. */ }
+        return
+      }
+      if (!saved || saved.key === 'home') {
+        if (persisted) restoringDraft = true
+        if (draft.value === text) draft.value = ''
+        if (quotedReply.value === quote) quotedReply.value = null
+        if (attachedImages.value.length === files.length && files.every((file, index) => attachedImages.value[index] === file)) attachedImages.value = []
+        restoringDraft = false
+      }
+      if (saved?.key === 'home') {
+        welcomeImages = []
+        selectDraft()
+        await onSessionStarted?.(session)
       }
       if (edited) {
         const backup = editBackup
@@ -1155,8 +1178,10 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
         }
         if (result.session) {
           endBusy(scope,owner)
-          await selectSession(result.session)
-          await onSessionStarted?.(result.session)
+          const opening = selectSession(result.session)
+          const destination = currentScope
+          await opening
+          if (destination && current(destination)) await onSessionStarted?.(result.session)
         } else await reloadAfterRollback()
       } else await applySentMessage(scope, result)
     } catch (failure) {
@@ -1171,12 +1196,14 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
         try { await request(scope, `/sessions/${scope.id}/messages/${edited.id}/draft`) }
         catch (check) { removed = check instanceof VistaAPIError && check.status === 404 }
         if (!current(scope)) return
+        const nextGeneration = generation + 1
         await reloadAfterRollback(removed)
-        if (selected.value?.id === scope.id) error.value = message
+        if (generation === nextGeneration && selected.value?.id === scope.id) error.value = message
       } else if (scope) report(scope, failure)
       else if (generation === startedGeneration) error.value = String(failure)
     }
     finally {
+      if (sourceID) pendingSends.delete(sourceID)
       if (scope) endBusy(scope, owner)
       else if (generation === startedGeneration && busyOwner === owner) { busyOwner = null; busy.value = false }
       if (generation === startedGeneration) firstSendController = null
@@ -1290,9 +1317,18 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       } else report(scope, failure)
     } finally { endBusy(scope, owner) }
   }
+  function cancelPendingSends(ids: readonly string[]) {
+    // A stop can overtake draft preparation. Do not start a new POST after it;
+    // requests already submitted are governed by the server's stop operation.
+    for (const id of ids) {
+      const pending = pendingSends.get(id)
+      if (pending) pending.cancelled = true
+    }
+  }
   async function cancelExecution() {
     const scope = currentScope
     if (!scope || !current(scope) || !selected.value?.executing || busy.value || manualCompacting.value || compactionRequestPending.value) return
+    cancelPendingSends([scope.id])
     const owner = startBusy()
     try {
       await request(scope, `/sessions/${scope.id}/cancel`, { method: 'POST' })
@@ -1442,7 +1478,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     draft, beginDraftComposition: () => persisted?.beginComposition(), quotedTexts, quoteSelection, removeQuote, agentWorking, agentStatus, hasTaskDetails, recallLastUserMessage,
     synchronization, syncDiagnostics, snapshotReady, openingSessionId, viewRevision, resynchronize, renderFailure, setFollowLatest, inspectContextUsage,
     selectSession, clearSession, refreshConversation, loadOlderActivity, showRecentActivity, loadOlder, loadNewer, loadLatest, markRead,
-    send, submitMessage, analyzingFailure, canAnalyzeFailure, analyzeFailure, canRetryFailure, retryFailure, submitQuestion, cancelExecution, readModelOutput, modelOutputLoading, modelOutputFailure,
+    send, submitMessage, analyzingFailure, canAnalyzeFailure, analyzeFailure, canRetryFailure, retryFailure, submitQuestion, cancelExecution, cancelPendingSends, readModelOutput, modelOutputLoading, modelOutputFailure,
     fullMessageText, resultsForMessage, resultsForRun, resultsForTrace, traceSegment, trailingTrace, runStartedAt, runReplyTurns, runActivityAnchor, firstRunSequence, liveDrafts,
     hasVisibleRun, chooseImages, addImages, addLocalAttachments, appendSharedDraft, pasteImages, dropImages, removeImage,
   }

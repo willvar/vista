@@ -406,6 +406,71 @@ for (const reading of [true, false]) {
   })
 }
 
+test('Enter sends to the original session even when switching during draft save', async ({ page, vista }) => {
+  const a = await vista.api('/sessions', { method: 'POST', body: '{}' })
+  const b = await vista.api('/sessions', { method: 'POST', body: '{}' })
+  const path = (id: string) => `/sessions/${id}`
+  const seed = (id: string, text: string) => vista.api(`/drafts/${id}`, {
+    method: 'PUT', body: JSON.stringify({ revision: 0, text, images: [] }),
+  })
+  await seed(a.id, 'Previous draft')
+  await seed(b.id, 'Keep this in B')
+  await page.goto(vista.origin + path(a.id))
+  const input = page.locator('.sender-card textarea')
+  await expect(input).toHaveValue('Previous draft')
+  const send = page.locator('.composer-send')
+  await expect(send).toBeEnabled()
+
+  let releaseSave!: () => void, releaseRead!: () => void
+  const holdSave = new Promise<void>(resolve => { releaseSave = resolve })
+  const holdRead = new Promise<void>(resolve => { releaseRead = resolve })
+  let returning = false
+  const draftPath = `/api/drafts/${a.id}`
+  await page.route(`**${draftPath}`, async route => {
+    if (route.request().method() === 'PUT') await holdSave
+    if (returning && route.request().method() === 'GET') await holdRead
+    await route.continue()
+  })
+  const posts: unknown[] = []
+  page.on('request', request => {
+    const pathname = new URL(request.url()).pathname
+    if (request.method() === 'POST' && /^\/api\/sessions\/[^/]+\/messages$/.test(pathname)) {
+      posts.push({ pathname, body: request.postDataJSON() })
+    }
+  })
+  const text = 'Send this only to A'
+  try {
+    const saving = page.waitForRequest(request => request.method() === 'PUT' && request.url().endsWith(draftPath))
+    await input.fill(text)
+    await input.press('Enter')
+    await saving
+    await expect(send).toBeDisabled()
+    await page.locator(`.session-card[data-session-id="${b.id}"]`).click()
+    await expect(page).toHaveURL(vista.origin + path(b.id))
+    await expect(input).toHaveValue('Keep this in B')
+    expect(posts).toEqual([])
+
+    const accepted = page.waitForResponse(response => response.request().method() === 'POST'
+      && response.url().endsWith(`/api${path(a.id)}/messages`), { timeout: 8_000 })
+    releaseSave()
+    const response = await accepted
+    expect(response.ok()).toBe(true)
+    expect(await response.finished()).toBeNull()
+    await expect(page.locator('.messages article')).toHaveCount(0)
+    await expect(input).toHaveValue('Keep this in B')
+
+    // Returning must not refill the accepted draft even before its next read.
+    returning = true
+    await page.locator(`.session-card[data-session-id="${a.id}"]`).click()
+    await expect(page).toHaveURL(vista.origin + path(a.id))
+    await expect(page.locator('.messages article.user .markdown')).toHaveText(text)
+    await expect(page.locator('.messages article.assistant .markdown')).toHaveText('Mock reply: Hi')
+    await expect(input).toHaveValue('')
+    expect(posts).toMatchObject([{ pathname: `/api${path(a.id)}/messages`, body: { content: text, draft: { key: a.id, revision: 2 } } }])
+    expect(await vista.api(`/drafts/${a.id}`)).toMatchObject({ text: '', revision: 3 })
+  } finally { releaseSave(); releaseRead() }
+})
+
 for (const branching of [false, true]) {
   test(`long message: edit, withdraw and resend preserve normal files ${branching ? 'on new branches' : 'in place'}`, { tag: '@responsive' }, async ({ page, vista }) => {
     await vista.api('/preferences', { method: 'PATCH', body: JSON.stringify({ branching }) })

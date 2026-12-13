@@ -577,18 +577,21 @@ for (const fail of [false, true]) {
     conversation.draft.value = 'send A'
     const oldSend = conversation.send()
     await startedA.promise
+    const viewSignal = streams.get('a')!.signal
     await conversation.selectSession(session('b'))
-    assert.equal(signalA?.aborted, true)
+    assert.equal(viewSignal.aborted, true)
+    assert.equal(signalA?.aborted, false)
     conversation.draft.value = 'send B'
     const currentSend = conversation.send()
     await startedB.promise
     assert.equal(busy.value, true)
     error.value = 'current B error'
-    // Also exercise a stale callback from a client that delivers after cancellation.
+    // The old event stream and the surviving send both have late callbacks.
     streams.get('a')?.onEvent({ sequence: 100, kind: 'message', data: message('late-a-event', 100, 'run-a') })
     if (fail) sentA.reject(new Error('old A send failure'))
     else sentA.resolve({ runId: 'run-a', message: message('late-a-response', 2, 'run-a') })
     await oldSend
+    assert.equal(saved.get('vista-session-draft:a'), fail ? 'send A' : undefined)
     assert.equal(conversation.selected.value?.id, 'b')
     assert.equal(conversation.draft.value, 'send B')
     assert.equal(saved.get('vista-session-draft:b'), 'send B')
@@ -603,6 +606,29 @@ for (const fail of [false, true]) {
     assert.equal(conversation.activeRunID.value, 'run-b')
   })
 }
+
+test('an explicit stop prevents an originating send that is still preparing an attachment', async t => {
+  const completing = deferred<void>(), uploaded = deferred<unknown>()
+  const mutations: string[] = []
+  const { conversation } = fixture(t, (path, options) => {
+    if (path.endsWith('/uploads/file/complete')) { completing.resolve(); return uploaded.promise }
+    if (path.includes('/uploads')) return Promise.resolve({ id: 'file', bytes: 3, chunkBytes: 3, offset: options?.method === 'PATCH' ? 3 : 0 })
+    if (options?.method === 'POST') mutations.push(path)
+  })
+  const source = { ...session('a'), executing: true }
+  await conversation.selectSession(source)
+  conversation.draft.value = 'Keep the input if it has not been submitted'
+  conversation.addImages([new File(['png'], 'send.png', { type: 'image/png' })])
+  const sending = conversation.send()
+  await completing.promise
+  await conversation.selectSession(session('b'))
+  await conversation.selectSession(source)
+  await conversation.cancelExecution()
+  uploaded.resolve({ hash: 'a'.repeat(64), mediaType: 'image/png', name: 'send.png', bytes: 3 })
+  await sending
+  assert.deepEqual(mutations, ['/sessions/a/cancel'])
+  assert.equal(conversation.draft.value, 'Keep the input if it has not been submitted')
+})
 
 test('run_finished before the POST response does not revive an already finished run', async t => {
   const posted = deferred<unknown>()
