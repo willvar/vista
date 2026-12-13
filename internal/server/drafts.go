@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"vista/internal/resources"
 	"vista/internal/store"
+	"vista/internal/workerproto"
 )
 
 func draftError(w http.ResponseWriter, err error) {
@@ -106,6 +107,12 @@ func (a *App) drafts(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if len(value.Text) > workerproto.MaxInlineUserBytes {
+			if err = a.admitStorageWrite(r.Context()); err != nil {
+				writeStorageError(w, err)
+				return
+			}
+		}
 		value, err = a.store.SaveDraft(r.Context(), key, value)
 		if err == nil {
 			a.updates.notify("drafts")
@@ -115,8 +122,12 @@ func (a *App) drafts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		a.storagePressure(r.Context(), err)
 		draftError(w, err)
 		return
+	}
+	if r.Method == http.MethodPut {
+		a.invalidateResourceStorage()
 	}
 	jsonOut(w, value)
 }

@@ -150,9 +150,14 @@ func (a *App) releaseTransfer(ctx context.Context, dir, id string) error {
 	} else if err != nil {
 		return err
 	}
-	if err := library.Release(ctx, id); err != nil {
+	err := library.Release(ctx, id)
+	if a.storagePressure(ctx, err) {
+		err = library.Release(ctx, id)
+	}
+	if err != nil {
 		return err
 	}
+	a.updates.notify("storage")
 	for _, name := range []string{"data", "held"} {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

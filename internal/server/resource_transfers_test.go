@@ -227,9 +227,7 @@ func checkTransferQuota(t *testing.T, app *App, used, reserved int64) {
 func TestResourceTransferReservationAndCleanup(t *testing.T) {
 	app := transferApp(t, t.TempDir())
 	h := app.handler()
-	if err := app.store.ResourceControl().Library.SetQuota(t.Context(), resources.LocalBackend, 1024); err != nil {
-		t.Fatal(err)
-	}
+	configureTransferPool(t, app, 1024)
 	transferRequest(t, h, "POST", homeTransfers, strings.NewReader(`{"name":"a","bytes":1025,"revision":0}`), 507)
 	create := func() string {
 		r := transferRequest(t, h, "POST", homeTransfers, strings.NewReader(`{"name":"a","bytes":1,"revision":0}`), 200)

@@ -62,6 +62,7 @@ func (a *App) uploadResource(w http.ResponseWriter, r *http.Request, sessionID s
 		if errors.As(err, &tooLarge) {
 			http.Error(w, "upload exceeds its input limit", http.StatusRequestEntityTooLarge)
 		} else if capacityError(err) {
+			a.storagePressure(r.Context(), err)
 			writeStorageError(w, err)
 		} else {
 			http.Error(w, "could not stage upload", http.StatusInternalServerError)

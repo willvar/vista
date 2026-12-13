@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"vista/internal/resources"
 	"vista/internal/store"
 )
 
@@ -25,9 +24,7 @@ func TestRawUploadsPreserveResumableBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = lib.SetQuota(ctx, stamp.BackendID, 32); err != nil {
-		t.Fatal(err)
-	}
+	setBudget(t, a, 32)
 	if err = lib.Reserve(ctx, stamp, "paused", 16); err != nil {
 		t.Fatal(err)
 	}
@@ -65,10 +62,7 @@ func TestRawUploadsPreserveResumableBudget(t *testing.T) {
 func TestOverBudgetMessageDoesNotReplaceDraft(t *testing.T) {
 	a := storageAppFixture(t)
 	ctx := t.Context()
-	lib := a.store.ResourceControl().Library
-	if err := lib.SetQuota(ctx, resources.LocalBackend, 2048); err != nil {
-		t.Fatal(err)
-	}
+	setBudget(t, a, 2048)
 	draft, err := a.store.SaveDraft(ctx, store.HomeDraft, store.Draft{Text: "not lost"})
 	if err != nil {
 		t.Fatal(err)

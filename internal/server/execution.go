@@ -108,6 +108,12 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 		http.Error(w, "invalid sent draft", 400)
 		return
 	}
+	if len(input.Content) > workerproto.MaxInlineUserBytes {
+		if err := a.admitStorageWrite(r.Context()); err != nil {
+			writeStorageError(w, err)
+			return
+		}
+	}
 	images := make([]store.Image, 0, len(input.Images))
 	for _, image := range input.Images {
 		if image.MessageText {
@@ -345,6 +351,7 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 	}
 	a.admissionLock().Unlock()
 	if capacityError(err) {
+		a.storagePressure(r.Context(), err)
 		writeStorageError(w, err)
 		return
 	}

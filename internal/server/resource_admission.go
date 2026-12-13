@@ -38,6 +38,10 @@ func (a *App) reserveRawUpload(w http.ResponseWriter, r *http.Request, attachmen
 		http.Error(w, "upload exceeds its input limit", http.StatusRequestEntityTooLarge)
 		return "", nil, false
 	}
+	if err := a.admitStorageWrite(r.Context()); err != nil {
+		writeStorageError(w, err)
+		return "", nil, false
+	}
 	done, err := a.acquireStorageWriter()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
@@ -63,6 +67,7 @@ func (a *App) reserveRawUpload(w http.ResponseWriter, r *http.Request, attachmen
 	}
 	if err != nil {
 		done()
+		a.storagePressure(r.Context(), err)
 		writeStorageError(w, err)
 		return "", nil, false
 	}
@@ -75,7 +80,9 @@ func (a *App) reserveRawUpload(w http.ResponseWriter, r *http.Request, attachmen
 		if id != "" {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 			defer cancel()
-			_ = l.Release(ctx, id)
+			if e := l.Release(ctx, id); a.storagePressure(ctx, e) {
+				_ = l.Release(ctx, id)
+			}
 		}
 		a.invalidateResourceStorage()
 		a.updates.notify("storage")
@@ -83,8 +90,20 @@ func (a *App) reserveRawUpload(w http.ResponseWriter, r *http.Request, attachmen
 }
 
 func capacityError(err error) bool {
-	return errors.Is(err, resources.ErrQuotaExceeded) || errors.Is(err, resources.ErrPoolFull) || transferNoSpace(err)
+	return errors.Is(err, errStorageEmergency) || errors.Is(err, resources.ErrQuotaExceeded) || errors.Is(err, resources.ErrPoolFull) || transferNoSpace(err)
 }
+
+// Reclaim the extra safe-close reserve only after a physical failure. Logical
+// quota refusals do not consume the reserve. Never replay the request body.
+func (a *App) storagePressure(ctx context.Context, err error) bool {
+	if !transferNoSpace(err) {
+		return false
+	}
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return a.releaseStorageEmergency(closeCtx) == nil
+}
+
 func writeStorageError(w http.ResponseWriter, err error) {
 	switch {
 	case capacityError(err):

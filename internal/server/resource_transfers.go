@@ -86,6 +86,9 @@ func (t *resourceTransfers) lock(ctx context.Context, id string, wait bool) (fun
 func (a *App) resourceTransfer(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	out, err := a.handleTransfer(w, r)
+	if err != nil {
+		a.storagePressure(r.Context(), err)
+	}
 	var tooLarge *http.MaxBytesError
 	switch {
 	case err == nil:
@@ -104,7 +107,7 @@ func (a *App) resourceTransfer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upload chunk is too large", http.StatusRequestEntityTooLarge)
 	case errors.Is(err, errTransferBusy):
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
-	case errors.Is(err, resources.ErrQuotaExceeded), errors.Is(err, resources.ErrPoolFull), transferNoSpace(err):
+	case capacityError(err):
 		http.Error(w, "insufficient storage for attachment", http.StatusInsufficientStorage)
 	default:
 		http.Error(w, "could not transfer attachment", http.StatusInternalServerError)
@@ -127,6 +130,9 @@ func (a *App) handleTransfer(w http.ResponseWriter, r *http.Request) (any, error
 		return nil, store.ErrNotFound
 	}
 	if id == "" {
+		if err := a.admitStorageWrite(ctx); err != nil {
+			return nil, err
+		}
 		return a.startTransfer(w, r, key, draft)
 	}
 	unlock, err := a.transfers.lock(ctx, id, r.Method != http.MethodPatch)
@@ -139,15 +145,18 @@ func (a *App) handleTransfer(w http.ResponseWriter, r *http.Request) (any, error
 	// authoritative offset under the cross-process lock *after* that read.
 	var offset int64
 	var chunk []byte
-	if r.Method == http.MethodPatch {
-		device := a
-		if a.namedWorkspace {
-			device = a.workspaces.device
+	if r.Method == http.MethodPatch || complete {
+		done, err := a.acquireStorageWriter()
+		if err != nil {
+			return nil, err
 		}
-		writers := &device.transfers.writers
-		active := writers.Add(1)
-		defer writers.Add(-1)
-		if active > int64(a.memorySettings().ConcurrentRuns) || a.admitHeavy() != nil {
+		defer done()
+	}
+	if r.Method == http.MethodPatch {
+		if err := a.admitStorageWrite(ctx); err != nil {
+			return nil, err
+		}
+		if a.admitHeavy() != nil {
 			return nil, errTransferBusy
 		}
 		offset, chunk, err = readTransferChunk(w, r)
@@ -280,7 +289,11 @@ func (a *App) startTransfer(w http.ResponseWriter, r *http.Request, key string, 
 		return nil, err
 	}
 	defer unlock()
-	return t.transferStatus, a.createTransfer(ctx, t)
+	if err := a.createTransfer(ctx, t); err != nil {
+		return nil, err
+	}
+	a.updates.notify("storage")
+	return t.transferStatus, nil
 }
 
 func readTransferChunk(w http.ResponseWriter, r *http.Request) (int64, []byte, error) {
@@ -360,5 +373,10 @@ func (a *App) writeTransferChunk(ctx context.Context, dir string, t *transfer, o
 		}
 	}
 	t.Offset += int64(len(chunk))
-	return t.save(dir)
+	// Only retry the bounded checkpoint after the data itself is durable.
+	if err := t.save(dir); a.storagePressure(ctx, err) {
+		return t.save(dir)
+	} else {
+		return err
+	}
 }

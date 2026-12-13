@@ -68,6 +68,9 @@ func (a *App) completeTransfer(ctx context.Context, dir string, t *transfer) (an
 	if t.Offset != t.Bytes {
 		return nil, errTransferConflict
 	}
+	if err := a.admitStorageWrite(ctx); err != nil {
+		return nil, err
+	}
 	if a.admitHeavy() != nil {
 		return nil, errTransferBusy
 	}
@@ -146,7 +149,11 @@ func (a *App) publishAndAttach(ctx context.Context, dir string, t *transfer, f *
 // A retry returns the authoritative draft, never an older editor snapshot.
 func (a *App) finishTransfer(ctx context.Context, dir string, t *transfer) error {
 	t.Done, t.Digest = true, nil
-	if err := t.save(dir); err != nil {
+	err := t.save(dir)
+	if a.storagePressure(ctx, err) {
+		err = t.save(dir)
+	}
+	if err != nil {
 		return err
 	}
 	// The receipt is durable. A failed release is retried by the sweep.

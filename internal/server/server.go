@@ -406,6 +406,11 @@ func (a *App) start() error {
 	}
 	a.background.Go(a.cleanModelDiagnostics)
 	a.background.Go(a.backfillMessageSearch)
+	// Failed replenishment must not prevent read-only access or cleanup. A
+	// missing pool closes write admission; it never falls back to a new pool.
+	if err := a.reconcileCapacity(a.ctx); err != nil {
+		log.Printf("resource storage requires recovery before accepting uploads")
+	}
 	if err := a.store.ResourceControl().Library.RecoverRawUploads(a.ctx); err != nil {
 		return fmt.Errorf("recover interrupted uploads: %w", err)
 	}
