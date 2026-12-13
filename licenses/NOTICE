@@ -458,6 +458,11 @@ modernc.org/sqlite@v1.59.0
   Declared license: MIT
   LICENSE: 79eeb1ad8fdd20ace6ed8f203dd7f7bddb7a776996ba55a8b43791e73e0989d2
 
+@noble/hashes@2.5.0
+  Use: Frontend dependency
+  Declared license: MIT
+  LICENSE: 3239e134eb6e6d64538ca76498c7fcb08a395249dd9d4af9927bf6d0169ee429
+
 @tabler/icons-vue@3.51.0
   Use: Frontend dependency
   Declared license: MIT
@@ -2861,6 +2866,32 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+========================================================================
+SHA-256: 3239e134eb6e6d64538ca76498c7fcb08a395249dd9d4af9927bf6d0169ee429
+========================================================================
+
+The MIT License (MIT)
+
+Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the “Software”), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 ========================================================================
 SHA-256: 329c3caefdc1531b97d4d4356bfe1d1a889055d9b917fd52a68ac29187fe2303
