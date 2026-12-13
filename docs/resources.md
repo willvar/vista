@@ -14,7 +14,7 @@ Generated image and video originals reuse the same backends, SHA-256 IDs and Ses
 ## Storage location
 
 Settings → Storage shows the active location separately from saved configurations.
-Choose **Add storage configuration** and select a supported storage type. DOFS is currently the only configurable type. It takes an S3-compatible HTTP(S) endpoint, bucket, optional region and prefix, and access credentials.
+Click **+** in the Storage header and select a supported storage type. DOFS is currently the only configurable type. It takes an S3-compatible HTTP(S) endpoint, bucket, optional region and prefix, and access credentials.
 Saving or testing a configuration does not switch storage. The **Storage location** list always includes local storage and lists saved configurations by name and type. Select a location and choose **Save changes** to start migration; the current location remains active until verification finishes.
 Changing the active location's endpoint, bucket or prefix requires another configuration and an explicit switch. Renaming or updating its credentials does not migrate any files.
 The location applies to all conversations in the Profile, not a browser or an individual conversation.

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onScopeDispose, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationNormalized } from 'vue-router'
-import { IconPlus } from '@tabler/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { Alert as VAlert, Button as VButton, Modal as VModal, Select as VSelect, Spin as VSpin } from './ui'
 import SchemaForm from './SchemaForm.vue'
@@ -175,16 +174,15 @@ function closeRemove() {
 function migrationAction(action: 'cancel' | 'retry') {
   if (job.value) void act({ action, migrationId: job.value.id })
 }
+function openNew() {
+  if (props.configuration && !blocked.value) void layer.open()
+}
+defineExpose({ headerAction: computed(() => ({ label: 'storageAdd', run: openNew, disabled: !props.configuration || blocked.value, loading: false })) })
 </script>
 
 <template>
   <section v-if="configuration" class="storage-destination" :aria-label="t('storageMethod')">
-    <div class="storage-row">
-      <label for="storage-target" class="storage-label">{{ t('storageMethod') }}</label>
-      <v-button :disabled="blocked" @click="layer.open()">
-        <template #icon><IconPlus aria-hidden="true" /></template>{{ t('storageAdd') }}
-      </v-button>
-    </div>
+    <label for="storage-target" class="storage-label">{{ t('storageMethod') }}</label>
     <v-select id="storage-target" :aria-label="t('storageMethod')" :value="selectedOption" :options="options" :disabled="blocked || destinationStale" @update:value="chooseDestination" />
     <p class="storage-hint storage-current">{{ t('storageCurrent', { location: currentLabel }) }}</p>
     <p class="storage-hint">{{ t('storageScopeHint') }}</p>
