@@ -140,6 +140,9 @@ func (l Library) loadQuota(ctx context.Context, db *gorm.DB, backendID string, r
 // Reserve precharges one complete upload before any chunks are accepted. The
 // same ID can be retried across restarts only with the same stamp and size.
 func (l Library) Reserve(ctx context.Context, stamp Stamp, id string, size int64) error {
+	return l.reserve(ctx, stamp, id, size, false)
+}
+func (l Library) reserve(ctx context.Context, stamp Stamp, id string, size int64, extend bool) error {
 	if strings.TrimSpace(id) == "" || size < 0 {
 		return ErrReservationConflict
 	}
@@ -157,10 +160,23 @@ func (l Library) Reserve(ctx context.Context, stamp Stamp, id string, size int64
 		var previous quotaReservation
 		err := db.Take(&previous, "id = ?", id).Error
 		if err == nil {
-			if previous.BackendID != stamp.BackendID || previous.Epoch != stamp.Epoch || previous.Bytes != size {
+			if previous.BackendID != stamp.BackendID || previous.Epoch != stamp.Epoch {
 				return ErrReservationConflict
 			}
-			return nil
+			if previous.Bytes == size {
+				return nil
+			}
+			if !extend || size < previous.Bytes || previous.Published != "" {
+				return ErrReservationConflict
+			}
+			q, err := l.loadQuota(ctx, db, stamp.BackendID, false)
+			if err != nil {
+				return err
+			}
+			if !q.fits(size - previous.Bytes) {
+				return ErrQuotaExceeded
+			}
+			return db.Model(&previous).Update("bytes", size).Error
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
@@ -168,6 +184,9 @@ func (l Library) Reserve(ctx context.Context, stamp Stamp, id string, size int64
 		q, err := l.loadQuota(ctx, db, stamp.BackendID, false)
 		if err != nil {
 			return err
+		}
+		if extend {
+			return ErrReservationConflict
 		}
 		if !q.fits(size) {
 			return ErrQuotaExceeded

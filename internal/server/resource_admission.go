@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
@@ -49,40 +51,76 @@ func (a *App) reserveRawUpload(w http.ResponseWriter, r *http.Request, attachmen
 	}
 	l := a.store.ResourceControl().Library
 	stamp, err := l.Stamp(r.Context())
-	if err == nil && size < 0 {
-		// The direct-image API also accepts chunked bodies. With finite capacity
-		// the caller must supply the actual size or use the resumable endpoint.
-		var capacity int64
-		capacity, _, _, err = l.Quota(r.Context(), stamp.BackendID)
-		if err == nil && capacity > 0 {
+	id := "raw-" + uuid.NewString()
+	var staged *os.File
+	defer func() {
+		if err != nil {
 			done()
-			http.Error(w, "set Content-Length or use resumable uploads", http.StatusLengthRequired)
-			return "", nil, false
+			var large *http.MaxBytesError
+			if errors.As(err, &large) {
+				http.Error(w, "upload exceeds its input limit", http.StatusRequestEntityTooLarge)
+			} else {
+				a.storagePressure(r.Context(), err)
+				writeStorageError(w, err)
+			}
 		}
-	}
-	id := ""
-	if err == nil && size >= 0 {
-		id = "raw-" + uuid.NewString()
-		err = l.Reserve(r.Context(), stamp, id, size)
-	}
+	}()
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	if err != nil {
-		done()
-		a.storagePressure(r.Context(), err)
-		writeStorageError(w, err)
 		return "", nil, false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
-	if id != "" {
-		a.updates.notify("storage")
+	if size >= 0 {
+		err = l.Reserve(r.Context(), stamp, id, size)
+		if err != nil {
+			return "", nil, false
+		}
+	} else {
+		// The legacy draft importer locks the library while consuming a reader.
+		// Buffer unknown-length uploads outside that lock; a bounded frame may
+		// not be staged until its additional precharge has committed.
+		var hold *resources.StreamReservation
+		hold, err = l.BeginStream(r.Context(), stamp)
+		if err != nil {
+			return "", nil, false
+		}
+		id = hold.ID()
+		dir := filepath.Join(a.dir, "inputs")
+		if err = os.MkdirAll(dir, 0700); err == nil {
+			staged, err = os.CreateTemp(dir, "stream-*")
+		}
+		if err == nil {
+			_, err = hold.Copy(r.Context(), staged, r.Body)
+		}
+		if err == nil {
+			_, err = staged.Seek(0, 0)
+		}
+		if err != nil {
+			if staged != nil {
+				staged.Close()
+				_ = os.Remove(staged.Name())
+			}
+			_ = hold.Close()
+			return "", nil, false
+		}
+		if err = r.Body.Close(); err != nil {
+			staged.Close()
+			_ = os.Remove(staged.Name())
+			_ = hold.Close()
+			return "", nil, false
+		}
+		r.Body = staged
 	}
+	a.updates.notify("storage")
 	return id, func() {
 		defer done()
-		if id != "" {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
-			defer cancel()
-			if e := l.Release(ctx, id); a.storagePressure(ctx, e) {
-				_ = l.Release(ctx, id)
-			}
+		if staged != nil {
+			staged.Close()
+			_ = os.Remove(staged.Name())
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+		defer cancel()
+		if e := l.Release(ctx, id); a.storagePressure(ctx, e) {
+			_ = l.Release(ctx, id)
 		}
 		a.invalidateResourceStorage()
 		a.updates.notify("storage")

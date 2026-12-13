@@ -72,7 +72,7 @@ SQLite 保存 `resources` 元数据、`session_resources` 所有权和有序的 
 3. `GET /{id}` 取得已持久化的偏移。刷新页面后可能需要重选原文件，浏览器会校验其摘要。`DELETE /{id}` 取消上传。上传清单连续 24 小时未更新则过期。
 4. `POST /{id}/complete` 校验原件并提交归属，返回保存后的草稿或会话资源引用。修订号或偏移冲突可返回 409，已过期返回 404，容量不足返回 507，暂时无法接收返回 503。不可用同一上传 ID 续传不同文件。
 
-- `POST /api/sessions/:id/resources?name=<文件名>` 仍支持向已打开且 Worker 就绪的会话上传原始请求体。未指定 `attachment=1` 时要求受支持的图片类型且不超过 50 MiB；指定后保存为普通附件引用。有容量限制时请声明 `Content-Length`。此路径可能需要在 `state/inputs/` 暂存完整副本，大文件宜使用断点上传接口。
+- `POST /api/sessions/:id/resources?name=<文件名>` 仍支持向已打开且 Worker 就绪的会话上传原始请求体。未指定 `attachment=1` 时要求受支持的图片类型且不超过 50 MiB；指定后保存为普通附件引用。声明 `Content-Length` 可在上传前预占完整容量。未知长度的流在每段写入暂存文件前按实际字节预占。此路径可能需要在 `state/inputs/` 暂存完整副本，大文件宜使用断点上传接口。
 - 消息提交的 `images` 携带这些引用，消息 API 不接受 Base64 图片请求体。
 
 - `GET /api/resource-storage` 返回异步操作和最近扫描；`POST` 的 `{"action":"scan"}` 或 `{"action":"clean"}` 返回 202 并发起操作，并发请求共用已有操作。

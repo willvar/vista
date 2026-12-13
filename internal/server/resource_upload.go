@@ -45,29 +45,35 @@ func (a *App) uploadResource(w http.ResponseWriter, r *http.Request, sessionID s
 		return
 	}
 	defer done()
-	dir := filepath.Join(a.dir, "inputs")
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		http.Error(w, "could not stage upload", 500)
-		return
-	}
-	file, err := os.CreateTemp(dir, "image-*")
-	if err != nil {
-		http.Error(w, "could not stage upload", 500)
-		return
-	}
-	defer os.Remove(file.Name())
-	defer file.Close()
-	if _, err = io.Copy(file, r.Body); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			http.Error(w, "upload exceeds its input limit", http.StatusRequestEntityTooLarge)
-		} else if capacityError(err) {
-			a.storagePressure(r.Context(), err)
-			writeStorageError(w, err)
-		} else {
-			http.Error(w, "could not stage upload", http.StatusInternalServerError)
+	var file *os.File
+	if r.ContentLength < 0 {
+		// reserveRawUpload has already staged the entire unknown-length body.
+		file = r.Body.(*os.File)
+	} else {
+		dir := filepath.Join(a.dir, "inputs")
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			http.Error(w, "could not stage upload", 500)
+			return
 		}
-		return
+		file, err = os.CreateTemp(dir, "image-*")
+		if err != nil {
+			http.Error(w, "could not stage upload", 500)
+			return
+		}
+		defer os.Remove(file.Name())
+		defer file.Close()
+		if _, err = io.Copy(file, r.Body); err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				http.Error(w, "upload exceeds its input limit", http.StatusRequestEntityTooLarge)
+			} else if capacityError(err) {
+				a.storagePressure(r.Context(), err)
+				writeStorageError(w, err)
+			} else {
+				http.Error(w, "could not stage upload", http.StatusInternalServerError)
+			}
+			return
+		}
 	}
 	if err = file.Close(); err != nil {
 		http.Error(w, "could not save upload", 500)

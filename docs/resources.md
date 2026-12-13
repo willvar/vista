@@ -96,7 +96,7 @@ For resumable uploads, use SDK `uploadFile` and `cancelUpload`, or these routes 
 3. `GET /{id}` resumes from the durable offset. The browser may ask you to reselect the original file after a reload and checks its digest. `DELETE /{id}` cancels the transfer. Unfinished transfers expire after 24 hours without a manifest update.
 4. `POST /{id}/complete` verifies the contents and commits ownership, returning the saved draft or session reference. A stale revision or offset can return 409, an expired upload 404, insufficient capacity 507, and temporary admission failure 503. Never resume a different file under the same ID.
 
-- `POST /api/sessions/:id/resources?name=<filename>` remains available for raw uploads to an open conversation with a ready Worker. Without `attachment=1` it requires a supported image type and at most 50 MiB. `attachment=1` stores an ordinary reference. Supply `Content-Length` for a finite quota. Raw uploads may need a complete staging copy in `state/inputs/`; use the resumable API for large files.
+- `POST /api/sessions/:id/resources?name=<filename>` remains available for raw uploads to an open conversation with a ready Worker. Without `attachment=1` it requires a supported image type and at most 50 MiB. `attachment=1` stores an ordinary reference. Supply `Content-Length` to reserve the entire file up front. For unknown lengths Vista charges each buffered frame before staging it. Raw uploads may need a complete staging copy in `state/inputs/`; use the resumable API for large files.
 - Message submissions include these references in `images`; Base64 image bodies are not accepted by the message API.
 
 - `GET /api/resource-storage` returns the current asynchronous operation and last

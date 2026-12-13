@@ -77,6 +77,7 @@ func (a *App) drafts(w http.ResponseWriter, r *http.Request) {
 		}
 		value, err := a.store.UploadDraftImage(ctx, key, rev, name, r.Header.Get("Content-Type"), r.Body, rest == "attachments")
 		if err != nil {
+			a.storagePressure(ctx, err)
 			draftError(w, err)
 			return
 		}

@@ -40,8 +40,14 @@ func TestRawUploadsPreserveResumableBudget(t *testing.T) {
 		}
 	}
 	send(17, http.StatusInsufficientStorage, false)
-	send(-1, http.StatusLengthRequired, false)
-	send(16, http.StatusOK, true)
+	if err = lib.Reserve(ctx, stamp, "competitor", 1); err != nil {
+		t.Fatal(err)
+	}
+	send(-1, http.StatusInsufficientStorage, true)
+	if err = lib.Release(ctx, "competitor"); err != nil {
+		t.Fatal(err)
+	}
+	send(-1, http.StatusOK, true)
 	if err = lib.Release(ctx, "paused"); err != nil {
 		t.Fatal(err)
 	}

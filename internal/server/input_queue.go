@@ -99,8 +99,15 @@ func (a *App) inputQueue(w http.ResponseWriter, r *http.Request, sessionID strin
 			http.Error(w, "invalid input update", http.StatusBadRequest)
 			return
 		}
+		if len(*update.Content) > workerproto.MaxInlineUserBytes {
+			if err := a.admitStorageWrite(r.Context()); err != nil {
+				writeStorageError(w, err)
+				return
+			}
+		}
 		input, event, err := a.store.UpdateInput(r.Context(), sessionID, id.String(), *update.Content)
 		if err != nil {
+			a.storagePressure(r.Context(), err)
 			inputHTTPError(w, err)
 			return
 		}

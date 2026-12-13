@@ -169,7 +169,16 @@ func (r *toolRuntime) generateMedia(ctx context.Context, call provider.ToolCall,
 		return "", err
 	}
 	defer asset.Body.Close()
-	file, ref, err := library.StageGenerated(ctx, asset.Body, kind == model.VideoOutput)
+	stamp, err := library.Stamp(ctx)
+	if err != nil {
+		return "", err
+	}
+	hold, err := library.BeginStream(ctx, stamp)
+	if err != nil {
+		return "", err
+	}
+	defer hold.Close()
+	file, ref, err := hold.StageGenerated(ctx, asset.Body, kind == model.VideoOutput)
 	if err != nil {
 		if ctx.Err() != nil {
 			r.mediaStopped = "stopped"
@@ -182,11 +191,7 @@ func (r *toolRuntime) generateMedia(ctx context.Context, call provider.ToolCall,
 		return "", err
 	}
 	defer unlock()
-	stamp, err := library.Stamp(ctx)
-	if err != nil {
-		return "", err
-	}
-	hash, n, err := library.Put(ctx, file)
+	hash, n, err := library.Put(resources.WithReservation(ctx, hold.ID()), file)
 	if err != nil {
 		return "", err
 	}
