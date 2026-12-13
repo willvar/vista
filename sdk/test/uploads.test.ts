@@ -66,6 +66,18 @@ test('preflight failures or invalid acknowledgements never trigger blind replay'
   }
 })
 
+test('a draft completion must acknowledge this revision and attachment', async () => {
+  const target = { draftKey: 'home', revision: 7 }, resume = { id: status.id, sha256 }
+  const receipt = { revision: 8, text: '', images: [ref] }
+  for (const invalid of [{ revision: 7 }, { revision: 9 }, { images: [] }, { images: [{ ...ref, bytes: 0 }] },
+    { images: [{ ...ref, hash: 'b'.repeat(64) }] }, { images: [{ ...ref, name: 'other.txt' }] }]) {
+    const client = createVistaClient({ fetch: async (_, options) => Response.json(options?.method === 'POST'
+      ? { ...receipt, ...invalid }
+      : { ...status, offset: file.size }) })
+    await assert.rejects(uploadFile(client, target, file, { resume, sha256 }), /completion/)
+  }
+})
+
 test('long-message conversion follows UTF-8 bytes including whitespace and escaped local paths', () => {
   const inline = '😀'.repeat(16384)
   assert.equal(messageBecomesFile(inline), false)

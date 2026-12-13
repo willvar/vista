@@ -63,7 +63,7 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/(?:composables\/useInteractionPreferences\.ts|pages\/SettingsPage\.vue)|^internal\/store\/model_selection\.go$/, ['models', 'conversation']],
   [/^web\/src\/AppProvider\.vue$/, ['controls']],
   [/^web\/src\/composables\/attachmentUploads\.ts$|^sdk\/src\/(?:uploads|messageBody)\.ts$|^internal\/(?:server|store)\/(?:uploads?|resource_transfers|message_text|long_message).*\.go$/, ['conversation', 'sidebar']],
-  [/^web\/src\/ResourceStorageSettings\.vue$|^internal\/(?:server|store|resources)\/.*(?:capacity|reservation).*\.go$/, ['about', 'conversation']],
+  [/^web\/src\/ResourceStorageSettings\.vue$|^internal\/(?:server|store|resources)\/.*(?:capacity|reservation).*\.go$|^internal\/(?:resources\/(?:pool|quota)|server\/resource_storage_config).*\.go$/, ['about', 'conversation']],
   [/^web\/src\/DesktopTitlebar\.vue$/, ['desktopCaption']],
   [/^web\/src\/(?:MessageUsage\.vue|ui\/replyUsagePreferences\.ts|pages\/SettingsPage\.vue)$|^internal\/store\/reply_timing\.go$/, ['replyUsage']],
   [/^web\/(?:index\.html|src\/(?:VistaMark\.vue|VistaStartupMark\.vue|brand\/))/, ['brand', 'about']],

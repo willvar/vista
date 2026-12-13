@@ -98,7 +98,7 @@ function editCapacity() {
   feedback.value = ''
 }
 async function resize() {
-  if (blocked.value || stale.value || !valid.value || editing.value === undefined) return
+  if (blocked.value || stale.value || !valid.value || editing.value === undefined || bytes.value === capacity.value?.limitBytes) return
   const input: ResourceStorageRequest = { action: 'capacity', revision: editing.value, capacityBytes: bytes.value }
   const epoch = snapshotEpoch.value
   resizing.value = true
@@ -158,11 +158,11 @@ const cards = computed(() => [
         <v-button v-if="editing === undefined && status.config" size="small" :disabled="blocked" @click="editCapacity">{{ t('storageResize') }}</v-button>
       </div>
       <dl>
-        <div><dt>{{ t('storageAvailable') }}</dt><dd>{{ unlimited ? t('storageUnlimited') : size(capacity.availableBytes) }}</dd></div>
+        <div><dt>{{ t('storageAvailable') }}</dt><dd>{{ unlimited ? t('storageUnlimited') : capacity.configured ? size(capacity.availableBytes) : '—' }}</dd></div>
         <div><dt>{{ t('storageUsed') }}</dt><dd>{{ size(capacity.usedBytes) }}</dd></div>
         <div><dt>{{ t('storageReserved') }}</dt><dd>{{ size(capacity.reservedBytes) }}</dd></div>
       </dl>
-      <small v-if="!remote || capacity.emergencyTargetBytes" class="storage-description">{{ t('storageOverhead', { size: size(capacity.emergencyBytes), target: size(capacity.emergencyTargetBytes) }) }}</small>
+      <small v-if="capacity.emergencyTargetBytes && (!remote || capacity.emergencyBytes)" class="storage-description">{{ t('storageOverhead', { size: size(capacity.emergencyBytes), target: size(capacity.emergencyTargetBytes) }) }}</small>
       <template v-if="editing !== undefined">
         <div class="storage-actions">
           <label>{{ t('storageCapacity') }} (MiB) <v-input v-model:value="amount" inputmode="numeric" :disabled="resizing" :aria-invalid="!valid" @update:value="feedback = ''" @keydown.enter="resize" /></label>
