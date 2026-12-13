@@ -78,6 +78,7 @@ func (a *App) generateSessionTitle(sessionID, messageID string, model modelcfg.M
 		logSessionTitleFailure(sessionID, model, "images", err)
 		return
 	}
+	prompt = workerproto.TextPreview(prompt, workerproto.MaxPromptBytes)
 	var title string
 	if len(refs) == 0 {
 		ctx = provider.WithUsageRecorder(ctx, a.recordTokenUsage)

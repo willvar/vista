@@ -86,6 +86,7 @@ type Message struct {
 }
 
 type Image struct {
+	MessageText   bool
 	ReferenceOnly bool
 	Hash          string
 	Name          string
@@ -103,6 +104,7 @@ type Event struct {
 }
 
 type QueuedInput struct {
+	MessageText     bool   `json:"messageText,omitempty"`
 	Debug           bool   `json:"debug,omitempty"`
 	ID              string `json:"id"`
 	SessionID       string `json:"sessionId"`

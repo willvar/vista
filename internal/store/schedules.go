@@ -342,13 +342,18 @@ func (s *Store) ScheduleHistory(ctx context.Context, id string, before int64) ([
 // BeginScheduledRun reuses exactly the ordinary user-message transaction.
 // The durable binding must commit before any Worker can receive the command.
 func (s *Store) BeginScheduledRun(ctx context.Context, item Schedule, occurrence ScheduleRun, sessionID, runID, messageID, modelKey string, now int64) (Message, error) {
+	content, images, unlock, err := s.prepareMessage(ctx, item.Prompt, nil)
+	if err != nil {
+		return Message{}, err
+	}
+	defer unlock()
 	var message Message
-	err := s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		current, err := readSchedule(tx, item.ID, true)
 		if err != nil {
 			return err
 		}
-		if current.Revision != item.Revision || !current.Enabled && !occurrence.Manual || occurrence.DueAt+schedule.Grace.Milliseconds() < now {
+		if current.Revision != item.Revision || current.Prompt != item.Prompt || !current.Enabled && !occurrence.Manual || occurrence.DueAt+schedule.Grace.Milliseconds() < now {
 			return ErrScheduleChanged
 		}
 		updated := tx.Model(&ScheduleRun{}).Where("id=? AND schedule_id=? AND state='queued'", occurrence.ID, item.ID).Updates(map[string]any{
@@ -363,7 +368,7 @@ func (s *Store) BeginScheduledRun(ctx context.Context, item Schedule, occurrence
 		if err := tx.Create(&sessionRow{ID: sessionID, Title: current.Name, IsOpen: 1, CreatedAt: time.UnixMilli(now).UTC().Format(time.RFC3339), ManualModelKey: modelKey}).Error; err != nil {
 			return err
 		}
-		message, _, err = s.beginRunInTx(ctx, tx, sessionID, runID, messageID, current.Prompt, nil, nil, nil, modelKey)
+		message, _, err = s.beginRunInTx(ctx, tx, sessionID, runID, messageID, content, images, nil, nil, modelKey)
 		return err
 	})
 	return message, err

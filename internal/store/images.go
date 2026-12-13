@@ -40,7 +40,7 @@ func ValidateImages(images []Image) error {
 }
 
 func (image Image) Ref() resources.Ref {
-	return resources.Ref{Hash: image.Hash, MediaType: image.MediaType, Bytes: image.Bytes, Name: image.Name, ReferenceOnly: image.ReferenceOnly}
+	return resources.Ref{Hash: image.Hash, MediaType: image.MediaType, Bytes: image.Bytes, Name: image.Name, ReferenceOnly: image.ReferenceOnly, MessageText: image.MessageText}
 }
 
 func (s *Store) lockImages(ctx context.Context, images []Image) (func(), error) {
@@ -51,6 +51,10 @@ func (s *Store) lockImages(ctx context.Context, images []Image) (func(), error) 
 }
 
 func (s *Store) writeImages(ctx context.Context, tx *gorm.DB, sessionID, table, column, id string, images []Image, draftKeys ...string) error {
+	return s.writeImagesAt(ctx, tx, sessionID, table, column, id, 0, images, draftKeys...)
+}
+
+func (s *Store) writeImagesAt(ctx context.Context, tx *gorm.DB, sessionID, table, column, id string, start int, images []Image, draftKeys ...string) error {
 	if err := ValidateImages(images); err != nil {
 		return err
 	}
@@ -85,7 +89,7 @@ func (s *Store) writeImages(ctx context.Context, tx *gorm.DB, sessionID, table, 
 		if _, err := execSQL(ctx, tx, "INSERT INTO session_resources(session_id,hash,name) VALUES(?,?,?) ON CONFLICT DO NOTHING", sessionID, hash, image.Name); err != nil {
 			return err
 		}
-		if _, err := execSQL(ctx, tx, "INSERT INTO "+table+"("+column+",position,hash,name,reference_only) VALUES(?,?,?,?,?)", id, position, hash, image.Name, image.ReferenceOnly); err != nil {
+		if _, err := execSQL(ctx, tx, "INSERT INTO "+table+"("+column+",position,hash,name,reference_only,message_text) VALUES(?,?,?,?,?,?)", id, start+position, hash, image.Name, image.ReferenceOnly, image.MessageText); err != nil {
 			return err
 		}
 	}
@@ -99,10 +103,14 @@ func readResourceRows(rows *sql.Rows, referenceMode ...bool) ([]resources.Ref, e
 		var ref resources.Ref
 		dest := []any{&ref.Hash, &ref.MediaType, &ref.Bytes, &ref.Name}
 		if len(referenceMode) > 0 {
-			dest = append(dest, &ref.ReferenceOnly)
+			dest = append(dest, &ref.ReferenceOnly, &ref.MessageText)
 		}
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
+		}
+		// An identical ordinary upload may have been sniffed as HTML, etc.
+		if ref.MessageText {
+			ref.MediaType = "text/plain"
 		}
 		result = append(result, ref)
 	}
@@ -110,7 +118,7 @@ func readResourceRows(rows *sql.Rows, referenceMode ...bool) ([]resources.Ref, e
 }
 
 func (s *Store) MessageResources(ctx context.Context, sessionID, messageID string) ([]resources.Ref, error) {
-	rows, err := s.orm.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only FROM message_resources i
+	rows, err := s.orm.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only,i.message_text FROM message_resources i
  JOIN resources r ON r.hash=i.hash JOIN history_messages m ON m.id=i.message_id
  WHERE m.session_id=? AND m.id=? ORDER BY i.position`, sessionID, messageID).Rows()
 	if err != nil {
@@ -131,7 +139,7 @@ func (s *Store) ResolveImages(ctx context.Context, refs []resources.Ref) ([]Imag
 	images := make([]Image, 0, len(refs))
 	for _, ref := range refs {
 		if ref.ReferenceOnly {
-			images = append(images, Image{Hash: ref.Hash, MediaType: ref.MediaType, Bytes: ref.Bytes, Name: ref.Name, ReferenceOnly: true})
+			images = append(images, Image{Hash: ref.Hash, MediaType: ref.MediaType, Bytes: ref.Bytes, Name: ref.Name, ReferenceOnly: true, MessageText: ref.MessageText})
 			continue
 		}
 		if ref.Bytes > MaxImageBytes {

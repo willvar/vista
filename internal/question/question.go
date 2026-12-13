@@ -188,7 +188,7 @@ func formatAnswer(q Question, answer Answer) (string, error) {
 		selected = append(selected, label)
 	}
 	if text != "" {
-		selected = append(selected, text)
+		selected = append(selected, answer.Text)
 	}
 	return strings.Join(selected, "; "), nil
 }

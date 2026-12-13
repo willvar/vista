@@ -266,7 +266,11 @@ func runIO(parent context.Context, configDir string, commands io.Reader, results
 			}
 			return fmt.Errorf("invalid worker command: %w", err)
 		}
-		if command.RunID == "" && command.Action != "ack" || len(command.Prompt) > workerproto.MaxPromptBytes {
+		promptLimit := workerproto.MaxPromptBytes
+		if command.TaskID == "" && (command.Action == "" || command.Action == "run" || command.Action == "resume") {
+			promptLimit = workerproto.MaxInlineUserBytes
+		}
+		if command.RunID == "" && command.Action != "ack" || len(command.Prompt) > promptLimit {
 			return errors.New("invalid worker command fields")
 		}
 		for _, image := range command.Images {

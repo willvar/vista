@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -38,6 +39,36 @@ func workerImages(images []store.Image) []workerproto.Image {
 	return result
 }
 
+// Transport safety bound on the entire encoded request, not the inline
+// message threshold. Larger documents can use attachment upload instead.
+const maxUserRequestBytes = 32 << 20
+
+func decodeUserRequest(w http.ResponseWriter, r *http.Request, value any, strict bool) bool {
+	const tooLarge = "message request exceeds 32 MiB; attach larger documents as files"
+	if r.ContentLength > maxUserRequestBytes {
+		http.Error(w, tooLarge, http.StatusRequestEntityTooLarge)
+		return false
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxUserRequestBytes))
+	if strict {
+		decoder.DisallowUnknownFields()
+	}
+	err := decoder.Decode(value)
+	if err == nil {
+		err = decoder.Decode(new(any))
+		if err == io.EOF {
+			return true
+		}
+	}
+	var size *http.MaxBytesError
+	if errors.As(err, &size) {
+		http.Error(w, tooLarge, http.StatusRequestEntityTooLarge)
+	} else {
+		http.Error(w, "invalid message request", http.StatusBadRequest)
+	}
+	return false
+}
+
 func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID string) {
 	debug := requestDebugMode(r)
 	var input struct {
@@ -54,12 +85,10 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 		Images        []resources.Ref     `json:"images"`
 		Paths         []string            `json:"attachmentPaths"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		http.Error(w, "invalid message", 400)
+	// Preserve compatibility with older clients sending retired selection fields.
+	if !decodeUserRequest(w, r, &input, false) {
 		return
 	}
-	input.Content = strings.TrimSpace(input.Content)
 	if !resources.ValidAttachmentPaths(input.Paths) || len(input.Paths) > 0 && input.QuestionReply != nil {
 		http.Error(w, "invalid attachment paths", 400)
 		return
@@ -71,8 +100,8 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 		}
 		input.Content += "Local file attachments (read with tools if needed): " + string(paths)
 	}
-	if input.QuestionReply == nil && input.Content == "" && len(input.Images) == 0 || len(input.Content) > workerproto.MaxPromptBytes {
-		http.Error(w, "message must have text or an attachment; text and path references are limited to 8192 bytes", 400)
+	if input.QuestionReply == nil && strings.TrimSpace(input.Content) == "" && len(input.Images) == 0 {
+		http.Error(w, "message must have text or an attachment", 400)
 		return
 	}
 	if d := input.Draft; d != nil && (d.Revision < 1 || d.Key != sessionID && d.Key != store.HomeDraft || input.QuestionReply != nil || input.ReplacesMessageID != "") {
@@ -81,6 +110,10 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 	}
 	images := make([]store.Image, 0, len(input.Images))
 	for _, image := range input.Images {
+		if image.MessageText {
+			http.Error(w, "send message text as content, not as an attachment", 400)
+			return
+		}
 		images = append(images, store.Image{Hash: image.Hash, MediaType: image.MediaType, Bytes: image.Bytes, Name: image.Name, ReferenceOnly: image.ReferenceOnly})
 	}
 	if slices.ContainsFunc(images, func(i store.Image) bool { return !i.ReferenceOnly }) {
@@ -132,13 +165,8 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 			http.Error(w, store.ErrNoPendingQuestion.Error(), http.StatusConflict)
 			return
 		}
-		input.Content, err = question.FormatAnswers(item.Pending.Questions, input.QuestionReply.Answers)
-		if err != nil || len(input.Content) > workerproto.MaxPromptBytes {
-			message := "question reply exceeds 8192 bytes"
-			if err != nil {
-				message = err.Error()
-			}
-			http.Error(w, message, http.StatusBadRequest)
+		if _, err = question.FormatAnswers(item.Pending.Questions, input.QuestionReply.Answers); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 	}

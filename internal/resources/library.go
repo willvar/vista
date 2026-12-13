@@ -23,6 +23,8 @@ type Ref struct {
 	Bytes         int64  `json:"bytes"`
 	Name          string `json:"name,omitempty"`
 	ReferenceOnly bool   `json:"referenceOnly,omitempty"`
+	// MessageText belongs to a message reference, never to a hash or filename.
+	MessageText bool `json:"messageText,omitempty"`
 }
 
 type Library struct{ StateDir string }
