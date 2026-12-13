@@ -163,12 +163,19 @@ test('long message: interrupted queue keeps full editable text and returns it to
   expect(Buffer.byteLength(item.content)).toBeLessThanOrEqual(512)
   expect(reads).toEqual([])
   const path = `${root}/inputs/${item.id}`
-  const draft = await vista.api(path + '/draft')
-  expect(draft.input.content).toBe(text)
-  expect(draft.images).toEqual([])
-  const edited = 'Edited: ' + draft.input.content + 'more  \n'
-  const update = await vista.api(path, { method: 'PATCH', body: JSON.stringify({ content: edited }) })
-  expect(Buffer.byteLength(JSON.stringify(update))).toBeLessThan(8192)
+  await pending.getByRole('button', { name: 'Edit pending message' }).click()
+  const editor = pending.locator('textarea')
+  await expect(editor).toHaveValue(text)
+  expect(reads).toHaveLength(1)
+  expect(new URL(reads[0]!).pathname).toBe(`/api${path}/draft`)
+  const edited = 'Edited: ' + text + 'more  \n'
+  await editor.fill(edited)
+  await expect(pending.getByRole('status')).toContainText('message.txt')
+  const saved = page.waitForResponse(r => r.request().method() === 'PATCH' && new URL(r.url()).pathname === `/api${path}`)
+  await pending.getByRole('button', { name: 'Save changes' }).click()
+  const update = await saved
+  expect(update.ok()).toBe(true)
+  expect((await update.body()).length).toBeLessThan(8192)
   await expect(pending).toContainText('Edited:')
   await pending.getByRole('button', { name: 'Move back to draft' }).click()
   await expect(pending).toHaveCount(0)
