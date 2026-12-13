@@ -22,6 +22,7 @@ type Command struct {
 	RPCID                 string                      `json:"rpcId,omitempty"`
 	ResourcePath          string                      `json:"resourcePath,omitempty"`
 	ResourceName          string                      `json:"resourceName,omitempty"`
+	ResourceReservation   string                      `json:"resourceReservation,omitempty"`
 	ResourceReferenceOnly bool                        `json:"resourceReferenceOnly,omitempty"`
 	ResourceType          string                      `json:"resourceType,omitempty"`
 	MemoryLimit           int64                       `json:"memoryLimit,omitempty"`

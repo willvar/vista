@@ -42,6 +42,9 @@ func importResource(ctx context.Context, command workerproto.Command, emit func(
 	if err != nil {
 		return nil, err
 	}
+	if command.ResourceReservation != "" {
+		ctx = resources.WithReservation(ctx, command.ResourceReservation)
+	}
 	var ref resources.Ref
 	if command.ResourceReferenceOnly {
 		ref, err = library.ImportAttachment(ctx, command.ResourcePath, command.ResourceName)

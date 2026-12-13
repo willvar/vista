@@ -406,10 +406,13 @@ func (a *App) start() error {
 	}
 	a.background.Go(a.cleanModelDiagnostics)
 	a.background.Go(a.backfillMessageSearch)
-	a.background.Go(a.cleanResourceTransfers)
+	if err := a.store.ResourceControl().Library.RecoverRawUploads(a.ctx); err != nil {
+		return fmt.Errorf("recover interrupted uploads: %w", err)
+	}
 	a.storageWake = make(chan struct{}, 1)
 	a.background.Go(a.syncResourceStorage)
 	a.migrationWake = make(chan struct{}, 1)
+	a.background.Go(a.cleanResourceTransfers)
 	a.background.Go(a.runResourceMigrations)
 	a.wakeResourceMigration()
 	a.background.Go(a.watchManagedFiles)

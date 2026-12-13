@@ -44,6 +44,8 @@ func (a *App) pullInterjection(ctx context.Context, sessionID, runID string, com
 
 func inputHTTPError(w http.ResponseWriter, err error) {
 	switch {
+	case capacityError(err):
+		writeStorageError(w, err)
 	case errors.Is(err, store.ErrNotFound):
 		http.Error(w, "pending input not found", http.StatusNotFound)
 	case errors.Is(err, store.ErrEmptyInput):

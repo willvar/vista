@@ -40,6 +40,11 @@ func (a *App) uploadResource(w http.ResponseWriter, r *http.Request, sessionID s
 		http.Error(w, "Worker is unavailable", 503)
 		return
 	}
+	id, done, ok := a.reserveRawUpload(w, r, attachment)
+	if !ok {
+		return
+	}
+	defer done()
 	dir := filepath.Join(a.dir, "inputs")
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		http.Error(w, "could not stage upload", 500)
@@ -52,15 +57,12 @@ func (a *App) uploadResource(w http.ResponseWriter, r *http.Request, sessionID s
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
-	limit := int64(resources.MaxImageBytes)
-	if attachment {
-		limit = resources.MaxAttachmentBytes
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if _, err = io.Copy(file, r.Body); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			http.Error(w, "upload exceeds its input limit", http.StatusRequestEntityTooLarge)
+		} else if capacityError(err) {
+			writeStorageError(w, err)
 		} else {
 			http.Error(w, "could not stage upload", http.StatusInternalServerError)
 		}
@@ -76,9 +78,14 @@ func (a *App) uploadResource(w http.ResponseWriter, r *http.Request, sessionID s
 		ctx, cancel = context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 	}
-	result, err := worker.rpc(ctx, workerproto.Command{Action: "import_resource", SessionID: sessionID, ResourcePath: file.Name(), ResourceName: name, ResourceReferenceOnly: attachment, ResourceType: r.Header.Get("Content-Type")})
+	result, err := worker.rpc(ctx, workerproto.Command{Action: "import_resource", SessionID: sessionID, ResourcePath: file.Name(), ResourceReservation: id, ResourceName: name, ResourceReferenceOnly: attachment, ResourceType: r.Header.Get("Content-Type")})
 	if err != nil {
-		http.Error(w, err.Error(), 400)
+		// IPC returns bounded diagnostic strings, never a browser-visible path.
+		if err.Error() == resources.ErrQuotaExceeded.Error() || err.Error() == resources.ErrPoolFull.Error() {
+			writeStorageError(w, resources.ErrQuotaExceeded)
+			return
+		}
+		http.Error(w, "could not import attachment", 400)
 		return
 	}
 	jsonOut(w, result.Resource)

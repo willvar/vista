@@ -197,6 +197,22 @@ func (l Library) Release(ctx context.Context, id string) error {
 	})
 }
 
+// RecoverRawUploads is called before accepting HTTP traffic, after workers
+// from the previous instance have stopped. Durable uploads have separate IDs.
+func (l Library) RecoverRawUploads(ctx context.Context) error {
+	if _, err := os.Stat(l.quotaPath()); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	unlock, err := l.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return l.withQuotaDB(ctx, func(db *gorm.DB) error {
+		return db.Where("id LIKE ?", "raw-%").Delete(&quotaReservation{}).Error
+	})
+}
+
 type reservationKey struct{}
 
 // The staging path, if any, is private to the current publisher. Counting it

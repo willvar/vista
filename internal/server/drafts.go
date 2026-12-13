@@ -15,6 +15,8 @@ import (
 func draftError(w http.ResponseWriter, err error) {
 	var size *http.MaxBytesError
 	switch {
+	case capacityError(err), errors.Is(err, resources.ErrStorageChanged), errors.Is(err, resources.ErrReservationConflict):
+		writeStorageError(w, err)
 	case errors.Is(err, store.ErrNotFound):
 		http.NotFound(w, nil)
 	case errors.Is(err, store.ErrDraftConflict):
@@ -63,11 +65,16 @@ func (a *App) drafts(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 503)
 			return
 		}
-		limit := int64(resources.MaxImageBytes)
-		if rest == "attachments" {
-			limit = resources.MaxAttachmentBytes
+		id, done, ok := a.reserveRawUpload(w, r, rest == "attachments")
+		if !ok {
+			return
 		}
-		value, err := a.store.UploadDraftImage(r.Context(), key, rev, name, r.Header.Get("Content-Type"), http.MaxBytesReader(w, r.Body, limit), rest == "attachments")
+		defer done()
+		ctx := r.Context()
+		if id != "" {
+			ctx = resources.WithReservation(ctx, id)
+		}
+		value, err := a.store.UploadDraftImage(ctx, key, rev, name, r.Header.Get("Content-Type"), r.Body, rest == "attachments")
 		if err != nil {
 			draftError(w, err)
 			return

@@ -344,6 +344,10 @@ func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID st
 		message, event, err = a.store.BeginDraftRun(r.Context(), sessionID, runID, messageID, input.Content, images, input.Draft, modelKey)
 	}
 	a.admissionLock().Unlock()
+	if capacityError(err) {
+		writeStorageError(w, err)
+		return
+	}
 	if err != nil && replacement != "" {
 		revertHTTPError(w, err)
 		return
