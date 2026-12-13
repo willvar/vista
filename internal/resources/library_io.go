@@ -10,15 +10,20 @@ import (
 	"path/filepath"
 )
 
-// Original owns a private, bounded-buffer materialization when a remote
-// resource needs seeking. Close removes that copy on every supported platform.
+// Original exposes only the verified logical stream. Only remote originals
+// require a private file to make arbitrary seeks possible.
 type Original struct {
-	*os.File
+	io.ReadSeeker
+	file      *os.File
+	unpin     func()
 	temporary string
 }
 
 func (f *Original) Close() error {
-	err := f.File.Close()
+	err := f.file.Close()
+	if f.unpin != nil {
+		f.unpin()
+	}
 	if f.temporary != "" {
 		err = errors.Join(err, os.Remove(f.temporary))
 	}
@@ -31,7 +36,7 @@ func (l Library) Put(ctx context.Context, input io.Reader) (string, int64, error
 		return "", 0, err
 	}
 	if stamp.BackendID == LocalBackend {
-		return l.putLocal(ctx, &contextReader{ctx: ctx, reader: input})
+		return l.putLocal(ctx, input, Ref{})
 	}
 	f, hash, size, err := l.stage(ctx, input)
 	if err != nil {
@@ -82,11 +87,8 @@ func (l Library) Open(ctx context.Context, ref Ref) (*Original, error) {
 		return nil, err
 	}
 	if stamp.BackendID == LocalBackend {
-		f, e := l.openLocal(ctx, ref)
-		if e != nil {
-			return nil, e
-		}
-		return &Original{File: f}, nil
+		f, _, err := l.openLocal(ctx, ref.Hash, &ref.Bytes)
+		return f, err
 	}
 	backend, err := l.OpenBackend(ctx, stamp.BackendID)
 	if err != nil {
@@ -115,7 +117,7 @@ func (l Library) Open(ctx context.Context, ref Ref) (*Original, error) {
 		os.Remove(f.Name())
 		return nil, err
 	}
-	return &Original{File: f, temporary: f.Name()}, nil
+	return &Original{ReadSeeker: f, file: f, temporary: f.Name()}, nil
 }
 func (l Library) Stat(ctx context.Context, stamp Stamp, ref Ref) error {
 	backend, err := l.OpenBackend(ctx, stamp.BackendID)
@@ -124,15 +126,16 @@ func (l Library) Stat(ctx context.Context, stamp Stamp, ref Ref) error {
 	}
 	defer backend.Close()
 	if stamp.BackendID == LocalBackend {
-		path, err := l.Path(ref.Hash)
+		p, release, err := l.lockPool(ctx)
 		if err != nil {
 			return err
 		}
-		info, err := os.Stat(path)
+		defer release()
+		n, err := l.localInfo(p, ref.Hash)
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() || info.Size() != ref.Bytes {
+		if n != ref.Bytes {
 			return errors.New("resource file is unavailable")
 		}
 		return nil
@@ -183,6 +186,9 @@ func (l Library) RemoveFile(ctx context.Context, f File) error {
 // CopyOriginal never takes the publication lock. Its durable migration task
 // protects source/target deletion; immutable objects make unlocked reads safe.
 func (l Library) CopyOriginal(ctx context.Context, source, target, hash string, size int64) (string, error) {
+	if !ValidHash(hash) || size < 0 {
+		return "", errors.New("invalid resource")
+	}
 	src, err := l.OpenBackend(ctx, source)
 	if err != nil {
 		return "", err
@@ -201,20 +207,34 @@ func (l Library) CopyOriginal(ctx context.Context, source, target, hash string, 
 		r.Close()
 		return "", errors.New("migration source size changed")
 	}
-	f, actual, n, err := l.stage(ctx, io.LimitReader(r, size+1))
-	closeErr := r.Close()
+	switch {
+	case target == LocalBackend:
+		// Validate the expected identity before publishing, without a second
+		// full-size file alongside the preallocated pool.
+		_, _, err = l.putLocal(ctx, io.LimitReader(r, size+1), Ref{Hash: hash, Bytes: size})
+		err = errors.Join(err, r.Close())
+	case source == LocalBackend:
+		// The verified local original is already seekable.
+		err = errors.Join(dst.PutFile(ctx, r.(*Original), hash, size), r.Close())
+	default:
+		var f *os.File
+		var actual string
+		f, actual, n, err = l.stage(ctx, io.LimitReader(r, size+1))
+		closeErr := r.Close()
+		if err != nil {
+			return "", errors.Join(err, closeErr)
+		}
+		defer os.Remove(f.Name())
+		defer f.Close()
+		if closeErr != nil {
+			return "", closeErr
+		}
+		if actual != hash || n != size {
+			return "", errors.New("migration source integrity check failed")
+		}
+		err = dst.PutFile(ctx, f, hash, size)
+	}
 	if err != nil {
-		return "", err
-	}
-	defer os.Remove(f.Name())
-	defer f.Close()
-	if closeErr != nil {
-		return "", closeErr
-	}
-	if actual != hash || n != size {
-		return "", errors.New("migration source integrity check failed")
-	}
-	if err = dst.PutFile(ctx, f, hash, size); err != nil {
 		return "", err
 	}
 	check, n, locator, err := dst.Open(ctx, hash)
@@ -222,7 +242,7 @@ func (l Library) CopyOriginal(ctx context.Context, source, target, hash string, 
 		return "", err
 	}
 	err = verifyReader(ctx, check, hash, size)
-	closeErr = check.Close()
+	closeErr := check.Close()
 	if n != size {
 		return "", errors.New("migration target size mismatch")
 	}

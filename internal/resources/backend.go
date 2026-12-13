@@ -27,7 +27,7 @@ import (
 // Close. Logical resource identity is independent of the physical locator.
 type Backend interface {
 	Open(context.Context, string) (io.ReadCloser, int64, string, error)
-	PutFile(context.Context, *os.File, string, int64) error
+	PutFile(context.Context, io.ReadSeeker, string, int64) error
 	Files(context.Context, bool) ([]File, error)
 	Remove(context.Context, File) error
 	Close() error
@@ -36,37 +36,47 @@ type Backend interface {
 type localBackend struct{ library Library }
 
 func (b *localBackend) Open(ctx context.Context, hash string) (io.ReadCloser, int64, string, error) {
-	path, err := b.library.Path(hash)
+	// A migration reads without Library.Lock and can stream directly into an
+	// upload. Only relocation must wait, not publication or other readers.
+	unpin, err := b.library.lockFile(ctx, "resource-reader.lock")
 	if err != nil {
 		return nil, 0, "", err
 	}
-	f, err := os.Open(path)
+	f, size, err := b.library.openLocal(ctx, hash, nil)
 	if err != nil {
+		unpin()
 		return nil, 0, "", err
 	}
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		f.Close()
-		return nil, 0, "", errors.New("resource is not a regular file")
-	}
-	return f, info.Size(), hash, nil
+	f.unpin = unpin
+	return f, size, hash, nil
 }
-func (b *localBackend) PutFile(ctx context.Context, f *os.File, hash string, size int64) error {
+func (b *localBackend) PutFile(ctx context.Context, f io.ReadSeeker, hash string, size int64) error {
+	if !ValidHash(hash) || size < 0 {
+		return errors.New("invalid resource")
+	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	actual, n, err := b.library.putLocal(ctx, f)
-	if err == nil && (actual != hash || n != size) {
-		return errors.New("resource changed while publishing")
-	}
+	_, _, err := b.library.putLocal(ctx, f, Ref{Hash: hash, Bytes: size})
 	return err
 }
 func (b *localBackend) Files(ctx context.Context, includePending bool) ([]File, error) {
+	p, release, err := b.library.lockPool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	var out []File
-	err := b.library.localFiles(ctx, func(f File) error {
-		f.BackendID = LocalBackend
-		f.ID = f.path
-		if includePending || f.Hash != "" {
+	for hash, f := range p.Files {
+		out = append(out, File{Hash: hash, Bytes: f.Bytes, BackendID: LocalBackend, ID: f.ID})
+	}
+	if p.Capacity != 0 && !includePending {
+		return out, ctx.Err()
+	}
+	err = b.library.legacyFiles(ctx, func(f File) error {
+		if f.Hash == "" && includePending || f.Hash != "" && p.Capacity == 0 {
+			f.BackendID = LocalBackend
+			f.ID = f.path
 			out = append(out, f)
 		}
 		return nil
@@ -74,10 +84,25 @@ func (b *localBackend) Files(ctx context.Context, includePending bool) ([]File, 
 	return out, err
 }
 func (b *localBackend) Remove(ctx context.Context, f File) error {
-	if err := ctx.Err(); err != nil {
+	endWrite, err := b.library.lockFile(ctx, "resource-writer.lock")
+	if err != nil {
 		return err
 	}
-	return os.Remove(f.path)
+	defer endWrite()
+	p, release, err := b.library.lockPool(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if p.Capacity == 0 || f.Hash == "" {
+		return os.Remove(f.path)
+	}
+	item, ok := p.Files[f.Hash]
+	if !ok || item.ID != f.ID {
+		return os.ErrNotExist // this generation is already gone
+	}
+	delete(p.Files, f.Hash)
+	return b.library.savePool(ctx, p)
 }
 func (b *localBackend) Close() error { return nil }
 
@@ -209,7 +234,7 @@ func (b *objectBackend) Open(ctx context.Context, hash string) (io.ReadCloser, i
 func (b *objectBackend) intentPath(id string) string {
 	return filepath.Join(b.stateDir, "resource-backends", b.config.ID, "uploads", id+".json")
 }
-func (b *objectBackend) PutFile(ctx context.Context, f *os.File, hash string, size int64) error {
+func (b *objectBackend) PutFile(ctx context.Context, f io.ReadSeeker, hash string, size int64) error {
 	if !ValidHash(hash) || size < 0 {
 		return errors.New("invalid resource")
 	}
