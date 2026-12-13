@@ -80,6 +80,10 @@ a.ui-btn { text-decoration: none; }
 .ui-select-selector { display: flex; align-items: center; position: relative; width: 100%; min-width: 0; min-height: var(--control-height); padding: 4px 32px 4px 11px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--surface); cursor: pointer; transition: border-color .16s, background-color .16s; }
 .ui-select:not(.ui-select-borderless):not([data-disabled]):hover .ui-select-selector, .ui-select:not(.ui-select-borderless):focus-within .ui-select-selector { border-color: var(--accent); }
 .ui-select-selection-item { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; line-height: 1.5; }
+.ui-select-badged-label { display: flex; align-items: center; gap: .45em; }
+.ui-select-label-text { min-width: 0; }
+.ui-select-selection-item .ui-select-label-text, .ui-select-dropdown[data-virtualized] .ui-select-label-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-select-badge { flex: none; padding: 0 .45em; border: 1px solid var(--border-subtle); border-radius: 4px; background: var(--surface-subtle); color: var(--text-secondary); font-size: var(--font-size-small); white-space: nowrap; }
 .ui-select-placeholder { color: var(--faint); }
 .ui-select-input { position: absolute; inset: 0; width: 100%; min-width: 0; padding: 4px 32px 4px 11px; border: 0; outline: none; background: transparent; color: inherit; font: inherit; line-height: 1.5; cursor: pointer; }
 .ui-select-input:not([readonly]) { cursor: text; }

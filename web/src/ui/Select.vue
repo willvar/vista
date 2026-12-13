@@ -33,11 +33,14 @@ const allOptions = computed(() => props.options.flatMap((item, index) => 'option
   ? item.options.map(option => ({ ...option, group: item.label, groupKey: `group:${item.key ?? index}` }))
   : [{ ...item, group: '', groupKey: `option:${index}` }]))
 const selected = computed(() => (Array.isArray(props.value) ? props.value : props.value == null ? [] : [props.value]).map(String))
+function optionFor(value: string) { return allOptions.value.find(item => String(item.value) === value) }
 function label(value: string) {
-  const item = allOptions.value.find(item => String(item.value) === value)
+  const item = optionFor(value)
   return item ? props.optionLabelProp === 'fullLabel' ? item.fullLabel || item.label : item.label : value
 }
 const selectedLabel = computed(() => selected.value.map(label).join(', '))
+const selectedBadge = computed(() => !multiple.value && selected.value.length === 1 ? optionFor(selected.value[0]!)?.badge : undefined)
+function badgedName(label: string, badge?: string) { return badge ? `${label} · ${badge}` : label }
 const filtered = computed(() => {
   const query = editable.value ? search.value.trim().toLocaleLowerCase() : ''
   return allOptions.value.filter(option => option.action || !query || String(option[props.optionFilterProp] || option.label).toLocaleLowerCase().includes(query))
@@ -125,7 +128,7 @@ function addTag(event: KeyboardEvent) {
 
 <template>
   <Combobox class="ui-select" :class="[attrs.class, { 'ui-select-borderless': variant === 'borderless', 'ui-select-multiple': multiple, 'ui-select-disabled': disabled }]" :style="attrs.style"
-    :collection="collection" :model-value="selected" :highlighted-value="highlighted" :input-value="editable && (multiple || open) ? text : selectedLabel" :open="open" :multiple="multiple" :allow-custom-value="multiple" :disabled="disabled"
+    :collection="collection" :model-value="selected" :highlighted-value="highlighted" :input-value="editable && (multiple || open) ? text : badgedName(selectedLabel, selectedBadge)" :open="open" :multiple="multiple" :allow-custom-value="multiple" :disabled="disabled"
     :close-on-select="!multiple" :open-on-click="false" :ids="id ? { input: id } : undefined"
     :positioning="{ placement: position(placement), sameWidth: sameWidth && !wideDropdown, gutter: 5 }"
     :translations="{ triggerLabel: t('uiToggleOptions'), clearTriggerLabel: t('uiClear'), resultsCount: count => t('uiResultsCount', { count }), noResults: t('traceNoMatches'), loading: t('uiLoading') }"
@@ -133,7 +136,10 @@ function addTag(event: KeyboardEvent) {
     @open-change="openChange($event.open)" @input-value-change="inputChange" @highlight-change="highlightChange" @update:model-value="update">
     <ComboboxControl ref="control" class="ui-select-selector">
       <template v-if="multiple"><span v-for="value in selected" :key="value" class="ui-select-tag">{{ label(value) }}<button type="button" :aria-label="`${t('remove')} ${label(value)}`" :disabled="disabled" @pointerdown.prevent @click.stop="update(selected.filter(item => item !== value))">×</button></span></template>
-      <span v-else class="ui-select-selection-item" :class="{ 'ui-select-placeholder': !selected.length }" :style="[{ visibility: open && editable ? 'hidden' : undefined }, styles?.content]">{{ selectedLabel || placeholder }}</span>
+      <span v-else class="ui-select-selection-item" :class="{ 'ui-select-placeholder': !selected.length, 'ui-select-badged-label': selectedBadge }" :style="[{ visibility: open && editable ? 'hidden' : undefined }, styles?.content]">
+        <template v-if="selectedBadge"><span class="ui-select-label-text">{{ selectedLabel }}</span><span class="ui-select-badge">{{ selectedBadge }}</span></template>
+        <template v-else>{{ selectedLabel || placeholder }}</template>
+      </span>
       <ComboboxInput v-bind="{ ...attrs, class: undefined, style: undefined }" class="ui-select-input" :style="!multiple && (!open || !editable) ? { color: 'transparent', caretColor: 'transparent' } : undefined"
         :readonly="!editable" :aria-autocomplete="editable ? 'list' : 'none'" :placeholder="multiple ? placeholder : open && editable ? selectedLabel || placeholder : undefined" @click="openOnClick($event)" @keydown.capture="handleKeydown" />
       <ComboboxClearTrigger v-if="allowClear && selected.length" class="ui-select-clear"><IconX /></ComboboxClearTrigger>
@@ -146,8 +152,12 @@ function addTag(event: KeyboardEvent) {
           <ComboboxItemGroupLabel v-if="group.label" class="ui-select-group-label" :class="{ 'visually-hidden': virtualized && !group.heading }" :title="group.label"
             :style="virtualized && group.heading ? { position: 'absolute', top: `${group.heading.top}px`, left: 0, right: 0, height: `${groupHeadingHeight}px` } : undefined">{{ group.label }}</ComboboxItemGroupLabel>
           <ComboboxItem v-for="row in group.rows" :key="String(row.item.value)" :item="row.item" :index="row.index" class="ui-select-item-option"
+            :aria-label="row.item.badge ? badgedName(row.item.label, row.item.badge) : undefined"
             :style="virtualized ? { position: 'absolute', top: `${row.top + (row.heading ? groupHeadingHeight : 0)}px`, left: 0, right: 0, height: '40px' } : undefined">
-            <ComboboxItemText class="ui-select-item-option-content">{{ row.item.label }}</ComboboxItemText><ComboboxItemIndicator><IconCheck /></ComboboxItemIndicator>
+            <ComboboxItemText class="ui-select-item-option-content" :class="{ 'ui-select-badged-label': row.item.badge }">
+              <template v-if="row.item.badge"><span class="ui-select-label-text">{{ row.item.label }}</span><span class="ui-select-badge">{{ row.item.badge }}</span></template>
+              <template v-else>{{ row.item.label }}</template>
+            </ComboboxItemText><ComboboxItemIndicator><IconCheck /></ComboboxItemIndicator>
           </ComboboxItem>
         </component>
       </div>

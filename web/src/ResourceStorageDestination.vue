@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onScopeDispose, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationNormalized } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Alert as VAlert, Button as VButton, Modal as VModal, Select as VSelect, Spin as VSpin } from './ui'
+import { Alert as VAlert, Button as VButton, Empty as VEmpty, Modal as VModal, Select as VSelect, Spin as VSpin } from './ui'
 import SchemaForm from './SchemaForm.vue'
 import { useLeaveConfirmation, useRouteLayer } from './composables/routeLayers'
 import { useWorkspace } from './composables/useWorkspace'
@@ -45,11 +45,12 @@ function label(id?: string) {
 }
 const currentLabel = computed(() => props.configuration?.current.kind === 'local' ? label('') : label(activeId.value || undefined))
 const activeOption = computed(() => props.configuration?.current.kind === 'local' ? localOption : activeId.value || currentOption)
+// The selected value may be an unsaved target, not the active location.
 const options = computed(() => [
   { value: localOption, label: t('storageLocal') },
   ...(activeOption.value === currentOption ? [{ value: currentOption, label: currentLabel.value, disabled: true }] : []),
   ...presets.value.map(preset => ({ value: preset.id, label: `${preset.name} · ${typeLabel(preset.kind)}` })),
-])
+].map(option => option.value === activeOption.value ? { ...option, badge: t('storageInUse') } : option))
 const selectedOption = computed(() => !migrating.value && options.value.find(option => option.value === destination.value?.value)?.value || activeOption.value)
 const destinationStale = computed(() => !!destination.value && destination.value.revision !== props.configuration?.revision)
 const canSwitch = computed(() => !!destination.value && !blocked.value && !destinationStale.value && selectedOption.value !== activeOption.value)
@@ -183,8 +184,7 @@ defineExpose({ headerAction: computed(() => ({ label: 'storageAdd', run: openNew
 <template>
   <section v-if="configuration" class="storage-destination" :aria-label="t('storageMethod')">
     <label for="storage-target" class="storage-label">{{ t('storageMethod') }}</label>
-    <v-select id="storage-target" :aria-label="t('storageMethod')" :value="selectedOption" :options="options" :disabled="blocked || destinationStale" @update:value="chooseDestination" />
-    <p class="storage-hint storage-current">{{ t('storageCurrent', { location: currentLabel }) }}</p>
+    <v-select id="storage-target" class="storage-location-select" :aria-label="t('storageMethod')" :value="selectedOption" :options="options" :disabled="blocked || destinationStale" @update:value="chooseDestination" />
     <p class="storage-hint">{{ t('storageScopeHint') }}</p>
     <div v-if="destination && !migrating" class="storage-selection">
       <template v-if="destinationStale">
@@ -211,15 +211,17 @@ defineExpose({ headerAction: computed(() => ({ label: 'storageAdd', run: openNew
       </div>
     </div>
     <v-alert v-if="failure && layer.current.value === undefined && !remove" type="error" :message="failure" />
-    <h3 class="storage-presets-header">{{ t('storageProfiles') }}</h3>
-    <p v-if="!presets.length" class="storage-hint">{{ t('storageNoPresets') }}</p>
-    <div v-for="preset in presets" :key="preset.id" class="storage-row storage-preset">
-      <div class="storage-preset-name"><strong>{{ preset.name }}</strong><small>{{ typeLabel(preset.kind) }}<span v-if="preset.id === activeId"> · {{ t('storageInUse') }}</span></small></div>
-      <div class="storage-actions">
-        <v-button :disabled="blocked" @click="layer.open(preset.id)">{{ t('edit') }}</v-button>
-        <v-button danger :disabled="blocked || preset.id === activeId" @click="openRemove(preset)">{{ t('delete') }}</v-button>
+    <section class="storage-presets">
+      <h3>{{ t('storageProfiles') }}</h3>
+      <v-empty v-if="!presets.length"><template #description>{{ t('storageNoPresets') }}</template></v-empty>
+      <div v-for="preset in presets" :key="preset.id" class="storage-row storage-preset">
+        <div class="storage-preset-name"><strong>{{ preset.name }}</strong><small>{{ typeLabel(preset.kind) }}<span v-if="preset.id === activeId"> · {{ t('storageInUse') }}</span></small></div>
+        <div class="storage-actions">
+          <v-button :disabled="blocked" @click="layer.open(preset.id)">{{ t('edit') }}</v-button>
+          <v-button danger :disabled="blocked || preset.id === activeId" @click="openRemove(preset)">{{ t('delete') }}</v-button>
+        </div>
       </div>
-    </div>
+    </section>
   </section>
 
   <v-modal mobile-page :open="editor !== undefined" :title="t(editor ? 'storageEdit' : 'storageAdd')" :footer="null" centered width="min(720px, calc(100vw - 2rem))" :z-index="1200"
@@ -270,10 +272,12 @@ defineExpose({ headerAction: computed(() => ({ label: 'storageAdd', run: openNew
 .storage-row,.storage-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem; min-width:0; }
 .storage-row { justify-content:space-between; }
 .storage-preset { border-top:1px solid var(--border); padding-block:.6rem; }
-.storage-preset-name,.storage-current,.storage-editor strong,.storage-migration strong { min-width:0; overflow-wrap:anywhere; }
+.storage-preset-name,.storage-editor strong,.storage-migration strong { min-width:0; overflow-wrap:anywhere; }
 .storage-preset-name small { display:block; color:var(--muted); }
 .storage-label { font-weight:600; }
-.storage-presets-header { margin:.75rem 0 0; }
+.storage-location-select { width:100%; }
+.storage-presets { border-bottom:1px solid var(--border); padding:1rem 0; }
+.storage-presets h3 { margin:0 0 .5rem; font-size:1rem; }
 .storage-hint { margin:0; color:var(--text-secondary); line-height:1.6; }
 .storage-footer { justify-content:flex-end; }
 @media (max-width:830px) { .storage-preset { flex-direction:column; align-items:flex-start; } }
