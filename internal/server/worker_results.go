@@ -547,7 +547,7 @@ func (c *workerResultConsumer) finish(result workerproto.Result) error {
 
 func validPendingResult(result workerproto.Result) bool {
 	pending := result.Pending
-	if pending == nil || result.Status != "succeeded" || pending.Content == "" || pending.Content != result.Content {
+	if pending == nil || result.Status != "succeeded" || result.Content != "" || result.FullBytes != 0 {
 		return false
 	}
 	item := &store.PendingReply{CallID: pending.CallID, Kind: pending.Kind, Content: pending.Content, Questions: pending.Questions}

@@ -278,7 +278,7 @@ func TestQuestionValidationAllowsModelCorrectionAndLargeValidRequest(t *testing.
 				}
 				return nil
 			})
-			if err != nil || pending == nil || len(answer) <= 4<<10 || answer != pending.Content || requests.Load() != 2 {
+			if err != nil || answer != "" || pending == nil || len(pending.Content) <= 4<<10 || requests.Load() != 2 {
 				t.Fatalf("question correction: pending=%t answerBytes=%d requests=%d err=%v", pending != nil, len(answer), requests.Load(), err)
 			}
 		})

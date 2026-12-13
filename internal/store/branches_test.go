@@ -7,8 +7,37 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"vista/internal/question"
 	"vista/internal/workerproto"
 )
+
+func TestForkRestoresQuestionWithoutAssistantMessage(t *testing.T) {
+	s := revertStore(t)
+	ctx := context.Background()
+	if _, _, err := s.BeginRun(ctx, "s", "ask", "ask-user", "Choose a path"); err != nil {
+		t.Fatal(err)
+	}
+	qs := []question.Question{{Question: "Which path?", Options: []question.Option{{Label: "web"}}}}
+	pending := &PendingReply{Kind: "question", CallID: "ask-tool", Questions: qs, Content: question.Format(qs)}
+	if _, err := s.FinishRunWithPending(ctx, "s", "ask", "unused", "succeeded", "", pending); err != nil {
+		t.Fatal(err)
+	}
+	answer, _, err := s.BeginQuestionRun(ctx, "s", "answer", "answer-user", question.Reply{RunID: "ask", Answers: []question.Answer{{Options: []string{"web"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishRun(ctx, "s", "answer", "reply", "succeeded", "Plan ready."); err != nil {
+		t.Fatal(err)
+	}
+	child := uuid.NewString()
+	if _, err := s.Fork(ctx, "s", child, answer.ID); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := s.Get(ctx, child)
+	if err != nil || restored.Pending == nil || restored.Pending.RunID != "ask" || restored.Pending.CallID != pending.CallID {
+		t.Fatalf("branch must restore the unanswered question: %+v %v", restored.Pending, err)
+	}
+}
 
 func TestForkKeepsSourceAndUsesItsOwnCheckpoint(t *testing.T) {
 	ctx := context.Background()

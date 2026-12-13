@@ -288,7 +288,7 @@ func TestRevertRestoresPendingQuestionChecklistAndRetainedTaskBoundary(t *testin
 	}
 	questions := []question.Question{{Question: "Which path?", Options: []question.Option{{Label: "src"}, {Label: "web"}}}}
 	pending := &PendingReply{CallID: "ask", Kind: "question", Questions: questions, Content: question.Format(questions)}
-	if _, err := s.FinishRunWithPending(ctx, "s", "first", "question", "succeeded", pending.Content, pending); err != nil {
+	if _, err := s.FinishRunWithPending(ctx, "s", "first", "question", "succeeded", "", pending); err != nil {
 		t.Fatal(err)
 	}
 	target, _, err := s.BeginRun(ctx, "s", "second", "second-user", "inspect src")

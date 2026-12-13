@@ -23,14 +23,17 @@ test('a plain question is shown once and continues through the ordinary composer
 })
 
 test('question submission preserves the displayed choice across a delayed recovery snapshot', { tag: '@responsive' }, async ({ page, vista }) => {
+  const requestText = 'Ask me about the setup with context'
+  const preface = 'The deployment location determines who can access the service.'
   const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
   const catalog = await vista.api('/models')
   await vista.api(`/sessions/${session.id}/messages`, { method: 'POST', body: JSON.stringify({
-    content: 'Ask me about the setup', modelKey: catalog.default,
+    content: requestText, modelKey: catalog.default,
   }) })
   await expect.poll(async () => (await vista.api('/sessions')).find((item: { id: string }) => item.id === session.id)?.pendingReply?.kind).toBe('question')
   const snapshotPath = `/api/sessions/${session.id}/snapshot`
   const oldSnapshot = await vista.api(`/sessions/${session.id}/snapshot`)
+  expect(oldSnapshot.messages.filter((item: { role: string }) => item.role === 'assistant').map((item: { content: string }) => item.content)).toEqual([preface])
   expect(oldSnapshot.session.manualModelKey).toBeTruthy()
 
   // Route entry now waits for an authoritative snapshot. Delay a later
@@ -38,6 +41,7 @@ test('question submission preserves the displayed choice across a delayed recove
   await page.goto(`${vista.origin}/sessions/${session.id}`)
   const form = page.locator('.sender-card .question-form')
   await expect(form).toBeVisible()
+  await expect(page.locator('article.assistant .markdown')).toHaveText(preface)
   const prompt = form.locator('.question-text')
   await expect(prompt.locator('ul > li')).toHaveCount(2)
   await expect(prompt.locator('strong')).toHaveText('keep existing settings')
@@ -78,10 +82,10 @@ test('question submission preserves the displayed choice across a delayed recove
     await form.getByRole('button', { name: 'Submit answers', exact: true }).click()
     expect((await posted).postDataJSON()).toMatchObject({ modelKey: catalog.default, questionReply: { callId: 'setup-question' } })
     releaseSnapshot()
-    const prompt = oldSnapshot.messages.find((message: { role: string; content: string }) => message.role === 'user' && message.content === 'Ask me about the setup')
+    const prompt = oldSnapshot.messages.find((message: { role: string; content: string }) => message.role === 'user' && message.content === requestText)
     expect(prompt).toBeDefined()
     await scrollToConversationEntry(page, `.message-row[data-timeline-sequence="${prompt.sequence}"]`)
-    await expect(page.locator('article.user .markdown').filter({ hasText: 'Ask me about the setup' })).toHaveCount(1)
+    await expect(page.locator('article.user .markdown').filter({ hasText: requestText })).toHaveCount(1)
     await expect(form).toHaveCount(0)
     await expect(page.locator('.composer-model')).toHaveCount(0)
     await page.getByRole('button', { name: 'Jump to latest', exact: true }).click()
@@ -100,12 +104,14 @@ test('question choices persist across reload and resume with selected answers', 
   await sender.press('Control+Enter')
   const form = page.locator('.sender-card .question-form')
   await expect(form).toBeVisible()
+  await expect(page.locator('article.assistant .markdown')).toHaveCount(0)
   const runId = await form.getAttribute('data-run-id')
   expect(runId).toBeTruthy()
   const sessionId = new URL(page.url()).pathname.split('/').at(-1)!
 
   await page.reload()
   await expect(form).toHaveAttribute('data-run-id', runId!)
+  await expect(page.locator('article.assistant .markdown')).toHaveCount(0)
   await expect(form.locator('.question-item')).toHaveCount(1)
   await expect(form.getByRole('tab')).toHaveCount(3)
   await expect(form.getByRole('tab', { name: 'Deployment', exact: true })).toHaveAttribute('aria-selected', 'true')
@@ -174,6 +180,9 @@ test('question choices persist across reload and resume with selected answers', 
     { options: [], text: 'Make keyboard navigation predictable' },
   ] })
   await expect(form).toHaveCount(0)
+  const submitted = page.locator('article.question-reply .markdown')
+  await expect(submitted).toContainText('Where should the service run?')
+  await expect(submitted).toContainText('Keep local')
   await expect.poll(() => page.evaluate(key => [sessionStorage.getItem(key), sessionStorage.getItem(key + ':index')], `vista-question:${sessionId}:${runId}:setup-question`)).toEqual([null, null])
   await expect(page.locator('article.assistant .markdown').filter({ hasText: 'Mock reply:' })).toContainText('Make keyboard navigation predictable')
   await expect.poll(() => vista.modelRequests.length).toBe(2)

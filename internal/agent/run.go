@@ -556,10 +556,17 @@ turnLoop:
 					messages = completeInterruptedToolHistory(messages, "")
 					continue turnLoop
 				}
+				if strings.TrimSpace(turn.Text) != "" {
+					// Context and the pending questionnaire have independent result frames.
+					reply := &workerproto.CompletedReply{Turn: turnID, FullBytes: len(turn.Text), Content: answerPreview(turn.Text, command.RunID, turnID)}
+					if err := emit(workerproto.Result{RunID: command.RunID, Kind: "reply_checkpoint", Reply: reply}); err != nil {
+						return "", err
+					}
+				}
 				if err := emit(workerproto.Result{RunID: command.RunID, Kind: "question", Pending: &pending}); err != nil {
 					return "", err
 				}
-				return pending.Content, nil
+				return "", nil
 			}
 			assistantText := turn.Text
 			if finishCall == "" && exceedsToolBudget(assistantText) {

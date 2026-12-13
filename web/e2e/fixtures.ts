@@ -393,7 +393,8 @@ export const nativeFixture = {
         response.end('data: {"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":5}}\n\ndata: [DONE]\n\n')
         return
       }
-      if (questionTool && !titleRequest && input.messages?.[lastUser]?.content === 'Ask me about the setup'
+      const questionPrompt = input.messages?.[lastUser]?.content
+      if (questionTool && !titleRequest && (questionPrompt === 'Ask me about the setup' || questionPrompt === 'Ask me about the setup with context')
         && !toolResults.some(message => message.tool_call_id === 'setup-question')) {
         const toolCalls = [{ index: 0, id: 'setup-question', type: 'function', function: {
           name: 'question', arguments: JSON.stringify({ questions: [
@@ -412,7 +413,8 @@ export const nativeFixture = {
             ] },
           ] }),
         } }]
-        response.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: toolCalls }, finish_reason: 'tool_calls' }] })}\n\n`)
+        const content = questionPrompt.endsWith('with context') ? 'The deployment location determines who can access the service.' : undefined
+        response.write(`data: ${JSON.stringify({ choices: [{ delta: { content, tool_calls: toolCalls }, finish_reason: 'tool_calls' }] })}\n\n`)
         response.end('data: {"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":5}}\n\ndata: [DONE]\n\n')
         return
       }

@@ -172,6 +172,18 @@ test('late completion from an old run cannot finish or change pending questions 
   assert.equal(state.finishedRuns['run-a'], true)
 })
 
+test('a pending question keeps optional context without adding a chat message', () => {
+  const pendingReply = { runId: 'ask-run', callId: 'ask', kind: 'question', content: 'Choose a path', questions: [{ question: 'Choose a path', options: [{ label: 'Local' }] }] }
+  for (const hasPreface of [false, true]) {
+    let state = reduceConversationEvent(createConversationState(session), event(1, 'message', message('input', 1, 'ask-run')))
+    if (hasPreface) state = reduceConversationEvent(state, event(2, 'message', { ...message('context', 2, 'ask-run', 'assistant'), outputTurn: 1 }))
+    state = reduceConversationEvent(state, event(3, 'run_finished', { runId: 'ask-run', status: 'succeeded', message: null, pendingReply }))
+    assert.deepEqual(state.selected?.pendingReply, pendingReply)
+    assert.equal(state.selected?.executing, false)
+    assert.deepEqual(state.messages.map(item => item.id), hasPreface ? ['input', 'context'] : ['input'])
+  }
+})
+
 test('same numbered turns at different depths have independent drafts and completion', () => {
   let state = createConversationState(session)
   state = reduceConversationEvent(state, event(1, 'message', message('user-a', 1, 'run-a')))

@@ -66,7 +66,7 @@ func TestQuestionToolYieldsStructuredRequest(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || pending == nil || pending.Kind != "question" || len(pending.Questions) != 1 || !pending.Questions[0].Multiple || pending.Content != answer || !strings.Contains(answer, "Go: Existing backend") {
+	if err != nil || answer != "" || pending == nil || pending.Kind != "question" || len(pending.Questions) != 1 || !pending.Questions[0].Multiple || !strings.Contains(pending.Content, "Go: Existing backend") {
 		t.Fatalf("question yield: answer=%q pending=%+v err=%v", answer, pending, err)
 	}
 }
@@ -82,6 +82,7 @@ func TestQuestionHistoryPairsAnswersAcrossRestartCompactionAndFollowingRuns(t *t
 				t.Fatal(err)
 			}
 			const arguments = `{"questions":[{"question":"Which parts?","options":[{"label":"Backend"},{"label":"Frontend"}],"multiple":true},{"question":"Any constraints?","options":[]}]}`
+			preface := strings.Repeat("The target changes the <access> model.\n", 240) + "The choice affects how we roll this out."
 			var calls, summaries atomic.Int32
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var request struct {
@@ -101,6 +102,7 @@ func TestQuestionHistoryPairsAnswersAcrossRestartCompactionAndFollowingRuns(t *t
 				case 1:
 					compactionResponse(w, []any{
 						map[string]any{"type": "reasoning", "id": "reasoning", "summary": []any{}, "encrypted_content": "retained-question-reasoning"},
+						compactionText(preface),
 						map[string]any{"type": "function_call", "id": "question-item", "call_id": "ask", "name": "question", "arguments": arguments},
 					})
 				default:
@@ -144,12 +146,21 @@ func TestQuestionHistoryPairsAnswersAcrossRestartCompactionAndFollowingRuns(t *t
 				}
 				return sink(result)
 			})
-			if err != nil || pending == nil || pending.CallID != "ask" {
+			if err != nil || answer != "" || pending == nil || pending.CallID != "ask" {
 				t.Fatalf("question did not yield: %+v %v", pending, err)
 			}
-			if _, err := db.FinishRunWithPending(ctx, "session", "ask-run", "ask-display", "succeeded", answer,
-				&store.PendingReply{CallID: pending.CallID, Kind: pending.Kind, Content: pending.Content, Questions: pending.Questions}); err != nil {
-				t.Fatal(err)
+			finished, err := db.FinishRunWithPending(ctx, "session", "ask-run", "ask-display", "succeeded", answer,
+				&store.PendingReply{CallID: pending.CallID, Kind: pending.Kind, Content: pending.Content, Questions: pending.Questions})
+			if err != nil || finished == nil {
+				t.Fatalf("persist pending question: %v", err)
+			}
+			saved, err := db.NextHistoryMessage(ctx, "session", user.Sequence, finished.Sequence)
+			if err != nil || saved.Role != "assistant" || saved.OutputBytes != len(preface) || strings.Contains(saved.Content, "Which parts?") {
+				t.Fatalf("preface was not saved separately: %s (%d bytes), %v", saved.Role, saved.OutputBytes, err)
+			}
+			output, err := db.ReadModelOutput(ctx, "session", "ask-run", saved.OutputTurn, 0, len(preface))
+			if err != nil || output.Content != preface {
+				t.Fatalf("incomplete preface: got %d bytes, want %d, error %v", len(output.Content), len(preface), err)
 			}
 			// Idle estimation and maintenance must leave the unresolved call intact.
 			command.Action = "compact"
@@ -158,8 +169,8 @@ func TestQuestionHistoryPairsAnswersAcrossRestartCompactionAndFollowingRuns(t *t
 				t.Fatal(err)
 			}
 			last := prepared.messages[len(prepared.messages)-1]
-			if last.Role != "assistant" || len(last.ToolCalls) != 1 || last.ToolCalls[0].ID != "ask" || !prepared.awaitingUser {
-				t.Fatalf("pending question was marked interrupted: %+v", last)
+			if last.Role != "assistant" || len(last.ToolCalls) != 1 || last.ToolCalls[0].ID != "ask" || last.Content != preface || !prepared.awaitingUser {
+				t.Fatalf("question must remain intact after its display projection: role=%s calls=%d textBytes=%d pending=%t", last.Role, len(last.ToolCalls), len(last.Content), prepared.awaitingUser)
 			}
 			if compact {
 				command.MessageSequence, _, err = db.BeginCompaction(ctx, "session", "compact")

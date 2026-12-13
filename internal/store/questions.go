@@ -1,8 +1,11 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+
+	"gorm.io/gorm"
 
 	"vista/internal/question"
 	"vista/internal/workerproto"
@@ -49,4 +52,28 @@ type pendingQuestion struct {
 func pendingStorageContent(pending *PendingReply) (string, error) {
 	encoded, err := json.Marshal(pendingQuestion{CallID: pending.CallID, Questions: pending.Questions})
 	return string(encoded), err
+}
+
+// A run can leave a pending question without writing an assistant message.
+// Recover that state from the last transition after the most recent user input.
+func pendingReplyBefore(ctx context.Context, tx *gorm.DB, sessionID string, before int64) (*PendingReply, error) {
+	var raw []byte
+	err := tx.WithContext(ctx).Raw(`SELECT CAST(data AS BLOB) FROM history_events
+ WHERE session_id=? AND sequence<? AND kind IN ('run_finished','conversation_reverted')
+ AND sequence>COALESCE((SELECT MAX(sequence) FROM history_messages
+  WHERE session_id=? AND role='user' AND sequence<?),0)
+ ORDER BY sequence DESC LIMIT 1`, sessionID, before, sessionID, before).Row().Scan(&raw)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var state struct {
+		Pending *PendingReply `json:"pendingReply"`
+	}
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return nil, err
+	}
+	return state.Pending, nil
 }

@@ -138,25 +138,17 @@ func (s *Store) fork(ctx context.Context, source, child, messageID string, chang
 			return branch, err
 		}
 	}
-	var prior struct{ Data []byte }
-	if err = tx.WithContext(ctx).Raw(`SELECT data FROM history_events WHERE session_id=? AND kind='run_finished' AND sequence=(SELECT MAX(sequence) FROM history_messages WHERE session_id=?)`, child, child).Scan(&prior).Error; err != nil {
+	pending, err := pendingReplyBefore(ctx, tx, child, cut)
+	if err != nil {
 		return branch, err
 	}
-	if len(prior.Data) > 0 {
-		var terminal struct {
-			PendingReply *PendingReply `json:"pendingReply"`
-		}
-		if err = json.Unmarshal(prior.Data, &terminal); err != nil {
+	if pending != nil {
+		payload, err := pendingStorageContent(pending)
+		if err != nil {
 			return branch, err
 		}
-		if p := terminal.PendingReply; p != nil {
-			payload, err := pendingStorageContent(p)
-			if err != nil {
-				return branch, err
-			}
-			if _, err = execSQL(ctx, tx, `UPDATE sessions SET pending_kind=?,pending_run_id=?,pending_content=? WHERE id=?`, p.Kind, p.RunID, payload, child); err != nil {
-				return branch, err
-			}
+		if _, err = execSQL(ctx, tx, `UPDATE sessions SET pending_kind=?,pending_run_id=?,pending_content=? WHERE id=?`, pending.Kind, pending.RunID, payload, child); err != nil {
+			return branch, err
 		}
 	}
 	// Scheduled work never migrates. Settle inherited task projections with

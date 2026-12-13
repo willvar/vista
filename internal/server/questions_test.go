@@ -78,16 +78,32 @@ func TestQuestionReplyUsesMessageSelectionAndPreservesPendingOnRejection(t *test
 }
 
 func TestQuestionWorkerResultPersistsChoicesWithoutLaunchingQueue(t *testing.T) {
-	consumer, _ := newResultConsumerTest(t)
+	consumer, after := newResultConsumerTest(t)
 	consumer.finished = func() { t.Fatal("question automatically launched queued input") }
 	questions := []question.Question{{Question: "Which path?", Options: []question.Option{{Label: "src"}}}}
 	content := question.Format(questions)
-	err := consumeTestResult(t, consumer, workerproto.Result{RunID: "run", Status: "succeeded", Content: content, Pending: &workerproto.PendingReply{CallID: "ask", Kind: "question", Content: content, Questions: questions}})
-	if err != nil {
+	result := workerproto.Result{RunID: "run", Status: "succeeded", Pending: &workerproto.PendingReply{CallID: "ask", Kind: "question", Content: content, Questions: questions}}
+	duplicate := result
+	duplicate.Content = content
+	if err := consumeTestResult(t, consumer, duplicate); err == nil {
+		t.Fatal("a pending result must not also contain assistant text")
+	}
+	if err := consumeTestResult(t, consumer, result); err != nil {
 		t.Fatal(err)
 	}
 	item, err := consumer.store.Get(consumer.ctx, "session")
 	if err != nil || item.Pending == nil || item.Pending.CallID != "ask" || len(item.Pending.Questions) != 1 || item.Pending.Content != content {
 		t.Fatalf("question worker persistence: %+v %v", item, err)
+	}
+	events, err := consumer.store.EventsAfter(consumer.ctx, "session", after, 10)
+	if err != nil || len(events) != 1 || events[0].Kind != "run_finished" {
+		t.Fatalf("pending question events: %+v %v", events, err)
+	}
+	var finished struct {
+		Message    *store.Message
+		EmptyReply bool
+	}
+	if err := json.Unmarshal(events[0].Data, &finished); err != nil || finished.Message != nil || finished.EmptyReply {
+		t.Fatalf("a questionnaire is neither a message nor an empty reply: %+v %v", finished, err)
 	}
 }

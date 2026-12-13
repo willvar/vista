@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"vista/internal/resources"
 	"vista/internal/workerproto"
@@ -64,20 +63,9 @@ func (s *Store) Revert(ctx context.Context, sessionID, messageID string, sequenc
 	if running {
 		return Event{}, ErrBusy
 	}
-	var pending *PendingReply
-	var pendingRaw []byte
-	err = tx.WithContext(ctx).Raw(`SELECT CAST(e.data AS BLOB) FROM events e WHERE e.session_id=? AND e.kind='run_finished' AND e.sequence=(SELECT MAX(sequence) FROM messages WHERE session_id=? AND sequence<?)`, sessionID, sessionID, sequence).Row().Scan(&pendingRaw)
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	pending, err := pendingReplyBefore(ctx, tx, sessionID, sequence)
+	if err != nil {
 		return Event{}, err
-	}
-	if err == nil {
-		var data struct {
-			Pending *PendingReply `json:"pendingReply"`
-		}
-		if err := json.Unmarshal(pendingRaw, &data); err != nil {
-			return Event{}, err
-		}
-		pending = data.Pending
 	}
 	event, err := appendEvent(ctx, tx, sessionID, "conversation_reverted", map[string]any{"messageId": messageID, "beforeSequence": sequence, "pendingReply": pending})
 	if err != nil {
