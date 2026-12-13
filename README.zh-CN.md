@@ -10,16 +10,14 @@ Vista 是带网页界面的通用型 AI 智能体。告诉它你要做什么，�
 
 ## 开始使用
 
-在 [GitHub Releases](https://github.com/willvar/vista/releases) 查看各版本的下载包和已知限制。
+Vista 正在开发，仅提供源码，不提供预编译安装包。请[从源码构建](#从源码构建)。
 
-- **桌面：**按系统和架构选择下载包：Linux 或 Windows（x64 或 ARM64），或 macOS（Intel 或 Apple 芯片）。
-- **移动端：**参见 [Android APK](./docs/android.zh-CN.md) 和 [iOS 应用包](./docs/ios.zh-CN.md) 的安装说明。iOS 包需签名后才能安装。各平台的应用能力并不完全相同。
-
-如果没有匹配的下载包，请参阅[从源码构建](#从源码构建)。
+- **桌面：**参见[构建与安装](./docs/desktop.zh-CN.md#构建与安装)。
+- **移动端：**按 [Android](./docs/android.zh-CN.md) 或 [iOS](./docs/ios.zh-CN.md) 的说明自行构建。iOS 包需签名后才能安装，各平台能力有所不同。
 
 每个桌面压缩包包含一个 Vista 可执行文件，自带服务、WebUI、CLI、原生窗口和托盘。双击 `vista`（Windows 上是 `vista.exe`，macOS 上打开 `Vista.app`）即可打开[桌面窗口](./docs/desktop.zh-CN.md)。托盘可用时关窗只隐藏，服务继续运行。
 
-如果发布说明注明 macOS 应用未经公证，请参阅 [macOS 上的首次启动](./docs/desktop.zh-CN.md#macos-上的首次启动)。
+自己构建的 macOS 应用如在首次打开时被系统拦截，请参阅 [macOS 上的首次启动](./docs/desktop.zh-CN.md#macos-上的首次启动)。
 
 | 命令 | 作用 |
 | --- | --- |
@@ -32,7 +30,7 @@ Vista 是带网页界面的通用型 AI 智能体。告诉它你要做什么，�
 
 macOS 上的命令行入口是 `Vista.app/Contents/MacOS/vista`。浏览器打不开时，`vista web` 仍会打印访问地址。桌面与浏览器入口默认将新服务绑定到回环地址；复用服务不改变现有监听地址。独立运行 `vista serve` 时默认监听所有 IPv4 网卡，可用 `VISTA_HOST` 限制监听地址。如需通过网络访问，请在部署环境或反向代理配置访问控制和 HTTPS。
 
-替换桌面可执行文件不会删除配置或历史。更换版本前请参阅[升级与备份说明](./docs/process-lifecycle.zh-CN.md#升级与恢复旧版本)。
+替换桌面可执行文件不会删除配置或历史。切换到其他构建前请参阅[升级与备份说明](./docs/process-lifecycle.zh-CN.md#升级与恢复旧版本)。
 
 发送第一条消息前，在设置里连接模型服务商。可用模型取决于连接的服务及账号。
 
@@ -49,7 +47,7 @@ make build
 ./bin/vista web
 ```
 
-`make build` 会构建并内嵌前端，版本号默认为 `dev`；发布版本使用 `make build VERSION=v0.1.0`。开发约束见 [AGENTS.md](./AGENTS.md)，构建检查与测试命令见[验证](./docs/testing.zh-CN.md)。
+`make build` 会构建并内嵌前端，默认标记为 `dev`。要复现一个已有构建，先执行 `git checkout --detach <完整提交哈希>`，再构建。反馈问题时提供「关于 Vista」中的源码提交，而不是本机构建标签。开发约束见 [AGENTS.md](./AGENTS.md)，测试命令见[验证](./docs/testing.zh-CN.md)。
 
 打开原生窗口所需的组件见[桌面运行要求](./docs/desktop.zh-CN.md#构建与安装)。
 

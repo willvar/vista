@@ -39,7 +39,7 @@ Fresh databases initialize the current complete base structure. One schema entry
 
 [Directory resolution](../internal/appdirs/dirs.go) uses `os.UserConfigDir()/vista`. The main `config.json`, static-credential `key.json`, global `AGENTS.md`, `skills/`, separate account authorization directories, and generated `omp-models.json`/`model-catalog-status.json` live at this root. SQLite, instance records, locks, logs and outputs live in `state/`; originals use the fixed local resource directory or the selected object backend, with metadata and staging remaining local. Generated model catalog files remain outside `state/` and are not user settings.
 
-`GET /api/status` exposes version, cached executable SHA-256, Go source revision/dirty state, and the server OS/version. `internal/buildinfo.Version` defaults to `dev`; the Makefile supplies release versions. No build timestamp is injected. The hash is calculated at startup and is not embedded back into the executable.
+`GET /api/status` exposes the build label `version`, source revision `sourceCommit`, dirty state `sourceModified`, executable SHA-256 `binaryHash`, and host OS. The label defaults to `dev`; use the commit to identify the source, not the build label. The hash is calculated at startup without injecting a build timestamp or writing back to the executable.
 
 ## Unified configuration storage
 

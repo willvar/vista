@@ -14,9 +14,9 @@ bash ios/smoke.sh
 make ios-app IOS_SDK=iphoneos
 ```
 
-For a versioned device build, pass e.g. `VERSION=v0.0.2 IOS_SDK=iphoneos` to `make ios-app`. The `.vista/ios/iphoneos/vista_v0.0.2_ios_arm64.ipa` contains `Payload/Vista.app` for iPhone and iPad (iOS 17.4 or later). Its bundle ID is `cn.willvar.vista`; the earlier preview has a different app identity and its private data is not automatically transferred.
+`make ios-app IOS_SDK=iphoneos` builds `.vista/ios/iphoneos/vista_dev_ios_arm64.ipa` for iPhone and iPad on iOS 17.4 or later, containing `Payload/Vista.app`. Record the full Git commit used to build it. Its bundle ID is `cn.willvar.vista`; the older preview has a different app identity and its private data does not transfer automatically.
 
-The IPA has no Apple distribution signature or provisioning profile. Verify the downloaded file against `SHA256SUMS` before importing it into a sideloading tool such as AltStore Classic or Sideloadly. Sign on your own computer for your device using your own Apple Account. For updates, use the same signing team and effective bundle ID; a free Personal Team normally requires refreshing every seven days. Do not send credentials to the project.
+The IPA has no Apple distribution signature or provisioning profile. Check it against the SHA-256 printed at build time before importing it into a sideloading tool such as AltStore Classic or Sideloadly. Sign it for your device with your own Apple Account. Keep the same team and effective bundle ID for updates; a free Personal Team normally requires refreshing the signature every seven days. Do not send credentials to the project.
 
 ## Runtime boundaries
 

@@ -10,16 +10,14 @@ Vista is a general-purpose AI agent with a web interface. Describe a goal and gi
 
 ## Getting started
 
-Check [GitHub Releases](https://github.com/willvar/vista/releases) for downloads and known limitations for your version.
+Vista is under development and is distributed as source code only. [Build from source](#build-from-source) to use it.
 
-- **Desktop:** Choose the download that matches your system: Linux or Windows (x64 or ARM64), or macOS (Intel or Apple silicon).
-- **Mobile:** See the [Android APK](./docs/android.md) and [iOS app package](./docs/ios.md) instructions. The iOS package requires signing before installation. App capabilities differ by platform.
-
-If no matching download is available, see [building from source](#build-from-source).
+- **Desktop:** See [build and install](./docs/desktop.md#build-and-install).
+- **Mobile:** Follow the [Android](./docs/android.md) or [iOS](./docs/ios.md) build instructions. The iOS package must be signed before installation. Capabilities differ by platform.
 
 Each desktop archive contains one Vista executable with the service, WebUI, CLI, native window and tray. Double-click `vista` (`vista.exe` on Windows, `Vista.app` on macOS) to open the [desktop window](./docs/desktop.md). With a tray available, closing the window hides it and leaves the service running.
 
-If the release notes say the macOS app is not notarized, see [first launch on macOS](./docs/desktop.md#first-launch-on-macos).
+If macOS blocks a build you made yourself, see [first launch on macOS](./docs/desktop.md#first-launch-on-macos).
 
 | Command | What it does |
 | --- | --- |
@@ -32,7 +30,7 @@ If the release notes say the macOS app is not notarized, see [first launch on ma
 
 On macOS, the command-line executable is `Vista.app/Contents/MacOS/vista`. If opening the browser fails, `vista web` still prints the address. Desktop and browser launches bind a new service to loopback by default; reusing a service keeps its listener. Standalone `vista serve` listens on all IPv4 interfaces by default; set `VISTA_HOST` to restrict the bind address. For network access, configure access control and HTTPS in your deployment or reverse proxy.
 
-Replacing the desktop executable does not delete the configuration or history. Follow the [upgrade and backup instructions](./docs/process-lifecycle.md#upgrading-and-restoring-an-older-version) before changing versions.
+Replacing the desktop executable does not delete the configuration or history. Follow the [upgrade and backup instructions](./docs/process-lifecycle.md#upgrading-and-restoring-an-older-version) before switching builds.
 
 Connect a model provider in Settings before sending the first message. Supported models depend on the connected service and account.
 
@@ -49,7 +47,7 @@ make build
 ./bin/vista web
 ```
 
-`make build` builds and embeds the frontend with version `dev`; use `make build VERSION=v0.1.0` for a release version. Development rules are in [AGENTS.md](./AGENTS.md); build checks and test commands are in [verification](./docs/testing.md).
+`make build` builds and embeds the frontend and labels the build `dev`. To reproduce a build, use `git checkout --detach <full-commit-sha>` before building. When reporting an issue, use the source commit shown in About Vista rather than a local build label. See [AGENTS.md](./AGENTS.md) for development rules and [verification](./docs/testing.md) for test commands.
 
 See the [desktop runtime requirements](./docs/desktop.md#build-and-install) for opening the native window.
 

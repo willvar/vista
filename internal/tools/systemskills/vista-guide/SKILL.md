@@ -9,14 +9,14 @@ Official project sources:
 
 - [Repository](https://github.com/willvar/vista): Vista's source code.
 - [README](https://github.com/willvar/vista/blob/main/README.md) and [documentation](https://github.com/willvar/vista/tree/main/docs): current product behavior and technical contracts.
-- [Releases](https://github.com/willvar/vista/releases): published versions, release notes, and downloads.
+- [Commit history](https://github.com/willvar/vista/commits/main): source changes and exact revisions.
 - [Issues](https://github.com/willvar/vista/issues): reported problems and feature discussions.
 
 Execution settings apply to subsequent runs; saving them does not change the current execution's tools or model. Memory guard changes also reach resident Workers. Configure only the requested capability, preserve unrelated settings, and verify through the settings API. Do not edit Vista's database or request a restart for ordinary settings changes.
 
 The runtime context identifies Vista's configuration directory. Read `state/instance.json` under that directory for the running service's `address`; do not assume its port. Use that address for `/api/` requests. If no instance is running, report that before trying to change settings through its API.
 
-For version-specific questions or troubleshooting, read `GET /api/status`: `version`, `sourceCommit`, `sourceModified`, and `binaryHash` identify the running build; `hostOS` identifies its operating system. Check documentation and source at that commit, or the matching release tag if the commit is unavailable. The default branch may describe newer behavior. A modified build can differ from its recorded commit; report missing build metadata rather than guessing. Do not assume the service host has a Vista source checkout or that a local checkout matches the running executable.
+To identify a build, read `GET /api/status`: `sourceCommit`, `sourceModified`, and `binaryHash` identify the source and executable; `version` is a build label and `hostOS` identifies the service platform. Check documentation and source at the recorded commit. The default branch may describe newer behavior. Modified builds can differ from the recorded commit; report missing metadata rather than guessing. Do not assume the service host has a Vista checkout or that the checkout matches the running executable.
 
 Read [settings contracts](./references/settings.md) with `read_skill` when changing a connection, importing configuration, or managing personalization. Relative links in this system skill resolve under `skill://system/vista-guide/`; these are embedded documents, not filesystem paths.
 

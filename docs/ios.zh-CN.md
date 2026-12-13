@@ -14,9 +14,9 @@ bash ios/smoke.sh
 make ios-app IOS_SDK=iphoneos
 ```
 
-构建指定版本的真机包时，可向 `make ios-app` 传入 `VERSION=v0.0.2 IOS_SDK=iphoneos`。生成的 `.vista/ios/iphoneos/vista_v0.0.2_ios_arm64.ipa` 内含 `Payload/Vista.app`，适用于 iOS 17.4 及以上的 iPhone 和 iPad。应用标识为 `cn.willvar.vista`；先前预览版属于另一应用，其私有数据不会自动迁移。
+`make ios-app IOS_SDK=iphoneos` 在 `.vista/ios/iphoneos/vista_dev_ios_arm64.ipa` 生成适用于 iOS 17.4 及以上的 iPhone 和 iPad 真机包，内含 `Payload/Vista.app`。记录用于构建的完整 Git 提交。应用标识为 `cn.willvar.vista`；旧预览版属于另一应用，私有数据不会自动迁移。
 
-IPA 不带 Apple 分发签名或描述文件。先用 `SHA256SUMS` 核对下载的原件，再将它导入 AltStore Classic、Sideloadly 等侧载工具，在自己的电脑上用自己的 Apple 账号为设备签名。后续更新请保持相同的签名团队和实际应用标识；免费个人团队通常每七天需要刷新一次。不要向项目提供账号凭据。
+自己构建的 IPA 不含 Apple 分发签名或描述文件。用构建时输出的 SHA-256 核对文件，再导入 AltStore Classic 或 Sideloadly 等工具，用自己的 Apple 账号为设备签名。更新时保持同一签名团队和实际应用标识；免费的个人团队通常每七天需要刷新签名。不要向项目提供账号凭据。
 
 ## 运行边界
 

@@ -14,9 +14,11 @@ Vista 使用设备上的 Android System WebView，不内置浏览器引擎。最
 make android-apk
 ```
 
-大多数手机和平板安装发布页的 `android_arm64.apk`；只有 x86-64 设备或模拟器选 `android_amd64.apk`。两者都是独立安装包，最低 Android 11，使用相同应用标识 `cn.willvar.vista` 和正式签名身份。旧 `io.github.willvar.vista` 预览属于不同应用，安装新版不会迁移或删除旧数据。不要在同一设备上同时启动二者的本地服务。
+`make android-apk` 在 `.vista/android/dev/` 生成两份开发签名 APK。大多数手机和平板选 ARM64 包；仅 x86-64 设备或模拟器选 AMD64 包。两份包均适用于 Android 11 及更高版本，应用标识为 `cn.willvar.vista`。
 
-源码构建时，`make android-apk` 在 `.vista/android/dev/` 生成两份开发签名包。指定版本（例如 `make android-apk VERSION=v0.0.2`）只在 `.vista/android/unsigned/` 输出已对齐的**待签名输入**。正式包另外用 v2、v3 和 v3.2 签名；Android 11–16 做经典验签，Android 17 及以上支持混合签名。请用 `SHA256SUMS` 和[公开证书指纹](../scripts/ci_mobile.py)核对下载。开发签名安装不能用正式密钥直接覆盖升级。
+请保留本机开发签名密钥。不同签名的 APK 不能直接替换已有应用。旧 `io.github.willvar.vista` 应用有独立标识，私有数据不会自动迁移。不要在同一设备上同时运行占用同一端口的实例。
+
+为复现 APK，记录用于构建的完整 Git 提交。若给 `VERSION` 指定平台接受的数字版本，工具在 `.vista/android/unsigned/` 输出待签名的 APK；这是包元数据，不是源码提交标识。
 
 ## 运行边界
 

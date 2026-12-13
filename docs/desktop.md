@@ -6,7 +6,7 @@ The `vista` executable includes the local service, WebUI, CLI, and Wails desktop
 
 ## Build and install
 
-`make build` builds `bin/vista` (Windows: `bin/vista.exe`); `make package` creates one archive. Both use Python 3. The desktop release executables use `CGO_ENABLED=0`. macOS packages place the executable at `Vista.app/Contents/MacOS/vista`.
+`make build` builds `bin/vista` (Windows: `bin/vista.exe`); `make package` creates one archive. Both use Python 3. The desktop executables use `CGO_ENABLED=0`. macOS packages place the executable at `Vista.app/Contents/MacOS/vista`.
 
 On Windows 11 24H2 and later, opening Vista from Explorer does not allocate a console. Earlier Windows versions may briefly show one. The same `vista.exe` still works as a console application when invoked from a terminal.
 
@@ -33,7 +33,7 @@ After the executable changes, the new tray waits for the old desktop instance to
 
 ## First launch on macOS
 
-Release notes identify downloads that are signed ad hoc and not notarized by Apple. macOS may block these apps on first launch. If you downloaded Vista from its official release page and verified the archive against `SHA256SUMS`, follow [Apple's instructions to allow this app](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security → Open Anyway**. Do not change the system-wide security policy. Managed Macs may not offer this option.
+A locally built `Vista.app` is not notarized by Apple. If macOS blocks it on first launch, confirm that you built it from source you trust, then follow [Apple’s instructions to allow this app](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security → Open Anyway**. Do not change the system-wide security policy. Managed Macs may not offer this option.
 
 ## Window and service lifetime
 
@@ -45,7 +45,7 @@ Open `vista` without a command to show the window, or `vista web` to open the br
 
 - The tray represents the running local service, not the window. Closing the window does not stop the service. Click the icon to reopen the window; the icon goes away when the service exits.
 - **Restart** and **Stop Vista Service** require confirmation. The tray does not control an instance built from another executable.
-- In the desktop app only, **Settings → General → Startup and running** contains **Launch Vista at login** (off by default). It starts the service without opening a window. Linux release archives do not install an application-menu entry; enabling login startup creates a user-owned autostart entry only.
+- In the desktop app only, **Settings → General → Startup and running** contains **Launch Vista at login** (off by default). It starts the service without opening a window. Linux archives do not install an application-menu entry; enabling login startup creates a user-owned autostart entry only.
 
 Clicked external HTTP(S) links open in the system browser. The native window keeps the local service in its own WebView. Browser and WebView preferences remain separate. The **Host OS** in About describes the service's system, while **Runtime environment** describes the current client.
 

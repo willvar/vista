@@ -10,7 +10,7 @@ Scores describe the recorded model, services, and test conditions.
 
 | Date | Vista | Connection | Model | Effort | Coverage | Passed | Accuracy | Answer exposure |
 | --- | --- | --- | --- | --- | --- | ---: | ---: | --- |
-| [2026-12-12](#2026-12-12) | [Vista v0.0.2](https://github.com/willvar/vista/releases/tag/v0.0.2) | Custom Responses | `gpt-6.3-astra` | `low` | Full validation set | 138/165 | 83.64% | 4 passes flagged for review |
+| [2026-12-12](#2026-12-12) | [965689b2a527](https://github.com/willvar/vista/commit/965689b2a52773c5b9b74287c23fde356c0d1a18) | Custom Responses | `gpt-6.3-astra` | `low` | Full validation set | 138/165 | 83.64% | 4 passes flagged for review |
 
 ## 2026-12-12
 
@@ -34,4 +34,4 @@ Including unsuccessful trials, this amounts to 51.5 s and approximately 57,786 r
 Usage is incomplete for timed-out requests; total cost is unknown.
 Harbor 0.24.0 ran one trial at a time, one attempt per trial, without retries.
 The adapter selected the unique discovered model by exact ID rather than relying on an empty default. The executable, tasks, and verifiers were unchanged.
-Linux x64 release executable SHA-256: `449a363b9a0831d88c0c26a0a23821206f083b3c6218a887ccd8b1e9b685e5a7`.
+Tested Linux x64 executable SHA-256: `449a363b9a0831d88c0c26a0a23821206f083b3c6218a887ccd8b1e9b685e5a7`.

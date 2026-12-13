@@ -39,7 +39,7 @@ SQLite 继续作为单主机的持久化存储。普通 CRUD 与参数化的复�
 
 [目录解析](../internal/appdirs/dirs.go)使用 `os.UserConfigDir()/vista`。主配置 `config.json`、静态凭据文件 `key.json`、全局 `AGENTS.md`、`skills/`、独立的账号授权目录，以及生成的 `omp-models.json`／`model-catalog-status.json` 位于该根目录。SQLite、实例记录、锁、日志和输出位于 `state/`；原件可在本地资源目录或选定的对象存储后端，元数据和暂存仍在本地。生成的模型目录文件仍不在 `state/` 内，也不属于用户设置。
 
-`GET /api/status` 提供版本、缓存的可执行文件 SHA-256、Go 源码提交及 dirty 状态、服务所在系统及版本。`internal/buildinfo.Version` 默认为 `dev`，Makefile 可指定发布版本。不注入构建时间，二进制哈希在启动时计算，不回写可执行文件。
+`GET /api/status` 提供构建标签 `version`、源码提交 `sourceCommit`、修改状态 `sourceModified`、可执行文件 SHA-256（`binaryHash`）及服务所在系统。默认标签为 `dev`；按提交识别源码，`version` 不作为发布标识。二进制哈希在启动时计算，不注入构建时间或回写可执行文件。
 
 ## 统一配置存储
 

@@ -102,9 +102,9 @@ Login, token exchange, and channel-specific identities do not use that setting. 
 
 `GET /api/user-agent` returns the saved selection, available presets, and resolved header. `PUT` validates and saves the selection atomically; it does not modify requests already in progress.
 
-Release builds (`make build VERSION=v0.1.0`) first run [the version updater](../scripts/update_user_agents.mjs). It fetches `latest` metadata from the eight clients' official npm packages, accepts stable versions only, and generates [the bundled version constants](../internal/useragent/versions_generated.go). Failed lookups, invalid metadata, prereleases, or downgrades leave the whole snapshot unchanged and stop the build. The updater changes versions, not UA formats, and does not install or run the clients.
+Builds with a non-`dev` `VERSION` first run [the version updater](../scripts/update_user_agents.mjs). It fetches `latest` metadata from the eight clients' official npm packages, accepts stable versions only, and generates [the bundled version constants](../internal/useragent/versions_generated.go). Failed lookups, invalid metadata, prereleases, or downgrades leave the whole snapshot unchanged and stop the build. The updater changes versions, not UA formats, and does not install or run the clients.
 
-`make update-ua` refreshes the snapshot separately; `node scripts/update_user_agents.mjs --check` checks upstream versions without writing. Normal `dev` builds use the existing snapshot without fetching UA metadata. After saving a release snapshot, `make build VERSION=v0.1.0 UPDATE_UA=0` reuses it for reproducible or multiple-platform rebuilds. Generated output has no timestamp and is not rewritten when unchanged.
+`make update-ua` refreshes the snapshot separately; `node scripts/update_user_agents.mjs --check` checks upstream versions without writing. Normal `dev` builds use the existing snapshot without fetching UA metadata. Use `UPDATE_UA=0` to keep the checked-in snapshot when rebuilding the same source commit. Generated output has no timestamp and is not rewritten when unchanged.
 
 ## Built-in integrations
 

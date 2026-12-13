@@ -14,9 +14,11 @@ On a Linux x86-64 build host, install the [usual Vista build prerequisites](../R
 make android-apk
 ```
 
-Install the `android_arm64.apk` release file on most phones and tablets; use `android_amd64.apk` only on x86-64 devices or emulators. Each is a standalone APK for Android 11 or later. Both use `cn.willvar.vista` and the same release identity. The former `io.github.willvar.vista` preview is a different app; installing the release does not migrate or delete its data. Do not run both local services on the same port at once.
+`make android-apk` creates two development-signed APKs in `.vista/android/dev/`. Use the ARM64 output for most phones and tablets and the AMD64 output only for x86-64 devices or emulators. Both support Android 11 or later and use the `cn.willvar.vista` application ID.
 
-For source builds, `make android-apk` creates two development-signed packages under `.vista/android/dev/`. A versioned build, such as `make android-apk VERSION=v0.0.2`, instead writes aligned **unsigned inputs** under `.vista/android/unsigned/`. Official packages are signed separately with APK Signature Schemes v2, v3, and v3.2. Android 11–16 use classical verification; Android 17 and later can verify the hybrid signature. Check the downloaded package against `SHA256SUMS` and the [public signing fingerprints](../scripts/ci_mobile.py). A development-signed installation cannot be upgraded in place with the official key.
+Keep the same development signing key for in-place updates. Android will not replace an installed package with one signed by a different key. The older `io.github.willvar.vista` app has a different identity; its private data does not transfer automatically. Do not run two instances that use the same port on one device.
+
+Record the full Git commit used to build the APK. Supplying a platform-compatible numeric `VERSION` instead writes unsigned APKs to `.vista/android/unsigned/`; that field is package metadata, not source identity.
 
 ## Runtime boundaries
 

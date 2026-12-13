@@ -102,9 +102,9 @@ models.dev 的输入／输出模态和专用类别独立于对话协议准入。
 
 `GET /api/user-agent` 返回保存的选项、可用预设及解析后的请求头；`PUT` 校验后原子保存，不修改正在进行的请求。
 
-正式版本构建（`make build VERSION=v0.1.0`）会先运行[版本同步脚本](../scripts/update_user_agents.mjs)，从八个客户端的官方 npm 包获取 `latest` 元数据，只接受稳定版本，并生成[内置版本常量](../internal/useragent/versions_generated.go)。获取失败、元数据无效、预发布版本或版本倒退时，保留整份现有快照并中止构建。脚本只更新版本号，不修改 UA 格式，也不安装或运行这些客户端。
+使用非 `dev` 的 `VERSION` 构建时会先运行[版本同步脚本](../scripts/update_user_agents.mjs)，从八个客户端的官方 npm 包获取 `latest` 元数据，只接受稳定版本，并生成[内置版本常量](../internal/useragent/versions_generated.go)。获取失败、元数据无效、预发布版本或版本倒退时，保留整份现有快照并中止构建。脚本只更新版本号，不修改 UA 格式，也不安装或运行这些客户端。
 
-`make update-ua` 可单独刷新快照；`node scripts/update_user_agents.mjs --check` 只检查上游版本，不写入文件。普通 `dev` 构建复用现有快照，不获取 UA 元数据。保存发布快照后，可用 `make build VERSION=v0.1.0 UPDATE_UA=0` 复用它进行可复现或多平台重建。生成文件不含时间戳，内容不变时不重写。
+`make update-ua` 可单独刷新快照；`node scripts/update_user_agents.mjs --check` 只检查上游版本，不写入文件。普通 `dev` 构建复用现有快照，不获取 UA 元数据。要按同一源码提交复现构建，可设置 `UPDATE_UA=0` 复用已提交的快照。生成文件不含时间戳，内容不变时不重写。
 
 ## 内置集成
 
