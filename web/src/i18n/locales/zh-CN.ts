@@ -945,6 +945,7 @@ export default {
   "traceOpList": "查看文件",
   "traceOpSearch": "搜索",
   "traceOpDelegate": "委派子会话",
+  "traceDelegateTarget": "委派{agent}",
   "traceOpAwaitAgent": "等待子会话结果",
   "traceOpCancelAgent": "取消子会话",
   "traceOpFetch": "读取网页",

@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Artifact, ImageRef, Job, Message, ModelResultView, RunOverview, Session, StreamEvent } from '@vista/client'
 import { coreSnapshot } from './conversation-fixture'
 import { scrollConversationTo, scrollToConversationEntry, scrollToMessage } from './conversation-scroll'
-import { buildRunTrace } from '../src/state/runTrace'
+import { buildRunTrace, projectTraceActivity } from '../src/state/runTrace'
 import { controlAssets, startFrontend, startSourceFrontend } from './frontend-server'
 const replaySources = new WeakMap<Page, StreamEvent[]>()
 
@@ -789,12 +789,12 @@ test('child failures and each retry reason remain readable without debug mode af
   const messages = [user]
   const fixture = await mockExecution(page, mockOrigin, source, { messages })
   const trace = page.locator(`.run-trace[data-run-id="${runId}"]`)
-  await expect(trace.locator('.trace-agent-purpose')).toHaveText(children.title)
+  await expect(trace.locator('[data-delegated-task-id="child"] .ui-thought-chain-node-header')).toContainText(children.title)
   const reason = 'Model HTTP 401: synthetic child request rejected.'
   fixture.append('agent_task', { taskId: 'child', task: { ...children, status: 'failed' } })
   fixture.append('runtime_event', { kind: 'agent', status: 'failed', sourceId: 'child', recipient: 'main', content: reason })
   const child = trace.locator('[data-task-id="child"]')
-  await expect(child.locator('.trace-agent-status')).toHaveText('Execution error')
+  await expect(child.locator('.ui-thought-chain-node-title')).toHaveText('Execution error')
   await expect(child.locator('.trace-agent-error')).toHaveText(reason)
   const first = 'Model HTTP 502: the first upstream failure.'
   const second = 'Model HTTP 503: a different upstream failure.'
@@ -835,7 +835,7 @@ async function settledHeight(node: Locator) {
 // Seek through the same continuous scrollbar a user can drag. Event sequence
 // identifies the target; no product-only jump/debug API is introduced for tests.
 async function scrollToTraceStep(page: Page, task: Locator, runId: string, key: string, from: 'start' | 'end' = 'start') {
-  const target = buildRunTrace(replaySources.get(page) || [], { runId, active: true }).nodes.find(node => node.key === key)
+  const target = projectTraceActivity(buildRunTrace(replaySources.get(page) || [], { runId, active: true }), runId).find(node => node.key === key)
   expect(target, `Fixture contains step ${key}`).toBeTruthy()
   const title = nodeTitle(task, runId, key)
   await scrollToConversationEntry(page, `[id="trace-${runId}-0-${encodeURIComponent(key)}"]`, target!.sequence, from)
@@ -872,7 +872,7 @@ for (const theme of ['light', 'dark']) test(`execution messages appear without o
   const fixture = await mockExecution(page, mockOrigin, independentWindowEvents())
   fixture.append('model_request', { taskId: 'main', turn: 5, provider: 'openai-chat', id: 'gpt-6-astra' })
   const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
-  await expect(trace.locator('.trace-steps')).toHaveAttribute('data-step-count', '24')
+  await expect(trace.locator('.trace-steps')).toHaveAttribute('data-step-count', '27')
   await expect(trace.locator('.ui-think, [data-part="trigger"]')).toHaveCount(0)
   await expect(trace.locator('pre.trace-output')).toHaveCount(0)
   await expect.poll(() => trace.locator('button.ui-thought-chain-node-header[aria-expanded="false"]').count()).toBeGreaterThan(0)
@@ -1194,7 +1194,7 @@ nativeScrollbarTest.describe('native conversation scrollbar', () => {
 test('interleaved main and child activity stays ordered and does not disturb earlier reading', async ({ page, mockOrigin }, testInfo) => {
   const fixture = await mockExecution(page, mockOrigin, independentWindowEvents())
   const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
-  await expect(trace.locator('.trace-steps')).toHaveAttribute('data-step-count', '24')
+  await expect(trace.locator('.trace-steps')).toHaveAttribute('data-step-count', '27')
   const first = await scrollToTraceStep(page, trace, fixture.runId, 'tool/child-a/child-a-1')
   await trace.dispatchEvent('click')
   const top = (await first.boundingBox())!.y
@@ -1202,8 +1202,8 @@ test('interleaved main and child activity stays ordered and does not disturb ear
   for (const [index, taskId] of ['main', 'child-a', 'main', 'child-b'].entries()) {
     fixture.append('tool', { taskId, status: 'succeeded', tool: { callId: `interleaved-${index}`, name: 'read_file', summary: `src/${index}.ts` }, content: JSON.stringify({ content: `Live content ${index}` }) })
   }
-  await expect(trace.locator('.trace-steps')).toHaveAttribute('data-step-count', '28')
-  expect(await trace.locator('.trace-step-row').count()).toBeLessThanOrEqual(28)
+  await expect(trace.locator('.trace-steps')).toHaveAttribute('data-step-count', '31')
+  expect(await trace.locator('.trace-step-row').count()).toBeLessThanOrEqual(31)
   await expect(trace.locator('pre.trace-output')).toHaveCount(0)
   fixture.append('model_request', { taskId: 'main', turn: 5, provider: 'openai-chat', id: 'gpt-6-astra' })
   await expect(page.locator('.conversation-execution time')).toHaveAttribute('datetime', fixture.events.at(-1)!.createdAt!)
@@ -2488,7 +2488,7 @@ test('stopping a run keeps internal plans out of the UI before and after reload 
   await expect(trace).toHaveAttribute('data-run-status','canceled')
   await expect(page.locator('.checklist-trigger, .conversation-checklist, [data-checklist-summary]')).toHaveCount(0)
   await scrollToTraceStep(page, trace, runId, 'tool/main/read-main')
-  await expect(trace.locator('.trace-step-row')).toHaveCount(4)
+  await expect(trace.locator('.trace-steps')).toHaveAttribute('data-step-count', '7')
   if(pass===0) await page.reload()
  }
  expect(fixture.events.find(e=>e.kind==='checklist')!.data.items).toEqual(initialChecklist)
@@ -2513,41 +2513,83 @@ test('new runs keep earlier and current internal plans out of chat and tool deta
  expect(fixture.unexpected).toEqual([])
 })
 
-test('child messages retain their stable identities, full assignments and delegation @responsive', async ({ page, mockOrigin }, testInfo) => {
+test('child messages keep inline identities and full assignments in the delegation rows @responsive', async ({ page, mockOrigin }, testInfo) => {
   const fixture = await mockExecution(page, mockOrigin, agentIdentityEvents())
   const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
-  await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/read-main')
-  await expect(trace.locator('.trace-step-row')).toHaveCount(4)
-  expect(await trace.locator('.trace-step-row').evaluateAll(rows => rows.map(row => row.getAttribute('data-task-id')))).toEqual(['main', 'child-a', 'child-b', 'grandchild-a'])
+  const main = await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/read-main')
+  await expect(stepNode(main).locator('.trace-agent-role')).toHaveCount(0)
   const identities = [
-    { id: 'child-a', number: 1, depth: 1, parent: 'Main session' },
-    { id: 'child-b', number: 2, depth: 1, parent: 'Main session' },
-    { id: 'grandchild-a', number: 3, depth: 2, parent: 'Child session 1' },
+    { id: 'child-a', number: 1, parent: 'Main session' },
+    { id: 'child-b', number: 2, parent: 'Main session' },
+    { id: 'grandchild-a', number: 3, parent: 'Child session 1' },
   ]
-  for (const identity of identities) {
-    const row = trace.locator(`.trace-step-row[data-task-id="${identity.id}"]`)
-    const heading = row.locator('.trace-agent-message-heading')
-    await expect(heading).toHaveAttribute('data-agent-number', String(identity.number))
-    await expect(heading).toHaveAttribute('data-agent-depth', String(identity.depth))
-    await expect(heading.locator('.trace-agent-role')).toHaveText(`Child session ${identity.number}`)
-    await expect(heading.locator('.trace-agent-delegator')).toHaveText(`Delegated by ${identity.parent}`)
-    const assignment = heading.locator('.trace-agent-assignment')
-    await expect(assignment).not.toHaveAttribute('open', '')
-    await expect(assignment.locator('.ui-collapsible-trigger')).toContainText('Inspect the shared source folder')
-    await expect(assignment.locator('.trace-agent-purpose')).not.toBeVisible()
-    await assignment.locator('.ui-collapsible-trigger').click()
-    await expect(assignment.locator('.trace-agent-purpose')).toBeVisible()
+  for (const { id, number, parent } of identities) {
+    const assignment = trace.locator(`[data-delegated-task-id="${id}"]`)
+    await scrollToTraceStep(page, trace, fixture.runId, `assignment/${id}`)
+    const toggle = assignment.locator('.ui-thought-chain-node-header')
+    await expect(toggle).toContainText(`Delegate to Child session ${number}`)
+    await expect(toggle).toContainText('Inspect the shared source folder')
+    await expect(assignment.locator('.trace-agent-purpose')).toHaveCount(0)
+    await toggle.click()
+    await expect(assignment.locator('.ui-thought-chain-node-description')).toContainText(`Delegated by ${parent}`)
+    await expect(assignment.locator('.ui-thought-chain-node-description')).toContainText('gpt-6-astra')
     await expect(assignment.locator('.trace-agent-purpose')).toContainText('完整委派说明结束。')
-    await assignment.locator('.ui-collapsible-trigger').click()
-    await readFull(row.locator('.ui-thought-chain-node-header'))
-    await expect(row).toContainText(`Independent result from ${identity.id}.`)
+    await expect(toggle).not.toContainText('Inspect the shared source folder')
+    await toggle.click()
+    const tool = await scrollToTraceStep(page, trace, fixture.runId, `tool/${id}/read-${id}`, 'end')
+    const row = trace.locator(`[data-step-key="tool/${id}/read-${id}"]`)
+    await expect(row.locator('.ui-thought-chain-node-header .trace-agent-role')).toHaveText(`Child session ${number}`)
+    await expect(row.locator('.trace-agent-purpose')).toHaveCount(0)
+    await expect(row.locator(`[data-stop-task="${id}"]`)).toHaveCount(1)
+    if (id === 'grandchild-a') await expect(row.locator('.trace-agent-error')).toHaveText(`Independent result from ${id}.`)
+    await readFull(tool)
+    await expect(row).toContainText(`Independent result from ${id}.`)
+    await tool.click()
   }
-  await expect(trace.locator('.ui-think')).toHaveCount(0)
   await assertSessionTerminology(page)
-  await trace.locator('.trace-agent-message-heading').first().scrollIntoViewIfNeeded()
   await assertNoHorizontalOverflow(page)
   expect(fixture.unexpected).toEqual([])
   await page.screenshot({ path: testInfo.outputPath('inline-agent-identities.png'), animations: 'disabled' })
+})
+
+test('child report stays on its own completion row when earlier output is filled @responsive', async ({ page, mockOrigin }) => {
+  const runId = 'child-report', createdAt = '2026-01-01T12:00:00Z'
+  const task = { id: 'main/check', parentId: 'main', title: 'Check the routes' }
+  const text = 'Found one unregistered route. 检查完成。'
+  const path = `/sessions/execution-session/runs/${runId}/model-output?turn=2`
+  const tool = (callId: string, summary: string) => ({ status: 'succeeded', tool: { name: 'read_file', callId, summary }, content: '{}' })
+  const add = (sequence: number, kind: string, data: object): StreamEvent => ({ sequence, kind, createdAt, data: { runId, ...data } })
+  const fixture = await mockExecution(page, mockOrigin, [
+    add(1, 'message', { id: 'report-user', role: 'user', sequence: 1, content: 'Check the routes in parallel.', createdAt }),
+    add(2, 'agent_task', { taskId: task.id, task: { ...task, status: 'started' } }),
+    add(3, 'tool', { taskId: task.id, ...tool('routes', 'routes.ts') }),
+    add(4, 'tool', tool('app', 'app.ts')),
+    add(5, 'agent_task', { taskId: task.id, task: { ...task, status: 'succeeded', report: { runId, turn: 2, bytes: Buffer.byteLength(text) } } }),
+  ], { outputContents: { [path]: text } })
+  const trace = page.locator('.run-trace')
+  const result = trace.locator('[data-step-key="outcome/main/check"]')
+  await scrollToTraceStep(page, trace, runId, 'outcome/main/check', 'end')
+  await expect(result.locator('.trace-agent-role')).toHaveText('Child session 1')
+  await expect(result).toHaveAttribute('data-timeline-sequence', '5')
+  const toggle = result.locator('.ui-thought-chain-node-header')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(fixture.outputReads).toEqual([])
+  await toggle.click()
+  await expect(result.locator('.trace-report-body')).toHaveText(text)
+  expect(fixture.outputReads).toEqual([`${path}&full=1`])
+  await expect(result.locator('.trace-report')).toHaveCount(1)
+  // When a missing fragment becomes available, the already-open row keeps
+  // its identity and uses the resident text rather than showing two copies.
+  fixture.append('model_delta', { taskId: task.id, depth: 1, turn: 2, content: text })
+  await expect(result.locator('.trace-report')).toHaveCount(0)
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(trace.locator('.trace-report-body')).toHaveCount(1)
+  await expect(result).toHaveAttribute('data-timeline-sequence', '5')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(result.locator('.trace-report-body')).toHaveCount(0)
+  await assertNoHorizontalOverflow(page)
+  expect(fixture.unexpected).toEqual([])
 })
 
 test('expanding a legacy staged attachment never requests its bytes @responsive', async ({ page, mockOrigin }) => {
@@ -3312,10 +3354,10 @@ test('requested report loading shows Retry after failure and keeps the recovered
   const fixture = await mockExecution(page, mockOrigin, events, { outputContents: { [outputPath]: content }, outputFailures: { [outputPath]: 1 }, outputDelayMs: 700 })
   const trace = page.locator(`.run-trace[data-run-id="${runId}"]`)
   expect(fixture.outputReads).toEqual([])
-  expect(fixture.outputReads).toEqual([])
-  const child = trace.locator('.trace-task[data-task-id="report-child"]')
-  await child.getByRole('button', { name: 'Child session result', exact: true }).click()
-  await expect(child.locator('.trace-report').getByText('Child session result', { exact: true })).toBeVisible()
+  const child = trace.locator('[data-step-key="outcome/report-child"]')
+  const toggle = child.locator('.ui-thought-chain-node-header')
+  await expect(toggle).toContainText('Child session result')
+  await toggle.click()
   await expect(child.locator('.trace-output-loading')).toBeVisible()
   await expect(child.locator('.trace-output-load-error')).toBeVisible()
   const retry = child.getByRole('button', { name: 'Retry', exact: true })
@@ -3327,8 +3369,8 @@ test('requested report loading shows Retry after failure and keeps the recovered
   await expect(child.locator('.trace-output-load-error')).toHaveCount(0)
   await expect(retry).toHaveCount(0)
   expect(fixture.outputReads).toEqual([outputPath + '&full=1', outputPath + '&full=1'])
-  await child.getByRole('button', { name: 'Child session result', exact: true }).click()
-  await child.getByRole('button', { name: 'Child session result', exact: true }).click()
+  await toggle.click()
+  await toggle.click()
   await expect(child.locator('.trace-report-body')).toContainText('Recovered child report ending — 完整输出 ✅.')
   expect(fixture.outputReads).toHaveLength(2)
   expect(fixture.unexpected).toEqual([])

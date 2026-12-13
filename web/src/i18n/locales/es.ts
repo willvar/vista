@@ -945,6 +945,7 @@ export default {
   "traceOpList": "Explorar archivos",
   "traceOpSearch": "Buscar",
   "traceOpDelegate": "Delegar a sesión secundaria",
+  "traceDelegateTarget": "Delegar a {agent}",
   "traceOpAwaitAgent": "Esperar resultados de sesiones secundarias",
   "traceOpCancelAgent": "Cancelar sesión secundaria",
   "traceOpFetch": "Leer página web",

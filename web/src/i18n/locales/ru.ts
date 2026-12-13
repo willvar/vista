@@ -945,6 +945,7 @@ export default {
   "traceOpList": "Просмотреть файлы",
   "traceOpSearch": "Поиск",
   "traceOpDelegate": "Поручить дочерней сессии",
+  "traceDelegateTarget": "Делегировать: {agent}",
   "traceOpAwaitAgent": "Дождаться результатов дочерних сессий",
   "traceOpCancelAgent": "Отменить дочернюю сессию",
   "traceOpFetch": "Прочитать веб-страницу",

@@ -106,7 +106,7 @@ test.describe('persistent main output', () => {
       await page.screenshot({ path: testInfo.outputPath('persistent-main-text.png'), animations: 'disabled' })
       await expect(page.locator('.run-trace .trace-reasoning').first()).toHaveText('Private progress reasoning.')
       await expect(page.locator('.trace-reasoning button, .trace-reasoning .ui-thought-chain')).toHaveCount(0)
-      await expect(page.locator('.run-trace [data-task-id="main"] .trace-agent-identity')).toHaveCount(0)
+      await expect(page.locator('.run-trace [data-task-id="main"] .trace-agent-role')).toHaveCount(0)
       await expect(page.locator('.run-trace')).not.toContainText('Saved progress text.')
       await page.screenshot({ path: testInfo.outputPath('main-process-expanded.png'), animations: 'disabled' })
     } finally { release() }

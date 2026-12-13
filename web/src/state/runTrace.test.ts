@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { StreamEvent } from '@vista/client'
-import { buildRunTrace, buildTraceAgentHierarchy, projectToolOutput, reasoningDisplayText, toolOperationLabelKey, toolSummaryText, type RunTraceTask } from './runTrace.ts'
+import { buildRunTrace, buildTraceAgentHierarchy, projectToolOutput, projectTraceActivity, reasoningDisplayText, toolOperationLabelKey, toolSummaryText, type RunTraceTask } from './runTrace.ts'
 
 test('staged attachment tool results project metadata instead of a text body', () => {
   const legacy = { path: '/private/stage', hash: 'attachment', name: 'archive.zip', mediaType: 'application/zip' }
@@ -312,6 +312,36 @@ test('reasoning and text belong to actual sibling task identities, independently
   assert.equal(b.nodes[0]?.status, 'loading')
   assert.equal(a.report?.bytes, 999)
   assert.equal(a.lastSequence, 8)
+})
+
+test('child outcomes use the terminal event and replace only the exact report turn', () => {
+  const task = { id: 'main/routes', parentId: 'main', title: 'Read routes' }
+  const other = { id: 'main/config', parentId: 'main', title: 'Check configuration' }
+  const text = '找到一个未注册的路由。'
+  const tool = { callId: 'routes', name: 'delegate' }
+  const events = [
+    event(1, 'tool', { status: 'started', tool }),
+    event(2, 'agent_task', { task: { ...task, status: 'started' } }),
+    event(3, 'tool', { status: 'succeeded', tool, content: JSON.stringify({ taskId: task.id, status: 'running' }) }),
+    event(4, 'model_delta', { taskId: task.id, turn: 1, content: 'I will check the route table.' }),
+    event(5, 'model_delta', { taskId: task.id, turn: 2, content: text.slice(0, 3) }),
+    event(6, 'tool', { status: 'succeeded', tool: { name: 'read_file', callId: 'app' } }),
+    event(7, 'model_delta', { taskId: task.id, turn: 2, content: text.slice(3) }),
+    event(8, 'model_delta', { taskId: other.id, turn: 2, content: 'Different task, same turn number.' }),
+    event(9, 'agent_task', { task: { ...task, status: 'succeeded', report: { runId: 'run', turn: 2, bytes: Buffer.byteLength(text) } } }),
+    event(10, 'agent_task', { task: { ...other, status: 'failed' } }),
+    event(11, 'runtime_event', { kind: 'agent', status: 'failed', sourceId: other.id, content: 'Check failed.' }),
+  ]
+  const project = (records: StreamEvent[]) => projectTraceActivity(buildRunTrace(records, options), 'run')
+  assert.deepEqual(project(events).map(row => row.sequence), [1, 4, 6, 8, 9, 10])
+  const found = (records: StreamEvent[]) => project(records).find(row => row.key === 'outcome/main/routes')!
+  const partial = found(events.filter(record => record.sequence !== 5))
+  assert.equal(partial.reportComplete, false)
+  const full = found(events)
+  assert.equal(full.sequence, partial.sequence)
+  assert.equal(full.body, text)
+  assert.equal(full.reportComplete, true)
+  assert.equal(project(events).at(-1)?.error, 'Check failed.')
 })
 
 test('a child return and later unrelated successes never resolve failures or complete checklist items', () => {

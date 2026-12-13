@@ -945,6 +945,7 @@ export default {
   "traceOpList": "Dateien durchsuchen",
   "traceOpSearch": "Suchen",
   "traceOpDelegate": "An Untersitzung delegieren",
+  "traceDelegateTarget": "An {agent} delegieren",
   "traceOpAwaitAgent": "Auf Ergebnisse von Untersitzungen warten",
   "traceOpCancelAgent": "Untersitzung abbrechen",
   "traceOpFetch": "Webseite lesen",

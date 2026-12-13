@@ -535,13 +535,10 @@ onUnmounted(() => {
             :after="source.segment.after"
             :through="source.segment.through"
             :has-reply="source.segment.hasReply"
-            :status="agentStatus"
             :before="Math.max(source.message?.sequence ?? 0, lastEvent) + 1"
             :first="source.segment.firstSequence ?? firstRunSequence(source.segment.runId)"
             :reply-turns="source.replyTurns"
             :model-results="source.modelResults"
-            :started-at="source.segment.startedAt"
-            :model-name="source.message ? runModelName(source.message) : undefined"
             @inspect="scrolling.inspect"
           >
             <template #tool-output="{ node, expanded }">

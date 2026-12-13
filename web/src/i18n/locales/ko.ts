@@ -945,6 +945,7 @@ export default {
   "traceOpList": "파일 탐색",
   "traceOpSearch": "검색",
   "traceOpDelegate": "하위 세션에 위임",
+  "traceDelegateTarget": "{agent}에 위임",
   "traceOpAwaitAgent": "하위 세션 결과 대기",
   "traceOpCancelAgent": "하위 세션 취소",
   "traceOpFetch": "웹페이지 읽기",

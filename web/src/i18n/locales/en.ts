@@ -942,6 +942,7 @@ export default {
   "traceOpList": "Browse files",
   "traceOpSearch": "Search",
   "traceOpDelegate": "Delegate to child session",
+  "traceDelegateTarget": "Delegate to {agent}",
   "traceOpAwaitAgent": "Wait for child session results",
   "traceOpCancelAgent": "Cancel child session",
   "traceOpFetch": "Read webpage",

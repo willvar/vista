@@ -8,31 +8,29 @@ import TraceStep from './TraceStep.vue'
 import TimelineItem from './TimelineItem.vue'
 
 const props = defineProps<{
-  items: Node[]; expandedKeys: string[]; layout: Record<string, TimelineLayout>; paused: boolean
+  items: Node[]; sessionId: string; open: Record<string, boolean>; layout: Record<string, TimelineLayout>; paused: boolean
   nodeLoading: Record<number, boolean>; nodeFailure: Record<number, string>; nodeId: (key: string) => string
 }>()
-const emit = defineEmits<{ expand: [keys: string[]]; retry: [node: RunTraceNode]; measure: [element: Element | null] }>()
+const emit = defineEmits<{ expand: [node: RunTraceNode, open: boolean]; retry: [node: RunTraceNode]; measure: [element: Element | null] }>()
 const { statusLabel } = useWorkspace()
 const rows = computed(() => props.items.flatMap((item, index) => props.layout[item.key] ? [{ item, index, layout: props.layout[item.key]! }] : []))
-function expandRow(item: Node, keys: string[]) {
-  const remaining = props.expandedKeys.filter(key => key !== item.key)
-  emit('expand', keys.includes(item.key) ? [...remaining, item.key] : remaining)
-}
+const expanded = (item: Node) => props.open[item.key] ?? !!item.reportComplete
 </script>
 
 <template>
   <div class="trace-steps" :data-step-count="items.length">
     <TimelineItem v-for="row in rows" :key="row.item.key" :layout="row.layout" :paused="paused" @measure="element => emit('measure', element)"
       class="timeline-row trace-step-row trace-task trace-task-group" :class="{ 'trace-step-last': row.index === items.length - 1 }"
-      :preview="row.layout.seeking ? [row.item.title, row.item.eventData.status && statusLabel(row.item.eventData.status)].filter(Boolean).join(' · ') : undefined"
-      :data-step-key="row.item.key" :data-timeline-sequence="row.item.sequence" :data-timeline-expanded="expandedKeys.includes(row.item.key) || undefined"
-      :data-task-id="row.item.taskId" :data-agent-role="row.item.taskId === 'main' ? 'main' : 'subagent'">
-        <slot name="before-step" :node="row.item" :index="row.index" />
-        <TraceStep :item="row.item" :expanded="expandedKeys.includes(row.item.key)" :loading="!!nodeLoading[row.item.lastSequence]" :failure="nodeFailure[row.item.lastSequence]" :node-id="nodeId"
-          @expand="keys => expandRow(row.item, keys)" @retry="node => emit('retry', node)">
+      :preview="row.layout.seeking ? [row.item.ownerLabel, row.item.title, row.item.kind !== 'outcome' && row.item.eventData.status && statusLabel(row.item.eventData.status)].filter(Boolean).join(' · ') : undefined"
+      :data-step-key="row.item.key" :data-timeline-sequence="row.item.sequence" :data-timeline-expanded="expanded(row.item) || undefined"
+      :data-task-id="row.item.taskId" :data-agent-role="row.item.ownerLabel ? 'subagent' : 'main'" :data-delegated-task-id="row.item.delegatedTaskId"
+      :data-task-status="row.item.kind === 'outcome' ? row.item.eventData.status : undefined">
+        <TraceStep :item="row.item" :session-id="sessionId" :expanded="expanded(row.item)" :loading="!!nodeLoading[row.item.lastSequence]" :failure="nodeFailure[row.item.lastSequence]" :node-id="nodeId"
+          @expand="open => emit('expand', row.item, open)" @retry="node => emit('retry', node)">
+          <template #actions><slot name="actions" :node="row.item" /></template>
           <template #tool-output="{ node, expanded }"><slot name="tool-output" :node="node" :expanded="expanded" /></template>
         </TraceStep>
-        <slot name="after-step" :node="row.item" />
+        <slot name="errors" :node="row.item" />
     </TimelineItem>
   </div>
 </template>

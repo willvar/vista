@@ -945,6 +945,7 @@ export default {
   "traceOpList": "ファイルを一覧表示",
   "traceOpSearch": "検索",
   "traceOpDelegate": "子セッションに委任",
+  "traceDelegateTarget": "{agent} に委任",
   "traceOpAwaitAgent": "子セッションの結果を待つ",
   "traceOpCancelAgent": "子セッションをキャンセル",
   "traceOpFetch": "ウェブページを読む",
