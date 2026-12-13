@@ -37,14 +37,16 @@ Full reset removes local metadata and keys, not remote objects. Plan any backup 
 
 ## Capacity and reservations
 
-Use **Settings → Storage → Change capacity** for the current destination. The amount is in MiB (1 MiB = 1,048,576 bytes).
-Setting local capacity writes a reusable data file in `state/resource-pool/` and transfers existing originals into it after verification. First-time setup needs room for the new pool alongside the old originals. Before setup, the existing `state/resources/` layout remains readable and writable; starting Vista does not allocate a pool.
-The amount is for original bytes, not the total space used by Vista. Indexes, temporary files, databases and the emergency reserve require additional space.
+Use **Settings → Storage → Change limit** for the current destination. Enter the limit in MiB (1 MiB = 1,048,576 bytes).
+**No limit** means Vista does not cap the stored originals. Actual space is still limited by available disk space or by the storage service and local staging space. The page shows remaining quota only when there is a limit.
+The first local limit preallocates a reusable data file in `state/resource-pool/` and transfers existing originals into it after verification. This needs room for the new pool alongside the old originals. You can resize the pool but cannot remove the local limit in settings.
+Without a local limit, Vista reads and writes the existing `state/resources/` layout without preallocating a pool.
+The limit covers original bytes, not the total space used by Vista. Indexes, temporary files, databases and the emergency reserve require additional space.
 The local safe-close target is 16 MiB plus 8 MiB per configured concurrent execution. A physical disk-full error can release this reserve for checkpointing and cleanup. New uploads may have to wait for space to replenish it.
 These files are not an exclusive disk volume. Other applications, snapshots and copy-on-write can still prevent writes.
 
-For DOFS, `0` means no Vista quota. The provider's own limits and local staging requirements still apply.
-Available capacity subtracts retained and reserved bytes. Cleanup returns space to the pool; reducing the pool size returns space to the filesystem. Removing a reference alone does neither.
+For DOFS, enter `0` to remove Vista's limit.
+Remaining quota subtracts retained and reserved bytes from the limit. Cleanup returns space to the pool; reducing the pool size returns space to the filesystem. Removing a reference alone does neither.
 Capacity cannot be reduced below used plus reserved bytes. A live upload occupying the part to be removed must finish or be cancelled first.
 
 ## Long messages

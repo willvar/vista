@@ -86,7 +86,7 @@ const unsubscribe = stateSync.subscribe(['storage'], async (_, signal, snapshots
 
 const capacity = computed(() => status.value.capacity)
 const remote = computed(() => status.value.config?.current.kind === 's3')
-const unlimited = computed(() => remote.value && capacity.value?.limitBytes === 0)
+const unlimited = computed(() => capacity.value?.limitBytes === 0)
 const editing = ref<string>(), amount = ref(''), resizing = ref(false), feedback = ref('')
 const minimum = computed(() => Math.max(1, Math.ceil(((capacity.value?.usedBytes || 0) + (capacity.value?.reservedBytes || 0)) / 1048576)))
 const stale = computed(() => editing.value !== status.value.config?.revision)
@@ -156,16 +156,18 @@ const cards = computed(() => [
     <div><h3>{{ t('resourceStorageTitle') }}</h3><p class="storage-description">{{ t('resourceStorageHint') }}</p></div>
     <section v-if="capacity" class="storage-capacity">
       <div class="storage-actions">
-        <strong>{{ t('storageCapacity') }} · {{ unlimited ? t('storageUnlimited') : capacity.configured ? size(capacity.limitBytes) : t('networkUnconfigured') }}</strong>
+        <strong>{{ t('storageCapacitySummary', { label: t('storageCapacity'), limit: unlimited ? t('storageUnlimited') : size(capacity.limitBytes) }) }}</strong>
         <v-button v-if="editing === undefined && status.config" size="small" :disabled="blocked" @click="editCapacity">{{ t('storageResize') }}</v-button>
       </div>
+      <small v-if="unlimited" class="storage-description">{{ t(remote ? 'storageUnlimitedRemoteHint' : 'storageUnlimitedLocalHint') }}</small>
       <dl>
-        <div><dt>{{ t('storageAvailable') }}</dt><dd>{{ unlimited ? t('storageUnlimited') : capacity.configured ? size(capacity.availableBytes) : '—' }}</dd></div>
+        <div v-if="!unlimited"><dt>{{ t('storageAvailable') }}</dt><dd>{{ size(capacity.availableBytes) }}</dd></div>
         <div><dt>{{ t('storageUsed') }}</dt><dd>{{ size(capacity.usedBytes) }}</dd></div>
         <div><dt>{{ t('storageReserved') }}</dt><dd>{{ size(capacity.reservedBytes) }}</dd></div>
       </dl>
       <small v-if="capacity.emergencyTargetBytes && (!remote || capacity.emergencyBytes)" class="storage-description">{{ t('storageOverhead', { size: size(capacity.emergencyBytes), target: size(capacity.emergencyTargetBytes) }) }}</small>
       <template v-if="editing !== undefined">
+        <v-alert v-if="!remote && !capacity.configured" type="warning" show-icon :message="t('storageFirstLocalLimit')" />
         <div class="storage-actions">
           <label>{{ t('storageCapacity') }} (MiB) <v-input v-model:value="amount" inputmode="numeric" :disabled="resizing" :aria-invalid="!valid" @update:value="feedback = ''" @keydown.enter="resize" /></label>
           <v-button variant="primary" :disabled="blocked || stale || !valid || bytes === capacity.limitBytes" :loading="resizing" @click="resize">{{ t('saveChanges') }}</v-button>

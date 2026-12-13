@@ -190,11 +190,13 @@ for (const kind of ['local', 's3'] as const) {
     await page.goto(`${vista.origin}/settings/general`)
     await openSettingsSection(page, 'storage')
     const panel = page.locator('.storage-capacity')
-    await expect(panel).toContainText('Available5 MiB')
+    await expect(panel.getByText('Resource capacity limit: 10 MiB', { exact: true })).toBeVisible()
+    await expect(panel).toContainText('Remaining quota5 MiB')
     await expect(panel).toContainText('Used4 MiB')
     await expect(panel).toContainText('Reserved for uploads1 MiB')
     await expect(panel).toContainText('1 MiB of 2 MiB')
-    await panel.getByRole('button', { name: 'Change capacity' }).click()
+    await panel.getByRole('button', { name: 'Change limit' }).click()
+    await expect(panel.getByText(/The first local limit preallocates disk space/)).toHaveCount(0)
     const input = panel.getByRole('textbox'), save = panel.getByRole('button', { name: 'Save changes' })
     for (const value of ['4', '-1', '1.5', '9999999999999999', ...(kind === 'local' ? ['0'] : [])]) {
       await input.fill(value)
@@ -208,7 +210,11 @@ for (const kind of ['local', 's3'] as const) {
     await input.fill(String(amount))
     await save.click()
     await expect(panel).toContainText('Capacity updated')
-    await expect(panel).toContainText(kind === 'local' ? '11 MiB' : 'Unlimited')
+    await expect(panel.getByText(`Resource capacity limit: ${kind === 'local' ? '11 MiB' : 'No limit'}`, { exact: true })).toBeVisible()
+    if (kind === 's3') {
+      await expect(panel.getByText('Actual storage still depends on the storage service and local staging space.', { exact: true })).toBeVisible()
+      await expect(panel.getByText('Remaining quota', { exact: true })).toHaveCount(0)
+    }
     expect(writes).toEqual([12, amount].map(n => ({ action: 'capacity', revision: 'capacity-a', capacityBytes: n * mib })))
     expect(reads).toBe(1)
     expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(2)
