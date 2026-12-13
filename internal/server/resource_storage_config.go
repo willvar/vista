@@ -118,10 +118,14 @@ func (a *App) readStorageStateLocked(ctx context.Context) (state resourceStorage
 	state.storedRevision = a.storageRevision(state.current, data, present)
 	// A failed inventory must not prevent editing the connection that
 	// needs repair. Never replace an unavailable capacity with zero.
-	state.quota, state.quotaErr = control.Library.QuotaLocked(ctx, state.current.BackendID, false)
-	if state.quotaErr == nil {
-		pool, _ := any(control.Library).(poolController)
-		state.capacity = a.storageCapacity(state.current.BackendID, state.quota, pool)
+	physical, held, poolErr := control.Library.CheckedPoolSizeLocked(ctx)
+	if poolErr != nil && state.current.BackendID == resources.LocalBackend {
+		state.quotaErr = errors.Join(errStoragePoolUnavailable, poolErr)
+	} else {
+		state.quota, state.quotaErr = control.Library.QuotaLocked(ctx, state.current.BackendID, false)
+		if state.quotaErr == nil && poolErr == nil {
+			state.capacity = a.storageCapacity(state.current.BackendID, state.quota, physical, held)
+		}
 	}
 	state.projectLegacyPresets()
 	return state, nil

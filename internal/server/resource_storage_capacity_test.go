@@ -14,27 +14,7 @@ import (
 	"vista/internal/resourcetest"
 )
 
-type storagePoolFixture struct {
-	capacity, emergency int64
-	calls               int
-	afterResize         func() error
-}
-
-func (p *storagePoolFixture) ResizePool(ctx context.Context, capacity, emergency int64) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	p.capacity, p.emergency = capacity, emergency
-	p.calls++
-	if after := p.afterResize; after != nil {
-		p.afterResize = nil
-		return after()
-	}
-	return nil
-}
-func (p *storagePoolFixture) PoolSize() (int64, int64, error) { return p.capacity, p.emergency, nil }
-
-func TestResourceStorageCapacityLocalAndCompensation(t *testing.T) {
+func TestResourceStorageCapacityLocalAndCAS(t *testing.T) {
 	a := storageAppFixture(t)
 	ctx := t.Context()
 	lib := a.store.ResourceControl().Library
@@ -42,7 +22,7 @@ func TestResourceStorageCapacityLocalAndCompensation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = lib.Put(ctx, strings.NewReader("kept"))
+	hash, _, err := lib.Put(ctx, strings.NewReader("kept"))
 	release()
 	if err != nil {
 		t.Fatal(err)
@@ -71,17 +51,11 @@ func TestResourceStorageCapacityLocalAndCompensation(t *testing.T) {
 			t.Fatalf("invalid request got %d: %v", code, body)
 		}
 	}
-	if err := a.changeStorageCapacity(ctx, rev, 10, nil); !errors.Is(err, errStoragePoolUnavailable) {
-		t.Fatal("missing local pool was accepted", err)
+	n := int64(10)
+	code, before, raw := storageRequest(t, a, resourceStorageRequest{Action: "capacity", Revision: rev, CapacityBytes: &n})
+	if code != http.StatusOK || before.Capacity == nil || before.Capacity.EmergencyBytes != 48<<20 || before.Capacity.EmergencyTargetBytes != 48<<20 {
+		t.Fatalf("real capacity edit: %d %s", code, raw)
 	}
-	pool := &storagePoolFixture{}
-	if err := a.changeStorageCapacity(ctx, rev, 10, pool); err != nil {
-		t.Fatal(err)
-	}
-	if pool.capacity != 10 || pool.emergency != initial.Capacity.EmergencyTargetBytes {
-		t.Fatalf("wrong physical target: %+v", pool)
-	}
-	_, before, _ := storageRequest(t, a, nil)
 	stamp, err := lib.Stamp(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -93,34 +67,50 @@ func TestResourceStorageCapacityLocalAndCompensation(t *testing.T) {
 	if c := current.Capacity; c == nil || !c.Configured || c.LimitBytes != 10 || c.UsedBytes != 4 || c.ReservedBytes != 5 || c.AvailableBytes != 1 || current.Config.Revision != before.Config.Revision || current.Config.Revision == rev {
 		t.Fatalf("net accounting or revision changed on precharge: %+v", c)
 	}
-	if err := a.changeStorageCapacity(ctx, rev, 20, pool); !errors.Is(err, configstore.ErrConflict) {
+	if err := a.changeStorageCapacity(ctx, rev, 20, lib); !errors.Is(err, configstore.ErrConflict) {
 		t.Fatal("stale edit", err)
 	}
 	rev = current.Config.Revision
-	if err := a.changeStorageCapacity(ctx, rev, 8, pool); !errors.Is(err, resources.ErrQuotaExceeded) || pool.calls != 1 {
-		t.Fatal("invalid shrink reached physical allocation", err)
+	if err := a.changeStorageCapacity(ctx, rev, 8, lib); !errors.Is(err, resources.ErrQuotaExceeded) {
+		t.Fatal("invalid shrink", err)
 	}
-	for _, failResize := range []bool{true, false} {
-		request, cancel := context.WithCancel(ctx)
-		pool.afterResize = func() error {
-			if failResize {
-				return errors.New("partial resize")
-			}
-			cancel() // fail SQLite update after a successful physical resize
-			return nil
-		}
-		err = a.changeStorageCapacity(request, rev, 20, pool)
-		cancel()
-		_, after, _ := storageRequest(t, a, nil)
-		if err == nil || pool.capacity != 10 || pool.emergency != initial.Capacity.EmergencyTargetBytes || after.Config.Revision != rev || after.Capacity.LimitBytes != 10 {
-			t.Fatalf("failed update diverged from previous pool: %v %+v %+v", err, pool, after.Capacity)
-		}
+	request, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := a.changeStorageCapacity(request, rev, 20, lib); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled edit", err)
 	}
-	a.memoryConfig = defaultMemoryConfig
-	a.memoryConfig.ConcurrentRuns++
-	status := a.storageCapacity(resources.LocalBackend, resources.QuotaSnapshot{Capacity: 10}, pool)
-	if status.EmergencyBytes != pool.emergency || status.EmergencyTargetBytes <= status.EmergencyBytes || status.AvailableBytes != 10 {
-		t.Fatalf("emergency budget counted against user capacity: %+v", status)
+	a.storageGate().freeBytes = func(string) (uint64, error) { return 16 << 20, nil }
+	if err := a.changeStorageCapacity(ctx, rev, 20, lib); !errors.Is(err, errStorageEmergency) {
+		t.Fatal("growth without headroom", err)
+	}
+	_, after, _ := storageRequest(t, a, nil)
+	if after.Config.Revision != rev || after.Capacity == nil || *after.Capacity != *current.Capacity {
+		t.Fatalf("failed edits diverged from previous pool: %+v", after.Capacity)
+	}
+	if data, err := lib.ReadContext(ctx, resources.Ref{Hash: hash, Bytes: 4}); err != nil || string(data) != "kept" {
+		t.Fatalf("lost original: %q %v", data, err)
+	}
+}
+
+func TestResourceStorageCapacityConcurrentCAS(t *testing.T) {
+	a := storageAppFixture(t)
+	lib := a.store.ResourceControl().Library
+	revision := a.resourceStorageSnapshot().Config.Revision
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	results := make(chan error, 2)
+	for _, n := range []int64{12, 15} {
+		go func() { results <- a.changeStorageCapacity(ctx, revision, n, lib) }()
+	}
+	first, second := <-results, <-results
+	if first != nil {
+		first, second = second, first
+	}
+	if first != nil || !errors.Is(second, configstore.ErrConflict) {
+		t.Fatalf("expected one accepted edit and one conflict, got %v, %v", first, second)
+	}
+	if c := a.resourceStorageSnapshot().Capacity; c == nil || (c.LimitBytes != 12 && c.LimitBytes != 15) || c.EmergencyBytes != 48<<20 {
+		t.Fatalf("concurrent edits diverged: %+v", c)
 	}
 }
 
