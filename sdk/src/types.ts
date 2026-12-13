@@ -47,12 +47,17 @@ export type ResourceStorageRequest =
   // Migration uses an explicit empty preset ID to select local storage.
   | { action: 'migrate' | 'remove'; revision: string; presetId: string }
   | { action: 'cancel' | 'retry'; migrationId: string }
+  | { action: 'capacity'; revision: string; capacityBytes: number }
   | { action: 'scan' | 'clean' }
 export type ResourceStorageConfiguration = {
   current: ResourceStorageBackend; activePresetId: string; presets: ResourceStoragePreset[]; revision: string
   migration?: { id: string; phase: string; error?: string; copiedCount: number; copiedBytes: number }; targetPresetId?: string
 }
-export type ResourceStorageStatus = { checkError?: string; config?: ResourceStorageConfiguration; phase: string; action?: string; stats?: ResourceStorageStats; deletedCount: number; deletedBytes: number; error?: string }
+export type ResourceStorageCapacity = {
+  limitBytes: number; usedBytes: number; reservedBytes: number; availableBytes: number
+  emergencyBytes: number; emergencyTargetBytes: number; configured: boolean
+}
+export type ResourceStorageStatus = { capacity?: ResourceStorageCapacity; checkError?: string; config?: ResourceStorageConfiguration; phase: string; action?: string; stats?: ResourceStorageStats; deletedCount: number; deletedBytes: number; error?: string }
 export type ModelCatalog = { default: string; conversationDefault?: string; models: ModelInfo[]; showUnrecognizedModels?: boolean; settingsRevision?: string }
 export type OMPCatalogInfo = {
   /** Empty until a model catalog is installed. */
@@ -143,7 +148,7 @@ export type ConversationBranch = {
   firstMessageId?: string; firstMessageSequence?: number
 }
 export type HistoryChange = { branching?: boolean; throughSequence?: number }
-export type ImageRef = { hash: string; name: string; mediaType: string; bytes: number; referenceOnly?: boolean }
+export type ImageRef = { hash: string; name: string; mediaType: string; bytes: number; referenceOnly?: boolean; messageText?: boolean }
 export type MessageDraft = HistoryChange & { message: Message; images: ImageRef[]; session?: Session }
 export type HistoryVersion = { version: number; createdAt: string; reason: 'edit' | 'withdraw' | 'restore' }
 export type HistoryVersionList = { items: HistoryVersion[]; nextBefore?: number }

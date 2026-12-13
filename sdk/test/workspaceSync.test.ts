@@ -336,3 +336,18 @@ test('the current SDK reconciles legacy registry revisions and interests', async
   write(6); await until(() => seen.length === 2)
   assert.deepEqual(seen, [5, 6]); assert.deepEqual(interests[0], ['profiles'])
 })
+
+test('storage capacity follows snapshot changes without reads on heartbeats; gaps request recovery', async t => {
+  const f = fixture(); t.after(() => f.sync.stop())
+  const values: (number | undefined)[] = []
+  f.sync.subscribe(['storage'], async (_, __, snapshots) => { values.push(snapshots.storage?.capacity?.availableBytes) })
+  f.sync.start(); await until(() => f.sinks.length === 1)
+  f.point(); await until(() => values.length === 1)
+  f.point({ storage: 1 }, 'server-a', 0, { storage: { phase: 'idle', deletedCount: 0, deletedBytes: 0,
+    capacity: { configured: true, usedBytes: 3, reservedBytes: 2, availableBytes: 95, limitBytes: 100, emergencyBytes: 1, emergencyTargetBytes: 2 } } })
+  await until(() => values.length === 2)
+  f.point({ storage: 1 })
+  f.point({ storage: 3 })
+  await until(() => values.length === 3)
+  assert.deepEqual(values, [undefined, 95, undefined])
+})
