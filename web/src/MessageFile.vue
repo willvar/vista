@@ -7,7 +7,7 @@ import { useMessageFileRoute } from './composables/useMessageFileRoute'
 import './ui/messageFile.css'
 
 const props = defineProps<{
-  href: string; name: string; mediaType?: string; bytes?: number; download?: boolean; play?: boolean
+  href: string; name: string; label?: string; mediaType?: string; bytes?: number; download?: boolean; play?: boolean
   image?: { key: string; label: string; alt: string }
 }>()
 const emit = defineEmits<{ openImage: []; imageError: [] }>()
@@ -36,7 +36,7 @@ function activate(event: MouseEvent) {
     </span>
     <span v-else class="message-file-icon" aria-hidden="true" />
     <span class="message-file-content">
-      <span class="message-file-name">{{ name }}</span>
+      <span class="message-file-name">{{ label || name }}</span>
       <small v-if="file.detail" class="message-file-detail">{{ file.detail }}</small>
     </span>
   </component>

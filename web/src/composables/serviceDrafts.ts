@@ -1,10 +1,13 @@
 import { ref } from 'vue'
-import { VistaAPIError, type VistaClient } from '@vista/client'
+import { imagePreviewBytes, VistaAPIError, type ImageRef, type SavedDraft, type VistaClient } from '@vista/client'
 import { workspaceStorageKey } from '../client/workspaceScope.ts'
+import { attachmentUploads, UploadInterrupted } from './attachmentUploads.ts'
 import type { QuotedReply } from '../state/quotedReply.ts'
 
-export type DraftImage = { hash: string; name: string; mediaType: string; bytes: number; referenceOnly?: boolean }
-type Saved = { revision: number; text: string; quote?: QuotedReply | null; images: DraftImage[]; paths?: string[] }
+type Saved = SavedDraft<QuotedReply>
+export function previewImage(type: string, bytes: number) {
+  return bytes <= imagePreviewBytes && ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(type)
+}
 export type DraftInput = { text: string; quote: QuotedReply | null; files: File[] }
 // Native references use the same composer list without treating placeholders as upload bodies.
 const nativePaths = new WeakMap<File, string>()
@@ -19,7 +22,7 @@ const referenceSizes = new WeakMap<File, number>()
 export const attachmentSize = (file: File) => referenceSizes.get(file) ?? file.size
 function sameInput(a: DraftInput | undefined,b: DraftInput) { return !!a && a.text===b.text && a.quote===b.quote && a.files.length===b.files.length && a.files.every((file,i)=>file===b.files[i]) }
 
-type Pending = Omit<Saved, 'images'> & { images?: DraftImage[] }
+type Pending = Omit<Saved, 'images'> & { images?: ImageRef[] }
 function readPending(storageKey: string): Pending | undefined {
   try {
     const pending = JSON.parse(sessionStorage.getItem(storageKey) || 'null')
@@ -31,11 +34,21 @@ type Phase = 'idle' | 'loadFailed' | 'saveFailed' | 'conflict'
 type Entry = { saved?: Saved; current?: DraftInput; dirty: boolean; phase: Phase; work: Promise<unknown>; timer?: ReturnType<typeof setTimeout>; legacy?: () => void; conflictBase?: number; sentThrough?: number }
 
 export function serviceDrafts(client: VistaClient, apply: (key: string, input: DraftInput) => void, workspaceId = 'default') {
+  const uploads = attachmentUploads(client, workspaceId)
   const pendingDraftKey = (key: string) => workspaceStorageKey('vista-pending-draft:', workspaceId) + key
   const currentKey = ref('home')
   const phase = ref<Phase>('idle')
   const entries = new Map<string, Entry>()
-  const refs = new WeakMap<File, { key: string; ref: DraftImage }>()
+  const refs = new WeakMap<File, { key: string; ref: ImageRef }>()
+  const sessionRefs = new WeakMap<File, { id: string; image: ImageRef }>()
+  function sessionFile(id: string, file: File, image: ImageRef) {
+    sessionRefs.set(file, { id, image })
+    referenceSizes.set(file, image.bytes)
+  }
+  function sessionRef(id: string, file: File) {
+    const saved = sessionRefs.get(file)
+    return saved?.id === id ? saved.image : undefined
+  }
   const path = (key: string) => `/drafts/${encodeURIComponent(key)}`
   let disposed = false
   // A read belongs to one visit, even when shared state triggered it.
@@ -116,7 +129,7 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
         const files = await Promise.all(chosen.map(async image => {
           const existing = e.current?.files.find(file => refs.get(file)?.ref.hash === image.hash && file.name === image.name)
           if (existing) return existing
-          const blob = image.referenceOnly && !image.mediaType.startsWith('image/') ? new Blob() : await client.image(`${path(key)}/images/${image.hash}`, signal)
+          const blob = !previewImage(image.mediaType, image.bytes) ? new Blob() : await client.image(`${path(key)}/images/${image.hash}`, signal)
           const file = new File([blob], image.name, { type: image.mediaType })
           refs.set(file, { key, ref: image })
           referenceSizes.set(file, image.bytes)
@@ -153,6 +166,8 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
     const e = entry(key)
     clearTimeout(e.timer)
     if (e.phase === 'conflict') return
+    const pending = uploads.current(key)
+    if (pending?.file && !pending.controller && e.current?.files.includes(pending.file)) return
     e.timer = setTimeout(() => { if (e.current && e.dirty) void save(key, e.current).catch(() => {}) }, 350)
   }
   function change(key: string, input: DraftInput) {
@@ -197,7 +212,7 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
     }
     return refresh(key, signal)
   }
-  async function save(key: string, input: DraftInput, caller?: AbortSignal): Promise<{ key: string; revision: number; images: DraftImage[] }> {
+  async function save(key: string, input: DraftInput, caller?: AbortSignal): Promise<{ key: string; revision: number; images: ImageRef[] }> {
     const e = entry(key)
     const paths = attachmentPaths(input.files)
     const signal = caller ? AbortSignal.any([writeLifetime.signal, caller]) : writeLifetime.signal
@@ -212,14 +227,20 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
           if (baseline.revision !== 0) throw conflict()
           e.saved = baseline
         }
-        const images: DraftImage[] = []
+        const pending = uploads.current(key)
+        const uploadsFile = (file: File) => !refs.has(file) && !nativeAttachmentPath(file) && !sessionRef(key, file)
+        if (pending?.cancelling || (pending && !pending.file && !input.files.some(uploadsFile))) throw new UploadInterrupted()
+        const images: ImageRef[] = []
         for (const file of input.files) {
           if (nativeAttachmentPath(file)) continue
+          const resource = sessionRef(key, file)
+          if (resource) { images.push(resource); continue }
           const known = refs.get(file)
           if (known?.key === key && e.saved.images.some(image => image.hash === known.ref.hash)) { images.push(known.ref); continue }
           // A restored metadata-only file is not an empty upload.
           if (known && file.size !== known.ref.bytes) throw Error('The saved attachment is no longer available; reselect the original file.')
-          e.saved = await client.request<Saved>(`${path(key)}/attachments?revision=${e.saved.revision}&name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file, signal })
+          if (e.current && !e.current.files.includes(file)) throw new UploadInterrupted()
+          e.saved = await uploads.draft(key, e.saved.revision, file, signal)
           const ref = e.saved.images.at(-1)
           if (!ref) throw Error('Attachment upload did not return a reference')
           refs.set(file, { key, ref }); images.push(ref)
@@ -235,6 +256,7 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
         status(key, 'idle')
         return { key, revision: e.saved.revision, images }
       } catch (cause) {
+        if (cause instanceof UploadInterrupted) throw cause
         if (!disposed) {
           if (cause instanceof VistaAPIError && cause.status === 409) e.conflictBase = e.saved?.revision ?? 0
           if (e.dirty) remember(key, e)
@@ -276,7 +298,7 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
       throw Error('Draft could not be retained when switching workspaces')
     }
   }
-  return { phase, beginComposition, change, select, refresh, save, sent, flush, dispose: () => {
+  return { phase, uploads, sessionFile, sessionRef, beginComposition, change, select, refresh, save, sent, flush, dispose: () => {
     disposed = true
     composing = undefined
     writeLifetime.abort()

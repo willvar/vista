@@ -66,9 +66,10 @@ test('preflight failures or invalid acknowledgements never trigger blind replay'
   }
 })
 
-test('long-message conversion follows UTF-8 bytes after trimming and adding escaped local paths', () => {
+test('long-message conversion follows UTF-8 bytes including whitespace and escaped local paths', () => {
   const inline = '😀'.repeat(16384)
-  assert.equal(messageBecomesFile(`  ${inline}\n`), false)
+  assert.equal(messageBecomesFile(inline), false)
+  assert.equal(messageBecomesFile(`  ${inline}\n`), true)
   assert.equal(messageBecomesFile(inline + '!'), true)
   const prefix = 'x'.repeat(65536 - Buffer.byteLength('\n\nLocal file attachments (read with tools if needed): ["/a\\u0026b"]'))
   assert.equal(messageBecomesFile(prefix, ['/a&b']), false)

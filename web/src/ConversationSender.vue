@@ -20,7 +20,7 @@ const { selected, busy, modelsReady, needsProvider, senderDisabled, conversation
 const { draft, quotedTexts, removeQuote, agentWorking, editingMessage, editingHistory, cancelEditMessage, selectedModel,
   addLocalAttachments, attachedImages, attachedPreviewURLs, chooseImages, pasteImages, dropImages, removeImage,
   submitMessage, submitQuestion, cancelExecution, recallLastUserMessage,
-  continueAfterCompaction, fillContinueDraft, draftPhase, retryDraft } = conversation
+  continueAfterCompaction, fillContinueDraft, longMessage, upload, cancelAttachment, draftPhase, retryDraft } = conversation
 const sender = ref<SenderRef | null>(null)
 const composing = ref(false)
 const inputEdited = ref(false)
@@ -244,6 +244,13 @@ onUnmounted(() => {
           </div>
           <div v-if="editingMessage" v-show="!answering" class="sender-editing" role="status"><span>{{ t(editingHistory?.branching === false ? 'editingSentMessageInPlace' : 'editingSentMessage') }}</span><v-button variant="text" :disabled="busy" @click="cancelEditMessage">{{ t('cancelEditMessage') }}</v-button></div>
           <div v-show="!answering"><ConversationQuotes :key="selected?.id" :quotes="quotedTexts" :disabled="busy" @remove="removeQuote" @locate="emit('locateQuote', $event)" /></div>
+          <small v-if="!answering && longMessage" class="message-size-hint" role="status">{{ t('messageFileHint') }}</small>
+          <div v-if="!answering && upload" class="draft-sync-notice upload-status">
+            <small role="status">{{ upload.name }} · {{ t(upload.notice) }}{{ upload.controller ? ` ${upload.progress}%` : '' }}</small>
+            <v-button v-if="!upload.controller && (!upload.file || upload.notice === 'uploadMismatch')" size="small" variant="text" :disabled="busy" @click="imageInput?.click()">{{ t('uploadChoose') }}</v-button>
+            <v-button v-else-if="!upload.controller && !editingMessage" size="small" variant="text" :disabled="busy || upload.cancelling" @click="retryDraft">{{ t('retry') }}</v-button>
+            <v-button size="small" variant="text" :disabled="upload.cancelling" @click="cancelAttachment">{{ t('cancel') }}</v-button>
+          </div>
           <div v-if="imageDragDepth" class="sender-drop-hint" role="status"><IconPaperclip /><strong>{{ imageDropHint }}</strong><small>{{ t('imageLimit') }}</small></div>
           <div v-if="attachedImages.length" v-show="!answering" class="sender-attachments" aria-live="polite">
             <div v-for="(file, index) in attachedImages" :key="index" class="sender-attachment">
@@ -260,7 +267,7 @@ onUnmounted(() => {
             </section>
           </template>
           <template #footer><div v-if="!answering" class="sender-footer">
-            <div v-if="!editingMessage && draftPhase && draftPhase !== 'idle'" class="draft-sync-notice">
+            <div v-if="!upload && !editingMessage && draftPhase && draftPhase !== 'idle'" class="draft-sync-notice">
               <small role="status">{{ t({ loadFailed: 'draftLoadFailed', saveFailed: 'draftUnsaved', conflict: 'draftConflict' }[draftPhase]) }}</small>
               <v-button v-if="draftPhase !== 'conflict'" size="small" variant="text" :disabled="busy" @click="retryDraft">{{ t('retry') }}</v-button>
             </div>
@@ -298,6 +305,7 @@ onUnmounted(() => {
 .sender-card .composer-send.ui-btn:focus-visible{outline:var(--focus-outline, 2px solid var(--accent));outline-offset:2px}
 .sender-actions{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%;margin-inline-start:auto}
 .sender-card .composer-submit{width:auto;margin-left:0}
+.message-size-hint,.upload-status{padding:4px 12px;color:var(--text-secondary);overflow-wrap:anywhere}
 .draft-sync-notice{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .5rem;min-width:0;color:var(--muted);overflow-wrap:anywhere}
 @media(max-height:520px){
   :where(:root:not([data-vista-android-app])) .sender-card :deep(.ui-sender-content){padding:4px 8px}

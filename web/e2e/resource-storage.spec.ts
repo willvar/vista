@@ -159,3 +159,58 @@ test('originals survive compaction and closing, and become cleanable only after 
   await expect(cards.nth(0)).toContainText('0 files')
   await expect(page.locator('.storage-progress')).toHaveCount(0)
 })
+
+for (const kind of ['local', 's3'] as const) {
+  test(`capacity changes on the current ${kind} backend are bounded and revision checked`, { tag: '@responsive' }, async ({ page, vista }) => {
+    const mib = 1048576
+    const initial = await vista.api('/resource-storage')
+    const config = { ...initial.config, current: { kind }, revision: 'capacity-a' }
+    const capacity = { configured: true, limitBytes: 10 * mib, usedBytes: 4 * mib, reservedBytes: mib, availableBytes: 5 * mib, emergencyBytes: mib, emergencyTargetBytes: 2 * mib }
+    const writes: unknown[] = []
+    let reads = 0
+    // Keep the fixture's backend and revision stable: the native server's
+    // automatic scan would otherwise replace this synthetic snapshot via SSE.
+    await page.route('**/api/events/subscriptions', route => {
+      const data = route.request().postDataJSON()
+      data.topics = data.topics.filter((topic: string) => topic !== 'storage')
+      return route.continue({ postData: JSON.stringify(data) })
+    })
+    await page.route('**/api/resource-storage', route => {
+      if (route.request().method() === 'GET') reads++
+      else {
+        const body = route.request().postDataJSON()
+        writes.push(body)
+        if (writes.length === 1) return route.fulfill({ status: 507, body: 'insufficient capacity' })
+        config.revision = 'capacity-b'
+        capacity.limitBytes = body.capacityBytes
+        capacity.availableBytes = Math.max(0, body.capacityBytes - 5 * mib)
+      }
+      return route.fulfill({ json: { ...initial, phase: 'idle', capacity, config } })
+    })
+    await page.goto(`${vista.origin}/settings/general`)
+    await openSettingsSection(page, 'storage')
+    const panel = page.locator('.storage-capacity')
+    await expect(panel).toContainText('Available5 MiB')
+    await expect(panel).toContainText('Used4 MiB')
+    await expect(panel).toContainText('Reserved for uploads1 MiB')
+    await expect(panel).toContainText('1 MiB of 2 MiB')
+    await panel.getByRole('button', { name: 'Change capacity' }).click()
+    const input = panel.getByRole('textbox'), save = panel.getByRole('button', { name: 'Save changes' })
+    for (const value of ['4', '-1', '1.5', '9999999999999999', ...(kind === 'local' ? ['0'] : [])]) {
+      await input.fill(value)
+      await expect(save).toBeDisabled()
+    }
+    await input.fill('12')
+    await save.click()
+    await expect(panel.getByRole('alert')).toContainText('Not enough storage')
+    await expect(input).toHaveValue('12')
+    const amount = kind === 'local' ? 11 : 0
+    await input.fill(String(amount))
+    await save.click()
+    await expect(panel).toContainText('Capacity updated')
+    await expect(panel).toContainText(kind === 'local' ? '11 MiB' : 'Unlimited')
+    expect(writes).toEqual([12, amount].map(n => ({ action: 'capacity', revision: 'capacity-a', capacityBytes: n * mib })))
+    expect(reads).toBe(1)
+    expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(2)
+  })
+}

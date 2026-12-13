@@ -505,19 +505,22 @@ test('long selections remain complete while the quote preview keeps the composer
   await expect.poll(() => vista.modelRequests.at(-1)?.messages?.filter(message => message.role === 'user').at(-1)?.content).toBe(expected)
 })
 
-test('an oversized quoted message reports the existing input limit without losing or truncating the draft', async ({ page, vista, isMobile }) => {
+test('a quoted message crosses the inline threshold without losing or truncating the draft', async ({ page, vista, isMobile }) => {
   await createConversation(page, vista, 'Quoted text. '.repeat(630))
   const selected = await selectText(page.locator('article.assistant [data-quote-role]'))
-  expect(new TextEncoder().encode(selected).length).toBeGreaterThan(8192)
+  expect(Buffer.byteLength(selected)).toBeGreaterThan(8192)
   await quoteSelected(page, isMobile)
   const input = page.locator('.sender-card textarea')
-  await input.fill('Explain this quote.')
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await expect(page.locator('.error')).toContainText('8192 bytes')
+  const question = 'Explain this quote. ' + 'x'.repeat(60000)
+  await input.fill(question)
+  await expect(page.locator('.message-size-hint')).toContainText('message.txt')
   await expect(page.locator('.sender-quote p')).toHaveText(selected)
-  await expect(input).toHaveValue('Explain this quote.')
-  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
-  expect(vista.modelRequests).toHaveLength(1)
+  await expect(input).toHaveValue(question)
+  await input.fill('Explain this quote.')
+  await expect(page.locator('.message-size-hint')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const expected = 'Quote 1\n' + selected.split('\n').map(line => `> ${line}`).join('\n') + '\n\nExplain this quote.'
+  await expect.poll(() => vista.modelRequests.at(-1)?.messages?.filter(message => message.role === 'user').at(-1)?.content).toBe(expected)
 })
 
 test('a real mouse drag can quote text without changing the existing question', { tag: '@desktop-only' }, async ({ page, vista, isMobile }) => {

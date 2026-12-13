@@ -648,7 +648,7 @@ test.describe('workspace attachment drafts', () => {
   test.use({ imageModel: true })
   test('A workspace switch does not discard an attachment that failed to upload', async ({ page, vista }) => {
     const research = await vista.api('/workspaces', { method: 'POST', body: JSON.stringify({ name: 'Research' }) })
-    const route = /\/api\/drafts\/home\/attachments\?/
+    const route = /\/api\/drafts\/home\/uploads$/
     const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPQDmj8DwADogH8oe96jAAAAABJRU5ErkJggg==', 'base64')
     await page.route(route, request => request.fulfill({ status: 503, body: 'Attachment upload unavailable' }))
     await page.goto(vista.origin + '/')
