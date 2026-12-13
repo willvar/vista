@@ -122,6 +122,11 @@ func (l Library) putPooled(ctx context.Context, p *poolIndex, input io.Reader, e
 	if expected.Hash != "" && (expected.Hash != hash || expected.Bytes != n) {
 		return "", 0, errors.New("resource changed while publishing")
 	}
+	// When bytes did not fit, the bounded duplicate probe may have hashed
+	// only a prefix. Never journal it as a prospective publication.
+	if _, exists := p.Files[hash]; extra != 0 && !exists {
+		return "", 0, ErrPoolFull
+	}
 	if err = l.CheckWrite(ctx, LocalBackend, hash, n); err != nil {
 		return "", 0, err
 	}
@@ -130,9 +135,6 @@ func (l Library) putPooled(ctx context.Context, p *poolIndex, input io.Reader, e
 			return "", 0, err
 		}
 		return hash, n, nil
-	}
-	if extra != 0 {
-		return "", 0, ErrPoolFull
 	}
 	if err = data.Sync(); err != nil {
 		return "", 0, err
