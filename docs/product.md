@@ -242,4 +242,6 @@ A standalone `vista serve` listens on all IPv4 interfaces (`0.0.0.0`) unless `VI
 
 Available tools run with the service user’s or app’s permissions. There is no general per-tool approval gate or filesystem rollback. Conversations share the real filesystem and have no fixed project directory; tools require explicit target paths. Optimistic checks in file-writing tools do not cover arbitrary shell writes.
 
+The composer flags messages over 64 KiB before sending the full text as `message.txt`. To resume an interrupted upload, reselect the original file. See [resource storage](./resources.md) for capacity and temporary space requirements.
+
 When the conversation composer is active, select or drop files to attach them without sending. Browser uploads are kept with the draft; Linux desktop file drops carry their original paths without uploading the files. Sending delivers references, regardless of model vision capabilities. The agent can explicitly request supported originals with `read_resource`. There is no built-in LSP, dedicated Git workflow, or terminal UI. Model/protocol metadata and local simulations do not certify every upstream account or model; see [providers](./providers.md) and [verification](./testing.md).

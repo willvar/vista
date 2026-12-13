@@ -424,7 +424,7 @@ MCP imports accept both v2 `mcp.servers` and v1 flat server entries; native entr
 
 ## Resources, rollback, and limits
 
-Original attachments default to `state/resources/<hash prefix>/<SHA-256>` or use the selected encrypted DOFS object backend. SQLite stores identity, ownership and cutover state, not image bytes. The Server streams raw uploads; the Worker verifies originals up to 50 MiB, publishes them and waits for committed session ownership. Image bytes and image-bearing model requests stay in the Worker. The WebUI sends attachment references. Explicit direct-input API image references and `read_resource(path|hash)` activate originals for the next compatible model request; canonical history and checkpoints keep references, not that activation. See [resource contracts](./resources.md).
+Originals can use the local resource pool or encrypted DOFS storage. SQLite records ownership, reservations and cutover state. Resumable uploads reserve space, write at acknowledged offsets, verify and publish. Ordinary file sizes are independent of model image limits. History and checkpoints keep references rather than image bytes. The server marks user text longer than 64 KiB as a message resource. See [resource contracts](./resources.md).
 
 Withdrawal and editing either replace history in place while keeping a restorable version, or create a separate branch at the selected message. In-place changes reject busy history instead of stopping the conversation; branching leaves the source history intact. Neither operation undoes files or other tool effects, and event sequences are not reused. See [message rollback](./message-revert.md).
 

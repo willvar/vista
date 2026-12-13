@@ -2,11 +2,11 @@
 
 [简体中文](./resources.zh-CN.md)
 
-Vista stores immutable originals in the selected local or encrypted object-storage backend.
-The fixed local location is `state/resources/<first 2 hash characters>/<full SHA-256>`.
-Identical bytes share one active original across all Sessions; retained physical copies are accounted separately. Originals are not resized or
-recompressed. PNG/JPEG/WebP/GIF originals are limited to 50 MiB per image in both the UI and Worker.
-Uploads retain original bytes of any file format, up to 50 MiB each. `read_resource` can read an accessible path for the next request without storing it in the library.
+Vista stores immutable originals in local storage or an encrypted object-storage backend.
+Identical bytes share one active original across sessions; retained copies at other destinations count separately.
+Ordinary file uploads and `publish_resource` are not subject to the 50 MiB image-input limit.
+Images sent directly to a model still have a 50 MiB limit each. Previewing and processing an original may have lower limits than storing it.
+`read_resource` can read a local path for a compatible request without publishing the original.
 This library is separate from project working directories and output/process logs.
 
 Generated image and video originals reuse the same backends, SHA-256 IDs and Session ownership. Generated MP4/WebM originals are limited to 128 MiB and remain available by resource ID after the upstream URL expires. The original video is retained as a result; direct input requires a compatible model and adapter. The tool reports success only after the Session owns the original. Decisions retain their structured result as a tool artifact, not a media resource. `list_resources` lists generated media and files delivered through `publish_resource`, not user inputs. `stage_resource` makes an owned original available as a local path for other tools without publishing an output. `read_resource` accepts inputs and outputs; Gemini adapters can also inline PDF, audio, or video when declared by the model.
@@ -35,6 +35,25 @@ Temporary copies still need local disk capacity; normal completion and startup r
 Recovering object-backed resources requires the Vista database, matching DOFS metadata and encryption keys as well as encrypted objects.
 Back up these local files consistently; object storage alone is not a conversation backup.
 Full reset removes local metadata and keys, not remote objects. Plan any backup or remote cleanup before resetting.
+
+## Capacity and reservations
+
+Use **Settings → Storage → Change capacity** for the current destination. The amount is in MiB (1 MiB = 1,048,576 bytes).
+Setting local capacity writes a reusable data file in `state/resource-pool/` and transfers existing originals into it after verification. First-time setup needs room for the new pool alongside the old originals. Before setup, the existing `state/resources/` layout remains readable and writable; starting Vista does not allocate a pool.
+The amount is for original bytes, not the total space used by Vista. Indexes, temporary files, databases and the emergency reserve require additional space.
+The local safe-close target is 16 MiB plus 8 MiB per configured concurrent execution. A physical disk-full error can release this reserve for checkpointing and cleanup. New uploads may have to wait for space to replenish it.
+These files are not an exclusive disk volume. Other applications, snapshots and copy-on-write can still prevent writes.
+
+For DOFS, `0` means no Vista quota. The provider's own limits and local staging requirements still apply.
+Available capacity subtracts retained and reserved bytes. Cleanup returns space to the pool; reducing the pool size returns space to the filesystem. Removing a reference alone does neither.
+Capacity cannot be reduced below used plus reserved bytes. A live upload occupying the part to be removed must finish or be cancelled first.
+
+## Long messages
+
+If the assembled message, including quotes and path references, exceeds 64 KiB of UTF-8, the composer shows a notice and Vista sends the complete text as `message.txt` without an extra confirmation.
+The service marks the reference with `messageText: true`. A file uploaded under the same name is still an ordinary attachment, not an instruction.
+The model receives a preview and instructions to read the original using `read_file` with its hash and `byteOffset: 0`, then follow `nextOffset`. A particular model may not follow those instructions.
+The editor and withdrawal actions retrieve the full text on demand. The JSON request limit is 32 MiB including escaping and metadata; attach larger documents explicitly with a short request.
 
 ## References and retention
 
@@ -65,18 +84,19 @@ inherit the parent's current image payload.
 
 ## Disk operations and API
 
-Publication streams into a temporary file, computes SHA-256, syncs it, then renames
-it to the final path. A cross-process lock covers publication through reference
-commit, file reads, and cleanup's final reference check and unlink. A failed
-transaction can leave a reclaimable file, never a committed reference to partial
-content. Reads verify size and full content hash. The Server streams raw uploads to private `state/inputs/` staging files with bounded buffers.
-The conversation Worker verifies and imports each original, waits for the Server's ownership-commit acknowledgment, then returns a reference.
-Upload staging is removed after the operation or at the next startup following interruption; published originals without ownership remain manually cleanable.
-Only the Worker materializes complete image payloads in memory and assembles image-bearing model requests, including automatic titles. Remote reads and migration use private temporary files and bounded buffers.
-The Server streams original downloads after bounded size/hash verification, and draft/rollback APIs return references.
-The browser downloads a sent message's originals before withdrawing it, so releasing discarded ownership does not prevent restoring the attachments to the draft.
+Local publication verifies the SHA-256 identity and logical size. A configured pool writes into free ranges of an existing data file; its checksummed index selects the published ranges. Readers never receive the entire data file. A failed reference transaction can leave a cleanable orphan, not a committed reference to a partial upload.
 
-- `POST /api/sessions/:id/resources?name=<filename>` takes a raw body of up to 50 MiB for an open conversation with a ready Worker. Without `attachment=1` it requires a supported image `Content-Type`; `attachment=1` accepts a general file as a reference only. It returns the reference after ownership commits.
+`GET /api/resource-storage` includes `capacity` for the current destination. `POST` to the same endpoint with `{"action":"capacity","revision":"…","capacityBytes":N}` applies a capacity change using the current configuration revision. Use a positive amount for local storage.
+`state/resource-quota.sqlite` holds accounting and upload reservations. Include it, the pool index and data, and `state/resource-transfers/` when backing up a quiescent profile. The storage view receives revisions over shared SSE.
+
+For resumable uploads, use SDK `uploadFile` and `cancelUpload`, or these routes with base `/api/drafts/{key}/uploads` or `/api/sessions/{id}/uploads`:
+
+1. `POST` `{name, bytes, sha256?}` (add `revision` for drafts) before sending file bytes. The receipt contains the transfer `id`, `bytes`, `chunkBytes` and confirmed `offset`. A reservation is scoped to the destination and its storage epoch.
+2. `PATCH /{id}?offset=N` with up to 1 MiB of raw bytes. Only use the next acknowledged offset. A pooled local transfer writes directly into assigned ranges; DOFS uses a private local staging file.
+3. `GET /{id}` resumes from the durable offset. The browser may ask you to reselect the original file after a reload and checks its digest. `DELETE /{id}` cancels the transfer. Unfinished transfers expire after 24 hours without a manifest update.
+4. `POST /{id}/complete` verifies the contents and commits ownership, returning the saved draft or session reference. A stale revision or offset can return 409, an expired upload 404, insufficient capacity 507, and temporary admission failure 503. Never resume a different file under the same ID.
+
+- `POST /api/sessions/:id/resources?name=<filename>` remains available for raw uploads to an open conversation with a ready Worker. Without `attachment=1` it requires a supported image type and at most 50 MiB. `attachment=1` stores an ordinary reference. Supply `Content-Length` for a finite quota. Raw uploads may need a complete staging copy in `state/inputs/`; use the resumable API for large files.
 - Message submissions include these references in `images`; Base64 image bodies are not accepted by the message API.
 
 - `GET /api/resource-storage` returns the current asynchronous operation and last
