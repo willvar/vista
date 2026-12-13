@@ -72,7 +72,7 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/composables\/routeLayers\.ts$|^web\/e2e\/controls\/LayerNavigation\.vue$/, ['navigation', 'about', 'models', 'skills', 'network', 'search', 'mcp', 'personalization']],
   [/^web\/src\/composables\/useDrawerSwipe\.ts$/, ['sidebar', 'navigation']],
   [/^web\/src\/(?:android-host-state\.ts|Message(?:File(?:Preview)?|Images)\.vue|File(?:Pdf|Text)Preview\.vue|composables\/(?:useMessage(?:Image|File)Route|useReplyImageNames)\.ts|ui\/(?:(?:filePreview|fileTextMarkup|imageDownload|markdown)\.ts|messageFile\.(?:ts|css)))$/, ['navigation', 'conversation']],
-  [/^internal\/(?:server\/resource_storage|store\/images)\.go$/, ['about', 'conversation']],
+  [/^internal\/(?:server\/resource_storage|store\/(?:images|resource_storage)|resources\/(?:backend|check_lock|migration|reclaim|object_recovery))\.go$/, ['about', 'conversation']],
   [/^internal\/(?:schedule\/|(?:server|store)\/schedules\.go$)|^web\/src\/(?:Schedule(?:Settings|ClockInput|DateTimeInput)\.vue|state\/scheduleTiming\.ts|pages\/(?:Schedules|Settings)Page\.vue)$/, ['schedules']],
   [/^web\/src\/state\/clientRuntime\.ts$/, ['about']],
   [/^web\/(?:index\.html|src\/(?:state\/hostCapabilities\.ts|pages\/SettingsPage\.vue))$|^internal\/server\/frontend\.go$/, ['hostCapabilities']],

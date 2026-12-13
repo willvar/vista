@@ -149,7 +149,7 @@ export default {
   "storageMigrating": "Synchronizing resources… {count} files verified. Conversations continue using the current location.",
   "storageCancelling": "Stopping synchronization. The current storage location is unchanged.",
   "storageMigrationFailed": "Synchronization stopped after {count} files. The current storage location is unchanged.",
-  "storageMigrationConfirm": "Resources will be copied and verified in the background. Conversations keep reading and writing at the current location until the new location is fully synchronized. Transfer and storage charges may apply. Remaining copies can be reclaimed with unreferenced-resource cleanup.",
+  "storageMigrationConfirm": "Os recursos serão copiados e verificados em segundo plano. As conversas continuarão usando o local atual até a sincronização terminar. Pode haver cobranças de transferência e armazenamento. O Vista remove automaticamente as cópias redundantes após a verificação.",
   "usageCacheWrite": "Gravações em cache",
   "promptCacheCompatibility": "Compatibilidade do cache de prompts",
   "promptCacheNoHints": "Omitir indicações de cache",

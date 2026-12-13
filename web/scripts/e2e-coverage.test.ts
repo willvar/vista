@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { browserScope, browserSelection, localBrowserArgumentsValid, responsiveGrep, validationScope, nativeTargets } from './e2e-coverage.ts'
+test('storage maintenance covers destination transitions and explicit cleanup', () => {
+  const wanted = ['resource-destination.spec.ts', 'resource-storage.spec.ts']
+  for (const source of ['internal/resources/reclaim.go', 'internal/resources/backend.go', 'internal/store/resource_storage.go']) {
+    assert.deepEqual(browserScope([source], [...wanted, 'statistics.spec.ts']), { full: false, files: wanted })
+  }
+})
+
 test('capacity and transfer consumers cover cross-tab upload recovery', () => {
   const upload = 'resumable-uploads.spec.ts'
   for (const path of ['internal/resources/quota.go', 'internal/resources/pool_io.go', 'internal/server/resource_storage_config.go', 'internal/server/resource_transfers.go', 'sdk/src/uploads.ts', 'web/src/ResourceStorageSettings.vue', 'web/src/composables/serviceDrafts.ts', 'web/src/composables/attachmentUploads.ts']) {

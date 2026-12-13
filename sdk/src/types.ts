@@ -38,6 +38,7 @@ export type MCPServer = {
 }
 export type MCPConfig = { servers: MCPServer[]; maxServers: number; defaultDirectory: string }
 export type MCPState = MCPConfig & { logins: LoginUpdate[] }
+/** Counts originals at the active location. System maintenance never contributes to manual cleanup totals. */
 export type ResourceStorageStats = { totalBytes: number; totalCount: number; referencedBytes: number; referencedCount: number; cleanableBytes: number; cleanableCount: number; scannedAt: string }
 export type ResourceStorageBackend = { kind: 'local' | 's3'; endpoint?: string; bucket?: string; region?: string; prefix?: string; hasCredentials: boolean }
 export type ResourceStoragePreset = ResourceStorageBackend & { kind: 's3'; id: string; name: string }

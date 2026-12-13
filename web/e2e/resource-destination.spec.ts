@@ -177,10 +177,11 @@ test('storage migration keeps conversations active, follows new originals and re
    expect(response.status()).toBe(200)
    expect(await response.body()).toEqual(bytes)
   }
-  await expect(page.locator('.storage-card').nth(2)).toContainText('2 files')
-  await page.getByRole('button', { name: 'Clean unreferenced resources', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Clean unreferenced resources', exact: true }).getByRole('button', { name: 'Delete', exact: true }).click()
+  const clean = page.getByRole('button', { name: 'Clean unreferenced resources', exact: true })
+  await expect(page.locator('.storage-card').first()).toContainText('2 files')
   await expect(page.locator('.storage-card').nth(2)).toContainText('0 files')
+  await expect(clean).toBeDisabled()
+  await expect(page.locator('.resource-storage-settings')).toContainText('no longer referenced by any session or draft')
   // A new output after cutover uses object storage and must be included when
   // moving back to local; the retained original hashes/ownership never change.
   const produced = await upload('produced.png', Buffer.concat([original, Buffer.from('produced after cutover')]))
@@ -197,6 +198,10 @@ test('storage migration keeps conversations active, follows new originals and re
   const restored = await page.request.get(vista.origin + `/api/sessions/${session.id}/resources/${produced.hash}`)
   expect(restored.status()).toBe(200)
   expect(await restored.body()).toEqual(Buffer.concat([original, Buffer.from('produced after cutover')]))
+  // The two remote locations must actually be empty, not just hidden from the cards.
+  await expect.poll(async () => (await service.controlRequest('/status')).objects).toBe(0)
+  await expect(page.locator('.storage-card').first()).toContainText('3 files')
+  await expect(clean).toBeDisabled()
   expect(browserReads).toBeLessThanOrEqual(1)
   const layout = await page.locator('.resource-storage-settings').evaluate(element => ({ overflow: element.scrollWidth - element.clientWidth }))
   expect(layout.overflow).toBeLessThanOrEqual(2)
@@ -225,10 +230,11 @@ test('storage migration failure can retry or cancel without changing the source 
   await expect(page.locator('.storage-migration')).toHaveCount(0)
   await expect(page.locator('.storage-current')).toHaveText('Current storage: Local storage')
   await service.controlRequest('/release')
-  await expect(page.locator('.storage-card').nth(2)).not.toContainText('0 files')
-  await page.getByRole('button', { name: 'Clean unreferenced resources', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Clean unreferenced resources', exact: true }).getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect.poll(async () => (await service.controlRequest('/status')).objects).toBe(0)
   await expect(page.locator('.storage-card').nth(2)).toContainText('0 files')
+  await expect(page.getByRole('button', { name: 'Clean unreferenced resources', exact: true })).toBeDisabled()
+  const retained = await page.request.get(vista.origin + `/api/sessions/${session.id}/resources/${ref.hash}`)
+  expect(await retained.body()).toEqual(original)
   expect((await vista.api('/resource-storage')).config.migration.phase).toBe('cancelled')
  } finally { await service.stop() }
 })

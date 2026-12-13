@@ -177,7 +177,7 @@ A cross-platform filesystem watcher monitors managed skill/resource roots and im
 Resource/reference commits invalidate storage generations; one coalesced scan serves all interested storage views, and changes during a scan schedule another pass.
 Leaving the last storage view cancels its automatic scan; explicit cleanup continues independently.
 Visible model-selection statistics also receive hourly invalidation for their rolling observation window, with at most an hour of cache reuse after reopening.
-Cleanup remains explicit and confirmed; discovering a file or reference change never deletes resources.
+Deleting unreferenced originals requires confirmation. Independent background maintenance reclaims abandoned uploads and verified redundant migration copies, not originals.
 `internal/server/state_events.go` publishes coalesced topic revisions after committed mutations and asynchronous state transitions.
 Changed session lists, runtime status, model inventories, catalog-update status/history, resource-scan status, MCP settings/login outcomes, and provider-login outcomes travel as bounded payloads in the same frame.
 The workspace reads `GET /api/sessions?page=1&pageSize=20&open=true` and appends pages on demand. It does not request the legacy unpaginated list.

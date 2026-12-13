@@ -149,7 +149,7 @@ export default {
   "storageMigrating": "Synchronizing resources… {count} files verified. Conversations continue using the current location.",
   "storageCancelling": "Stopping synchronization. The current storage location is unchanged.",
   "storageMigrationFailed": "Synchronization stopped after {count} files. The current storage location is unchanged.",
-  "storageMigrationConfirm": "Resources will be copied and verified in the background. Conversations keep reading and writing at the current location until the new location is fully synchronized. Transfer and storage charges may apply. Remaining copies can be reclaimed with unreferenced-resource cleanup.",
+  "storageMigrationConfirm": "백그라운드에서 리소스를 복사하고 확인합니다. 동기화가 끝날 때까지 대화에서는 현재 저장 위치를 사용합니다. 전송 및 저장 요금이 부과될 수 있습니다. 확인 후 Vista가 불필요한 사본을 자동으로 삭제합니다.",
   "usageCacheWrite": "캐시 쓰기",
   "promptCacheCompatibility": "프롬프트 캐시 호환성",
   "promptCacheNoHints": "캐시 지정 생략",

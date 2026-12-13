@@ -130,7 +130,7 @@ Editing and withdrawing sent messages roll back conversation/model history only.
 - Model web access configures separate search and page-reading services, order, keys, and initial output lengths. Search returns sources and summaries; public page reading uses Jina Reader or DeepSeek; local/internal text pages can be fetched and converted by Vista without third-party submission.
 - Network configuration manages shared proxy profiles and independent Global requests/model-connection selections. Clients default to direct and ignore environment proxy variables. See [network configuration](./network.md).
 
-Settings → Storage manages the fixed local directory or encrypted object storage. Changes keep reading/writing at the source while synchronizing in the background, then atomically switch after complete verification. Cancelled, interrupted and retired copies use the same unreferenced-resource cleanup. Conversation databases, settings and process logs do not move. See [resource contracts](./resources.md).
+Settings → Storage manages the fixed local directory or encrypted object storage. Changes keep reading/writing at the source while synchronizing in the background, then atomically switch after complete verification. Vista automatically reclaims temporary data and verified redundant copies. Deleting unreferenced originals still requires confirmation. Conversation databases, settings and process logs do not move. See [resource contracts](./resources.md).
 
 ## Configuration editing
 

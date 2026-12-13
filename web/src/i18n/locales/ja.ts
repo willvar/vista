@@ -149,7 +149,7 @@ export default {
   "storageMigrating": "Synchronizing resources… {count} files verified. Conversations continue using the current location.",
   "storageCancelling": "Stopping synchronization. The current storage location is unchanged.",
   "storageMigrationFailed": "Synchronization stopped after {count} files. The current storage location is unchanged.",
-  "storageMigrationConfirm": "Resources will be copied and verified in the background. Conversations keep reading and writing at the current location until the new location is fully synchronized. Transfer and storage charges may apply. Remaining copies can be reclaimed with unreferenced-resource cleanup.",
+  "storageMigrationConfirm": "リソースはバックグラウンドでコピーされ、検証されます。同期が完了するまで、会話では現在の保存先が使われます。転送や保存に料金がかかる場合があります。確認後、不要なコピーは Vista が自動的に削除します。",
   "usageCacheWrite": "キャッシュ書き込み",
   "promptCacheCompatibility": "プロンプトキャッシュの互換性",
   "promptCacheNoHints": "キャッシュ指定を送信しない",

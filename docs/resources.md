@@ -67,7 +67,7 @@ input, compaction, cancellation, failure, and restart retain its ownership. Dele
 the Session cascades its links; another Session's links keep shared originals alive.
 Conversation rollback also releases ownership held only by discarded history; those resources are no longer exposed by that conversation. Originals with no references remain in storage until explicit cleanup in Settings → Storage.
 Earlier tool imports/rereads retain their ownership through later rollbacks; replacement messages retain only their explicitly submitted, already-owned image references.
-There is no automatic cleanup or action to strip attachments while retaining chat text.
+Vista does not automatically delete unreferenced originals. There is no action to strip attachments while retaining chat text.
 
 The current WebUI sends references to uploaded attachments, not their original bytes as model input. API clients that explicitly submit direct-input image references can still activate them for a compatible model. Later requests keep the references; changing models does not resend old attachments.
 
@@ -102,7 +102,7 @@ For resumable uploads, use SDK `uploadFile` and `cancelUpload`, or these routes 
 - `GET /api/resource-storage` returns the current asynchronous operation and last
   scan. `POST` with `{"action":"scan"}` or `{"action":"clean"}` returns 202 and
   starts one operation; concurrent requests share the running operation.
-- Usage counts actual files once, separating referenced and cleanable counts/bytes.
+- Usage counts each published original at the current location once. Temporary data and redundant copies do not appear as files available to clean.
   Cleanup rechecks ownership immediately before each deletion, reports count and
   freed bytes, and finishes with a fresh scan. Closing the settings modal does not
   cancel the server operation. Page requests abort when the component unmounts.
@@ -130,18 +130,19 @@ Cancellation before cutover stops copying and leaves the source active; returnin
 Uncancelled work is recovered after restart and target proofs are reverified.
 Continuous creation faster than synchronization can delay completion; Vista does not force conversations to stop or switch with a missing original.
 
-Unreferenced data means a physical copy no longer serving effective ownership and not protected by an in-flight operation.
-It includes ordinary orphans, cancelled-target copies, retired-source copies and incomplete or uncertain uploads.
-The UI keeps one total and cleanup action, not backend-specific garbage categories.
-Cleanup checks active storage, ownership and migration/check protection immediately before deletion.
-A durable deletion fence rejects delayed ownership frames without holding a Vista SQL transaction over network deletion.
-Removing a redundant copy never deletes another backend's effective resource identity or conversation links.
+**Clean unreferenced resources** requires confirmation and only deletes originals at the current location that no session, queued input, message or draft needs. Closing a conversation does not remove these references.
+The service rechecks ownership, the active storage revision and operation locks before deletion. A durable fence rejects late ownership commits without keeping a database transaction open over network I/O.
+
+Vista separately reclaims abandoned temporary files, incomplete uploads and redundant migration copies without requiring the storage view to be open.
+Maintenance runs at startup, after migration completion or cancellation, and on the hourly transfer sweep. Failed checks and interrupted object publication can also trigger maintenance.
+Uploads with valid resumable state keep their confirmed bytes and reservations. A failed migration remains protected until retried or cancelled.
+Before removing a retired source or a cancelled target copy, Vista checks the migration record and verifies the active original's length and SHA-256. If it cannot verify the surviving copy, it keeps the other copy and retries later.
 
 Upload intents precede payload transfer; exact-namespace inventories also find uncertain PUTs which appear after interruption.
-Incomplete multipart uploads use the SDK's list/abort APIs and durable exact object keys. Exact-key recovery also works with services that do not implement namespace-prefix multipart listing; cleanup never falls back to a bucket-wide scan or deletes another namespace.
+Multipart cleanup uses the SDK’s list and abort APIs with the managed object keys. It never falls back to a bucket-wide scan or deletes another namespace. If the provider cannot confirm the result, Vista retains recovery state.
 Successful deletion is confirmed before recovery records and accounting are retired; failures remain retryable.
 Unreachable storage is reported as unverifiable rather than empty.
-Usage includes physical copies and logical original sizes, not an exact provider billing report including encryption overhead or historical versions.
+The quota ledger can include pending objects until removal is confirmed. It is not a provider billing report and does not track encryption overhead or historical versions.
 Object-storage verification requires a bucket with versioning disabled; Vista does not change bucket policies.
 
 `GET /api/resource-storage` returns redacted `config.presets`, `activePresetId`, `targetPresetId` for a protected migration, the private-section revision and current migration state.
