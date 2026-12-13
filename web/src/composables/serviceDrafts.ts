@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { imagePreviewBytes, VistaAPIError, type ImageRef, type SavedDraft, type VistaClient } from '@vista/client'
+import { imagePreviewBytes, VistaAPIError, type ImageRef, type SavedDraft, type UploadTarget, type VistaClient } from '@vista/client'
 import { workspaceStorageKey } from '../client/workspaceScope.ts'
 import { attachmentUploads, UploadInterrupted } from './attachmentUploads.ts'
 import type { QuotedReply } from '../state/quotedReply.ts'
@@ -138,6 +138,8 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
         files.push(...((pending?.revision === candidate.revision ? pending.paths : undefined) ?? candidate.paths ?? []).map(nativeAttachment))
         if (blocked()) return
         e.saved = candidate
+        const transfer = uploads.current(key)
+        if (transfer?.resume && transfer.resume.revision !== candidate.revision) transfer.notice = 'uploadConflict'
         const matches = pending?.text === candidate.text && JSON.stringify(pending?.quote || null) === JSON.stringify(candidate.quote || null)
           && (pending?.paths === undefined || JSON.stringify(pending.paths) === JSON.stringify(candidate.paths ?? []))
           && (pending?.images === undefined || JSON.stringify(pending.images) === JSON.stringify(candidate.images))
@@ -178,6 +180,17 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
     if (e.phase === 'loadFailed') status(key, 'idle')
     remember(key, e)
     schedule(key)
+  }
+  async function cancel(key: string, target: UploadTarget) {
+    const file = uploads.current(key)?.file
+    if (!await uploads.cancel(key, target)) return false
+    // DELETE can outlive the editor that initiated it. Update the latest
+    // input for its owner, not the draft that happens to be visible now.
+    const input = entries.get(key)?.current
+    if ('draftKey' in target && input && file && input.files.includes(file)) {
+      change(key, { ...input, files: input.files.filter(item => item !== file) })
+    }
+    return true
   }
   function select(key: string, legacy?: DraftInput, done?: () => void, signal?: AbortSignal) {
     if (disposed) return
@@ -238,7 +251,7 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
           const known = refs.get(file)
           if (known?.key === key && e.saved.images.some(image => image.hash === known.ref.hash)) { images.push(known.ref); continue }
           // A restored metadata-only file is not an empty upload.
-          if (known && file.size !== known.ref.bytes) throw Error('The saved attachment is no longer available; reselect the original file.')
+          if (file.size !== attachmentSize(file)) throw Error('The saved attachment is no longer available; reselect the original file.')
           if (e.current && !e.current.files.includes(file)) throw new UploadInterrupted()
           e.saved = await uploads.draft(key, e.saved.revision, file, signal)
           const ref = e.saved.images.at(-1)
@@ -256,7 +269,16 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
         status(key, 'idle')
         return { key, revision: e.saved.revision, images }
       } catch (cause) {
-        if (cause instanceof UploadInterrupted) throw cause
+        if (cause instanceof UploadInterrupted) {
+          // 409 can be an offset/storage change rather than a draft conflict.
+          if (!(cause.cause instanceof VistaAPIError && cause.cause.status === 409) || signal.aborted) throw cause
+          const latest = await get(key, signal).catch(() => undefined)
+          if (latest && e.saved && latest.revision !== e.saved.revision && !signal.aborted) {
+            e.conflictBase = e.saved.revision
+            status(key, 'conflict')
+          }
+          throw cause
+        }
         if (!disposed) {
           if (cause instanceof VistaAPIError && cause.status === 409) e.conflictBase = e.saved?.revision ?? 0
           if (e.dirty) remember(key, e)
@@ -298,7 +320,7 @@ export function serviceDrafts(client: VistaClient, apply: (key: string, input: D
       throw Error('Draft could not be retained when switching workspaces')
     }
   }
-  return { phase, uploads, sessionFile, sessionRef, beginComposition, change, select, refresh, save, sent, flush, dispose: () => {
+  return { phase, uploads: { ...uploads, cancel }, sessionFile, sessionRef, beginComposition, change, select, refresh, save, sent, flush, dispose: () => {
     disposed = true
     composing = undefined
     writeLifetime.abort()

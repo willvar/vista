@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
+import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures'
+import { openSettingsSection } from './settings-navigation'
 
 const path = '/api/drafts/home/uploads'
 const original = { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('original') }
@@ -49,30 +51,64 @@ test('reload and reselect resume only the original file at the confirmed offset'
   expect(await page.evaluate(() => sessionStorage.getItem('vista-upload:home'))).toBeNull()
 })
 
-test('cancel releases the upload and does not send or complete it', async ({ page, vista }) => {
-  const methods: string[] = []
+// Only the selected PATCH is stopped, before it reaches Vista. All status,
+// reservation, receipt and content reads use the isolated service.
+async function holdChunk(page: Page, offset: number) {
   let release!: () => void
   const held = new Promise<void>(resolve => { release = resolve })
-  await page.route(`**${path}**`, async route => {
-    const request = route.request()
-    methods.push(request.method())
-    if (request.method() === 'PATCH') {
-      await held
-      return route.abort().catch(() => {})
-    }
-    if (request.method() === 'DELETE') return route.fulfill({ status: 204 })
-    return route.fulfill({ json: status })
+  const match = (url: URL) => url.pathname.startsWith(path + '/') && url.searchParams.get('offset') === String(offset)
+  await page.route(match, async route => {
+    await held
+    await route.abort().catch(() => {})
+  }, { times: 1 })
+  return { release, patch: page.waitForRequest(request => request.method() === 'PATCH' && match(new URL(request.url()))) }
+}
+
+const mib = 1048576
+async function configureStorage(page: Page, origin: string) {
+  const requests = { streams: 0, reads: 0 }
+  page.on('request', request => {
+    const route = new URL(request.url()).pathname
+    if (route === '/api/events') requests.streams++
+    if (route === '/api/resource-storage' && request.method() === 'GET') requests.reads++
   })
+  await page.goto(origin + '/settings/general')
+  const ready = page.waitForResponse(response => response.ok() && response.url().endsWith('/api/events/subscriptions') &&
+    response.request().postDataJSON().topics.includes('storage'))
+  await openSettingsSection(page, 'storage')
+  await ready
+  const panel = page.locator('.storage-capacity'), usage = panel.locator('dd')
+  await expect(panel).toContainText('Usable capacity · Not configured')
+  await expect(usage).toHaveText(['—', '0 B', '0 B'])
+  await panel.getByRole('button', { name: 'Change capacity' }).click()
+  await panel.getByRole('textbox').fill('3')
+  await panel.getByRole('button', { name: 'Save changes' }).click()
+  await expect(panel).toContainText('Capacity updated')
+  await expect(usage).toHaveText(['3 MiB', '0 B', '0 B'])
+  await expect(page.locator('.storage-card').first()).toContainText('0 files')
+  expect(requests.streams).toBe(1)
+  const initial = { ...requests }
+  return { usage, assertShared: () => expect(requests).toEqual(initial) }
+}
+
+test('cancel releases the upload and saves concurrent text without sending the attachment', { tag: '@responsive' }, async ({ page, vista }) => {
+  await configureStorage(page, vista.origin)
+  const methods: string[] = []
+  page.on('request', request => { if (request.url().includes(path)) methods.push(request.method()) })
   await page.goto(vista.origin)
-  const notice = page.locator('.upload-status')
+  const notice = page.locator('.upload-status'), text = 'Keep the newer draft'
+  const { patch, release } = await holdChunk(page, 0)
   try {
-    const patch = page.waitForRequest(request => request.method() === 'PATCH' && request.url().includes(path))
     await page.locator('.sender-card input[type=file]').setInputFiles(original)
     await patch
     await expect(notice).toContainText('Uploading 0%')
+    expect((await vista.api('/resource-storage')).capacity).toMatchObject({ reservedBytes: 8, availableBytes: 3 * mib - 8 })
+    await page.locator('.sender-card textarea').fill(text)
     await notice.getByRole('button', { name: 'Cancel' }).click()
     await expect(notice).toHaveCount(0)
     await expect(page.locator('.sender-attachment')).toHaveCount(0)
+    await expect.poll(() => vista.api('/drafts/home')).toMatchObject({ text, images: [] })
+    expect((await vista.api('/resource-storage')).capacity).toMatchObject({ reservedBytes: 0, usedBytes: 0, availableBytes: 3 * mib })
     expect(methods).toEqual(['POST', 'PATCH', 'DELETE'])
     expect(await page.evaluate(() => sessionStorage.getItem('vista-upload:home'))).toBeNull()
   } finally { release() }

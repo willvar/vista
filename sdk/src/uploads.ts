@@ -51,7 +51,17 @@ export async function uploadFile(client: VistaClient, target: UploadTarget, file
     }
     onProgress?.({ ...status })
     signal?.throwIfAborted()
-    if (status.offset === file.size) return client.request(item + '/complete', { method: 'POST', signal })
+    if (status.offset === file.size) {
+      const complete = item + '/complete'
+      if ('sessionId' in target) return client.request<ImageRef>(complete, { method: 'POST', signal })
+      const draft = await client.request<SavedDraft>(complete, { method: 'POST', signal })
+      const ref = Array.isArray(draft?.images) && draft.images.at(-1)
+      if (!ref || draft.revision !== target.revision + 1 || typeof draft.text !== 'string' ||
+        ref.name !== file.name || ref.bytes !== file.size || (sha256 && ref.hash !== sha256)) {
+        throw new Error('Invalid draft upload completion')
+      }
+      return draft
+    }
     expected = Math.min(file.size, status.offset + Math.min(status.chunkBytes, 8 * 1024 * 1024))
     status = await client.request<UploadStatus>(`${item}?offset=${status.offset}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/octet-stream' }, body: file.slice(status.offset, expected), signal,
