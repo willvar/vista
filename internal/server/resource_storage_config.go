@@ -45,15 +45,19 @@ type resourceStorageInput struct {
 }
 
 type resourceStorageRequest struct {
-	Action      string                `json:"action"`
-	Config      *resourceStorageInput `json:"config,omitempty"`
-	Revision    string                `json:"revision,omitempty"`
-	PresetID    *string               `json:"presetId,omitempty"`
-	MigrationID string                `json:"migrationId,omitempty"`
+	Action        string                `json:"action"`
+	CapacityBytes *int64                `json:"capacityBytes,omitempty"`
+	Config        *resourceStorageInput `json:"config,omitempty"`
+	Revision      string                `json:"revision,omitempty"`
+	PresetID      *string               `json:"presetId,omitempty"`
+	MigrationID   string                `json:"migrationId,omitempty"`
 }
 
 type resourceStorageState struct {
 	current        resources.Stamp
+	quota          resources.QuotaSnapshot
+	quotaErr       error
+	capacity       *resourceStorageCapacity
 	settings       resources.Settings
 	migration      *resources.Migration
 	storedRevision string
@@ -80,10 +84,23 @@ func (a *App) storageEditorRevision(s resourceStorageState) string {
 			backends = append(backends, backend)
 		}
 	}
-	data, _ := json.Marshal(resources.Settings{Backends: backends, Presets: s.settings.Presets})
+	data, _ := json.Marshal(struct {
+		resources.Settings
+		QuotaRevision int64
+	}{resources.Settings{Backends: backends, Presets: s.settings.Presets}, s.quota.Revision})
 	return a.storageRevision(s.current, data, true)
 }
 func (a *App) readStorageState(ctx context.Context) (state resourceStorageState, err error) {
+	library := a.store.ResourceControl().Library
+	unlock, err := library.Lock(ctx)
+	if err != nil {
+		return state, err
+	}
+	defer unlock()
+	return a.readStorageStateLocked(ctx)
+}
+
+func (a *App) readStorageStateLocked(ctx context.Context) (state resourceStorageState, err error) {
 	control := a.store.ResourceControl()
 	if state.current, err = control.Current(ctx); err != nil {
 		return state, err
@@ -99,6 +116,13 @@ func (a *App) readStorageState(ctx context.Context) (state resourceStorageState,
 		return state, err
 	}
 	state.storedRevision = a.storageRevision(state.current, data, present)
+	// A failed inventory must not prevent editing the connection that
+	// needs repair. Never replace an unavailable capacity with zero.
+	state.quota, state.quotaErr = control.Library.QuotaLocked(ctx, state.current.BackendID, false)
+	if state.quotaErr == nil {
+		pool, _ := any(control.Library).(poolController)
+		state.capacity = a.storageCapacity(state.current.BackendID, state.quota, pool)
+	}
 	state.projectLegacyPresets()
 	return state, nil
 }
@@ -137,24 +161,24 @@ func (s *resourceStorageState) projectLegacyPresets() {
 	}
 }
 
-func (a *App) storageConfiguration() (resourceStorageConfigView, error) {
+func (a *App) storageConfiguration() (resourceStorageConfigView, *resourceStorageCapacity, error) {
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	s, err := a.readStorageState(ctx)
 	if err != nil {
-		return resourceStorageConfigView{}, err
+		return resourceStorageConfigView{}, nil, err
 	}
 	active, err := s.settings.Backend(s.current.BackendID)
 	if err != nil {
-		return resourceStorageConfigView{}, err
+		return resourceStorageConfigView{}, nil, err
 	}
 	view := resourceStorageConfigView{Current: active.Public(), Revision: a.storageEditorRevision(s), Migration: s.migration, Presets: make([]resourceStoragePresetView, 0, len(s.settings.Presets))}
 	for _, preset := range s.settings.Presets {
 		backend, err := s.settings.Backend(preset.BackendID)
 		if err != nil {
-			return view, err
+			return view, nil, err
 		}
 		view.Presets = append(view.Presets, resourceStoragePresetView{ID: preset.ID, Name: preset.Name, PublicConfig: backend.Public()})
 		if preset.BackendID == s.current.BackendID {
@@ -167,7 +191,7 @@ func (a *App) storageConfiguration() (resourceStorageConfigView, error) {
 	if job := s.migration; job != nil && job.Protected() && job.Target == resources.LocalBackend {
 		view.TargetPresetID = new(string)
 	}
-	return view, nil
+	return view, s.capacity, nil
 }
 
 // No remote requests under the publication lock. The stamp closes the race

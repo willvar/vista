@@ -13,6 +13,7 @@ import (
 )
 
 type resourceStorageStatus struct {
+	Capacity     *resourceStorageCapacity   `json:"capacity,omitempty"`
 	CheckError   string                     `json:"checkError,omitempty"`
 	Config       *resourceStorageConfigView `json:"config,omitempty"`
 	Phase        string                     `json:"phase"`
@@ -31,8 +32,12 @@ func (a *App) resourceStorageSnapshot() resourceStorageStatus {
 		result.Phase = "idle"
 	}
 	if a.store != nil {
-		if config, err := a.storageConfiguration(); err == nil {
+		if config, capacity, err := a.storageConfiguration(); err == nil {
 			result.Config = &config
+			result.Capacity = capacity
+			if capacity == nil && result.Error == "" {
+				result.Error = "Resource storage capacity is unavailable"
+			}
 		} else if result.Error == "" {
 			result.Error = "Resource storage configuration is unavailable"
 		}
@@ -57,7 +62,15 @@ func (a *App) resourceStorage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid storage action", 400)
 		return
 	}
+	if input.Action != "capacity" && input.CapacityBytes != nil {
+		http.Error(w, "invalid storage action", http.StatusBadRequest)
+		return
+	}
 	switch input.Action {
+	case "capacity":
+		pool, _ := any(a.store.ResourceControl().Library).(poolController)
+		a.configureStorageCapacity(w, r, input, pool)
+		return
 	case "check", "save", "remove", "migrate":
 		a.configureResourceStorage(w, r, input)
 		return
