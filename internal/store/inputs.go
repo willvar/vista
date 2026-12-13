@@ -8,8 +8,11 @@ import (
 	"unicode/utf8"
 
 	"gorm.io/gorm"
+	"vista/internal/resources"
+	"vista/internal/workerproto"
 )
 
+var ErrEmptyInput = errors.New("input must have text or an attachment")
 var ErrNotRunning = errors.New("session has no running execution")
 var ErrInputConsumed = errors.New("input has already been delivered or removed")
 
@@ -26,18 +29,11 @@ func (s *Store) QueueInputWithDiagnostics(ctx context.Context, sessionID, inputI
 }
 
 func (s *Store) QueueDraftInput(ctx context.Context, sessionID, inputID, content string, images []Image, debug bool, draft *DraftVersion, modelKey ...string) (QueuedInput, Event, error) {
-	unlock, lockErr := s.lockImages(ctx, images)
-	if lockErr != nil {
-		return QueuedInput{}, Event{}, lockErr
-	}
-	defer unlock()
-	if err := ValidateImages(images); err != nil {
+	content, images, unlock, err := s.prepareMessage(ctx, content, images)
+	if err != nil {
 		return QueuedInput{}, Event{}, err
 	}
-	images, publishErr := s.prepareImages(ctx, images)
-	if publishErr != nil {
-		return QueuedInput{}, Event{}, publishErr
-	}
+	defer unlock()
 	tx, err := s.begin(ctx, nil)
 	if err != nil {
 		return QueuedInput{}, Event{}, err
@@ -63,7 +59,7 @@ func (s *Store) QueueDraftInput(ctx context.Context, sessionID, inputID, content
 	if compacting {
 		return QueuedInput{}, Event{}, ErrBusy
 	}
-	input := QueuedInput{Debug: debug, ID: inputID, SessionID: sessionID, RunID: runID, Status: "queued", Content: content, ImageCount: len(images), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	input := QueuedInput{MessageText: len(images) > 0 && images[len(images)-1].MessageText, Debug: debug, ID: inputID, SessionID: sessionID, RunID: runID, Status: "queued", Content: content, ImageCount: len(images), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	if len(modelKey) > 0 {
 		input.ModelKey = modelKey[0]
 	}
@@ -141,7 +137,7 @@ func (s *Store) DeliverInput(ctx context.Context, sessionID, runID, inputID, mes
 	if _, err := execSQL(ctx, tx, "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) VALUES(?,?,?,?,?,?,?)", message.ID, message.SessionID, message.RunID, message.Sequence, message.Role, message.Content, message.CreatedAt); err != nil {
 		return nil, err
 	}
-	if _, err := execSQL(ctx, tx, "INSERT INTO message_resources(message_id,position,hash,name,reference_only) SELECT ?,position,hash,name,reference_only FROM queued_input_resources WHERE input_id=?", message.ID, input.ID); err != nil {
+	if _, err := execSQL(ctx, tx, "INSERT INTO message_resources(message_id,position,hash,name,reference_only,message_text) SELECT ?,position,hash,name,reference_only,message_text FROM queued_input_resources WHERE input_id=?", message.ID, input.ID); err != nil {
 		return nil, err
 	}
 	if err := tx.WithContext(ctx).Raw("SELECT COUNT(*),COALESCE(SUM(r.bytes),0) FROM message_resources JOIN resources r USING(hash) WHERE message_id=?", message.ID).Row().Scan(&message.ImageCount, &message.ImageBytes); err != nil {
@@ -264,7 +260,7 @@ func (s *Store) BeginQueuedRun(ctx context.Context, sessionID, inputID, runID, m
 	if _, err := execSQL(ctx, tx, "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) VALUES(?,?,?,?,?,?,?)", message.ID, message.SessionID, message.RunID, message.Sequence, message.Role, message.Content, message.CreatedAt); err != nil {
 		return nil, err
 	}
-	if _, err := execSQL(ctx, tx, "INSERT INTO message_resources(message_id,position,hash,name,reference_only) SELECT ?,position,hash,name,reference_only FROM queued_input_resources WHERE input_id=?", message.ID, input.ID); err != nil {
+	if _, err := execSQL(ctx, tx, "INSERT INTO message_resources(message_id,position,hash,name,reference_only,message_text) SELECT ?,position,hash,name,reference_only,message_text FROM queued_input_resources WHERE input_id=?", message.ID, input.ID); err != nil {
 		return nil, err
 	}
 	if err := tx.WithContext(ctx).Raw("SELECT COUNT(*),COALESCE(SUM(r.bytes),0) FROM message_resources JOIN resources r USING(hash) WHERE message_id=?", message.ID).Row().Scan(&message.ImageCount, &message.ImageBytes); err != nil {
@@ -365,22 +361,25 @@ func syncInputQueueState(ctx context.Context, tx *gorm.DB, sessionID string) err
 // PendingInput is the current composer's projection, not delivery configuration
 // or retained input history. Read it on the transaction-local snapshot Store.
 type PendingInput struct {
-	ID         string `json:"id"`
-	Status     string `json:"status"`
-	Content    string `json:"content"`
-	ImageCount int    `json:"imageCount,omitempty"`
+	MessageText bool   `json:"messageText,omitempty"`
+	ID          string `json:"id"`
+	Status      string `json:"status"`
+	Content     string `json:"content"`
+	ImageCount  int    `json:"imageCount,omitempty"`
 }
 
 func (s *Store) PendingInputs(ctx context.Context, sessionID string) ([]PendingInput, error) {
 	out := []PendingInput{}
-	err := s.orm.WithContext(ctx).Table("queued_inputs").Select("id,status,content,image_count").
+	err := s.orm.WithContext(ctx).Table("queued_inputs").Select("id,status,content,image_count,"+queuedTextExists+" AS message_text").
 		Where("session_id = ? AND status IN ?", sessionID, []string{"queued", "paused"}).
 		Order("created_at,id").Find(&out).Error
 	return out, err
 }
 
+const queuedTextExists = `EXISTS(SELECT 1 FROM queued_input_resources WHERE input_id=queued_inputs.id AND message_text=1)`
+
 func (s *Store) RecentInputs(ctx context.Context, sessionID string) ([]QueuedInput, error) {
-	rows, err := s.orm.WithContext(ctx).Raw("SELECT id,session_id,run_id,model_key,reasoning_effort,status,content,image_count,created_at,debug FROM queued_inputs WHERE session_id=? AND (status IN ('queued','paused') OR id IN (SELECT id FROM queued_inputs WHERE session_id=? AND status NOT IN ('queued','paused') ORDER BY created_at DESC,id DESC LIMIT 20)) ORDER BY created_at,id", sessionID, sessionID).Rows()
+	rows, err := s.orm.WithContext(ctx).Raw("SELECT id,session_id,run_id,model_key,reasoning_effort,status,content,image_count,created_at,debug,"+queuedTextExists+" FROM queued_inputs WHERE session_id=? AND (status IN ('queued','paused') OR id IN (SELECT id FROM queued_inputs WHERE session_id=? AND status NOT IN ('queued','paused') ORDER BY created_at DESC,id DESC LIMIT 20)) ORDER BY created_at,id", sessionID, sessionID).Rows()
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +387,7 @@ func (s *Store) RecentInputs(ctx context.Context, sessionID string) ([]QueuedInp
 	out := []QueuedInput{}
 	for rows.Next() {
 		var input QueuedInput
-		if err := rows.Scan(&input.ID, &input.SessionID, &input.RunID, &input.ModelKey, &input.ReasoningEffort, &input.Status, &input.Content, &input.ImageCount, &input.CreatedAt, &input.Debug); err != nil {
+		if err := rows.Scan(&input.ID, &input.SessionID, &input.RunID, &input.ModelKey, &input.ReasoningEffort, &input.Status, &input.Content, &input.ImageCount, &input.CreatedAt, &input.Debug, &input.MessageText); err != nil {
 			return nil, err
 		}
 		out = append(out, input)
@@ -408,21 +407,65 @@ func (s *Store) NextInterjection(ctx context.Context, sessionID, runID string) (
 	return &input, err
 }
 
-func (s *Store) QueuedInputImages(ctx context.Context, sessionID, inputID string) ([]Image, error) {
-	rows, err := s.orm.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only FROM queued_input_resources i JOIN resources r ON r.hash=i.hash JOIN queued_inputs q ON q.id=i.input_id WHERE q.session_id=? AND q.id=? ORDER BY i.position`, sessionID, inputID).Rows()
+func (s *Store) queuedInputRefs(ctx context.Context, sessionID, inputID string) ([]resources.Ref, error) {
+	rows, err := s.orm.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only,i.message_text FROM queued_input_resources i JOIN resources r ON r.hash=i.hash JOIN queued_inputs q ON q.id=i.input_id WHERE q.session_id=? AND q.id=? ORDER BY i.position`, sessionID, inputID).Rows()
 	if err != nil {
 		return nil, err
 	}
-	refs, err := readResourceRows(rows, true)
+	return readResourceRows(rows, true)
+}
+
+func (s *Store) QueuedInputImages(ctx context.Context, sessionID, inputID string) ([]Image, error) {
+	refs, err := s.queuedInputRefs(ctx, sessionID, inputID)
 	if err != nil {
 		return nil, err
 	}
 	return s.ResolveImages(ctx, refs)
 }
 
+// InputDraft is the editor's explicit read, not the lightweight queue snapshot.
+func (s *Store) InputDraft(ctx context.Context, sessionID, inputID string) (QueuedInput, []resources.Ref, error) {
+	var input QueuedInput
+	var refs []resources.Ref
+	err := s.readView(ctx, func(view *Store) error {
+		var err error
+		input, err = readInput(ctx, view.orm, sessionID, inputID)
+		if err != nil {
+			return err
+		}
+		if input.Status != "queued" && input.Status != "paused" {
+			return ErrInputConsumed
+		}
+		refs, err = view.queuedInputRefs(ctx, sessionID, inputID)
+		return err
+	})
+	if err == nil {
+		input.Content, refs, err = s.editableText(ctx, input.Content, refs)
+		input.ImageCount = len(refs)
+	}
+	return input, refs, err
+}
+
 // UpdateInput and delivery each own a database transaction, so an acknowledged
 // edit or withdrawal cannot race a Worker into executing an older copy.
 func (s *Store) UpdateInput(ctx context.Context, sessionID, inputID, content string) (QueuedInput, Event, error) {
+	empty := strings.TrimSpace(content) == ""
+	// Check before publishing, then recheck after publication in the edit
+	// transaction. Invalid or already-consumed inputs must not create files.
+	if len(content) > workerproto.MaxInlineUserBytes {
+		input, err := readInput(ctx, s.orm, sessionID, inputID)
+		if err != nil {
+			return QueuedInput{}, Event{}, err
+		}
+		if input.Status != "queued" && input.Status != "paused" {
+			return QueuedInput{}, Event{}, ErrInputConsumed
+		}
+	}
+	content, text, unlock, err := s.prepareMessage(ctx, content, nil)
+	if err != nil {
+		return QueuedInput{}, Event{}, err
+	}
+	defer unlock()
 	tx, err := s.begin(ctx, nil)
 	if err != nil {
 		return QueuedInput{}, Event{}, err
@@ -436,8 +479,24 @@ func (s *Store) UpdateInput(ctx context.Context, sessionID, inputID, content str
 		return QueuedInput{}, Event{}, ErrInputConsumed
 	}
 	input.Content = content
-	if input.Content == "" && input.ImageCount == 0 || len(input.Content) > 8<<10 {
-		return QueuedInput{}, Event{}, errors.New("input must have text or an image; text is limited to 8192 bytes")
+	result, err := execSQL(ctx, tx, `DELETE FROM queued_input_resources WHERE input_id=? AND message_text=1`, input.ID)
+	if err != nil {
+		return QueuedInput{}, Event{}, err
+	}
+	removed, err := result.RowsAffected()
+	if err != nil {
+		return QueuedInput{}, Event{}, err
+	}
+	input.ImageCount -= int(removed)
+	if empty && input.ImageCount == 0 {
+		return QueuedInput{}, Event{}, ErrEmptyInput
+	}
+	input.MessageText = len(text) != 0
+	if input.MessageText {
+		if err := s.writeImagesAt(ctx, tx, sessionID, "queued_input_resources", "input_id", input.ID, input.ImageCount, text); err != nil {
+			return QueuedInput{}, Event{}, err
+		}
+		input.ImageCount++
 	}
 	var running string
 	err = tx.WithContext(ctx).Raw("SELECT id FROM runs WHERE session_id=? AND status='running'", sessionID).Row().Scan(&running)
@@ -446,7 +505,7 @@ func (s *Store) UpdateInput(ctx context.Context, sessionID, inputID, content str
 	} else if !errors.Is(err, ErrNotFound) {
 		return QueuedInput{}, Event{}, err
 	}
-	if _, err := execSQL(ctx, tx, "UPDATE queued_inputs SET content=?,run_id=? WHERE id=?", input.Content, input.RunID, input.ID); err != nil {
+	if _, err := execSQL(ctx, tx, "UPDATE queued_inputs SET content=?,run_id=?,image_count=? WHERE id=?", input.Content, input.RunID, input.ImageCount, input.ID); err != nil {
 		return QueuedInput{}, Event{}, err
 	}
 	event, err := appendEvent(ctx, tx, sessionID, "input_updated", input)
@@ -463,6 +522,23 @@ func readInput(ctx context.Context, tx *gorm.DB, sessionID, inputID string) (Que
 }
 
 func (s *Store) RemoveInput(ctx context.Context, sessionID, inputID string, withdraw bool) (QueuedInput, []Image, Event, error) {
+	var textHash, original string
+	if withdraw {
+		refs, err := s.queuedInputRefs(ctx, sessionID, inputID)
+		if err != nil {
+			return QueuedInput{}, nil, Event{}, err
+		}
+		for _, ref := range refs {
+			if ref.MessageText {
+				textHash = ref.Hash
+				original, _, err = s.editableText(ctx, "", refs)
+				if err != nil {
+					return QueuedInput{}, nil, Event{}, err
+				}
+				break
+			}
+		}
+	}
 	tx, err := s.begin(ctx, nil)
 	if err != nil {
 		return QueuedInput{}, nil, Event{}, err
@@ -477,23 +553,25 @@ func (s *Store) RemoveInput(ctx context.Context, sessionID, inputID string, with
 	}
 	images := []Image{}
 	if withdraw {
-		rows, err := tx.WithContext(ctx).Raw("SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only FROM queued_input_resources i JOIN resources r ON r.hash=i.hash WHERE input_id=? ORDER BY position", input.ID).Rows()
+		rows, err := tx.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only,i.message_text FROM queued_input_resources i JOIN resources r ON r.hash=i.hash WHERE input_id=? ORDER BY position`, input.ID).Rows()
 		if err != nil {
 			return QueuedInput{}, nil, Event{}, err
 		}
-		for rows.Next() {
-			var image Image
-			if err := rows.Scan(&image.Hash, &image.MediaType, &image.Bytes, &image.Name, &image.ReferenceOnly); err != nil {
-				rows.Close()
-				return QueuedInput{}, nil, Event{}, err
+		refs, err := readResourceRows(rows, true)
+		if err != nil {
+			return QueuedInput{}, nil, Event{}, err
+		}
+		for _, ref := range refs {
+			if ref.MessageText {
+				if ref.Hash != textHash {
+					return QueuedInput{}, nil, Event{}, ErrDraftConflict
+				}
+				input.Content = original
+				continue
 			}
-			images = append(images, image)
+			images = append(images, Image{Hash: ref.Hash, Name: ref.Name, Bytes: ref.Bytes, MediaType: ref.MediaType, ReferenceOnly: ref.ReferenceOnly})
 		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return QueuedInput{}, nil, Event{}, err
-		}
+		input.ImageCount = len(images)
 	}
 	input.Status = "deleted"
 	if withdraw {

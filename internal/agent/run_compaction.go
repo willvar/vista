@@ -10,6 +10,7 @@ import (
 	modelcfg "vista/internal/model"
 	"vista/internal/provider"
 	"vista/internal/replylanguage"
+	"vista/internal/resources"
 	"vista/internal/workerproto"
 )
 
@@ -191,13 +192,28 @@ func (c *executionCompactor) compact(ctx context.Context, command workerproto.Co
 			drop[i] = true
 		}
 	}
+	// Preserve the lookup keys independently of what the summary model
+	// remembers. Only derived user originals belong here, not ordinary files.
+	var originals []resources.Ref
+	seen := make(map[string]bool)
+	for i, message := range messages {
+		if !drop[i] && i != c.summaryIndex {
+			continue
+		}
+		for _, ref := range message.Resources {
+			if ref.MessageText && !seen[ref.Hash] {
+				originals = append(originals, ref)
+				seen[ref.Hash] = true
+			}
+		}
+	}
 	assemble := func(text string) ([]provider.ChatMessage, int) {
 		next := make([]provider.ChatMessage, 0, len(messages)-len(drop)+1)
 		summaryIndex := -1
 		for i, message := range messages {
 			if i == selected[0].start {
 				summaryIndex = len(next)
-				next = append(next, provider.ChatMessage{Role: "assistant", Content: executionSummaryPrefix + text})
+				next = append(next, provider.ChatMessage{Role: "assistant", Content: executionSummaryPrefix + text, Resources: originals})
 			}
 			if !drop[i] && i != c.summaryIndex {
 				next = append(next, message)

@@ -30,7 +30,12 @@ func appendEvent(ctx context.Context, tx *gorm.DB, sessionID, kind string, data 
 		return Event{}, err
 	}
 	limit := 32 << 10
-	if kind == "message" || kind == "input_queued" || kind == "job" || kind == "memory_changed" {
+	switch kind {
+	case "message", "input_queued", "input_updated":
+		// A single inline byte can require six bytes of JSON (e.g. \u0000).
+		// Allow the bounded metadata in addition to the complete inline text.
+		limit = 6*workerproto.MaxInlineUserBytes + (64 << 10)
+	case "job", "memory_changed":
 		limit = 64 << 10
 	}
 	if len(encoded) > limit {
@@ -151,7 +156,31 @@ func (s *Store) BeginRunWithImages(ctx context.Context, sessionID, runID, messag
 // BeginQuestionRun checks and consumes the pending request in the same
 // transaction as the new user message, so stale tabs cannot answer it twice.
 func (s *Store) BeginQuestionRun(ctx context.Context, sessionID, runID, messageID string, reply question.Reply, modelKey ...string) (Message, Event, error) {
-	return s.beginRun(ctx, sessionID, runID, messageID, "", nil, &reply, nil, nil, modelKey...)
+	// Format before publication (which can involve remote I/O), then check
+	// the exact pending question again inside the acceptance transaction.
+	var kind, run, raw string
+	if err := s.orm.WithContext(ctx).Raw("SELECT pending_kind,pending_run_id,pending_content FROM sessions WHERE id=?", sessionID).Row().Scan(&kind, &run, &raw); err != nil {
+		return Message{}, Event{}, err
+	}
+	if kind != "question" || reply.RunID == "" || run != reply.RunID {
+		return Message{}, Event{}, ErrNoPendingQuestion
+	}
+	pending := pendingFromStorage(kind, run, raw)
+	if err := ValidatePendingReply(pending); err != nil {
+		return Message{}, Event{}, err
+	}
+	if !question.MatchesCall(pending.Questions, pending.CallID, reply.CallID) {
+		return Message{}, Event{}, ErrNoPendingQuestion
+	}
+	content, err := question.FormatAnswers(pending.Questions, reply.Answers)
+	if err != nil {
+		return Message{}, Event{}, fmt.Errorf("%w: %v", ErrInvalidQuestionReply, err)
+	}
+	return s.beginRun(ctx, sessionID, runID, messageID, content, nil, &answeredQuestion{run, raw, pending.CallID}, nil, nil, modelKey...)
+}
+
+type answeredQuestion struct {
+	runID, raw, callID string
 }
 
 func (s *Store) BeginDraftRun(ctx context.Context, sessionID, runID, messageID, content string, images []Image, draft *DraftVersion, modelKey ...string) (Message, Event, error) {
@@ -169,19 +198,12 @@ func (s *Store) BeginReplacementRun(ctx context.Context, sessionID, runID, messa
 	return s.beginRun(ctx, sessionID, runID, messageID, content, images, nil, nil, &historyReplacement{messageID: replacedID, change: change, language: language}, modelKey)
 }
 
-func (s *Store) beginRun(ctx context.Context, sessionID, runID, messageID, content string, images []Image, reply *question.Reply, draft *DraftVersion, replacement *historyReplacement, modelKey ...string) (Message, Event, error) {
-	unlock, lockErr := s.lockImages(ctx, images)
-	if lockErr != nil {
-		return Message{}, Event{}, lockErr
-	}
-	defer unlock()
-	if err := ValidateImages(images); err != nil {
+func (s *Store) beginRun(ctx context.Context, sessionID, runID, messageID, content string, images []Image, reply *answeredQuestion, draft *DraftVersion, replacement *historyReplacement, modelKey ...string) (Message, Event, error) {
+	content, images, unlock, err := s.prepareMessage(ctx, content, images)
+	if err != nil {
 		return Message{}, Event{}, err
 	}
-	images, publishErr := s.prepareImages(ctx, images)
-	if publishErr != nil {
-		return Message{}, Event{}, publishErr
-	}
+	defer unlock()
 	tx, err := s.begin(ctx, nil)
 	if err != nil {
 		return Message{}, Event{}, err
@@ -207,7 +229,7 @@ func (s *Store) beginRun(ctx context.Context, sessionID, runID, messageID, conte
 	return message, event, nil
 }
 
-func (s *Store) beginRunInTx(ctx context.Context, tx *gorm.DB, sessionID, runID, messageID, content string, images []Image, reply *question.Reply, draft *DraftVersion, modelKey ...string) (Message, Event, error) {
+func (s *Store) beginRunInTx(ctx context.Context, tx *gorm.DB, sessionID, runID, messageID, content string, images []Image, reply *answeredQuestion, draft *DraftVersion, modelKey ...string) (Message, Event, error) {
 	var err error
 	var open int
 	var pendingKind, pendingRunID, pendingContent string
@@ -219,24 +241,10 @@ func (s *Store) beginRunInTx(ctx context.Context, tx *gorm.DB, sessionID, runID,
 	}
 	var questionCallID string
 	if reply != nil {
-		if pendingKind != "question" || reply.RunID == "" || pendingRunID != reply.RunID {
+		if pendingKind != "question" || pendingRunID != reply.runID || pendingContent != reply.raw {
 			return Message{}, Event{}, ErrNoPendingQuestion
 		}
-		pending := pendingFromStorage(pendingKind, pendingRunID, pendingContent)
-		if err := ValidatePendingReply(pending); err != nil {
-			return Message{}, Event{}, err
-		}
-		if !question.MatchesCall(pending.Questions, pending.CallID, reply.CallID) {
-			return Message{}, Event{}, ErrNoPendingQuestion
-		}
-		questionCallID = pending.CallID
-		content, err = question.FormatAnswers(pending.Questions, reply.Answers)
-		if err != nil {
-			return Message{}, Event{}, fmt.Errorf("%w: %v", ErrInvalidQuestionReply, err)
-		}
-		if len(content) > workerproto.MaxPromptBytes {
-			return Message{}, Event{}, fmt.Errorf("%w: answer exceeds 8192 bytes", ErrInvalidQuestionReply)
-		}
+		questionCallID = reply.callID
 	}
 	var count int
 	if err = tx.WithContext(ctx).Raw("SELECT COUNT(*) FROM runs WHERE session_id=? AND status='running'", sessionID).Row().Scan(&count); err != nil {

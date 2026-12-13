@@ -295,3 +295,77 @@ func TestReadResourceLocalOriginalIsRequestOnly(t *testing.T) {
 		t.Fatalf("local read retained ownership: %v %v", refs, err)
 	}
 }
+
+func TestMessageTextPagingAndCompaction(t *testing.T) {
+	db, ctx := checkpointFixture(t)
+	original := " \t" + strings.Repeat("界🙂", 20000) + strings.Repeat("<\x00", 11000) + strings.Repeat("\r\n", 2500) + " end \n"
+	m, _, err := db.BeginRun(ctx, "session", "long", "old", original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := db.MessageResources(ctx, "session", m.ID)
+	if err != nil || len(refs) != 1 {
+		t.Fatalf("refs: %+v %v", refs, err)
+	}
+	ref := refs[0]
+	cmd := workerproto.Command{SessionID: "session", RunID: "long", Model: modelcfg.Model{Provider: "openai-chat"}}
+	user := (provider.ChatMessage{Role: "user", Content: m.Content, Resources: refs}).WithVisualInput(true)
+	request, err := materializeResources(ctx, cmd, []provider.ChatMessage{user})
+	if err != nil {
+		t.Fatal(err)
+	}
+	instructions := request[0].Content
+	if !strings.Contains(instructions, ref.Hash) || !strings.Contains(instructions, "full user request") || !strings.Contains(instructions, "byteOffset") || strings.Contains(instructions, "Visual content") || strings.Contains(instructions, "Attachment reference only") || len(instructions) > 2048 {
+		t.Fatalf("model input: %.1300s", instructions)
+	}
+	ordinary := ref
+	ordinary.MessageText = false
+	attachment := (provider.ChatMessage{Role: "user", Resources: []resources.Ref{ordinary}}).ResourceText()
+	if !strings.Contains(attachment, "Attachment reference only") || strings.Contains(attachment, "user request") {
+		t.Fatalf("ordinary attachment promoted: %s", attachment)
+	}
+	// The upstream summary deliberately omits the hash. Recovery must not
+	// depend on a summarizer reproducing either the hash or its provenance.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		compactionResponse(w, []any{compactionText("Saved earlier findings.")})
+	}))
+	defer upstream.Close()
+	msgs := []provider.ChatMessage{{Role: "system", Content: "rules"}, user, {Role: "assistant", Content: strings.Repeat("earlier detail ", 500)}, {Role: "user", Content: "continue"}}
+	compact := newExecutionCompactor(msgs)
+	next, changed, err := compact.compact(ctx, workerproto.Command{Action: "compact", RunID: "summary", Model: modelcfg.Model{Provider: "openai-responses", ID: "fixture", BaseURL: upstream.URL, APIKey: "fixture"}}, msgs, nil, func(workerproto.Result) error { return nil }, &runScope{}, 0)
+	if err != nil || !changed {
+		t.Fatalf("compaction: %v", err)
+	}
+	summary := next[compact.summaryIndex]
+	if len(summary.Resources) != 1 || summary.Resources[0] != ref || !strings.Contains(summary.ResourceText(), "Earlier user request") {
+		t.Fatalf("compacted ref: %+v", summary.Resources)
+	}
+	runtime := &toolRuntime{parent: cmd}
+	var text strings.Builder
+	for offset := 0; ; {
+		raw, err := runtime.readFile(ctx, resourceCall("read_file", fmt.Sprintf(`{"hash":%q,"byteOffset":%d}`, ref.Hash, offset)))
+		var page struct {
+			Content            string
+			Offset, NextOffset int
+			Complete           bool
+		}
+		if err != nil || exceedsToolBudget(raw) || json.Unmarshal([]byte(raw), &page) != nil || page.Offset != offset {
+			t.Fatalf("page at %d: %d bytes %v", offset, len(raw), err)
+		}
+		text.WriteString(page.Content)
+		if page.Complete {
+			break
+		}
+		if page.NextOffset <= offset || page.NextOffset != text.Len() {
+			t.Fatalf("next offset %d at %d", page.NextOffset, offset)
+		}
+		offset = page.NextOffset
+	}
+	if text.String() != original {
+		t.Fatalf("recovered %d of %d bytes", text.Len(), len(original))
+	}
+	runtime.parent.SessionID = "unrelated"
+	if _, err := runtime.readFile(ctx, resourceCall("read_file", fmt.Sprintf(`{"hash":%q,"byteOffset":0}`, ref.Hash))); err == nil {
+		t.Fatal("cross-session read")
+	}
+}

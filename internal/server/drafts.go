@@ -86,7 +86,10 @@ func (a *App) drafts(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		value, err = a.store.Draft(r.Context(), key)
 	case http.MethodPut:
-		if decodeSettingsRequest(http.MaxBytesReader(w, r.Body, 256<<10), &value) != nil || value.Revision < 0 || len(value.Text) > 128<<10 || len(value.Quote) > 64<<10 || len(value.Images) > 32 || !resources.ValidAttachmentPaths(value.Paths) || !validDraftQuote(value.Quote) {
+		if !decodeUserRequest(w, r, &value, true) {
+			return
+		}
+		if value.Revision < 0 || len(value.Images) > 32 || !resources.ValidAttachmentPaths(value.Paths) || !validDraftQuote(value.Quote) {
 			http.Error(w, "invalid draft", 400)
 			return
 		}

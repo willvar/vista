@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 	"vista/internal/resources"
+	"vista/internal/workerproto"
 )
 
 const HomeDraft = "home"
@@ -19,6 +20,8 @@ var ErrDraftConflict = errors.New("the draft has changed")
 var ErrDraftImage = errors.New("invalid draft attachment")
 
 type Draft struct {
+	// TextRef is derived by the store, never a client-supplied attachment.
+	TextRef  *resources.Ref  `json:"textRef,omitempty"`
 	Revision int64           `json:"revision"`
 	Text     string          `json:"text"`
 	Quote    json.RawMessage `json:"quote,omitempty"`
@@ -63,28 +66,75 @@ func loadDraft(ctx context.Context, tx *gorm.DB, key string) (Draft, error) {
 	if err := json.Unmarshal(paths, &d.Paths); err != nil {
 		return d, err
 	}
-	rows, err := tx.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only FROM draft_resources i JOIN resources r ON r.hash=i.hash WHERE i.draft_key=? ORDER BY i.position`, key).Rows()
+	rows, err := tx.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only,i.message_text FROM draft_resources i JOIN resources r ON r.hash=i.hash WHERE i.draft_key=? ORDER BY i.position`, key).Rows()
 	if err != nil {
 		return d, err
 	}
 	d.Images, err = readResourceRows(rows, true)
+	if len(d.Images) > 0 && d.Images[0].MessageText {
+		d.TextRef = &d.Images[0]
+		d.Images = d.Images[1:]
+	}
 	return d, err
 }
 
 func (s *Store) Draft(ctx context.Context, key string) (Draft, error) {
+	return s.readDraft(ctx, key, false)
+}
+
+func (s *Store) readDraft(ctx context.Context, key string, locked bool) (Draft, error) {
 	var d Draft
 	err := s.readView(ctx, func(view *Store) (err error) { d, err = loadDraft(ctx, view.orm, key); return err })
+	if err != nil || d.TextRef == nil {
+		return d, err
+	}
+	if !locked {
+		unlock, err := s.library.Lock(ctx)
+		if err != nil {
+			return Draft{}, err
+		}
+		defer unlock()
+	}
+	data, err := s.library.ReadContext(ctx, *d.TextRef)
+	d.Text = string(data)
 	return d, err
 }
 
+// A revision check must not fetch a possibly large previous quote or body.
+func checkDraftRevision(ctx context.Context, db *gorm.DB, key string, want int64) error {
+	var revision int64
+	if err := db.WithContext(ctx).Raw(`SELECT COALESCE((SELECT revision FROM drafts WHERE key=?),0)
+        WHERE ?=? OR EXISTS(SELECT 1 FROM sessions WHERE id=?)`, key, key, HomeDraft, key).Row().Scan(&revision); err != nil {
+		return err
+	}
+	if revision != want {
+		return ErrDraftConflict
+	}
+	return nil
+}
+
 func (s *Store) SaveDraft(ctx context.Context, key string, d Draft) (Draft, error) {
-	err := s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		before, err := loadDraft(ctx, tx, key)
-		if err != nil {
-			return err
+	d.TextRef = nil
+	for _, ref := range d.Images {
+		if ref.MessageText {
+			return Draft{}, ErrDraftImage
 		}
-		if before.Revision != d.Revision {
-			return ErrDraftConflict
+	}
+	if len(d.Text) > workerproto.MaxInlineUserBytes {
+		if err := checkDraftRevision(ctx, s.orm, key, d.Revision); err != nil {
+			return Draft{}, err
+		}
+		_, images, unlock, err := s.prepareMessage(ctx, d.Text, nil)
+		if err != nil {
+			return Draft{}, err
+		}
+		defer unlock()
+		ref := images[0].Ref()
+		d.TextRef = &ref
+	}
+	err := s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := checkDraftRevision(ctx, tx, key, d.Revision); err != nil {
+			return err
 		}
 		for _, ref := range d.Images {
 			owned, err := draftImageOwned(ctx, tx, key, key, ref)
@@ -109,12 +159,25 @@ func writeDraft(ctx context.Context, tx *gorm.DB, key string, d *Draft) error {
 	if err != nil {
 		return err
 	}
+	text := d.Text
+	if d.TextRef != nil {
+		text = ""
+	}
 	if _, err := execSQL(ctx, tx, `INSERT INTO drafts(key,session_id,revision,text,quote,paths) VALUES(?,?,?,?,?,?)
- ON CONFLICT(key) DO UPDATE SET revision=excluded.revision,text=excluded.text,quote=excluded.quote,paths=excluded.paths`, key, draftSession(key), d.Revision, d.Text, []byte(d.Quote), string(paths)); err != nil {
+ ON CONFLICT(key) DO UPDATE SET revision=excluded.revision,text=excluded.text,quote=excluded.quote,paths=excluded.paths`, key, draftSession(key), d.Revision, text, []byte(d.Quote), string(paths)); err != nil {
 		return err
 	}
 	if _, err := execSQL(ctx, tx, `DELETE FROM draft_resources WHERE draft_key=?`, key); err != nil {
 		return err
+	}
+	if ref := d.TextRef; ref != nil {
+		if _, err := execSQL(ctx, tx, `INSERT INTO resources(hash,media_type,bytes,created_at) VALUES(?,?,?,?) ON CONFLICT(hash) DO NOTHING`, ref.Hash, ref.MediaType, ref.Bytes, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
+		// Keep the synthetic reference separate from editable attachment positions.
+		if _, err := execSQL(ctx, tx, `INSERT INTO draft_resources(draft_key,position,hash,name,reference_only,message_text) VALUES(?,-1,?,?,1,1)`, key, ref.Hash, ref.Name); err != nil {
+			return err
+		}
 	}
 	for i, ref := range d.Images {
 		if _, err := execSQL(ctx, tx, `INSERT INTO draft_resources(draft_key,position,hash,name,reference_only) VALUES(?,?,?,?,?)`, key, i, ref.Hash, ref.Name, ref.ReferenceOnly); err != nil {
@@ -135,7 +198,10 @@ func draftImageOwned(ctx context.Context, tx *gorm.DB, sessionID, key string, re
 
 func (s *Store) DraftImage(ctx context.Context, key, hash string) (resources.Ref, error) {
 	var ref resources.Ref
-	err := s.orm.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only FROM draft_resources i JOIN resources r ON r.hash=i.hash WHERE i.draft_key=? AND i.hash=? LIMIT 1`, key, hash).Row().Scan(&ref.Hash, &ref.MediaType, &ref.Bytes, &ref.Name, &ref.ReferenceOnly)
+	err := s.orm.WithContext(ctx).Raw(`SELECT r.hash,r.media_type,r.bytes,i.name,i.reference_only,i.message_text FROM draft_resources i JOIN resources r ON r.hash=i.hash WHERE i.draft_key=? AND i.hash=? ORDER BY i.position LIMIT 1`, key, hash).Row().Scan(&ref.Hash, &ref.MediaType, &ref.Bytes, &ref.Name, &ref.ReferenceOnly, &ref.MessageText)
+	if ref.MessageText {
+		ref.MediaType = "text/plain"
+	}
 	return ref, err
 }
 
@@ -164,7 +230,7 @@ func (s *Store) UploadDraftImage(ctx context.Context, key string, revision int64
 	defer release()
 	// Do not upload an obsolete request. The transaction rechecks the revision
 	// after publishing the immutable original, without holding SQL over I/O.
-	d, err = s.Draft(ctx, key)
+	d, err = s.readDraft(ctx, key, true)
 	if err != nil {
 		return d, err
 	}
@@ -185,6 +251,7 @@ func (s *Store) UploadDraftImage(ctx context.Context, key string, revision int64
 	if bytes > limit {
 		return d, ErrDraftImage
 	}
+	text := d.Text
 	err = s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		d, err = loadDraft(ctx, tx, key)
 		if err != nil {
@@ -196,6 +263,7 @@ func (s *Store) UploadDraftImage(ctx context.Context, key string, revision int64
 		if _, err := execSQL(ctx, tx, `INSERT INTO resources(hash,media_type,bytes,created_at) VALUES(?,?,?,?) ON CONFLICT(hash) DO NOTHING`, hash, mediaType, bytes, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 			return err
 		}
+		d.Text = text
 		d.Images = append(d.Images, resources.Ref{Hash: hash, Name: name, MediaType: mediaType, Bytes: bytes, ReferenceOnly: attachment})
 		return writeDraft(ctx, tx, key, &d)
 	})

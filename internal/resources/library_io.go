@@ -12,8 +12,13 @@ import (
 
 // Original exposes only the verified logical stream. Only remote originals
 // require a private file to make arbitrary seeks possible.
-type Original struct {
+type originalReader interface {
 	io.ReadSeeker
+	io.ReaderAt
+}
+
+type Original struct {
+	originalReader
 	file      *os.File
 	unpin     func()
 	temporary string
@@ -117,7 +122,7 @@ func (l Library) Open(ctx context.Context, ref Ref) (*Original, error) {
 		os.Remove(f.Name())
 		return nil, err
 	}
-	return &Original{ReadSeeker: f, file: f, temporary: f.Name()}, nil
+	return &Original{originalReader: f, file: f, temporary: f.Name()}, nil
 }
 func (l Library) Stat(ctx context.Context, stamp Stamp, ref Ref) error {
 	backend, err := l.OpenBackend(ctx, stamp.BackendID)

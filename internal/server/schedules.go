@@ -19,7 +19,6 @@ import (
 	"vista/internal/platform"
 	"vista/internal/schedule"
 	"vista/internal/store"
-	"vista/internal/workerproto"
 )
 
 type scheduleSnapshot struct {
@@ -67,11 +66,11 @@ func (a *App) saveSchedule(w http.ResponseWriter, r *http.Request, id string) {
 		Rule     schedule.Rule `json:"rule"`
 		Revision int64         `json:"revision"`
 	}
-	if !scheduleDecode(w, r, &input) {
+	if !decodeUserRequest(w, r, &input, true) {
 		return
 	}
 	input.Name = strings.TrimSpace(input.Name)
-	if input.Name == "" || len(input.Name) > 200 || strings.TrimSpace(input.Prompt) == "" || len(input.Prompt) > workerproto.MaxPromptBytes || len(input.ModelKey) > 256 {
+	if input.Name == "" || len(input.Name) > 200 || strings.TrimSpace(input.Prompt) == "" || len(input.ModelKey) > 256 {
 		http.Error(w, "provide a name and a message within the usual conversation limits", http.StatusBadRequest)
 		return
 	}

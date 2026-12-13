@@ -2,11 +2,8 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"strings"
 
 	"github.com/google/uuid"
 	"vista/internal/store"
@@ -49,7 +46,9 @@ func inputHTTPError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		http.Error(w, "pending input not found", http.StatusNotFound)
-	case errors.Is(err, store.ErrInputConsumed), errors.Is(err, store.ErrClosed):
+	case errors.Is(err, store.ErrEmptyInput):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	case errors.Is(err, store.ErrDraftConflict), errors.Is(err, store.ErrInputConsumed), errors.Is(err, store.ErrClosed):
 		http.Error(w, err.Error(), http.StatusConflict)
 	default:
 		http.Error(w, "could not update pending input", http.StatusInternalServerError)
@@ -77,23 +76,28 @@ func (a *App) inputQueue(w http.ResponseWriter, r *http.Request, sessionID strin
 		http.NotFound(w, r)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "draft" && r.Method == http.MethodGet {
+		w.Header().Set("Cache-Control", "no-store")
+		input, images, err := a.store.InputDraft(r.Context(), sessionID, id.String())
+		if err != nil {
+			inputHTTPError(w, err)
+			return
+		}
+		jsonOut(w, map[string]any{"input": input, "images": images})
+		return
+	}
 	if len(parts) == 1 && r.Method == http.MethodPatch {
-		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		var update struct {
 			Content *string `json:"content"`
 		}
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&update) != nil || decoder.Decode(new(any)) != io.EOF || update.Content == nil {
+		if !decodeUserRequest(w, r, &update, true) {
+			return
+		}
+		if update.Content == nil {
 			http.Error(w, "invalid input update", http.StatusBadRequest)
 			return
 		}
-		content := strings.TrimSpace(*update.Content)
-		if len(content) > workerproto.MaxPromptBytes {
-			http.Error(w, "input text exceeds 8192 bytes", http.StatusBadRequest)
-			return
-		}
-		input, event, err := a.store.UpdateInput(r.Context(), sessionID, id.String(), content)
+		input, event, err := a.store.UpdateInput(r.Context(), sessionID, id.String(), *update.Content)
 		if err != nil {
 			inputHTTPError(w, err)
 			return

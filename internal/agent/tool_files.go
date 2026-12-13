@@ -21,14 +21,15 @@ const defaultReadFileLines = 200
 
 var readFileSchema = map[string]any{"type": "function", "function": map[string]any{
 	"name":        "read_file",
-	"description": "Read numbered UTF-8 lines at an absolute path or by an exact resource hash owned by the current Session. Provide exactly one of path or hash. Use 1-based line numbers from search, not byte offsets. Defaults to line 1 and 200 lines. Returns the actual line range and nextLine; set startLine to nextLine to continue. Large pages stop between complete lines; a single oversized line is saved for read_tool_output. SHA-256 covers the entire original file for optimistic writes; line-number prefixes are not file contents. Example: {\"path\":\"/project/file.ts\",\"startLine\":280,\"lineCount\":80}.",
+	"description": "Read numbered UTF-8 lines at an absolute path or by an exact resource hash owned by the current Session. Provide exactly one of path or hash. Use 1-based line numbers from search. For exact unnumbered resource text instead, use hash and byteOffset (start at 0, continue with nextOffset until complete). Defaults to line 1 and 200 lines. Returns the actual line range and nextLine; set startLine to nextLine to continue. Large pages stop between complete lines; a single oversized line is saved for read_tool_output. SHA-256 covers the entire original file for optimistic writes; line-number prefixes are not file contents. Example: {\"path\":\"/project/file.ts\",\"startLine\":280,\"lineCount\":80}.",
 	"parameters": map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"path":      map[string]any{"type": "string"},
-			"hash":      map[string]any{"type": "string"},
-			"startLine": map[string]any{"type": "integer", "minimum": 1, "description": "First line to read (1-based, default 1)."},
-			"lineCount": map[string]any{"type": "integer", "minimum": 1, "description": "Maximum number of lines to read (default 200)."},
+			"path":       map[string]any{"type": "string"},
+			"hash":       map[string]any{"type": "string"},
+			"byteOffset": map[string]any{"type": "integer", "minimum": 0, "description": "UTF-8 byte position, for hash only; omit line arguments."},
+			"startLine":  map[string]any{"type": "integer", "minimum": 1, "description": "First line to read (1-based, default 1)."},
+			"lineCount":  map[string]any{"type": "integer", "minimum": 1, "description": "Maximum number of lines to read (default 200)."},
 		},
 	},
 }}
@@ -48,13 +49,17 @@ type fileReadPage struct {
 
 func (r *toolRuntime) readFile(ctx context.Context, call provider.ToolCall) (string, error) {
 	var input struct {
-		Path      string `json:"path"`
-		Hash      string `json:"hash"`
-		StartLine *int   `json:"startLine"`
-		LineCount *int   `json:"lineCount"`
+		Path       string `json:"path"`
+		Hash       string `json:"hash"`
+		StartLine  *int   `json:"startLine"`
+		ByteOffset *int64 `json:"byteOffset"`
+		LineCount  *int   `json:"lineCount"`
 	}
 	if err := decodeArguments(call.Function.Arguments, &input); err != nil {
 		return "", err
+	}
+	if input.ByteOffset != nil && (input.Hash == "" || input.StartLine != nil || input.LineCount != nil || *input.ByteOffset < 0) {
+		return "", errors.New("byteOffset requires a resource hash, a nonnegative offset, and no line arguments")
 	}
 	start, count := 1, defaultReadFileLines
 	if input.StartLine != nil {
@@ -106,6 +111,9 @@ func (r *toolRuntime) readFile(ctx context.Context, call provider.ToolCall) (str
 			return "", origErr
 		}
 		defer original.Close()
+		if input.ByteOffset != nil {
+			return readResourceTextPage(ctx, original, ref, *input.ByteOffset)
+		}
 		file, err = tools.ReadLinesFrom(ctx, original, "resource:"+ref.Hash, start, min(count, maxToolResultLines-2), maxToolResult-2048, selected)
 	} else {
 		file, err = tools.ReadLines(ctx, input.Path, start, min(count, maxToolResultLines-2), maxToolResult-2048, selected)
@@ -281,4 +289,40 @@ func streamJSONString(ctx context.Context, w io.Writer, r io.Reader) error {
 	}
 	_, err := io.WriteString(w, `"`)
 	return err
+}
+
+// Resource text pages are lossless even for a single very long line, CRLF,
+// JSON escapes or embedded NUL. Fit the encoded tool budget, not just the
+// source bytes, so the continuation cursor always reaches the model directly.
+func readResourceTextPage(ctx context.Context, source io.ReaderAt, ref resources.Ref, offset int64) (string, error) {
+	if offset < 0 || offset > ref.Bytes {
+		return "", errors.New("invalid resource offset")
+	}
+	data := make([]byte, min(ref.Bytes-offset, 32<<10))
+	if _, err := source.ReadAt(data, offset); err != nil {
+		return "", err
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if offset+int64(len(data)) < ref.Bytes {
+			for i := 0; i < utf8.UTFMax-1 && len(data) > 0 && !utf8.Valid(data); i++ {
+				data = data[:len(data)-1]
+			}
+		}
+		if !utf8.Valid(data) || len(data) == 0 && offset != ref.Bytes {
+			return "", errors.New("expected UTF-8 resource text at a character boundary")
+		}
+		next := offset + int64(len(data))
+		page := map[string]any{"hash": ref.Hash, "bytes": ref.Bytes, "offset": offset, "content": string(data), "complete": next == ref.Bytes}
+		if next < ref.Bytes {
+			page["nextOffset"] = next
+		}
+		result, err := marshalResult(page)
+		if err != nil || !exceedsToolBudget(result) {
+			return result, err
+		}
+		data = data[:len(data)/2]
+	}
 }

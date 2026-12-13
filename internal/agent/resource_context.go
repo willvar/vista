@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"vista/internal/instance"
@@ -68,7 +69,7 @@ func materializeResources(ctx context.Context, command workerproto.Command, mess
 			}
 			m.Images = append(m.Images, provider.Image{MediaType: ref.MediaType, Data: data})
 		}
-		if !accepts {
+		if !accepts && slices.ContainsFunc(m.Resources, func(ref resources.Ref) bool { return !ref.ReferenceOnly }) {
 			m.Content += "\n[Visual content is retained but omitted from this request because the current model does not support image input.]"
 		}
 		result[i] = m

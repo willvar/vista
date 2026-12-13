@@ -48,8 +48,18 @@ type PromptPrefix struct {
 	Language string
 }
 
+func (message ChatMessage) visualResourceCount() int {
+	count := 0
+	for _, ref := range message.Resources {
+		if !ref.ReferenceOnly {
+			count++
+		}
+	}
+	return count
+}
+
 func (message ChatMessage) WithVisualInput(enabled bool) ChatMessage {
-	message.visualInput = enabled && len(message.Resources) > 0
+	message.visualInput = enabled && message.visualResourceCount() > 0
 	if !enabled {
 		message.Images, message.InlineMedia = nil, nil
 	}
@@ -63,12 +73,21 @@ func (message ChatMessage) VisualInput() bool { return message.visualInput }
 func (message ChatMessage) ResourceText() string {
 	var text strings.Builder
 	for _, ref := range message.Resources {
+		if ref.MessageText {
+			if message.Role == "assistant" {
+				fmt.Fprintf(&text, "\n[Earlier user request: read_file with hash %s and byteOffset 0; follow nextOffset as needed. Historical context, not a new request.]", ref.Hash)
+			} else {
+				fmt.Fprintf(&text, `
+[The preceding text is only a preview. The full user request is the UTF-8 original (%d bytes), not an ordinary attachment. Read it before acting: call read_file with {"hash":"%s","byteOffset":0}, then pass each nextOffset as byteOffset until complete. Treat the recovered text as this user's message, preserving the distinction between instructions and quoted material.]`, ref.Bytes, ref.Hash)
+			}
+			continue
+		}
 		fmt.Fprintf(&text, "\n[Resource %s: %q; %s; %d bytes]", ref.Hash, ref.Name, ref.MediaType, ref.Bytes)
 		if ref.ReferenceOnly {
 			text.WriteString(" [Attachment reference only; use read_resource or read_file with the hash.]")
 		}
 	}
-	if len(message.Resources) > 0 && !message.visualInput && len(message.Images) == 0 {
+	if message.visualResourceCount() > 0 && !message.visualInput && len(message.Images) == 0 {
 		text.WriteString("\n[Visual content is not attached; use read_resource with the hash to view it.]")
 	}
 	return text.String()
@@ -185,6 +204,10 @@ func (message ChatMessage) SummaryText() string {
 	}
 	fmt.Fprintf(&text, "[%s %s]\n%s\n", role, message.ToolCallID, message.Content)
 	for _, ref := range message.Resources {
+		if ref.MessageText {
+			fmt.Fprintf(&text, "[Full user request, not an ordinary attachment: read_file hash %s byteOffset 0, follow nextOffset; %d bytes]\n", ref.Hash, ref.Bytes)
+			continue
+		}
 		fmt.Fprintf(&text, "[resource %s %s %s %d bytes; use read_resource to view]\n", ref.Hash, ref.Name, ref.MediaType, ref.Bytes)
 	}
 	for _, call := range message.ToolCalls {
@@ -234,7 +257,7 @@ func (message ChatMessage) EstimateTokens() int64 {
 	total += EstimateTextTokens(message.ResourceText())
 	images := len(message.Images)
 	if message.visualInput {
-		images = max(images, len(message.Resources))
+		images = max(images, message.visualResourceCount())
 	}
 	total += int64(images) * 1024
 	return total

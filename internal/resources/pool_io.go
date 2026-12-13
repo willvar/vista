@@ -191,7 +191,7 @@ func (l Library) openLocal(ctx context.Context, hash string, expected *int64) (*
 		if err != nil {
 			return nil, 0, err
 		}
-		return &Original{ReadSeeker: file, file: file}, n, nil
+		return &Original{originalReader: file, file: file}, n, nil
 	}
 	data, err := os.Open(l.poolPath("data"))
 	if err != nil {
@@ -202,5 +202,5 @@ func (l Library) openLocal(ctx context.Context, hash string, expected *int64) (*
 		data.Close()
 		return nil, 0, err
 	}
-	return &Original{ReadSeeker: f.reader(data), file: data}, n, nil
+	return &Original{originalReader: f.reader(data), file: data}, n, nil
 }

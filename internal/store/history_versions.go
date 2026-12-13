@@ -47,6 +47,10 @@ func (s *Store) HistoryDraft(ctx context.Context, sessionID, messageID string) (
 		change = HistoryChange{Branching: &mode, ThroughSequence: &through}
 		return nil
 	})
+	if err == nil {
+		message.Content, images, err = s.editableText(ctx, message.Content, images)
+		message.ImageCount = len(images)
+	}
 	return message, images, change, err
 }
 
