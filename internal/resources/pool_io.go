@@ -122,6 +122,9 @@ func (l Library) putPooled(ctx context.Context, p *poolIndex, input io.Reader, e
 	if expected.Hash != "" && (expected.Hash != hash || expected.Bytes != n) {
 		return "", 0, errors.New("resource changed while publishing")
 	}
+	if err = l.CheckWrite(ctx, LocalBackend, hash, n); err != nil {
+		return "", 0, err
+	}
 	if existing, ok := p.Files[hash]; ok {
 		if err = verifyReader(ctx, existing.reader(data), hash, n); err != nil {
 			return "", 0, err

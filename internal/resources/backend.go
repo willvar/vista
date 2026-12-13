@@ -238,6 +238,10 @@ func (b *objectBackend) PutFile(ctx context.Context, f io.ReadSeeker, hash strin
 	if !ValidHash(hash) || size < 0 {
 		return errors.New("invalid resource")
 	}
+	lib := Library{StateDir: b.stateDir}
+	if err := lib.CheckWrite(ctx, b.config.ID, hash, size); err != nil {
+		return err
+	}
 	if n, err := b.backend.Lookup(ctx, dofs.RootInode, hash); err == nil {
 		if n.Size != size {
 			return errors.New("existing resource size mismatch")

@@ -66,7 +66,11 @@ func (l Library) quotaInventory(ctx context.Context, backendID string) (int64, e
 	}
 	var used int64
 	seen := make(map[string]bool)
+	staging, _ := ctx.Value(stagingPathKey{}).(string)
 	for _, file := range files {
+		if staging != "" && file.path == staging {
+			continue
+		}
 		// A DOFS recovery intent and a multipart transfer can describe
 		// the same object. Charge its declared size once, not per record.
 		if file.ObjectKey != "" {
@@ -195,17 +199,43 @@ func (l Library) Release(ctx context.Context, id string) error {
 
 type reservationKey struct{}
 
+// The staging path, if any, is private to the current publisher. Counting it
+// during a dirty inventory would debit the same file twice before rename.
+type stagingPathKey struct{}
+
+type migrationAdmission struct {
+	backendID, hash string
+	size            int64
+}
+type migrationAdmissionKey struct{}
+
+// A migration fences its destination against publication and cleanup. Admit
+// the exact object before reading its source without holding the global lock
+// over a network transfer. Only the migration worker writes this backend.
+func (l Library) admitCopy(ctx context.Context, target, hash string, size int64) (context.Context, error) {
+	if err := l.CheckWrite(ctx, target, hash, size); err != nil {
+		return nil, err
+	}
+	return context.WithValue(ctx, migrationAdmissionKey{}, migrationAdmission{target, hash, size}), nil
+}
+
 // WithReservation identifies the single precharge a publisher may spend.
 func WithReservation(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, reservationKey{}, id)
 }
 
-// CheckWrite runs under Library.Lock immediately before publishing a staged
+// CheckWrite runs with sole writer access immediately before publishing a staged
 // original. Keep the lock through publication. Deduplication still requires
 // the backend's normal content verification. No success callback is required.
 func (l Library) CheckWrite(ctx context.Context, backendID, hash string, size int64) error {
 	if !ValidHash(hash) || size < 0 {
 		return errors.New("invalid resource")
+	}
+	if entry, ok := ctx.Value(migrationAdmissionKey{}).(migrationAdmission); ok {
+		if entry != (migrationAdmission{backendID, hash, size}) {
+			return ErrReservationConflict
+		}
+		return ctx.Err()
 	}
 	id, reserved := ctx.Value(reservationKey{}).(string)
 	if !reserved {

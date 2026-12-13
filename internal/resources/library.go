@@ -125,6 +125,9 @@ func (l Library) putLocal(ctx context.Context, input io.Reader, expected Ref) (s
 	if expected.Hash != "" && (expected.Hash != hash || expected.Bytes != n) {
 		return "", 0, errors.New("resource changed while publishing")
 	}
+	if err := l.CheckWrite(context.WithValue(ctx, stagingPathKey{}, f.Name()), LocalBackend, hash, n); err != nil {
+		return "", 0, err
+	}
 	path, _ := l.Path(hash)
 	if info, err := os.Stat(path); err == nil {
 		if !info.Mode().IsRegular() || info.Size() != n {

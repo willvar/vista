@@ -246,6 +246,11 @@ func (c Control) Cutover(ctx context.Context, job Migration) (bool, error) {
 	if err != nil || len(missing) > 0 {
 		return false, err
 	}
+	// A previous failed copy may have left an uncommitted remote generation.
+	// Reconcile from the next observed target inventory, never inside cutover SQL.
+	if err := c.Library.InvalidateQuotaLocked(ctx, job.Target); err != nil {
+		return false, err
+	}
 	switched := false
 	err = c.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		expected := Stamp{BackendID: job.Source, Epoch: job.SourceEpoch}

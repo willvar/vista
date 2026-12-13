@@ -10,13 +10,13 @@ import (
 	"path/filepath"
 )
 
-// Original exposes only the verified logical stream. Only remote originals
-// require a private file to make arbitrary seeks possible.
 type originalReader interface {
 	io.ReadSeeker
 	io.ReaderAt
 }
 
+// Original exposes only the verified logical stream. Only remote originals
+// require a private file to make arbitrary seeks possible.
 type Original struct {
 	originalReader
 	file      *os.File
@@ -180,6 +180,9 @@ func (l Library) BackendFiles(ctx context.Context, id string, includePending boo
 	return backend.Files(ctx, includePending)
 }
 func (l Library) RemoveFile(ctx context.Context, f File) error {
+	if err := l.InvalidateQuotaLocked(ctx, f.BackendID); err != nil {
+		return err
+	}
 	backend, err := l.OpenBackend(ctx, f.BackendID)
 	if err != nil {
 		return err
@@ -193,6 +196,10 @@ func (l Library) RemoveFile(ctx context.Context, f File) error {
 func (l Library) CopyOriginal(ctx context.Context, source, target, hash string, size int64) (string, error) {
 	if !ValidHash(hash) || size < 0 {
 		return "", errors.New("invalid resource")
+	}
+	ctx, err := l.admitCopy(ctx, target, hash, size)
+	if err != nil {
+		return "", err
 	}
 	src, err := l.OpenBackend(ctx, source)
 	if err != nil {
