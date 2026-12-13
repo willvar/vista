@@ -164,6 +164,7 @@ test.describe('conversation model override', () => {
     const catalog = await vista.api('/models')
     const alternate = catalog.models.find((model: { id: string; key: string }) => model.id === otherID && model.key !== defaultKey)
     expect(alternate).toBeTruthy()
+    const alternateName = alternate.modelName || otherID
     const dropdown = page.locator('.ui-select-dropdown:visible')
     const geometry = () => dropdown.evaluate(element => {
       const { left, right, width } = element.getBoundingClientRect()
@@ -199,6 +200,7 @@ test.describe('conversation model override', () => {
     await trigger.click()
     await expect(picker).toHaveValue('Follow default')
     await expect(trigger).toHaveText('')
+    await expect(trigger).toHaveAttribute('title', 'Response options')
     await picker.click()
     await expectSameWidth()
     await choice(/astra/i).click()
@@ -207,8 +209,8 @@ test.describe('conversation model override', () => {
     expect((await vista.api('/sessions')).length).toBe(sessionCount)
     await page.keyboard.press('Escape')
     await expect(panel).toBeHidden()
-    await expect(trigger).toHaveText('')
-    await expect(trigger).toHaveAttribute('title', 'Response options')
+    await expect(trigger).toHaveText(alternateName)
+    await expect(trigger).toHaveAttribute('title', alternateName)
     const release = vista.pauseModelReplies()
     let id = ''
     try {
@@ -220,15 +222,16 @@ test.describe('conversation model override', () => {
       const active = { modelOverrideKey: alternate.key, modelKey: alternate.key, executing: true }
       await expect.poll(async () => (await vista.api(`/sessions/${id}/checkpoint`)).session).toMatchObject(active)
       await page.reload()
+      await expect(trigger).toHaveText(alternateName)
+      await expect(trigger).toHaveAttribute('title', alternateName)
       await trigger.click()
       await expect(picker).toHaveValue(/astra/i)
-      await expect(trigger).toHaveText('')
-      await expect(trigger).toHaveAttribute('title', 'Response options')
       await picker.click()
       await expectSameWidth()
       await choice('Follow default').click()
       await expect(picker).toHaveValue('Follow default')
       await expect(trigger).toHaveText('')
+      await expect(trigger).toHaveAttribute('title', 'Response options')
       const point = await vista.api(`/sessions/${id}/checkpoint`)
       expect(point.session).toMatchObject({ modelKey: alternate.key, executing: true })
       expect(point.session.modelOverrideKey).toBeUndefined()
