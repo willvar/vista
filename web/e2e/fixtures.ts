@@ -397,7 +397,7 @@ export const nativeFixture = {
         && !toolResults.some(message => message.tool_call_id === 'setup-question')) {
         const toolCalls = [{ index: 0, id: 'setup-question', type: 'function', function: {
           name: 'question', arguments: JSON.stringify({ questions: [
-            { header: 'Deployment', question: 'Where should the service run?', custom: false, options: [
+            { header: 'Deployment', question: 'Where should the service run?\n\n- Local: **keep existing settings**\n- Remote: set `listenAddress`', custom: false, options: [
               { label: 'Keep local', description: 'Run the service on this computer and keep the current local workflow.' },
               { label: 'Remote host', description: 'Run the service on a separate machine.' },
             ] },

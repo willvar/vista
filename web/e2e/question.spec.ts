@@ -38,6 +38,11 @@ test('question submission preserves the displayed choice across a delayed recove
   await page.goto(`${vista.origin}/sessions/${session.id}`)
   const form = page.locator('.sender-card .question-form')
   await expect(form).toBeVisible()
+  const prompt = form.locator('.question-text')
+  await expect(prompt.locator('ul > li')).toHaveCount(2)
+  await expect(prompt.locator('strong')).toHaveText('keep existing settings')
+  await expect(prompt.locator('code')).toHaveText('listenAddress')
+  await expect(form.locator('.question-item')).toHaveAccessibleName('Where should the service run? Local: keep existing settings Remote: set listenAddress')
   await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
   await expect(page.locator('.conversation-sync-notice')).toHaveCount(0)
   await page.route(url => url.pathname === `/api/sessions/${session.id}/event-page` && url.searchParams.has('after'),
