@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -13,10 +14,54 @@ import (
 
 const localePath = "/__vista_desktop_locale/"
 
+// More than this many identical scrims are visually indistinguishable.
+const maxChromeScrims = 16
+
+type presentationReport struct {
+	appearance, mode string
+	scrims           int
+	working          bool
+}
+
+func parsePresentationReport(query string) (r presentationReport, ok bool) {
+	query, mode, hasMode := strings.Cut(query, "&mode=")
+	query, working, hasWork := strings.Cut(query, "&working=")
+	query, layers, hasLayers := strings.Cut(query, "&scrims=")
+	switch query {
+	case "":
+		return r, !hasMode && !hasWork && !hasLayers
+	case "appearance=light", "appearance=dark":
+		r.appearance = strings.TrimPrefix(query, "appearance=")
+	default:
+		return r, false
+	}
+	if hasLayers {
+		n, err := strconv.Atoi(layers)
+		if err != nil || n < 0 || n > maxChromeScrims || strconv.Itoa(n) != layers {
+			return r, false
+		}
+		r.scrims = n
+	}
+	if hasWork {
+		if working != "0" && working != "1" {
+			return r, false
+		}
+		r.working = working == "1"
+	}
+	if hasMode {
+		if mode != "system" && mode != r.appearance {
+			return r, false
+		}
+		r.mode = mode
+	}
+	return r, true
+}
+
 type presentation struct {
 	Width, Height int
 	Maximised     bool
 	Locale        string
+	TrayMode      string `json:",omitempty"` // Remember the choice, not the resolved system colour.
 }
 
 func loadPresentation(path string) (p presentation) {
@@ -139,9 +184,23 @@ func (d *desktop) labels() trayLabels {
 	return trayLocales["en"]
 }
 
-func (d *desktop) setTrayLanguage(path string) {
-	lang := trayLanguage(strings.TrimPrefix(path, localePath))
-	if lang == "" || lang == d.presentation.Locale {
+func (d *desktop) applyPresentation(lang string, report presentationReport) {
+	previous := d.presentation
+	d.setTrayLanguage(lang)
+	if report.mode != "" {
+		d.presentation.TrayMode = report.mode
+		d.setTrayDark(report.appearance == "dark")
+	}
+	if d.setChromeAppearance != nil && report.appearance != "" {
+		d.setChromeAppearance(report.appearance == "dark", report.scrims, report.working)
+	}
+	if previous != d.presentation {
+		d.savePresentation()
+	}
+}
+
+func (d *desktop) setTrayLanguage(lang string) {
+	if lang == d.presentation.Locale {
 		return
 	}
 	d.presentation.Locale = lang
@@ -158,5 +217,4 @@ func (d *desktop) setTrayLanguage(path string) {
 			d.tray.icon.SetMenu(d.tray.menu)
 		}
 	}
-	d.savePresentation()
 }

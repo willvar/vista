@@ -114,6 +114,21 @@ printf '%s\n' "$1" > "$VISTA_TEST_BROWSER_URL"
 		}
 		return s
 	}
+	hostDark := linuxTrayHostDark(t, bus)
+	launchDark := hostDark
+	presentationPath := filepath.Join(root, "vista-desktop", "presentation.json")
+	if mode == "tray-at-launch" {
+		// A tray-only launch must use the saved app choice, even when the
+		// desktop reports the opposite appearance and no WebView is open.
+		launchDark = !hostDark
+		choice := "light"
+		if launchDark {
+			choice = "dark"
+		}
+		if err := writePresentation(presentationPath, presentation{TrayMode: choice}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var firstService serviceStatus
 	if mode == "web-first" {
 		firstService = openWeb()
@@ -169,7 +184,8 @@ printf '%s\n' "$1" > "$VISTA_TEST_BROWSER_URL"
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertLinuxTrayArtwork(t, bus, bus.Object(service, dbus.ObjectPath("/"+path)))
+	item := bus.Object(service, dbus.ObjectPath("/"+path))
+	assertLinuxTrayArtwork(t, item, launchDark)
 	menu := bus.Object(service, "/StatusNotifierMenu")
 	type menuEntry struct {
 		ID         int32
@@ -228,6 +244,17 @@ printf '%s\n' "$1" > "$VISTA_TEST_BROWSER_URL"
 		click("Open Vista")
 	}
 	waitDesktop(t, "WebUI establishes an event stream", func() bool { s, e := readStatus(base); return e == nil && s.EventStreams >= 1 })
+	if mode == "tray-at-launch" {
+		// The fresh WebView has no stored override. Its actual System choice
+		// replaces the startup cache and updates the existing tray item.
+		waitDesktop(t, "the WebView reports its appearance choice", func() bool {
+			return loadPresentation(presentationPath).TrayMode == "system"
+		})
+		assertLinuxTrayArtwork(t, item, hostDark)
+		if got := itemList(); len(got) != 1 || got[0] != first[0] {
+			t.Fatalf("an appearance report replaced the tray item: %v", got)
+		}
+	}
 	initial, err := readStatus(base)
 	if err != nil {
 		t.Fatal(err)
@@ -503,7 +530,7 @@ func testNativeTrayReplacement(t *testing.T, binary string) {
 	waitDesktop(t, "upgraded tray goes away when the service stops", func() bool { return len(items()) == 0 })
 }
 
-func assertLinuxTrayArtwork(t *testing.T, bus *dbus.Conn, item dbus.BusObject) {
+func linuxTrayHostDark(t *testing.T, bus *dbus.Conn) bool {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -515,15 +542,20 @@ func assertLinuxTrayArtwork(t *testing.T, bus *dbus.Conn, item dbus.BusObject) {
 		}
 	}
 	// Unknown and unspecified preferences use the light-background asset.
+	return preference.Value() == uint32(1)
+}
+
+func assertLinuxTrayArtwork(t *testing.T, item dbus.BusObject, dark bool) {
+	t.Helper()
 	want := vistaTrayIcon
-	if preference.Value() == uint32(1) {
+	if dark {
 		want = vistaTrayDarkIcon
 	}
 	decoded, err := png.Decode(bytes.NewReader(want))
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitDesktop(t, "the registered Vista tray pixels match the host appearance", func() bool {
+	waitDesktop(t, fmt.Sprintf("the registered Vista tray pixels match the expected appearance (dark=%t)", dark), func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		var property dbus.Variant

@@ -57,33 +57,28 @@ func (d *desktop) setupTray(executable string, status serviceStatus) {
 		item(t.stop, func() { d.confirmControl("stop") }).SetEnabled(d.dir != ""),
 	}
 	d.tray.labels[2], d.tray.labels[3] = d.tray.controls[0], d.tray.controls[1]
+	d.tray.dark = d.presentation.TrayMode == "dark"
 	d.showTrayIcon()
 	ctx, cancel := context.WithCancel(context.Background())
 	d.app.OnShutdown(cancel)
-	if runtime.GOOS != "windows" {
-		// Read the host preference off the UI thread. Serialize reads so a
-		// slower startup read cannot overwrite a newer appearance change.
-		var appearance sync.Mutex
-		refresh := func(_ *application.ApplicationEvent) {
-			appearance.Lock()
-			defer appearance.Unlock()
-			if ctx.Err() != nil {
-				return
-			}
-			dark := d.app.Env.IsDarkMode()
-			application.InvokeAsync(func() {
-				if ctx.Err() != nil || d.tray.dark == dark {
-					return
-				}
-				d.tray.dark = dark
-				if d.tray.icon != nil {
-					d.tray.icon.SetIcon(trayArtwork(dark))
-				}
-			})
+	// Keep System mode working even when the tray starts without a WebView.
+	// Serialize host reads and only apply them if no explicit choice is active.
+	var appearance sync.Mutex
+	refresh := func(_ *application.ApplicationEvent) {
+		appearance.Lock()
+		defer appearance.Unlock()
+		if ctx.Err() != nil {
+			return
 		}
-		d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, refresh)
-		d.app.Event.OnApplicationEvent(events.Common.ThemeChanged, refresh)
+		dark := d.app.Env.IsDarkMode()
+		application.InvokeAsync(func() {
+			if ctx.Err() == nil && d.presentation.TrayMode != "light" && d.presentation.TrayMode != "dark" {
+				d.setTrayDark(dark)
+			}
+		})
 	}
+	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, refresh)
+	d.app.Event.OnApplicationEvent(events.Common.ThemeChanged, refresh)
 	base, dir := d.base, d.dir
 	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
 		go d.monitorService(ctx, dir, base, status)
@@ -95,15 +90,22 @@ func (d *desktop) showTrayIcon() {
 		d.tray.icon.Show()
 		return
 	}
+	// With one Wails image, both Windows taskbar modes use the chosen art.
 	tray := d.app.SystemTray.New().SetIcon(trayArtwork(d.tray.dark)).SetMenu(d.tray.menu)
-	if runtime.GOOS == "windows" {
-		// Wails selects between these assets using the Windows taskbar mode.
-		tray.SetDarkModeIcon(vistaTrayDarkIcon)
-	}
 	d.tray.icon = tray
 	tray.SetTooltip("Vista")
 	tray.OnClick(func() { application.InvokeAsync(d.showHome) })
 	tray.OnDoubleClick(func() { application.InvokeAsync(d.showHome) })
+}
+
+func (d *desktop) setTrayDark(dark bool) {
+	if d.tray.dark == dark {
+		return
+	}
+	d.tray.dark = dark
+	if d.tray.icon != nil {
+		d.tray.icon.SetIcon(trayArtwork(dark))
+	}
 }
 
 func trayArtwork(dark bool) []byte {

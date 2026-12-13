@@ -30,11 +30,26 @@
 +	}
 --- a/pkg/application/systemtray_windows.go
 +++ b/pkg/application/systemtray_windows.go
-@@ -584,0 +585,3 @@
+@@ -319 +319,5 @@
+-		s.updateIcon()
++		InvokeAsync(func() {
++			if s.cancelTheme != nil {
++				s.updateIcon()
++			}
++		})
+@@ -409,2 +413,2 @@
+-	// Only free previous handles we own that are no longer referenced.
+-	s.releaseIcon(oldLight, oldLightOwned, s.lightModeIcon, s.darkModeIcon)
++	// Keep the displayed handle alive until NIM_MODIFY succeeds.
++	s.releaseIcon(oldLight, oldLightOwned, s.lightModeIcon, s.darkModeIcon, s.currentIcon)
+@@ -412 +416 @@
+-		s.releaseIcon(oldDark, oldDarkOwned, s.lightModeIcon, s.darkModeIcon)
++		s.releaseIcon(oldDark, oldDarkOwned, s.lightModeIcon, s.darkModeIcon, s.currentIcon)
+@@ -584,0 +589,3 @@
 +	if changed := globalApplication.options.Windows.TrayAvailabilityChanged; changed != nil {
 +		defer changed(false)
 +	}
-@@ -652 +655,4 @@
+@@ -652 +659,4 @@
 -func (s *windowsSystemTray) show() (w32.NOTIFYICONDATA, error) {
 +func (s *windowsSystemTray) show() (result w32.NOTIFYICONDATA, err error) {
 +	if changed := globalApplication.options.Windows.TrayAvailabilityChanged; changed != nil {

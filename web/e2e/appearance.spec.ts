@@ -92,6 +92,38 @@ test('native titlebar reports appearance and replaces only the wide sidebar bran
   await expect(brand).toHaveCSS('display', 'flex')
 })
 
+test('desktop tray reports both the chosen and effective appearance @desktop-only', async ({ page, vista }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto(vista.origin + '/settings/general')
+  const choices = page.locator('.appearance-options')
+  await expect(choices.getByRole('button', { name: 'System', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await page.route('**/__vista_desktop_locale/**', route => route.fulfill({ status: 204 }))
+  const reported = (appearance: string, mode: string) => page.waitForRequest(request => {
+    const url = new URL(request.url())
+    return url.pathname.startsWith('/__vista_desktop_locale/') && url.search === `?appearance=${appearance}&mode=${mode}`
+  })
+  const initial = reported('dark', 'system')
+  await page.evaluate(() => {
+    // Native clients need not install a custom caption (e.g. Linux X11).
+    Reflect.set(window, '_wails', { flags: { vistaDesktopLocaleOrigin: location.origin, vistaDesktopTrayAppearance: true } })
+    window.dispatchEvent(new Event('wails:runtime-config-ready'))
+  })
+  await initial
+  const choose = async (label: string, appearance: string, mode: string) => {
+    const report = reported(appearance, mode)
+    await choices.getByRole('button', { name: label, exact: true }).click()
+    await report
+  }
+  await choose('Dark', 'dark', 'dark') // Same pixels, but must persist the override.
+  await page.emulateMedia({ colorScheme: 'light' })
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await choose('Light', 'light', 'light')
+  await choose('System', 'light', 'system')
+  const systemDark = reported('dark', 'system')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await systemDark
+})
+
 test.describe('appearance during execution', () => {
   test.use({ progressCalls: 1 })
 

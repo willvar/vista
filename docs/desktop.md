@@ -51,6 +51,6 @@ Clicked external HTTP(S) links open in the system browser. The native window kee
 
 On Linux, conversation attachments open the system save dialog without opening an empty window. If the chosen filename already exists, Vista saves the new file under a numbered name and reports where it was saved. Inline previews still open normally.
 
-The Windows executable and `Vista.app` use the Triad launcher icon. A bare Linux executable has no portable file icon; desktop package integrations can use `desktop/vista.png`. Tray icons are [separate from the launcher icon](./brand.md) and follow the platform appearance.
+The Windows executable and `Vista.app` use the Triad launcher icon. A bare Linux executable has no portable file icon; desktop package integrations can use `desktop/vista.png`. Tray icons are [separate from the launcher icon](./brand.md) and follow the desktop app’s appearance setting.
 
 See [verification](./testing.md) for native archive tests and macOS signing checks.

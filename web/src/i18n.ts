@@ -1,6 +1,6 @@
 import { ref, watch } from 'vue'
 import { createI18n } from 'vue-i18n'
-import { resolvedAppearance } from './ui/appearance'
+import { useAppearance } from './ui/appearance'
 import { animateVistaMark } from './state/vistaActivity'
 import { loadLocaleMessages } from './i18n/loaders.ts'
 import { pluralRules } from './i18n/plurals.ts'
@@ -24,6 +24,7 @@ function effectiveLanguage(preference: LanguagePreference) {
 }
 
 export const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: {}, pluralRules })
+const { appearance: appearanceMode, resolvedAppearance } = useAppearance()
 let languageRevision = 0
 let desktopPresentationURL = ''
 let currentCatalog = ''
@@ -42,15 +43,18 @@ function desktopScrimDepth() {
 }
 
 function syncDesktopPresentation() {
-  const wails = (window as Window & { _wails?: { flags?: { vistaDesktopLocaleOrigin?: unknown } } })._wails
-  if (wails?.flags?.vistaDesktopLocaleOrigin !== window.location.origin || !currentCatalog) return
+  const flags = (window as Window & { _wails?: { flags?: { vistaDesktopLocaleOrigin?: unknown; vistaDesktopTrayAppearance?: unknown } } })._wails?.flags
+  if (window !== window.top || flags?.vistaDesktopLocaleOrigin !== window.location.origin || !currentCatalog) return
   const chrome = document.documentElement.getAttribute('data-vista-quiet-titlebar')
   const webCaption = chrome === 'windows' || chrome === 'macos'
   if (webCaption) desktopChromeScrims.value = desktopScrimDepth()
-  const appearance = chrome === null || webCaption ? '' : `?appearance=${resolvedAppearance.value}`
+  // A newer WebUI can be opened in a shell that only understands locale and caption state.
+  const tray = flags.vistaDesktopTrayAppearance === true
+  const appearance = tray || (chrome !== null && !webCaption) ? `?appearance=${resolvedAppearance.value}` : ''
   const scrims = chrome === 'scrim' || chrome === 'activity' ? `&scrims=${desktopScrimDepth()}` : ''
   const working = chrome === 'activity' ? `&working=${animateVistaMark.value ? 1 : 0}` : ''
-  const url = `${window.location.origin}/__vista_desktop_locale/${currentCatalog}${appearance}${scrims}${working}`
+  const mode = tray ? `&mode=${appearanceMode.value}` : ''
+  const url = `${window.location.origin}/__vista_desktop_locale/${currentCatalog}${appearance}${scrims}${working}${mode}`
   if (url === desktopPresentationURL) return
   desktopPresentationURL = url
   // The desktop's existing navigation policy consumes this; there is no native bridge.
@@ -58,7 +62,7 @@ function syncDesktopPresentation() {
 }
 window.addEventListener('wails:runtime-config-ready', syncDesktopPresentation)
 window.addEventListener('vista:quiet-titlebar-ready', syncDesktopPresentation)
-watch([resolvedAppearance, animateVistaMark], syncDesktopPresentation)
+watch([appearanceMode, resolvedAppearance, animateVistaMark], syncDesktopPresentation)
 
 async function applyLanguage(preference: LanguagePreference, persist: boolean) {
   const revision = ++languageRevision

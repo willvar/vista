@@ -55,7 +55,7 @@ const groups: Record<string, string[]> = {
   contextHeader: ['resource-storage', 'settings-navigation'],
   schedules: ['schedules'],
   sidebar: ['schedules', 'workspaces', 'drawer-swipe', 'sidebar-width', 'settings-navigation'],
-  desktopCaption: ['modal-header'],
+  desktopCaption: ['modal-header', 'appearance'],
   brand: ['state-sync', 'appearance', 'workspaces'],
   hostCapabilities: ['provider-import', 'extension-import', 'layer-navigation'],
 }
@@ -64,7 +64,7 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/AppProvider\.vue$/, ['controls']],
   [/^web\/src\/composables\/attachmentUploads\.ts$|^sdk\/src\/(?:uploads|messageBody)\.ts$|^internal\/(?:server|store)\/(?:uploads?|resource_transfers|message_text|long_message).*\.go$/, ['conversation', 'sidebar']],
   [/^web\/src\/ResourceStorage(?:Settings|Destination)\.vue$|^internal\/(?:server|store|resources)\/.*(?:capacity|reservation).*\.go$|^internal\/(?:resources\/(?:pool|quota)|server\/resource_storage_config).*\.go$/, ['about', 'conversation']],
-  [/^web\/src\/DesktopTitlebar\.vue$/, ['desktopCaption']],
+  [/^web\/src\/(?:DesktopTitlebar\.vue|ui\/appearance\.ts)$/, ['desktopCaption']],
   [/^web\/src\/(?:MessageUsage\.vue|ui\/replyUsagePreferences\.ts|pages\/SettingsPage\.vue)$|^internal\/store\/reply_timing\.go$/, ['replyUsage']],
   [/^web\/(?:index\.html|src\/(?:VistaMark\.vue|VistaStartupMark\.vue|brand\/))/, ['brand', 'about']],
   [/^web\/src\/(?:pages\/ConversationPage\.vue|composables\/useWorkspace\.ts)$/, ['conversation', 'sessions', 'sidebar']],

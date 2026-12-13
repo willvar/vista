@@ -16,7 +16,6 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -114,9 +113,6 @@ func registered(dir string, base *url.URL, pid int) bool {
 	return err == nil && entry.PID == pid && instance.IsAlive(pid) && strings.TrimRight(entry.Address, "/") == strings.TrimRight(base.String(), "/")
 }
 
-// More than this many identical scrims are visually indistinguishable.
-const maxChromeScrims = 16
-
 type desktop struct {
 	app                             *application.App
 	base                            *url.URL // Read and updated on the native UI thread.
@@ -187,27 +183,13 @@ func (d *desktop) navigate(raw string, popup, clicked bool) bool {
 		return false
 	}
 	if strings.HasPrefix(target.Path, localePath) {
-		presentation, working, reportsWork := strings.Cut(target.RawQuery, "&working=")
-		if reportsWork && (presentation == "" || working != "0" && working != "1") {
-			return false
-		}
-		appearance, layers, stacked := strings.Cut(presentation, "&scrims=")
-		depth := 0
-		if stacked {
-			n, err := strconv.Atoi(layers)
-			if err != nil || n < 0 || n > maxChromeScrims || strconv.Itoa(n) != layers || appearance == "" {
-				return false
-			}
-			depth = n
-		}
-		if d.base != nil && target.Scheme == d.base.Scheme && target.Host == d.base.Host && !popup && target.Fragment == "" &&
-			(appearance == "" || appearance == "appearance=dark" || appearance == "appearance=light") &&
-			trayLanguage(strings.TrimPrefix(target.Path, localePath)) != "" {
+		lang := trayLanguage(strings.TrimPrefix(target.Path, localePath))
+		report, ok := parsePresentationReport(target.RawQuery)
+		if ok && lang != "" && d.base != nil && target.Scheme == d.base.Scheme && target.Host == d.base.Host && !popup && target.Fragment == "" {
 			// The local WebView may report presentation preferences, not window commands.
 			application.InvokeAsync(func() {
-				d.setTrayLanguage(target.Path)
-				if d.setChromeAppearance != nil && appearance != "" {
-					d.setChromeAppearance(appearance == "appearance=dark", depth, working == "1")
+				if d.base != nil && target.Scheme == d.base.Scheme && target.Host == d.base.Host {
+					d.applyPresentation(lang, report)
 				}
 			})
 		}
@@ -296,6 +278,7 @@ func runDesktop(startInTray, companion bool) error {
 	}
 	d.base, d.dir = base, dir
 	d.flags["vistaDesktopLocaleOrigin"] = base.Scheme + "://" + base.Host
+	d.flags["vistaDesktopTrayAppearance"] = true
 	d.flags["vistaLoginToken"] = rand.Text()
 	d.flags["vistaDownloadToken"] = rand.Text()
 	d.refreshLoginFlags(nil)

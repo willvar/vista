@@ -8,6 +8,9 @@
 
 Keep the approved SVGs and their shipping derivatives in Git. Run `python3 scripts/render_icons.py` with `rsvg-convert` installed to regenerate the desktop and iOS PNGs. Native windows use the original transparent mark (`desktop/vista-mark.png`). The desktop launcher (`desktop/vista.png`) and tray use the welcome mark at 34:52 on a circular background with a thin border. Android applies the same ratio to the adaptive icon’s 72 dp visible area. Both mobile platforms supply the mask, so the background extends to the edges.
 
-Windows follows the taskbar theme; Linux and macOS use the desktop appearance reported by the host, with the light-background asset as the fallback. The WebUI theme does not control the tray.
+The Windows, Linux, and macOS tray icons follow the Vista desktop app’s appearance setting.
+Light and Dark apply immediately and are remembered when the app next starts in the tray.
+With System selected, Vista uses the system’s application appearance, not the Windows taskbar mode, and falls back to the light asset when no preference is available.
+Changing appearance in a separate browser does not affect the tray.
 
 Keep usage boards, GIF previews and exploration files outside the product repository. Do not use those files as build inputs.
