@@ -14,7 +14,6 @@ import android.webkit.WebMessage;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import java.io.ByteArrayInputStream;
-import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -26,7 +25,12 @@ import org.json.JSONObject;
 
 final class AndroidShare {
     static final String PATH = "/__vista_android_share/";
-    private static final long MAX_FILE = 50L * 1024 * 1024;
+    // Binder's shared 1 MiB transaction buffer limits the actual Intent first.
+    // Mirror these bridge guards in android-host-state.ts, not in upload policy.
+    private static final int MAX_TEXT_UNITS = 1 << 20;
+    private static final long MAX_UNKNOWN_BYTES = 50L << 20;
+    private static final long MAX_EXACT_BYTES = (1L << 53) - 1; // JS safe integer
+
     final String id = UUID.randomUUID().toString();
     private final String text;
     private final List<Uri> files;
@@ -45,15 +49,18 @@ final class AndroidShare {
                 && activity.checkUriPermission(uri, Process.myPid(), Process.myUid(), flag) == PackageManager.PERMISSION_GRANTED;
     }
 
+    static String shareText(Object raw) {
+        if (raw == null) return "";
+        if (!(raw instanceof CharSequence)) throw new IllegalArgumentException();
+        String text = raw.toString();
+        if (text.length() > MAX_TEXT_UNITS || text.indexOf('\0') >= 0) throw new IllegalArgumentException();
+        return text;
+    }
+
     @SuppressWarnings("deprecation")
     static AndroidShare read(Activity activity, Intent intent) {
         Bundle extras = intent.getExtras();
-        Object rawText = extras == null ? null : extras.get(Intent.EXTRA_TEXT);
-        if (rawText != null && !(rawText instanceof CharSequence)) throw new IllegalArgumentException();
-        String text = rawText == null ? "" : rawText.toString().trim();
-        if (text.length() > 8192 || text.getBytes(StandardCharsets.UTF_8).length > 8192 || text.indexOf('\0') >= 0) {
-            throw new IllegalArgumentException();
-        }
+        String text = shareText(extras == null ? null : extras.get(Intent.EXTRA_TEXT));
         Object streams = extras == null ? null : extras.get(Intent.EXTRA_STREAM);
         List<?> candidates;
         if (streams instanceof ArrayList<?>) candidates = (ArrayList<?>) streams;
@@ -112,7 +119,7 @@ final class AndroidShare {
                 if (cursor != null && cursor.moveToFirst()) {
                     int size = cursor.getColumnIndex(OpenableColumns.SIZE);
                     if (size >= 0 && !cursor.isNull(size)) expected = cursor.getLong(size);
-                    if (expected > MAX_FILE) return unavailable();
+                    if (expected < -1 || expected > MAX_EXACT_BYTES) return unavailable();
                     int label = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
                     if (label >= 0) name = cursor.getString(label);
                 }
@@ -121,29 +128,36 @@ final class AndroidShare {
             if (mime == null || !mime.matches("[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")) mime = "application/octet-stream";
             InputStream stream = resolver.openInputStream(uri);
             if (stream == null) return unavailable();
-            InputStream bounded = new FilterInputStream(stream) {
-                private long remaining = MAX_FILE;
-                private void consume(int n) throws IOException {
-                    if (n > 0 && (remaining -= n) < 0) throw new IOException("shared attachment exceeds the file limit");
-                }
-                @Override public int read() throws IOException {
-                    int value = in.read();
-                    if (value != -1) consume(1);
-                    return value;
-                }
-                @Override public int read(byte[] out, int start, int length) throws IOException {
-                    int read = in.read(out, start, length);
-                    consume(read);
-                    return read;
-                }
-            };
             return new WebResourceResponse("application/octet-stream", null, 200, "OK", Map.of(
                     "Cache-Control", "no-store", "X-Content-Type-Options", "nosniff", "Content-Security-Policy", "default-src 'none'",
                     "X-Vista-Filename", Uri.encode(safeName(name)), "X-Vista-Media-Type", mime,
-                    "X-Vista-File-Size", Long.toString(expected)), bounded);
+                    "X-Vista-File-Size", Long.toString(expected)), checkedStream(stream, expected));
         } catch (IOException | RuntimeException failure) {
             return unavailable();
         }
+    }
+
+    static InputStream checkedStream(InputStream source, long expected) {
+        return new InputStream() {
+            private long remaining = expected < 0 ? MAX_UNKNOWN_BYTES : expected;
+            private final byte[] single = new byte[1];
+
+            @Override public int read() throws IOException {
+                return read(single, 0, 1) == -1 ? -1 : single[0] & 0xff;
+            }
+
+            @Override public int read(byte[] out, int start, int length) throws IOException {
+                // Probe one byte past the boundary instead of silently truncating.
+                int n = source.read(out, start, (int) Math.min(length, remaining + 1));
+                if (n > remaining || (n == -1 && expected >= 0 && remaining != 0)) {
+                    throw new IOException("invalid shared attachment size");
+                }
+                if (n > 0) remaining -= n;
+                return n;
+            }
+
+            @Override public void close() throws IOException { source.close(); }
+        };
     }
 
     static WebResourceResponse unavailable() {
