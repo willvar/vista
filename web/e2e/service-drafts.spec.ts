@@ -161,6 +161,89 @@ test('Android share lets the user choose the current draft or home without overw
   expect((await vista.api('/sessions'))).toHaveLength(1)
 })
 
+test('Android share preserves long escaped text and surrounding whitespace in the saved draft', { tag: '@mobile-only' }, async ({ page, vista }) => {
+  const id = crypto.randomUUID()
+  const text = '\n  \t' + 'A "quoted" line 界\\\n'.repeat(4096) + '  \t\n'
+  await page.goto(vista.origin)
+  await expect(page.locator('.sender-card textarea')).toBeVisible()
+  await androidShare(page, id, text, 0)
+  await expect(page.locator('html')).toHaveAttribute('data-test-share-done', id)
+  await expect(page.locator('.sender-card textarea')).toHaveValue(text)
+  await expect.poll(async () => (await vista.api('/drafts/home')).text === text).toBe(true)
+  expect(await vista.api('/sessions')).toEqual([])
+})
+
+test('Android share ignores foreign ports and invalid text before accepting the next message', { tag: '@mobile-only' }, async ({ page, vista }) => {
+  await page.goto(vista.origin)
+  await expect(page.locator('.sender-card textarea')).toBeVisible()
+  await page.evaluate(() => {
+    const host = window as Window & { _vistaAndroidApp?: boolean }
+    host._vistaAndroidApp = true
+    const data = 'vista:android-host-state', channel = new MessageChannel()
+    window.dispatchEvent(new MessageEvent('message', { data, ports: [channel.port2] }))
+    window.dispatchEvent(new MessageEvent('message', { data, source: window, origin: 'https://other.test', ports: [new MessageChannel().port2] }))
+    for (const text of ['bad\0', 'a'.repeat(1048577), 'Valid']) {
+      channel.port1.postMessage(JSON.stringify({ type: 'share', id: crypto.randomUUID(), text, files: 0 }))
+    }
+  })
+  await expect.poll(async () => (await vista.api('/drafts/home')).text).toBe('Valid')
+})
+
+test('Android share rejects invalid and mismatched sizes without partially appending a draft', { tag: '@mobile-only' }, async ({ page, vista }) => {
+  const id = crypto.randomUUID(), sizes = ['invalid', String(original.length - 1), String(original.length + 1), '-1']
+  await page.route(`**/__vista_android_share/${id}/0`, route => route.fulfill({
+    body: original, headers: { 'X-Vista-Filename': 'notes.png', 'X-Vista-File-Size': sizes.shift()! },
+  }))
+  await vista.api('/drafts/home', { method: 'PUT', body: JSON.stringify({ revision: 0, text: 'Keep', images: [] }) })
+  await page.goto(vista.origin)
+  await expect(page.locator('.sender-card textarea')).toHaveValue('Keep')
+  await androidShare(page, id, 'Append', 1)
+  const choice = page.getByRole('dialog', { name: 'Add shared content' })
+  for (let i = 0; i < 3; i++) {
+    await expect(choice.getByRole('alert')).toContainText('Could not add')
+    expect(await vista.api('/drafts/home')).toMatchObject({ revision: 1, text: 'Keep', images: [] })
+    await choice.getByRole('button', { name: 'Start a new conversation' }).tap()
+  }
+  await expect(page.locator('html')).toHaveAttribute('data-test-share-done', id)
+  await expect.poll(() => vista.api('/drafts/home')).toMatchObject({ text: 'Keep\n\nAppend', images: [{ bytes: original.length }] })
+})
+
+test('Android share bounds unknown streams but accepts a declared file above 50 MiB', { tag: '@mobile-only' }, async ({ page, vista }) => {
+  const id = crypto.randomUUID(), bytes = 50 * 1048576 + 1
+  const uploads: number[] = []
+  await page.route('**/api/drafts/home/uploads', route => {
+    uploads.push(route.request().postDataJSON().bytes)
+    return route.fulfill({ status: 507, body: 'storage full' })
+  })
+  await page.goto(vista.origin)
+  await expect(page.locator('.sender-card textarea')).toBeVisible()
+  await page.evaluate(({ id, bytes }) => {
+    const fetch = window.fetch, chunk = new Uint8Array(1048576)
+    let attempt = 0
+    window.fetch = async (input, init) => {
+      if (input !== `/__vista_android_share/${id}/0`) return fetch(input, init)
+      const unknown = attempt++ === 0
+      let left = bytes
+      const body = new ReadableStream({
+        pull(controller) {
+          if (left <= 0) { if (!unknown) controller.close(); return }
+          controller.enqueue(chunk.subarray(0, Math.min(left, chunk.length)))
+          left -= chunk.length
+        },
+        cancel() { document.documentElement.dataset.streamCancelled = 'yes' },
+      })
+      return new Response(body, { headers: { 'X-Vista-Filename': 'large.bin', 'X-Vista-File-Size': unknown ? '-1' : String(bytes) } })
+    }
+  }, { id, bytes })
+  await androidShare(page, id, '', 1)
+  await expect(page.locator('html')).toHaveAttribute('data-stream-cancelled', 'yes')
+  expect(uploads).toEqual([])
+  await page.getByRole('dialog').getByRole('button', { name: 'Start a new conversation' }).tap()
+  await expect(page.locator('html')).toHaveAttribute('data-test-share-done', id)
+  await expect(page.locator('.upload-status')).toContainText('Not enough storage')
+  expect(uploads).toEqual([bytes])
+})
+
 test('home draft and its original survive another tab and send without creating an early session', { tag:'@responsive' }, async ({ page, context, vista }) => {
   await page.goto(vista.origin)
   const sender=page.locator('.sender-card textarea')
