@@ -23,7 +23,12 @@ const id = computed(() => `${prefix}-${control.value.path || 'value'}-input`)
 const options = computed(() => control.value.uischema.options ?? {})
 const clearToEmpty = computed(() => options.value.allowClear && control.value.schema.enum?.includes(''))
 const choices = computed<(SelectOption | SelectGroup)[]>(() => {
-  const values: SelectOption[] = (control.value.schema.enum ?? []).filter(value => !clearToEmpty.value || value !== '').map(value => ({ value: String(value), label: String(options.value.enumLabels?.[String(value)] ?? value), fullLabel: options.value.enumFullLabels?.[String(value)], searchText: String(options.value.enumSearchText?.[String(value)] ?? options.value.enumLabels?.[String(value)] ?? value) }))
+  const values: SelectOption[] = (control.value.schema.enum ?? []).filter(value => !clearToEmpty.value || value !== '').map(value => {
+    const key = String(value), label = String(options.value.enumLabels?.[key] ?? value)
+    const badge = options.value.enumBadges?.[key]
+    return { value: key, label, fullLabel: options.value.enumFullLabels?.[key], searchText: String(options.value.enumSearchText?.[key] ?? label),
+      badge: typeof badge === 'string' ? badge : undefined }
+  })
   const groups = options.value.enumGroups as { key: string; label: string; values: string[] }[] | undefined
   const actions = options.value.actions as SelectOption[] | undefined
   if (!groups?.length) return [...values, ...(actions ?? [])]

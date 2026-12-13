@@ -127,7 +127,7 @@ export default {
   "storageEdit": "ストレージ設定を編集",
   "storagePresetHint": "設定を保存しても保存先は切り替わりません。",
   "storageNoPresets": "ストレージ設定はまだありません。右上の + から追加できます。",
-  "storageInUse": "使用中",
+  "inUse": "使用中",
   "storageType": "ストレージの種類",
   "storageLocationLocked": "使用中の保存先を変更するには、新しい設定を追加して切り替えてください。",
   "storageRemovePreset": "「{name}」を保存先の候補から削除しますか？保存済みのリソースは削除されません。",

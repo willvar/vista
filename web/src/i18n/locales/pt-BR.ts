@@ -127,7 +127,7 @@ export default {
   "storageEdit": "Editar configuração de armazenamento",
   "storagePresetHint": "Salvar uma configuração não altera o armazenamento.",
   "storageNoPresets": "Ainda não há configurações de armazenamento. Use + no canto superior direito para adicionar uma.",
-  "storageInUse": "Em uso",
+  "inUse": "Em uso",
   "storageType": "Tipo de armazenamento",
   "storageLocationLocked": "Para mudar o local ativo, adicione outra configuração e selecione-a.",
   "storageRemovePreset": "Remover “{name}” das opções de armazenamento? Os recursos armazenados não serão apagados.",

@@ -127,7 +127,7 @@ export default {
   "storageEdit": "编辑存储配置",
   "storagePresetHint": "保存配置不会切换存储位置。",
   "storageNoPresets": "尚无存储配置，点击右上角的 + 新增。",
-  "storageInUse": "正在使用",
+  "inUse": "正在使用",
   "storageType": "存储类型",
   "storageLocationLocked": "要更换正在使用的存储位置，请添加另一套配置，再切换过去。",
   "storageRemovePreset": "从可选存储中移除「{name}」？不会删除已存储的资源。",

@@ -124,7 +124,7 @@ export default {
   "storageEdit": "Edit storage configuration",
   "storagePresetHint": "Saving a configuration does not switch storage.",
   "storageNoPresets": "No storage configurations yet. Use + in the upper right to add one.",
-  "storageInUse": "In use",
+  "inUse": "In use",
   "storageType": "Storage type",
   "storageLocationLocked": "To change the active location, add another configuration and switch to it.",
   "storageRemovePreset": "Remove “{name}” from the storage options? This does not delete stored resources.",

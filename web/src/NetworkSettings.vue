@@ -100,7 +100,7 @@ defineExpose({ headerAction: computed(() => ({ label: 'networkAdd', run: () => o
     <template v-if="state.value.value">
       <section id="network-global">
         <h3>{{ t('networkGlobal') }}</h3><p>{{ t('networkGlobalHint') }}</p>
-        <ProxySelection id="global-proxy" v-model="globalProxy" :profiles="profiles" :disabled="saving" :reset-key="globalEpoch" @validity="globalValid = $event" />
+        <ProxySelection id="global-proxy" v-model="globalProxy" :active-id="state.value.value.config.globalProxy" :profiles="profiles" :disabled="saving" :reset-key="globalEpoch" @validity="globalValid = $event" />
         <v-alert v-if="globalConflict" type="warning" role="alert" :message="t('networkConflict')" />
         <div class="network-actions"><v-button variant="primary" :loading="saving" :disabled="!globalDirty || !globalValid || globalConflict" @click="saveGlobal">{{ t('saveChanges') }}</v-button></div>
       </section>

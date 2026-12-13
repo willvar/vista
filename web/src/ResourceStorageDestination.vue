@@ -50,7 +50,7 @@ const options = computed(() => [
   { value: localOption, label: t('storageLocal') },
   ...(activeOption.value === currentOption ? [{ value: currentOption, label: currentLabel.value, disabled: true }] : []),
   ...presets.value.map(preset => ({ value: preset.id, label: `${preset.name} · ${typeLabel(preset.kind)}` })),
-].map(option => option.value === activeOption.value ? { ...option, badge: t('storageInUse') } : option))
+].map(option => option.value === activeOption.value ? { ...option, badge: t('inUse') } : option))
 const selectedOption = computed(() => !migrating.value && options.value.find(option => option.value === destination.value?.value)?.value || activeOption.value)
 const destinationStale = computed(() => !!destination.value && destination.value.revision !== props.configuration?.revision)
 const canSwitch = computed(() => !!destination.value && !blocked.value && !destinationStale.value && selectedOption.value !== activeOption.value)
@@ -215,7 +215,7 @@ defineExpose({ headerAction: computed(() => ({ label: 'storageAdd', run: openNew
       <h3>{{ t('storageProfiles') }}</h3>
       <v-empty v-if="!presets.length"><template #description>{{ t('storageNoPresets') }}</template></v-empty>
       <div v-for="preset in presets" :key="preset.id" class="storage-row storage-preset">
-        <div class="storage-preset-name"><strong>{{ preset.name }}</strong><small>{{ typeLabel(preset.kind) }}<span v-if="preset.id === activeId"> · {{ t('storageInUse') }}</span></small></div>
+        <div class="storage-preset-name"><strong>{{ preset.name }}</strong><small>{{ typeLabel(preset.kind) }}<span v-if="preset.id === activeId"> · {{ t('inUse') }}</span></small></div>
         <div class="storage-actions">
           <v-button :disabled="blocked" @click="layer.open(preset.id)">{{ t('edit') }}</v-button>
           <v-button danger :disabled="blocked || preset.id === activeId" @click="openRemove(preset)">{{ t('delete') }}</v-button>

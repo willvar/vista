@@ -127,7 +127,7 @@ export default {
   "storageEdit": "스토리지 구성 편집",
   "storagePresetHint": "설정을 저장해도 저장 위치는 바뀌지 않습니다.",
   "storageNoPresets": "아직 스토리지 구성이 없습니다. 오른쪽 위의 + 버튼으로 추가하세요.",
-  "storageInUse": "사용 중",
+  "inUse": "사용 중",
   "storageType": "스토리지 유형",
   "storageLocationLocked": "사용 중인 저장 위치를 바꾸려면 다른 설정을 추가하고 전환하세요.",
   "storageRemovePreset": "저장소 옵션에서 “{name}”을(를) 제거할까요? 저장된 리소스는 삭제되지 않습니다.",

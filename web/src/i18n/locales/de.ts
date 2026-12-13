@@ -127,7 +127,7 @@ export default {
   "storageEdit": "Speicherkonfiguration bearbeiten",
   "storagePresetHint": "Das Speichern einer Konfiguration ändert den Speicherort nicht.",
   "storageNoPresets": "Noch keine Speicherkonfigurationen. Über + oben rechts können Sie eine hinzufügen.",
-  "storageInUse": "In Verwendung",
+  "inUse": "In Verwendung",
   "storageType": "Speichertyp",
   "storageLocationLocked": "Um den aktiven Speicherort zu ändern, füge eine andere Konfiguration hinzu und wechsle zu ihr.",
   "storageRemovePreset": "„{name}“ aus den Speicheroptionen entfernen? Gespeicherte Ressourcen werden nicht gelöscht.",

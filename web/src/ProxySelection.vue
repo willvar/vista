@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SchemaForm from './SchemaForm.vue'
 import type { ProxyProfile } from '@vista/client'
-const props = defineProps<{ id: string; modelValue: string; profiles: ProxyProfile[]; disabled?: boolean; resetKey?: string | number }>()
+const props = defineProps<{ id: string; modelValue: string; profiles: ProxyProfile[]; activeId?: string; disabled?: boolean; resetKey?: string | number }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string]; validity: [valid: boolean] }>()
 const { t } = useI18n({ useScope: 'global' })
 const value = computed<Record<string, unknown>>({ get: () => ({ proxyId: props.modelValue }), set: value => emit('update:modelValue', String(value.proxyId || '')) })
@@ -12,6 +12,7 @@ const schema = computed(() => ({ type: 'object' as const, additionalProperties: 
 } }))
 const ui = computed(() => ({ type: 'Control' as const, scope: '#/properties/proxyId', options: { showSearch: true, allowClear: true, placeholder: t(props.profiles.length ? 'networkUnconfigured' : 'networkNoProfilesPlaceholder'),
   enumLabels: Object.fromEntries(props.profiles.map(profile => [profile.id, profile.name])),
+  enumBadges: props.activeId ? { [props.activeId]: t('inUse') } : undefined,
 } }))
 </script>
 <template>

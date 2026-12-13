@@ -19,6 +19,7 @@ Internal control traffic stays direct.
 
 Create a proxy profile with the + button in the Network configuration header; edit existing profiles in its list.
 Network proxy selectors list saved profiles; leave the selection empty or clear it to use no proxy.
+Under **Global requests**, the **In use** badge marks the saved proxy. A draft choice does not change it until saved.
 Service connection editors select existing profiles; they do not create profiles.
 The choices stay synchronized with saved network settings while preserving connection drafts.
 
