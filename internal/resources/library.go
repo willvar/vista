@@ -35,6 +35,7 @@ func ValidHash(hash string) bool {
 	return err == nil && hex.EncodeToString(decoded) == hash
 }
 
+// Path is the legacy location only. Use Open for a logical original.
 func (l Library) Path(hash string) (string, error) {
 	if !ValidHash(hash) {
 		return "", errors.New("invalid resource hash")
@@ -45,10 +46,14 @@ func (l Library) Path(hash string) (string, error) {
 // Lock coordinates publishing, reference commits, reads and cleanup across the
 // Server and Workers. Callers acquire it before beginning a database transaction.
 func (l Library) Lock(ctx context.Context) (func(), error) {
+	return l.lockFile(ctx, "resources.lock")
+}
+
+func (l Library) lockFile(ctx context.Context, name string) (func(), error) {
 	if err := os.MkdirAll(l.StateDir, 0700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(l.StateDir, "resources.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	f, err := os.OpenFile(filepath.Join(l.StateDir, name), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
 	}
@@ -76,10 +81,26 @@ func (l Library) Lock(ctx context.Context) (func(), error) {
 	}
 }
 
-// Put streams once into a temporary file while hashing. The caller holds Lock
-// until its reference transaction commits. A failed commit leaves an orphan,
-// never a reference to a partially written original.
-func (l Library) putLocal(ctx context.Context, input io.Reader) (string, int64, error) {
+// Migration writers don't hold Lock. Serialize them with local writes and
+// conversion, and check any expected identity before publishing either format.
+func (l Library) putLocal(ctx context.Context, input io.Reader, expected Ref) (string, int64, error) {
+	endWrite, err := l.lockFile(ctx, "resource-writer.lock")
+	if err != nil {
+		return "", 0, err
+	}
+	defer endWrite()
+	p, release, err := l.lockPool(ctx)
+	if err != nil {
+		return "", 0, err
+	}
+	// An incoming migration may read the network. Writers are serialized,
+	// but inventory, emergency release and reads need only the index lock.
+	release()
+	input = &contextReader{ctx: ctx, reader: input}
+	if p.Capacity != 0 {
+		return l.putPooled(ctx, p, input, expected)
+	}
+
 	dir := filepath.Join(l.StateDir, "resources")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", 0, err
@@ -99,12 +120,15 @@ func (l Library) putLocal(ctx context.Context, input io.Reader) (string, int64, 
 		return "", 0, err
 	}
 	hash := hex.EncodeToString(h.Sum(nil))
+	if expected.Hash != "" && (expected.Hash != hash || expected.Bytes != n) {
+		return "", 0, errors.New("resource changed while publishing")
+	}
 	path, _ := l.Path(hash)
 	if info, err := os.Stat(path); err == nil {
 		if !info.Mode().IsRegular() || info.Size() != n {
 			return "", 0, errors.New("resource file is inconsistent")
 		}
-		existing, err := l.openLocal(ctx, Ref{Hash: hash, Bytes: n})
+		existing, err := l.openLegacy(ctx, Ref{Hash: hash, Bytes: n})
 		if err != nil {
 			return "", 0, err
 		}
@@ -151,7 +175,7 @@ type File struct {
 	path      string
 }
 
-func (l Library) localFiles(ctx context.Context, visit func(File) error) error {
+func (l Library) legacyFiles(ctx context.Context, visit func(File) error) error {
 	root := filepath.Join(l.StateDir, "resources")
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -187,9 +211,7 @@ func (l Library) localFiles(ctx context.Context, visit func(File) error) error {
 	return err
 }
 
-// Open verifies an original with bounded buffers and rewinds it for streaming.
-// Callers retain Lock until the file closes. No image bytes enter Server heap.
-func (l Library) openLocal(ctx context.Context, ref Ref) (*os.File, error) {
+func (l Library) openLegacy(ctx context.Context, ref Ref) (*os.File, error) {
 	path, err := l.Path(ref.Hash)
 	if err != nil {
 		return nil, err
@@ -198,36 +220,19 @@ func (l Library) openLocal(ctx context.Context, ref Ref) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	fail := func(err error) (*os.File, error) { file.Close(); return nil, err }
 	info, err := file.Stat()
+	if err == nil && (!info.Mode().IsRegular() || ref.Bytes < 0 || info.Size() != ref.Bytes) {
+		err = errors.New("resource size does not match its reference")
+	}
+	if err == nil {
+		err = verifyReader(ctx, file, ref.Hash, ref.Bytes)
+	}
+	if err == nil {
+		_, err = file.Seek(0, io.SeekStart)
+	}
 	if err != nil {
-		return fail(err)
-	}
-	if !info.Mode().IsRegular() || ref.Bytes < 0 || info.Size() != ref.Bytes {
-		return fail(errors.New("resource size does not match its reference"))
-	}
-	hash := sha256.New()
-	buffer := make([]byte, 32<<10)
-	for {
-		if err := ctx.Err(); err != nil {
-			return fail(err)
-		}
-		n, err := file.Read(buffer)
-		if n > 0 {
-			hash.Write(buffer[:n])
-		}
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return fail(err)
-		}
-	}
-	if hex.EncodeToString(hash.Sum(nil)) != ref.Hash {
-		return fail(errors.New("resource content does not match its hash"))
-	}
-	if _, err = file.Seek(0, io.SeekStart); err != nil {
-		return fail(err)
+		file.Close()
+		return nil, err
 	}
 	return file, nil
 }
