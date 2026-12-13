@@ -70,6 +70,7 @@ type App struct {
 	sessionActionMu        sync.Mutex
 	sessionActions         map[string]*pendingSessionAction
 	storageMu              sync.Mutex
+	transfers              resourceTransfers
 	skillsMu               sync.Mutex
 	agentSettingsMu        sync.Mutex
 	serverConfigMu         sync.Mutex
@@ -405,6 +406,7 @@ func (a *App) start() error {
 	}
 	a.background.Go(a.cleanModelDiagnostics)
 	a.background.Go(a.backfillMessageSearch)
+	a.background.Go(a.cleanResourceTransfers)
 	a.storageWake = make(chan struct{}, 1)
 	a.background.Go(a.syncResourceStorage)
 	a.migrationWake = make(chan struct{}, 1)
@@ -497,6 +499,11 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("/api/model-discovery", a.discoverCustomModels)
 	mux.HandleFunc("/api/zen-model-discovery", a.discoverZenModels)
 	mux.HandleFunc("/api/stop", a.stop)
+	for _, root := range []string{"/api/drafts/{draft}/uploads", "/api/sessions/{session}/uploads"} {
+		mux.HandleFunc(root, a.resourceTransfer)
+		mux.HandleFunc(root+"/{upload}", a.resourceTransfer)
+		mux.HandleFunc(root+"/{upload}/complete", a.resourceTransfer)
+	}
 	mux.HandleFunc("/api/drafts/", a.drafts)
 	mux.HandleFunc("/api/sessions", a.sessions)
 	mux.HandleFunc("/api/sessions/", a.session)
