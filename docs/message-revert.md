@@ -6,8 +6,9 @@ Editing opens a temporary composer without changing history.
 **Settings → Personalization → Branching** is off by default and follows the workspace across devices.
 With Branching off, resending an edit or confirming a withdrawal retains the conversation address and saves the displaced history as a restorable version, not an active branch.
 The WebUI has no standalone history-restore action. Branch arrows appear only with sent messages.
-Let work in the current conversation finish or resolve its pending actions before replacing history. Other branches are unchanged.
-With Branching on, resending or withdrawing creates a new branch at the selected user message's send boundary.
+Confirming withdrawal of the latest user message stops its active reply before returning the draft. New input or unrelated pending work prevents the withdrawal rather than being stopped or discarded.
+For other in-place changes, let work in the current conversation finish or resolve its pending actions first.
+With Branching on, resending or withdrawing creates a new branch at the selected user message's send boundary, leaving the original branch and its work unchanged.
 Both modes preserve earlier committed messages and replies, including earlier replies from the same run. Withdrawal returns the original text and attachments to the composer without sending them.
 
 Use the left and right arrows below the changed message to switch between its versions. If that message is outside the visible history, scroll back to it. Unsent replacements are excluded from the arrows until they are sent. Switching branches keeps each draft with its own branch and does not stop work or transfer queued input. One foreground run can be active across the branches of a conversation. Already executed tools, work on the host filesystem and remote side effects are not undone.

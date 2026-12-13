@@ -184,7 +184,7 @@ func TestHistoryVersionsKeepCanonicalHistoryAndFrozenBranches(t *testing.T) {
 	if branches, err := s.Branches(ctx, root); err != nil || len(branches) != 2 {
 		t.Fatalf("replacement created a branch: %+v %v", branches, err)
 	}
-	if _, err := s.WithdrawInPlace(ctx, root, m.ID, change); !errors.Is(err, ErrHistoryChanged) {
+	if _, _, err := s.WithdrawInPlace(ctx, root, m.ID, change); !errors.Is(err, ErrHistoryChanged) {
 		t.Fatalf("stale cursor allowed: %v", err)
 	}
 	latest := turn("later turn")

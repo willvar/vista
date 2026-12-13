@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"vista/internal/resources"
@@ -39,11 +41,7 @@ func (a *App) revertConversation(ctx context.Context, sessionID, messageID strin
 	// old (possibly large) message or infer a withdrawal from an empty list.
 	var result revertedConversation
 	if !change.WantsBranch() {
-		_, err := a.store.WithdrawInPlace(ctx, sessionID, messageID, change)
-		if err == nil {
-			a.notifySession(sessionID, "sessions")
-		}
-		return result, err
+		return result, a.withdrawInPlace(ctx, sessionID, messageID, change)
 	}
 	branch, err := a.store.ForkForChange(ctx, sessionID, uuid.NewString(), messageID, change, retain...)
 	if err != nil {
@@ -62,6 +60,51 @@ func (a *App) revertConversation(ctx context.Context, sessionID, messageID strin
 		_ = a.startWorker(branch.ID)
 	}
 	return result, nil
+}
+
+// The session mutation lock keeps input admission serialized with withdrawal.
+// Worker result commits and wakeups do not take that lock.
+func (a *App) withdrawInPlace(ctx context.Context, sessionID, messageID string, change store.HistoryChange) error {
+	for {
+		_, runID, err := a.store.WithdrawInPlace(ctx, sessionID, messageID, change)
+		if err != nil {
+			return err
+		}
+		if runID == "" {
+			a.notifySession(sessionID, "sessions")
+			return nil
+		}
+		if err := a.stopWithdrawalReply(ctx, sessionID, runID); err != nil {
+			return err
+		}
+	}
+}
+
+func (a *App) stopWithdrawalReply(ctx context.Context, sessionID, runID string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	wake, unwatch := a.hub.watchRun(sessionID)
+	defer unwatch()
+	sendErr := a.cancelRun(ctx, sessionID, runID)
+	for {
+		active, err := a.store.RunningRunID(ctx, sessionID)
+		if errors.Is(err, store.ErrNotFound) || err == nil && active != runID {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if sendErr != nil {
+			return fmt.Errorf("could not stop the reply: %w", sendErr)
+		}
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for the reply to stop: %w", ctx.Err())
+		case <-a.ctx.Done():
+			return a.ctx.Err()
+		}
+	}
 }
 
 func revertHTTPError(w http.ResponseWriter, err error) {

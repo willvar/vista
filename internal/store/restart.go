@@ -116,6 +116,11 @@ func restartStaged(ctx context.Context, tx *gorm.DB, sessionID, runID string) (b
 	return staged, err
 }
 
+func recordRunCancellation(ctx context.Context, tx *gorm.DB, sessionID, runID string) error {
+	_, err := appendEvent(ctx, tx, sessionID, "run_cancel_requested", map[string]string{"runId": runID})
+	return err
+}
+
 // Cancellation intent must commit before IPC: a crash between the accepted
 // request and the Worker's terminal result must not turn Cancel into Resume.
 func (s *Store) RequestRunCancellation(ctx context.Context, sessionID, runID string) error {
@@ -129,7 +134,7 @@ func (s *Store) RequestRunCancellation(ctx context.Context, sessionID, runID str
 		return err
 	}
 	if active {
-		if _, err := appendEvent(ctx, tx, sessionID, "run_cancel_requested", map[string]string{"runId": runID}); err != nil {
+		if err := recordRunCancellation(ctx, tx, sessionID, runID); err != nil {
 			return err
 		}
 	}

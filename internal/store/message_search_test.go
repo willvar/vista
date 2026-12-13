@@ -93,7 +93,7 @@ func TestMessageSearchFollowsVisibleHistoryAndReadsCanonicalChunks(t *testing.T)
 	}
 	_, _, change, err := s.HistoryDraft(ctx, "root", cut.ID)
 	must(err)
-	removed, err := s.WithdrawInPlace(ctx, "root", cut.ID, change)
+	removed, _, err := s.WithdrawInPlace(ctx, "root", cut.ID, change)
 	must(err)
 	if len(search("crosschunkneedle", "", MessageSearchCursor{}, 8).Matches) != 0 {
 		t.Fatal("withdrawn match leaked")

@@ -206,7 +206,7 @@ func TestMessageTextInterruptedReplacementAndWithdrawal(t *testing.T) {
 	if err != nil || preview.Content != updated || len(refs) != 0 {
 		t.Fatalf("replacement lost text: %v", err)
 	}
-	if _, err := db.WithdrawInPlace(ctx, "session", preview.ID, change); err != nil {
+	if _, _, err := db.WithdrawInPlace(ctx, "session", preview.ID, change); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -15,7 +15,7 @@ var ErrHistoryBusy = errors.New("finish pending work before replacing conversati
 
 // HistoryChange carries the behavior the client actually presented. An old
 // client can use the original fork operation only while branching is enabled.
-// A same-session replacement must also match the displayed durable cursor.
+// The durable cursor identifies the history that was shown for confirmation.
 type HistoryChange struct {
 	Branching       *bool  `json:"branching"`
 	ThroughSequence *int64 `json:"throughSequence"`
@@ -90,31 +90,64 @@ func freezeForkRanges(ctx context.Context, tx *gorm.DB, source, child string, be
 }
 
 func checkHistoryIdle(ctx context.Context, tx *gorm.DB, sessionID string, expected *int64) error {
+	_, err := checkHistoryChange(ctx, tx, sessionID, expected, "")
+	return err
+}
+
+func checkHistoryChange(ctx context.Context, tx *gorm.DB, sessionID string, expected *int64, withdrawID string) (string, error) {
 	var open, busy bool
 	var through int64
+	var running string
 	err := tx.WithContext(ctx).Raw(`SELECT s.is_open,
- COALESCE((SELECT MAX(sequence) FROM events WHERE session_id=s.id),0),
- s.pending_kind<>'' OR EXISTS(SELECT 1 FROM runs WHERE session_id=s.id AND status='running')
+ COALESCE((SELECT MAX(sequence) FROM events WHERE session_id=s.id),0), COALESCE(active.id,''),
+ s.pending_kind<>''
  OR EXISTS(SELECT 1 FROM queued_inputs WHERE session_id=s.id AND status IN ('queued','paused'))
- OR EXISTS(SELECT 1 FROM agent_tasks WHERE session_id=s.id AND status='started')
+ OR EXISTS(SELECT 1 FROM agent_tasks WHERE session_id=s.id AND status='started' AND (run_id IS NOT active.id OR background=1))
  OR EXISTS(SELECT 1 FROM jobs WHERE session_id=s.id AND status IN ('starting','running'))
- OR EXISTS(SELECT 1 FROM artifacts WHERE session_id=s.id AND status='started')
- OR EXISTS(SELECT 1 FROM runtime_events WHERE session_id=s.id AND status='pending')
+ OR EXISTS(SELECT 1 FROM artifacts WHERE session_id=s.id AND status='started' AND run_id IS NOT active.id)
+ OR EXISTS(SELECT 1 FROM runtime_events WHERE session_id=s.id AND status IN ('pending','restart'))
  OR EXISTS(SELECT 1 FROM schedule_runs WHERE session_id=s.id AND (state IN ('queued','running','waiting_reply') OR close_pending=1))
- FROM sessions s WHERE s.id=?`, sessionID).Row().Scan(&open, &through, &busy)
+ FROM sessions s LEFT JOIN runs active ON active.session_id=s.id AND active.status='running' WHERE s.id=?`, sessionID).Row().Scan(&open, &through, &running, &busy)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !open {
-		return ErrClosed
+		return "", ErrClosed
 	}
-	if expected == nil || *expected != through {
-		return ErrHistoryChanged
+	if expected == nil || *expected < 0 || *expected > through {
+		return "", ErrHistoryChanged
+	}
+	if *expected != through || running != "" {
+		var sameReply bool
+		if withdrawID != "" {
+			// Only the latest user message in the live tail can tolerate its own
+			// reply advancing past the preview. Check scope before and after stop.
+			err := tx.WithContext(ctx).Raw(`SELECT EXISTS(
+ SELECT 1 FROM messages m JOIN runs r ON r.id=m.run_id AND r.session_id=m.session_id
+ WHERE m.session_id=? AND m.id=? AND m.role='user' AND m.sequence<=?
+ AND m.sequence>=COALESCE((SELECT from_sequence FROM live_history_starts WHERE session_id=m.session_id),1)
+ AND NOT EXISTS(SELECT 1 FROM messages n WHERE n.session_id=m.session_id AND n.role='user' AND n.sequence>m.sequence)
+ AND NOT EXISTS(SELECT 1 FROM runs n WHERE n.session_id=m.session_id AND n.rowid>r.rowid)
+ AND (r.id=? OR (?='' AND (SELECT MIN(e.sequence) FROM events e WHERE e.session_id=m.session_id AND e.kind='run_finished'
+   AND json_extract(e.data,'$.runId')=r.id)>?))
+ AND NOT EXISTS(SELECT 1 FROM events e WHERE e.session_id=m.session_id AND e.sequence>?
+   AND (e.kind='conversation_reverted' OR e.kind GLOB 'input_*' OR json_extract(e.data,'$.runId')<>r.id)))`,
+				sessionID, withdrawID, *expected, running, running, *expected, *expected).Row().Scan(&sameReply)
+			if err != nil {
+				return "", err
+			}
+		}
+		if !sameReply {
+			if *expected != through {
+				return "", ErrHistoryChanged
+			}
+			return "", ErrHistoryBusy
+		}
 	}
 	if busy {
-		return ErrHistoryBusy
+		return "", ErrHistoryBusy
 	}
-	return nil
+	return running, nil
 }
 
 func saveHistoryVersion(ctx context.Context, tx *gorm.DB, sessionID string, marker Event, reason string) error {
@@ -142,16 +175,24 @@ func selectHistoryVersion(ctx context.Context, tx *gorm.DB, sessionID string, ve
 	return err
 }
 
-func replaceHistory(ctx context.Context, tx *gorm.DB, sessionID, messageID, reason string, change HistoryChange) (Event, error) {
+func checkInPlaceBranching(ctx context.Context, tx *gorm.DB, change HistoryChange) error {
 	if change.WantsBranch() {
-		return Event{}, ErrHistoryChanged
+		return ErrHistoryChanged
 	}
-	if err := checkBranching(ctx, tx, change); err != nil {
+	return checkBranching(ctx, tx, change)
+}
+
+func replaceHistory(ctx context.Context, tx *gorm.DB, sessionID, messageID, reason string, change HistoryChange) (Event, error) {
+	if err := checkInPlaceBranching(ctx, tx, change); err != nil {
 		return Event{}, err
 	}
 	if err := checkHistoryIdle(ctx, tx, sessionID, change.ThroughSequence); err != nil {
 		return Event{}, err
 	}
+	return cutHistory(ctx, tx, sessionID, messageID, reason)
+}
+
+func cutHistory(ctx context.Context, tx *gorm.DB, sessionID, messageID, reason string) (Event, error) {
 	var before int64
 	var runID string
 	if err := tx.WithContext(ctx).Raw("SELECT sequence,run_id FROM history_messages WHERE session_id=? AND id=? AND role='user'", sessionID, messageID).Row().Scan(&before, &runID); err != nil {
@@ -186,17 +227,32 @@ func replaceHistory(ctx context.Context, tx *gorm.DB, sessionID, messageID, reas
 	return marker, nil
 }
 
-func (s *Store) WithdrawInPlace(ctx context.Context, sessionID, messageID string, change HistoryChange) (Event, error) {
+// WithdrawInPlace either cuts the history or records cancellation intent for
+// the returned run. The caller must stop that run and retry the same change.
+func (s *Store) WithdrawInPlace(ctx context.Context, sessionID, messageID string, change HistoryChange) (Event, string, error) {
 	tx, err := s.begin(ctx, nil)
 	if err != nil {
-		return Event{}, err
+		return Event{}, "", err
 	}
 	defer tx.Rollback()
-	event, err := replaceHistory(ctx, tx, sessionID, messageID, "withdraw", change)
-	if err != nil {
-		return Event{}, err
+	if err := checkInPlaceBranching(ctx, tx, change); err != nil {
+		return Event{}, "", err
 	}
-	return event, tx.Commit().Error
+	runID, err := checkHistoryChange(ctx, tx, sessionID, change.ThroughSequence, messageID)
+	if err != nil {
+		return Event{}, "", err
+	}
+	if runID != "" {
+		if err := recordRunCancellation(ctx, tx, sessionID, runID); err != nil {
+			return Event{}, "", err
+		}
+		return Event{}, runID, tx.Commit().Error
+	}
+	event, err := cutHistory(ctx, tx, sessionID, messageID, "withdraw")
+	if err != nil {
+		return Event{}, "", err
+	}
+	return event, "", tx.Commit().Error
 }
 
 func (s *Store) RestoreHistoryVersion(ctx context.Context, sessionID string, version int64, expected *int64) (Event, error) {

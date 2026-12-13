@@ -90,6 +90,7 @@ func messagesWithResultData(items []store.Message, events []store.Event, boundar
 type eventHub struct {
 	mu          sync.Mutex
 	clients     map[string]map[*eventSubscriber]struct{}
+	runWaiters  map[string]chan struct{}
 	subscribers int
 }
 
@@ -133,8 +134,30 @@ func (h *eventHub) subscribe(id, rootID string) (*eventSubscriber, func(), bool)
 		h.mu.Unlock()
 	}, true
 }
+
+// The session mutation lock allows one withdrawal waiter per session. It is
+// separate from the public event-stream quota and does not consume history.
+func (h *eventHub) watchRun(id string) (<-chan struct{}, func()) {
+	wake := make(chan struct{}, 1)
+	h.mu.Lock()
+	if h.runWaiters == nil {
+		h.runWaiters = make(map[string]chan struct{})
+	}
+	h.runWaiters[id] = wake
+	h.mu.Unlock()
+	return wake, func() {
+		h.mu.Lock()
+		delete(h.runWaiters, id)
+		h.mu.Unlock()
+	}
+}
+
 func (h *eventHub) notify(id string) {
 	h.mu.Lock()
+	select {
+	case h.runWaiters[id] <- struct{}{}:
+	default:
+	}
 	for client := range h.clients[id] {
 		select {
 		case client.wake <- struct{}{}:

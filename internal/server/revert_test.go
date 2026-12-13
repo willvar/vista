@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"vista/internal/store"
+	"vista/internal/workerproto"
 )
 
 func revertApp(t *testing.T) (*App, store.Message) {
@@ -143,6 +145,102 @@ func TestBranchPreferencePublishesWorkspaceSnapshot(t *testing.T) {
 	}
 	if status := put(uuid.NewString()); status != http.StatusNotFound {
 		t.Fatalf("unknown branch write status: %d", status)
+	}
+}
+
+func TestLiveWithdrawalKeepsItsConfirmedScope(t *testing.T) {
+	for _, advance := range []string{"streaming", "finished", "new input"} {
+		t.Run(advance, func(t *testing.T) {
+			a, earlier := revertApp(t)
+			t.Cleanup(a.background.Wait)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			id, runID := earlier.SessionID, uuid.NewString()
+			if err := a.store.SetOpen(ctx, id, true); err != nil {
+				t.Fatal(err)
+			}
+			message, _, err := a.store.BeginRun(ctx, id, runID, uuid.NewString(), "latest prompt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			preview, err := a.messageDraft(ctx, id, message.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := json.Marshal(preview.HistoryChange)
+			if err != nil {
+				t.Fatal(err)
+			}
+			commands := make(chan workerproto.Command, 1)
+			worker := &worker{dispatchedRunID: runID, input: &contextNoticeAckSink{beforeWrite: func(data []byte) error {
+				var command workerproto.Command
+				if err := json.Unmarshal(data, &command); err != nil {
+					return err
+				}
+				commands <- command
+				return nil
+			}}}
+			a.workers[id] = worker
+			want := http.StatusOK
+			switch advance {
+			case "streaming":
+				if event, err := a.store.AppendRunEvent(ctx, id, runID, "model_delta", map[string]any{"runId": runID, "content": "partial reply"}); err != nil || event == nil {
+					t.Fatalf("advance generation: %+v %v", event, err)
+				}
+			case "finished":
+				if _, err := a.store.FinishRun(ctx, id, runID, uuid.NewString(), "succeeded", "completed reply"); err != nil {
+					t.Fatal(err)
+				}
+			case "new input":
+				want = http.StatusConflict
+				input, _, err := a.store.QueueInput(ctx, id, uuid.NewString(), "newer prompt in the same run")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if delivered, err := a.store.DeliverInput(ctx, id, runID, input.ID, uuid.NewString()); err != nil || delivered == nil {
+					t.Fatalf("deliver interjection: %+v %v", delivered, err)
+				}
+			}
+			response := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				a.session(response, httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/sessions/"+id+"/messages/"+message.ID+"/revert", bytes.NewReader(body)))
+			}()
+			defer func() { cancel(); <-done }()
+			if advance == "streaming" {
+				select {
+				case command := <-commands:
+					if command.Action != "cancel" || command.RunID != runID {
+						t.Fatalf("wrong cancellation: %+v", command)
+					}
+				case <-done:
+					t.Fatalf("did not stop the reply: %d %s", response.Code, response.Body)
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+				if versions, err := a.store.HistoryVersions(ctx, id, 0); err != nil || len(versions.Items) != 0 {
+					t.Fatalf("changed history before the Worker finished: %+v %v", versions, err)
+				}
+				if err := a.workerResultConsumer(id, worker).consume(workerproto.Result{RunID: runID, Status: "interrupted"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			<-done
+			if response.Code != want || len(commands) != 0 {
+				t.Fatalf("withdraw: %d %s (want %d, extra commands: %d)", response.Code, response.Body, want, len(commands))
+			}
+			if want == http.StatusConflict {
+				if active, err := a.store.RunningRunID(ctx, id); err != nil || active != runID {
+					t.Fatalf("conflict stopped the newer input: %q %v", active, err)
+				}
+				return
+			}
+			messages, err := a.store.MessagesBefore(ctx, id, 0, 10)
+			if err != nil || len(messages) != 2 || messages[0].ID != earlier.ID || messages[1].Content != "answer" {
+				t.Fatalf("wrong withdrawal boundary: %+v %v", messages, err)
+			}
+		})
 	}
 }
 

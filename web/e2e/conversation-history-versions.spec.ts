@@ -88,6 +88,39 @@ test('branching defaults off and same-session edits can be recovered', { tag: '@
   expect(await vista.api(`${path}/branches`)).toHaveLength(1)
 })
 
+test('withdrawing the latest prompt stops its active reply and restores the draft in place', { tag: '@responsive' }, async ({ page, vista, isMobile }) => {
+  const session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Live withdrawal' }) })
+  const path = `/sessions/${session.id}`
+  const descriptor = await vista.api(`${path}/resources?attachment=1&name=notes.txt`, {
+    method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'original notes',
+  })
+  const release = vista.pauseModelReplies(true)
+  try {
+    const sent = await vista.api(`${path}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Withdraw while answering', images: [descriptor] }) })
+    await page.goto(vista.origin + path)
+    await expect(page.locator('article.assistant')).toContainText('Mock reply: Withdraw while answering')
+    const original = (await scrollToMessage(page, sent.message.sequence)).locator('article.user')
+    if (!isMobile) await original.hover()
+    await original.getByRole('button', { name: 'Withdraw message', exact: true }).click()
+    const confirmation = page.getByRole('dialog', { name: 'Withdraw this message?', exact: true })
+    expect((await vista.api(`${path}/checkpoint`)).session.executing).toBe(true)
+    const response = page.waitForResponse(reply => reply.url().endsWith(`${path}/messages/${sent.message.id}/revert`) && reply.request().method() === 'POST')
+    await confirmation.getByRole('button', { name: 'Withdraw message', exact: true }).click()
+    const withdrawn = await response
+    expect(withdrawn.status(), withdrawn.ok() ? 'withdrawal accepted' : await withdrawn.text()).toBe(200)
+    await expect(confirmation).toHaveCount(0)
+    await expect(page.locator('.sender-card textarea')).toHaveValue('Withdraw while answering')
+    await expect(page.locator('.sender-card .sender-attachment')).toContainText('notes.txt')
+    await expect(original).toHaveCount(0)
+    await expect(page).toHaveURL(vista.origin + path)
+    expect((await vista.api(`${path}/checkpoint`)).session.executing).toBe(false)
+    expect(await vista.api(`${path}/messages`)).toEqual([])
+    expect(await vista.api(`${path}/branches`)).toHaveLength(1)
+    expect((await vista.api(`${path}/history-versions`)).items).toHaveLength(1)
+    expect(vista.modelRequests).toHaveLength(1)
+  } finally { release() }
+})
+
 
 test('a change in another tab cannot turn a confirmed withdrawal into a fork', async ({ page, vista }) => {
   const session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Stale withdrawal mode' }) })
