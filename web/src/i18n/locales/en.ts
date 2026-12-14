@@ -1114,6 +1114,7 @@ export default {
   "askAboutQuote": "Ask about the quoted text…",
   "defaultReasoningEffort": "Default reasoning effort",
   "defaultReasoningHint": "Applies to this model on this connection. Conversations with their own setting keep it.",
+  "otherModelReasoningEffort": "Default reasoning effort for other models",
   "reasoningEffort": "Reasoning effort",
   "reasoningOff": "Off",
   "reasoningOn": "On",

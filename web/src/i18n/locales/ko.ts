@@ -1117,6 +1117,7 @@ export default {
   "askAboutQuote": "인용한 내용에 대해 질문하세요…",
   "defaultReasoningEffort": "기본 추론 강도",
   "defaultReasoningHint": "이 연결의 해당 모델에만 적용됩니다. 대화별로 지정한 설정은 유지됩니다.",
+  "otherModelReasoningEffort": "다른 모델의 기본 추론 강도",
   "reasoningEffort": "추론 강도",
   "reasoningOff": "끄기",
   "reasoningOn": "켜기",

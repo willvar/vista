@@ -27,7 +27,7 @@ import NetworkSettings from '../NetworkSettings.vue'
 import ProxySelection from '../ProxySelection.vue'
 import { useNetworkConfig } from '../composables/useNetworkConfig'
 import ConnectionUsage from '../ConnectionUsage.vue'
-import type { ModelSetting } from '@vista/client'
+import type { ModelInfo, ModelSetting } from '@vista/client'
 import VistaMark from '../VistaMark.vue'
 import { IconChartBar, IconReload } from '@tabler/icons-vue'
 import { useWorkspace } from '../composables/useWorkspace'
@@ -182,20 +182,21 @@ const {
   saveProvider, clearCustomModels, setDefaultModel, setDefaultReasoning, setProviderEnabled, changingProvider, confirmDisconnectProvider, updateProviderDisconnect,
 } = useProviderSettings(workspace)
 const missingDefaultModel = computed(() => !!settings.value.default && !modelCatalog.value.models.some(model => model.key === settings.value.default))
-// Browsing reasoning defaults must never change the conversation model.
-const reasoningTarget = ref('')
+const defaultModelKey = computed(() => modelCatalog.value.conversationDefault ?? modelCatalog.value.default)
 const adjustableModels = computed(() => visibleModels(modelCatalog.value).filter(model => (model.reasoningOptions?.length || 0) > 1))
-const reasoningModel = computed(() => {
-  const key = modelCatalog.value.conversationDefault ?? modelCatalog.value.default
-  return adjustableModels.value.find(model => model.key === reasoningTarget.value)
-    ?? adjustableModels.value.find(model => model.key === key) ?? adjustableModels.value[0]
-})
+const defaultReasoningModel = computed(() => adjustableModels.value.find(model => model.key === defaultModelKey.value))
+// Browsing other models' reasoning defaults must never change the conversation model.
+const otherReasoningTarget = ref('')
+const otherReasoningModels = computed(() => adjustableModels.value.filter(model => model.key !== defaultModelKey.value))
+const otherReasoningModel = computed(() => otherReasoningModels.value.find(model => model.key === otherReasoningTarget.value) ?? otherReasoningModels.value[0])
 const reasoningModelChoices = computed(() => {
-  const keys = new Set(adjustableModels.value.map(model => model.key))
+  const keys = new Set(otherReasoningModels.value.map(model => model.key))
   return defaultModelChoices.value.map(group => ({ ...group, options: group.options.filter(option => keys.has(option.value)) }))
     .filter(group => group.options.length)
 })
-const effortChoices = computed(() => (reasoningModel.value?.reasoningOptions || []).map(value => ({ value, label: reasoningChoiceLabel(value, t) })))
+function effortChoices(model: ModelInfo) {
+  return (model.reasoningOptions || []).map(value => ({ value, label: reasoningChoiceLabel(value, t) }))
+}
 const networkConfigData = useNetworkConfig(workspace, () => route.name === 'settings')
 const providerLayer = useRouteLayer('connection', to => to.name === 'settings')
 const usageLayer = useRouteLayer('connection-usage', to => to.name === 'settings')
@@ -431,11 +432,34 @@ watch([() => route.name, () => route.query.session], () => {
           <v-alert v-if="settingsError && !modelFormOpen" type="error" role="alert" :message="settingsError" />
           <v-alert v-if="importedCount" type="success" role="status" :message="t('providerImportSuccess', { count: importedCount })" />
           <GenerationSettings :settings="settings" :client="workspace.client" :state-sync="workspace.stateSync" :disabled="settingsBusy" @saved="acceptModelSettings" @workflow-open="generationWorkflowOpen = $event">
-            <div class="generation-binding default-model-setting" data-generation-purpose="chat">
+            <div class="generation-binding" data-generation-purpose="chat">
               <label for="generation-chat-model">{{ t('generationChat') }}</label>
               <div class="chat-model-controls">
-                <v-select id="generation-chat-model" :value="modelCatalog.conversationDefault ?? modelCatalog.default" :options="defaultModelChoices" show-search wide-dropdown option-filter-prop="searchText" option-label-prop="fullLabel" :placeholder="t('chooseModel')" :disabled="settingsBusy || !defaultModelChoices.length" @update:value="setDefaultModel(String($event))" />
-                <p v-if="missingDefaultModel" class="provider-help" role="status">{{ t('modelUnavailable') }} · {{ t('chooseModel') }}</p>
+                <div class="default-model-setting">
+                  <v-select id="generation-chat-model" :value="defaultModelKey" :options="defaultModelChoices" show-search wide-dropdown option-filter-prop="searchText" option-label-prop="fullLabel" :placeholder="t('chooseModel')" :disabled="settingsBusy || !defaultModelChoices.length" @update:value="setDefaultModel(String($event))" />
+                  <p v-if="missingDefaultModel" class="provider-help" role="status">{{ t('modelUnavailable') }} · {{ t('chooseModel') }}</p>
+                </div>
+                <div v-if="defaultReasoningModel" class="default-reasoning-setting reasoning-controls">
+                  <label for="default-reasoning-effort">{{ t('defaultReasoningEffort') }}</label>
+                  <v-select id="default-reasoning-effort" :key="defaultReasoningModel.key" :value="defaultReasoningModel.defaultReasoningEffort" :options="effortChoices(defaultReasoningModel)"
+                    :disabled="settingsBusy" aria-describedby="default-reasoning-hint"
+                    @update:value="defaultReasoningModel && setDefaultReasoning(defaultReasoningModel.key, String($event))" />
+                  <p id="default-reasoning-hint" class="provider-help">{{ t('defaultReasoningHint') }}</p>
+                </div>
+                <details v-if="otherReasoningModel" class="other-model-reasoning">
+                  <summary>{{ t('otherModelReasoningEffort') }}</summary>
+                  <div class="reasoning-controls">
+                    <label for="other-reasoning-model">{{ t('model') }}</label>
+                    <v-select id="other-reasoning-model" :value="otherReasoningModel.key" :options="reasoningModelChoices"
+                      show-search wide-dropdown option-filter-prop="searchText" option-label-prop="fullLabel"
+                      :disabled="settingsBusy" @update:value="otherReasoningTarget = String($event)" />
+                    <label for="other-reasoning-effort">{{ t('defaultReasoningEffort') }}</label>
+                    <v-select id="other-reasoning-effort" :key="otherReasoningModel.key" :value="otherReasoningModel.defaultReasoningEffort" :options="effortChoices(otherReasoningModel)"
+                      :disabled="settingsBusy" aria-describedby="other-reasoning-hint"
+                      @update:value="setDefaultReasoning(otherReasoningModel.key, String($event))" />
+                    <p id="other-reasoning-hint" class="provider-help">{{ t('defaultReasoningHint') }}</p>
+                  </div>
+                </details>
                 <div class="model-visibility-setting general-setting">
                   <div>
                     <label for="show-unrecognized-models">{{ t('showUnrecognizedModels') }}</label>
@@ -446,18 +470,6 @@ watch([() => route.name, () => route.query.session], () => {
               </div>
             </div>
           </GenerationSettings>
-          <section v-if="reasoningModel" class="default-reasoning-setting" aria-labelledby="default-reasoning-heading">
-            <h3 id="default-reasoning-heading">{{ t('defaultReasoningEffort') }}</h3>
-            <div class="reasoning-controls">
-              <v-select v-if="modelCatalog.models.length > 1" :value="reasoningModel.key" :options="reasoningModelChoices"
-                :aria-label="t('model')" show-search wide-dropdown option-filter-prop="searchText" option-label-prop="fullLabel"
-                :disabled="settingsBusy" @update:value="reasoningTarget = String($event)" />
-              <v-select :value="reasoningModel.defaultReasoningEffort" :options="effortChoices"
-                :disabled="settingsBusy" aria-labelledby="default-reasoning-heading" aria-describedby="default-reasoning-hint"
-                @update:value="setDefaultReasoning(reasoningModel.key, String($event))" />
-            </div>
-            <p id="default-reasoning-hint" class="provider-help">{{ t('defaultReasoningHint') }}</p>
-          </section>
           <div v-if="providerGroups.length" class="configured-providers">
             <h3>{{ t('connectedProviders') }}</h3>
             <p v-if="settings.models.some(model => model.connectionKey)" id="provider-availability-hint" class="provider-availability-hint">{{ t('providerAvailabilityHint') }}</p>
@@ -619,10 +631,17 @@ watch([() => route.name, () => route.query.session], () => {
 
 .settings-nav { overflow-y: auto; }
 .settings-nav > a { flex: none; }
-.chat-model-controls { display: grid; gap: 8px; min-width: 0; }
-.reasoning-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
-.reasoning-controls .ui-select:first-child:not(:last-child) { flex: 1 1 16rem; }
-.reasoning-controls .ui-select:last-child { flex: 1 1 9rem; }
+.chat-model-controls, .default-model-setting, .reasoning-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.chat-model-controls { gap: 10px; }
+.chat-model-controls .default-model-setting { margin: 0; }
+.chat-model-controls .ui-select { width: 100%; }
+.reasoning-controls label { font-weight: 500; }
+.other-model-reasoning summary { padding-block: 6px; cursor: pointer; color: var(--text-secondary); }
+.other-model-reasoning summary:focus-visible { outline: var(--focus-outline, 2px solid var(--accent)); outline-offset: 2px; }
+.other-model-reasoning .reasoning-controls { margin-block: 6px; }
+@media (pointer: coarse) {
+  .other-model-reasoning summary { min-height: 44px; align-content: center; }
+}
 .model-visibility-setting { margin: 0; gap: 8px; }
 .provider-kind-select,.provider-kind-field,.provider-public-config,.provider-auth-info,.provider-login-workflow { grid-column: 1 / -1; min-width: 0; }
 .provider-proxy-field { grid-column: 1 / -1; min-width: 0; }

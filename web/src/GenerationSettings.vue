@@ -142,5 +142,14 @@ const keepsWorkflow = computed(() => !!workflowChoice.value && !!saved(workflowC
 </template>
 
 <style scoped>
-.generation-settings{margin-block:14px 20px}.generation-binding,:slotted(.generation-binding){margin:0;display:grid;grid-template-columns:minmax(80px,1fr) minmax(0,3fr);align-items:baseline;gap:12px;padding:8px 0}.generation-binding>label{font-weight:500}.generation-selection{display:grid;gap:5px;min-width:0}.generation-note{color:var(--muted)}.generation-legacy{display:flex;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}.generation-fields{display:grid;gap:12px;margin-block:12px}.generation-fields label:not(.workflow-cloud){display:grid;gap:4px}.generation-fields input:not([type=checkbox]){width:100%;min-height:34px;padding:4px 8px;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:6px}
+.generation-settings{margin-block:14px 20px}
+.generation-binding,:slotted(.generation-binding){display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding-block:8px}
+.generation-binding>label,:slotted(.generation-binding)>label{font-weight:500}
+.generation-selection{display:grid;gap:5px;min-width:0}
+.generation-selection .ui-select{width:100%}
+.generation-note{color:var(--muted)}
+.generation-legacy{display:flex;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
+.generation-fields{display:grid;gap:12px;margin-block:12px}
+.generation-fields label:not(.workflow-cloud){display:grid;gap:4px}
+.generation-fields input:not([type=checkbox]){width:100%;min-height:34px;padding:4px 8px;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:6px}
 </style>

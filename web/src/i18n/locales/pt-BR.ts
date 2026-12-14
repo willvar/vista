@@ -1117,6 +1117,7 @@ export default {
   "askAboutQuote": "Pergunte sobre o texto citado…",
   "defaultReasoningEffort": "Nível de raciocínio padrão",
   "defaultReasoningHint": "Aplica-se a este modelo nesta conexão. As conversas com configuração própria a mantêm.",
+  "otherModelReasoningEffort": "Nível de raciocínio padrão para outros modelos",
   "reasoningEffort": "Nível de raciocínio",
   "reasoningOff": "Desativado",
   "reasoningOn": "Ativado",

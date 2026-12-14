@@ -67,7 +67,14 @@ test('model defaults update following conversations without replacing independen
   const effort = page.getByRole('combobox', { name: 'Reasoning effort', exact: true })
   const settings = await page.context().newPage()
   await settings.goto(`${vista.origin}/settings/models`)
-  const setting = settings.getByRole('combobox', { name: 'Default reasoning effort', exact: true })
+  const binding = settings.locator('[data-generation-purpose="chat"]')
+  const model = binding.getByRole('combobox', { name: 'Conversation model', exact: true })
+  const setting = binding.getByRole('combobox', { name: 'Default reasoning effort', exact: true })
+  await expect(setting).toBeEnabled()
+  await expect(binding.getByRole('combobox')).toHaveCount(2)
+  const [modelBox, effortBox] = await Promise.all([model.boundingBox(), setting.boundingBox()])
+  expect(effortBox!.y).toBeGreaterThan(modelBox!.y + modelBox!.height)
+  expect(effortBox!.x).toBeCloseTo(modelBox!.x, 0)
   const chooseDefault = async (label: string) => {
     await setting.click()
     await settings.getByRole('option', { name: label, exact: true }).click()
@@ -153,9 +160,11 @@ test.describe('explicit reasoning budgets and toggles', () => {
 test.describe('conversation model override', () => {
   test.use({ additionalModelIDs: ['gpt-6-astra'] })
 
-  test('chooses a conversation model in response options without replacing its active run', { tag: '@responsive' }, async ({ page, vista }) => {
+  test('chooses a conversation model in response options without replacing its active run', { tag: '@responsive' }, async ({ page, vista, isMobile }) => {
     const before = await vista.api('/models')
     const defaultKey = before.conversationDefault || before.default
+    const original = before.models.find((model: { key: string }) => model.key === defaultKey)
+    expect(original).toBeTruthy()
     const otherID = 'gpt-6-astra'
     await vista.api('/provider-config', { method: 'POST', body: JSON.stringify({ name: 'Alternate for this conversation',
       provider: 'openai-chat', providerId: 'custom', credentialMode: 'bearer', baseUrl: vista.modelEndpoint, apiKey: 'test-key', ids: [otherID],
@@ -166,21 +175,48 @@ test.describe('conversation model override', () => {
     expect(alternate).toBeTruthy()
     const alternateName = alternate.modelName || otherID
     const dropdown = page.locator('.ui-select-dropdown:visible')
+    // The same model can appear under more than one connection.
+    const modelOption = (model: { name: string; id: string; modelName?: string }) => dropdown.getByRole('group', { name: model.name, exact: true })
+      .getByRole('option', { name: model.modelName || model.id, exact: true })
     const geometry = () => dropdown.evaluate(element => {
       const { left, right, width } = element.getBoundingClientRect()
       return { width, inside: left >= 0 && right <= innerWidth + 1 }
     })
     await page.goto(`${vista.origin}/settings/models`)
-    const defaults = page.locator('.default-reasoning-setting')
-    await defaults.getByRole('combobox', { name: 'Model', exact: true }).click()
-    await dropdown.getByRole('option', { name: /astra/i }).click()
-    const setting = defaults.getByRole('combobox', { name: 'Default reasoning effort', exact: true })
+    const binding = page.locator('[data-generation-purpose="chat"]')
+    const primary = binding.getByRole('combobox', { name: 'Conversation model', exact: true })
+    const defaultEffort = binding.locator('.default-reasoning-setting').getByRole('combobox', { name: 'Default reasoning effort', exact: true })
+    const others = binding.locator('details')
+    const summary = others.getByText('Default reasoning effort for other models', { exact: true })
+    const target = others.getByRole('combobox', { name: 'Model', exact: true })
+    const setting = others.getByRole('combobox', { name: 'Default reasoning effort', exact: true })
+    await expect(defaultEffort).toBeEnabled()
+    const originalEffort = await defaultEffort.inputValue()
+    await expect(summary).toBeVisible()
+    await expect(target).toHaveCount(0)
+    if (isMobile) await summary.tap()
+    else await summary.press('Enter')
+    await target.click()
+    await expect(modelOption(alternate)).toBeVisible()
+    await expect(modelOption(original)).toHaveCount(0)
+    await modelOption(alternate).click()
     await setting.click()
     await dropdown.getByRole('option', { name: 'High', exact: true }).click()
     await expect(setting).toHaveValue('High')
     expect((await vista.api('/preferences')).reasoningByModelKey[alternate.key]).toBe('high')
     expect((await vista.api('/models')).conversationDefault).toBe(defaultKey)
-    await page.locator('.default-model-setting').getByRole('combobox').click()
+    await expect(defaultEffort).toHaveValue(originalEffort)
+    await summary.click()
+    await expect(target).toHaveCount(0)
+    await primary.click()
+    await modelOption(alternate).click()
+    await expect(primary).toHaveValue(`${alternate.name} · ${alternateName}`)
+    await expect(defaultEffort).toHaveValue('High')
+    await primary.click()
+    await modelOption(original).click()
+    await expect(primary).toHaveValue(`${original.name} · ${original.modelName || original.id}`)
+    await expect(defaultEffort).toHaveValue(originalEffort)
+    await primary.click()
     await expect.poll(async () => (await geometry()).inside).toBe(true)
     const settingsWidth = (await geometry()).width
     const expectSameWidth = async () => {

@@ -1117,6 +1117,7 @@ export default {
   "askAboutQuote": "Question sur le texte cité…",
   "defaultReasoningEffort": "Effort de raisonnement par défaut",
   "defaultReasoningHint": "Ce réglage concerne ce modèle sur cette connexion. Les conversations ayant leur propre réglage le conservent.",
+  "otherModelReasoningEffort": "Effort de raisonnement par défaut des autres modèles",
   "reasoningEffort": "Intensité du raisonnement",
   "reasoningOff": "Désactivé",
   "reasoningOn": "Activé",

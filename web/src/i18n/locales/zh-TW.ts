@@ -1024,6 +1024,7 @@ export default { ...base, ...{
   "askAboutQuote": "針對引用內容提問…",
   "defaultReasoningEffort": "預設推理強度",
   "defaultReasoningHint": "僅適用於此連線下的這個模型。已單獨設定推理強度的會話不受影響。",
+  "otherModelReasoningEffort": "其他模型的預設推理強度",
   "reasoningEffort": "推理強度",
   "reasoningOff": "關閉",
   "reasoningOn": "開啟",

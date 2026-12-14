@@ -489,6 +489,7 @@ export default { ...base, ...{
   "quoteSourceUnavailable": "原消息已無法定位，選中的引用內容仍然保留。",
   "defaultReasoningEffort": "默認推理強度",
   "defaultReasoningHint": "僅適用於此連接下的這個模型。已單獨設置推理強度的會話不受影響。",
+  "otherModelReasoningEffort": "其他模型的默認推理強度",
   "reasoningOn": "開啓",
   "reasoningDefault": "服務商默認",
   "addImage": "添加附件",

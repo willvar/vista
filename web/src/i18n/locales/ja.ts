@@ -1117,6 +1117,7 @@ export default {
   "askAboutQuote": "引用について質問する…",
   "defaultReasoningEffort": "既定の推論レベル",
   "defaultReasoningHint": "この接続のこのモデルにのみ適用されます。会話ごとに指定した設定は変わりません。",
+  "otherModelReasoningEffort": "他のモデルの既定の推論レベル",
   "reasoningEffort": "推論レベル",
   "reasoningOff": "オフ",
   "reasoningOn": "オン",

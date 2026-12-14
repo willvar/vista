@@ -1117,6 +1117,7 @@ export default {
   "askAboutQuote": "Вопрос о выделенном тексте…",
   "defaultReasoningEffort": "Интенсивность рассуждений по умолчанию",
   "defaultReasoningHint": "Действует для этой модели в этом подключении. Настройки отдельных диалогов сохраняются.",
+  "otherModelReasoningEffort": "Интенсивность рассуждений по умолчанию для других моделей",
   "reasoningEffort": "Интенсивность рассуждений",
   "reasoningOff": "Выключено",
   "reasoningOn": "Включено",

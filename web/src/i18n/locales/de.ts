@@ -1117,6 +1117,7 @@ export default {
   "askAboutQuote": "Frage zum zitierten Text…",
   "defaultReasoningEffort": "Standard-Denkintensität",
   "defaultReasoningHint": "Gilt für dieses Modell in dieser Verbindung. Eigene Einstellungen einzelner Unterhaltungen bleiben erhalten.",
+  "otherModelReasoningEffort": "Standard-Denkintensität für andere Modelle",
   "reasoningEffort": "Denkintensität",
   "reasoningOff": "Aus",
   "reasoningOn": "Ein",

@@ -95,7 +95,18 @@ test('chooses classified media and decision models by name from saved connection
     expect((await vista.api('/models')).models.map((row: { id: string }) => row.id)).not.toContain('fixture-decider')
     expect((await vista.api('/models')).models.map((row: { id: string }) => row.id)).not.toContain('fixture-image')
     await page.goto(`${vista.origin}/settings/models`)
-    await expect(page.locator('.generation-settings').getByRole('combobox')).toHaveCount(4)
+    const bindings = page.locator('.generation-settings .generation-binding')
+    await expect(bindings).toHaveCount(4)
+    for (const binding of await bindings.all()) {
+      await expect.poll(() => binding.evaluate(element => {
+        const bounds = element.getBoundingClientRect()
+        const label = element.querySelector(':scope > label')!.getBoundingClientRect()
+        const select = element.querySelector('.ui-select')!.getBoundingClientRect()
+        return select.width > 0 && label.bottom <= select.top + 1
+          && Math.abs(label.left - select.left) <= 1 && select.right <= bounds.right + 1
+      }), { message: 'Each purpose places its model picker below the label' }).toBe(true)
+    }
+    await expect(page.locator('.generation-settings').getByRole('combobox')).toHaveCount(5)
     for (const [purpose, name, id] of [['image', 'Fixture Canvas', 'fixture-image'], ['video', 'Fixture Clip', 'fixture-video'], ['decision', 'Fixture Judge', 'fixture-decider']] as const) {
       const row = page.locator(`[data-generation-purpose="${purpose}"]`)
       const picker = row.getByRole('combobox')
