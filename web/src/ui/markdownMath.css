@@ -1,0 +1,18 @@
+@import 'katex/dist/katex.min.css';
+
+.markdown .math-block {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-block: .5em;
+  padding-block: .25em;
+  white-space: pre-wrap;
+}
+.math-block .katex-display {
+  margin: 0;
+  text-align: start;
+}
+/* Center short formulas without clipping the start of an oversized formula. */
+.math-block .katex-display > .katex {
+  display: inline-block;
+  min-width: 100%;
+}

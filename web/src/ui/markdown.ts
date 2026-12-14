@@ -1,8 +1,29 @@
+import { tex, type MarkdownItTexOptions } from '@mdit/plugin-tex'
 import DOMPurify from 'dompurify'
 import MarkdownIt from 'markdown-it'
+import { shallowRef } from 'vue'
 import { conversationResourceLink, filePresentation, playableVideo } from './messageFile.ts'
 
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true })
+const mathRenderer = shallowRef<typeof import('./markdownMath.ts').renderMath>()
+let mathRequested = false
+markdown.use(tex, {
+  delimiters: 'all',
+  render(source, displayMode) {
+    const render = mathRenderer.value
+    // Only views with a math token depend on the lazy renderer. Keep source
+    // readable while it loads and if the bundled asset is unavailable.
+    if (!render && !mathRequested) {
+      mathRequested = true
+      void import('./markdownMath.ts').then(({ renderMath }) => {
+        mathRenderer.value = renderMath
+      }).catch(() => {})
+    }
+    const html = render?.(source, displayMode) ?? markdown.utils.escapeHtml(source.trim())
+    return displayMode ? `<div class="math-block">${html}</div>\n` : html
+  },
+} satisfies MarkdownItTexOptions)
+
 markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
   const link = tokens[index]!
   const href = link.attrGet('href')

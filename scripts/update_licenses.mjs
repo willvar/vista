@@ -161,6 +161,11 @@ async function npmNotices() {
     if (!files.length && override) files = await licenseFiles(join(root, 'licenses', override.directory))
     if (!files.length) throw new Error(`No license found for npm package ${item.name}@${item.version}`)
     entries.push({ name: item.name, version: item.version, scope: item.generated ? 'Generated regional catalogs' : 'Frontend dependency', license: metadata.license || locked.license, source: override?.source, files })
+    if (item.name === 'katex') entries.push({
+      name: 'KaTeX webfonts', version: item.version, scope: 'Bundled math fonts', license: 'OFL-1.1',
+      source: `https://github.com/KaTeX/KaTeX/tree/v${item.version}/fonts`,
+      files: await licenseFiles(join(root, 'licenses', 'katex-fonts')),
+    })
   }
   return entries
 }
