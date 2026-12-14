@@ -2513,11 +2513,18 @@ test('new runs keep earlier and current internal plans out of chat and tool deta
  expect(fixture.unexpected).toEqual([])
 })
 
-test('child messages keep inline identities and full assignments in the delegation rows @responsive', async ({ page, mockOrigin }, testInfo) => {
+test('child labels and stop controls stay above their steps, with full assignments on delegation rows @responsive', async ({ page, mockOrigin }, testInfo) => {
   const fixture = await mockExecution(page, mockOrigin, agentIdentityEvents())
   const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
-  const main = await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/read-main')
-  await expect(stepNode(main).locator('.trace-agent-role')).toHaveCount(0)
+  await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/read-main')
+  await expect(trace.locator('[data-step-key="tool/main/read-main"] .trace-agent-role')).toHaveCount(0)
+  const expectOwnerAbove = async (label: Locator, stop: Locator, content: Locator) => {
+    await expect.poll(async () => {
+      const [badge, button, body] = await Promise.all([label.boundingBox(), stop.boundingBox(), content.boundingBox()])
+      return !!badge && !!button && !!body && badge.x < button.x && Math.abs(badge.y + badge.height / 2 - button.y - button.height / 2) < 2
+        && Math.max(badge.y + badge.height, button.y + button.height) <= body.y + 1
+    }, { message: 'The badge and stop button share a line above the step' }).toBe(true)
+  }
   const identities = [
     { id: 'child-a', number: 1, parent: 'Main session' },
     { id: 'child-b', number: 2, parent: 'Main session' },
@@ -2538,18 +2545,29 @@ test('child messages keep inline identities and full assignments in the delegati
     await toggle.click()
     const tool = await scrollToTraceStep(page, trace, fixture.runId, `tool/${id}/read-${id}`, 'end')
     const row = trace.locator(`[data-step-key="tool/${id}/read-${id}"]`)
-    await expect(row.locator('.ui-thought-chain-node-header .trace-agent-role')).toHaveText(`Child session ${number}`)
+    const label = row.locator('.trace-agent-role')
+    const stop = row.locator(`[data-stop-task="${id}"]`)
+    const header = row.locator('.ui-thought-chain-node-header')
+    await expect(label).toHaveText(`Child session ${number}`)
+    await expectOwnerAbove(label, stop, header)
+    await expect(header).toHaveAccessibleDescription(`Child session ${number}`)
     await expect(row.locator('.trace-agent-purpose')).toHaveCount(0)
-    await expect(row.locator(`[data-stop-task="${id}"]`)).toHaveCount(1)
     if (id === 'grandchild-a') await expect(row.locator('.trace-agent-error')).toHaveText(`Independent result from ${id}.`)
     await readFull(tool)
     await expect(row).toContainText(`Independent result from ${id}.`)
     await tool.click()
   }
+  const reasoningText = 'I have read the source and am checking the default port, environment overrides, and the configuration validation rules.'
+  fixture.append('model_reasoning_delta', { taskId: 'child-b', parentTaskId: 'main', depth: 1, turn: 5, content: reasoningText })
+  await scrollToTraceStep(page, trace, fixture.runId, 'reasoning/child-b/5', 'end')
+  const reasoning = trace.locator('[data-step-key="reasoning/child-b/5"]')
+  await expect(reasoning.locator('.trace-reasoning')).toHaveText(reasoningText)
+  await expect(reasoning.locator('.trace-agent-role')).toHaveText('Child session 2')
+  await expectOwnerAbove(reasoning.locator('.trace-agent-role'), reasoning.locator('[data-stop-task="child-b"]'), reasoning.locator('.trace-reasoning'))
   await assertSessionTerminology(page)
   await assertNoHorizontalOverflow(page)
   expect(fixture.unexpected).toEqual([])
-  await page.screenshot({ path: testInfo.outputPath('inline-agent-identities.png'), animations: 'disabled' })
+  await page.screenshot({ path: testInfo.outputPath('child-label-above-step.png'), animations: 'disabled' })
 })
 
 test('child report stays on its own completion row when earlier output is filled @responsive', async ({ page, mockOrigin }) => {

@@ -38,21 +38,21 @@ function toggle() { if (collapsible.value) emit('expand', !props.expanded) }
 </script>
 
 <template>
-  <div v-if="item.kind === 'reasoning' && item.ownerLabel" class="trace-child-reasoning">
-    <span class="trace-agent-role">{{ item.ownerLabel }}</span>
-    <div :id="nodeId(item.key)" class="trace-reasoning markdown" :aria-label="t('modelReasoning')" v-html="markdown"></div>
+  <div v-if="item.ownerLabel" class="trace-step-owner">
+    <span :id="`${nodeId(item.key)}-owner`" class="trace-agent-role">{{ item.ownerLabel }}</span>
     <div class="trace-step-actions"><slot name="actions" /></div>
   </div>
-  <div v-else-if="item.kind === 'reasoning'" :id="nodeId(item.key)" class="trace-reasoning markdown" :aria-label="t('modelReasoning')" v-html="markdown"></div>
+  <div v-if="item.kind === 'reasoning'" :id="nodeId(item.key)" class="trace-reasoning markdown" :class="{ 'trace-child-reasoning': item.ownerLabel }" :aria-label="t('modelReasoning')" v-html="markdown"></div>
   <div v-else class="ui-thought-chain trace-process-message" :class="{ 'trace-child-step': item.ownerLabel }">
     <div class="ui-thought-chain-node" :class="`ui-thought-chain-node-${item.status || 'default'}`">
       <div class="ui-thought-chain-node-box">
         <div class="trace-step-head">
-        <component :is="collapsible ? 'button' : 'div'" :type="collapsible ? 'button' : undefined" class="ui-thought-chain-node-header" :aria-expanded="collapsible ? expanded : undefined" :aria-controls="collapsible ? `${nodeId(item.key)}-content` : undefined" :title="inputText || undefined" @click="toggle">
-          <span class="trace-step-label"><span class="ui-thought-chain-node-icon" aria-hidden="true"><LoadingIcon v-if="item.status === 'loading'" /><IconMessage v-else-if="item.status === 'streaming'" /><IconCircleX v-else-if="item.status === 'error'" /><IconPlayerStop v-else-if="item.status === 'abort'" /><IconCircleCheck v-else /></span><span v-if="item.ownerLabel" class="trace-agent-role">{{ item.ownerLabel }}</span><span class="ui-thought-chain-node-title"><span :id="nodeId(item.key)">{{ item.title }}<template v-if="item.report && !item.reportComplete"> · {{ t('traceTaskReport') }}</template><template v-if="inputPreview">: <span class="trace-input-preview" :class="{ 'trace-input-code': item.input?.command }">{{ inputPreview }}</span></template></span></span></span>
+        <component :is="collapsible ? 'button' : 'div'" :type="collapsible ? 'button' : undefined" class="ui-thought-chain-node-header" :aria-expanded="collapsible ? expanded : undefined" :aria-controls="collapsible ? `${nodeId(item.key)}-content` : undefined"
+          :aria-describedby="collapsible && item.ownerLabel ? `${nodeId(item.key)}-owner` : undefined" :title="inputText || undefined" @click="toggle">
+          <span class="trace-step-label"><span class="ui-thought-chain-node-icon" aria-hidden="true"><LoadingIcon v-if="item.status === 'loading'" /><IconMessage v-else-if="item.status === 'streaming'" /><IconCircleX v-else-if="item.status === 'error'" /><IconPlayerStop v-else-if="item.status === 'abort'" /><IconCircleCheck v-else /></span><span class="ui-thought-chain-node-title"><span :id="nodeId(item.key)">{{ item.title }}<template v-if="item.report && !item.reportComplete"> · {{ t('traceTaskReport') }}</template><template v-if="inputPreview">: <span class="trace-input-preview" :class="{ 'trace-input-code': item.input?.command }">{{ inputPreview }}</span></template></span></span></span>
           <IconChevronRight v-if="collapsible" class="ui-thought-chain-node-collapse-icon" :class="{ expanded }" aria-hidden="true" />
         </component>
-        <div class="trace-step-actions"><slot name="actions" /></div>
+        <div v-if="!item.ownerLabel" class="trace-step-actions"><slot name="actions" /></div>
         </div>
         <p v-if="item.error && (item.kind === 'outcome' || item.ownerLabel && item.kind === 'tool' && !expanded)" class="trace-agent-error error">{{ item.error }}</p>
         <div v-if="item.report && !item.reportComplete && !expanded && item.body" class="trace-step-details markdown" v-html="markdown"></div>
@@ -96,21 +96,22 @@ function toggle() { if (collapsible.value) emit('expand', !props.expanded) }
 <style scoped>
 .trace-reasoning{margin:.35rem 0 .85rem;color:var(--muted);font-size:15px;line-height:1.7}
 .trace-reasoning :deep(strong){font-weight:500}
-.trace-step-head,.trace-child-reasoning{display:flex;align-items:baseline;gap:.4rem;min-width:0}
+.trace-step-owner,.trace-child-reasoning{padding-inline-start:24px}
+.trace-step-owner{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .4rem;min-width:0}
+.trace-step-head{display:flex;align-items:baseline;gap:.4rem;min-width:0}
 .trace-step-head>.ui-thought-chain-node-header{flex:1;min-width:0}
 .trace-step-actions{display:flex;gap:.35rem;align-items:center;align-self:center;flex:none}
 .trace-step-actions:empty{display:none}
+.trace-step-owner .trace-step-actions{flex-wrap:wrap;justify-content:flex-end;max-width:100%;margin-inline-start:auto}
 .trace-agent-role{flex:none;padding:.1rem .4rem;border-radius:4px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:500;white-space:nowrap}
 .trace-child-step .ui-thought-chain-node-title{white-space:normal;overflow-wrap:anywhere}
-.trace-child-reasoning{padding-inline-start:24px}
-.trace-child-reasoning>.trace-reasoning{flex:1;min-width:0;overflow-wrap:anywhere}
+.trace-child-reasoning{overflow-wrap:anywhere}
 .trace-agent-purpose,.trace-agent-error{margin:.25rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 .trace-agent-error{padding-inline-start:24px}
 @media(max-width:600px){
-  .trace-step-head:has(.trace-step-actions:not(:empty)),.trace-child-reasoning:has(.trace-step-actions:not(:empty)){flex-wrap:wrap}
+  .trace-step-head:has(.trace-step-actions:not(:empty)){flex-wrap:wrap}
   .trace-step-head:has(.trace-step-actions:not(:empty))>.ui-thought-chain-node-header{flex-basis:100%}
-  .trace-child-reasoning:has(.trace-step-actions:not(:empty))>.trace-reasoning{flex-basis:calc(100% - 8rem)}
-  .trace-step-actions:not(:empty){margin-inline-start:auto}
+  .trace-step-head .trace-step-actions:not(:empty){margin-inline-start:auto}
 }
 .trace-process-message{color:var(--muted);font-size:var(--font-size-body)}
 .ui-thought-chain-node{display:block}
