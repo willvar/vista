@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run the native application checks with an isolated real KDE tray and Wayland compositor.
+# Run the native checks with an isolated KDE tray, Wayland compositor and XWayland.
 set -eu
 if [ "${1:-}" = --session ]; then
     shift
@@ -10,16 +10,34 @@ if [ "${1:-}" = --session ]; then
         wait
     }
     trap cleanup EXIT
-    kwin_wayland --virtual --socket "$WAYLAND_DISPLAY" --width 1024 --height 768 --no-lockscreen \
-        >"$VISTA_DISPLAY_LOG/kwin.log" 2>&1 & wm=$!
+    # KWin only exports the dynamically allocated X display to its children.
+    # Use that display and authority rather than discovering a host X socket.
+    cat > "$XDG_RUNTIME_DIR/record-x11" <<'EOF'
+#!/bin/sh
+set -eu
+printf '%s\n%s\n' "${DISPLAY:?}" "${XAUTHORITY:-}" > "$XDG_RUNTIME_DIR/x11-env.tmp"
+mv "$XDG_RUNTIME_DIR/x11-env.tmp" "$XDG_RUNTIME_DIR/x11-env"
+EOF
+    chmod +x "$XDG_RUNTIME_DIR/record-x11"
+    kwin_wayland --virtual --xwayland --socket "$WAYLAND_DISPLAY" --width 1024 --height 768 --no-lockscreen \
+        "$XDG_RUNTIME_DIR/record-x11" >"$VISTA_DISPLAY_LOG/kwin.log" 2>&1 & wm=$!
     attempt=0
-    until [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do
+    until [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && [ -f "$XDG_RUNTIME_DIR/x11-env" ]; do
         attempt=$((attempt + 1))
         if [ "$attempt" -ge 60 ] || ! kill -0 "$wm" 2>/dev/null; then
             cat "$VISTA_DISPLAY_LOG/kwin.log" >&2; exit 1
         fi
         sleep 0.25
     done
+    { read -r xdisplay; read -r xauthority; } < "$XDG_RUNTIME_DIR/x11-env"
+    if [ -z "$xauthority" ]; then
+        xauthority="$XDG_RUNTIME_DIR/empty-xauthority"
+        : > "$xauthority"
+    fi
+    if ! DISPLAY="$xdisplay" XAUTHORITY="$xauthority" timeout 10 xprop -root _NET_SUPPORTING_WM_CHECK >"$VISTA_DISPLAY_LOG/xwayland.log" 2>&1 ||
+        ! grep -q 'window id #' "$VISTA_DISPLAY_LOG/xwayland.log"; then
+        printf '%s\n' 'The private XWayland window manager did not become available.' >&2; exit 1
+    fi
     dbus-update-activation-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_SESSION_TYPE QT_QPA_PLATFORM
     if command -v kded6 >/dev/null; then
         kded6 >"$VISTA_DISPLAY_LOG/kded.log" 2>&1 &
@@ -60,9 +78,10 @@ if [ "${1:-}" = --session ]; then
         fi
         sleep 0.25
     done
-    printf '%s\n' 'Isolated KDE Wayland compositor and StatusNotifierItem host ready.'
+    printf '%s\n' 'Isolated KDE Wayland compositor, XWayland and StatusNotifierItem host ready.'
     : > "$VISTA_DISPLAY_LOG/application-started"
-    python3 -u scripts/ci_native.py "$@"
+    # Only the X11 test gets the X display; keep the Wayland tests and tray environment as before.
+    VISTA_TEST_X11_DISPLAY="$xdisplay" VISTA_TEST_X11_XAUTHORITY="$xauthority" python3 -u scripts/ci_native.py "$@"
     exit
 fi
 
@@ -73,7 +92,7 @@ sandbox=$(mktemp -d "$PWD/.vista/ci/linux-desktop.XXXXXXXX")
 runtime=$(mktemp -d /tmp/vista-wl.XXXXXXXX)
 trap 'rm -rf -- "$sandbox" "$runtime"' EXIT
 mkdir -p "$sandbox/config" "$sandbox/data" "$sandbox/cache" "$sandbox/state"
-unset DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_SOCKET SESSION_MANAGER KDE_FULL_SESSION
+unset DBUS_SESSION_BUS_ADDRESS DISPLAY XAUTHORITY WAYLAND_SOCKET SESSION_MANAGER KDE_FULL_SESSION
 export VISTA_DISPLAY_LOG="$sandbox" XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY=vista-test
 export XDG_CONFIG_HOME="$sandbox/config" XDG_DATA_HOME="$sandbox/data" XDG_CACHE_HOME="$sandbox/cache" XDG_STATE_HOME="$sandbox/state"
 # Keep application display state isolated but reuse the configured Go cache.

@@ -455,7 +455,7 @@ jobs:
                -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false)
           # Allow both signed origins their retry budget; never accept a partial index refresh.
           timeout 300 "${apt[@]}" -o APT::Update::Error-Mode=any update
-          timeout 360 "${apt[@]}" install -y --no-install-recommends libgtk-3-0t64 libwebkit2gtk-4.1-0 kwin-wayland plasma-desktop plasma-workspace qtwayland5 qml-module-qt-labs-platform plasma-pa
+          timeout 360 "${apt[@]}" install -y --no-install-recommends libgtk-3-0t64 libwebkit2gtk-4.1-0 kwin-wayland xwayland x11-utils plasma-desktop plasma-workspace qtwayland5 qml-module-qt-labs-platform plasma-pa
       - name: Start the native Linux desktop and run its checks
         id: linux_desktop
         if: startsWith(matrix.target, 'linux/')

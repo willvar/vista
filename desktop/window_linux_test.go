@@ -39,11 +39,24 @@ func TestMain(m *testing.M) {
 }
 
 func TestNativeLinuxWindowRecovery(t *testing.T) {
+	testGTKWindowRecovery(t, "wayland", "WAYLAND_DISPLAY")
+}
+
+func TestNativeLinuxX11Titlebar(t *testing.T) {
+	testGTKWindowRecovery(t, "x11", "DISPLAY")
+}
+
+func testGTKWindowRecovery(t *testing.T, backend, displayVar string) {
+	t.Helper()
 	if os.Getenv("VISTA_TEST_DESKTOP") == "" {
 		t.Skip("requires the isolated native desktop check")
 	}
-	if os.Getenv("WAYLAND_DISPLAY") == "" {
-		t.Fatal("requires a Wayland desktop")
+	if xdisplay := os.Getenv("VISTA_TEST_X11_DISPLAY"); backend == "x11" && xdisplay != "" {
+		t.Setenv("DISPLAY", xdisplay)
+		t.Setenv("XAUTHORITY", os.Getenv("VISTA_TEST_X11_XAUTHORITY"))
+	}
+	if os.Getenv(displayVar) == "" {
+		t.Fatalf("requires an isolated %s display (%s)", backend, displayVar)
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -57,9 +70,13 @@ func TestNativeLinuxWindowRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 28*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe)
-	cmd.Env = append(os.Environ(), windowRecoveryChild+"=1", "HOME="+os.Getenv("XDG_CONFIG_HOME"))
+	cmd.Env = append(os.Environ(), windowRecoveryChild+"=1", "HOME="+root, "GDK_BACKEND="+backend)
+	if backend == "x11" {
+		// The Vista caption is explicit, even when ordinary GTK windows use SSD.
+		cmd.Env = append(cmd.Env, "GTK_CSD=0")
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("GTK window recovery: %v\n%s", err, out)
+		t.Fatalf("GTK %s window: %v\n%s", backend, err, out)
 	}
 }
 
@@ -117,7 +134,8 @@ func TestNativeLinuxDesktopNoCGO(t *testing.T) {
 // of a panel does not require stopping the user's desktop environment.
 func checkGTKWindowRecovery() error {
 	flags := map[string]any{"vistaLoginToken": "native-test", "vistaLoginEnabled": false}
-	d := &desktop{flags: flags, loginExecutable: "/tmp/vista-test"}
+	// Keep the normal window inside the CI work area even with its GTK frame.
+	d := &desktop{flags: flags, loginExecutable: "/tmp/vista-test", presentation: presentation{Width: 820, Height: 540}}
 	options := application.Options{Name: "Vista window recovery test", Flags: flags}
 	if err := d.platformOptions(&options); err != nil {
 		return err
@@ -179,7 +197,10 @@ update();
 	done := make(chan error, 1)
 	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
 		go func() {
-			err := verifyGTKNavigation(d, loaded, loginFeedback, foreign.URL, intruded)
+			err := verifyGTKWindowFrame(d.home, true)
+			if err == nil {
+				err = verifyGTKNavigation(d, loaded, loginFeedback, foreign.URL, intruded)
+			}
 			if err == nil {
 				err = exerciseGTKWindow(d)
 			}
@@ -269,7 +290,70 @@ func verifyGTKNavigation(d *desktop, loaded, loginFeedback <-chan string, foreig
 	}
 }
 
-// Exercise GTK's actual caption buttons in the existing Wayland fixture.
+// Check both GTK's client titlebar and the frame the X11 window manager adds.
+// A visible Vista header alone would also pass with a second, server-side bar.
+func verifyGTKWindowFrame(w application.Window, custom bool) error {
+	lib, err := purego.Dlopen("libgtk-3.so.0", purego.RTLD_NOW|purego.RTLD_LOCAL)
+	if err != nil {
+		return err
+	}
+	defer purego.Dlclose(lib)
+	var display, gdkWindow, titlebar, style func(unsafe.Pointer) unsafe.Pointer
+	var typeName func(unsafe.Pointer) string
+	var decorated, mapped func(unsafe.Pointer) int32
+	var hasClass func(unsafe.Pointer, string) int32
+	var getDecorations func(unsafe.Pointer, *uint32) int32
+	var getFrame func(unsafe.Pointer, *[4]int32)
+	var getOrigin func(unsafe.Pointer, *int32, *int32) int32
+	var getGeometry func(unsafe.Pointer, *int32, *int32, *int32, *int32)
+	for name, fn := range map[string]any{
+		"gtk_widget_get_display": &display, "g_type_name_from_instance": &typeName,
+		"gtk_widget_get_window": &gdkWindow, "gtk_widget_get_mapped": &mapped,
+		"gtk_window_get_decorated": &decorated, "gtk_window_get_titlebar": &titlebar,
+		"gtk_widget_get_style_context": &style, "gtk_style_context_has_class": &hasClass,
+		"gdk_window_get_decorations": &getDecorations, "gdk_window_get_frame_extents": &getFrame,
+		"gdk_window_get_origin": &getOrigin, "gdk_window_get_geometry": &getGeometry,
+	} {
+		purego.RegisterLibFunc(fn, lib, name)
+	}
+	backend := os.Getenv("GDK_BACKEND")
+	want := map[string]string{"wayland": "GdkWaylandDisplay", "x11": "GdkX11Display"}[backend]
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		err := application.InvokeSyncWithResult(func() error {
+			window := w.NativeWindow()
+			if window == nil || mapped(window) == 0 {
+				return errors.New("GTK window did not map")
+			}
+			bar := titlebar(window)
+			hasCaption := bar != nil && hasClass(style(bar), "vista-titlebar") != 0
+			if nativeType, hasDecorations := typeName(display(window)), decorated(window) != 0; nativeType != want || !hasDecorations || hasCaption != custom {
+				return fmt.Errorf("GTK window: backend=%s decorated=%t Vista caption=%t; want %s, decorated, Vista caption=%t",
+					nativeType, hasDecorations, hasCaption, want, custom)
+			}
+			if backend != "x11" {
+				return nil
+			}
+			view := gdkWindow(window)
+			var hints uint32
+			noFrameHint := getDecorations(view, &hints) != 0 && hints == 0
+			var frame, client [4]int32 // x, y, width, height, in root coordinates
+			getOrigin(view, &client[0], &client[1])
+			getGeometry(view, nil, nil, &client[2], &client[3])
+			// KWin can omit _NET_FRAME_EXTENTS for CSD. GDK falls back to
+			// reading the X server's actual frame via the window hierarchy.
+			getFrame(view, &frame)
+			if (custom && noFrameHint && frame == client) || (!custom && !noFrameHint && frame[1] < client[1]) {
+				return nil
+			}
+			return fmt.Errorf("X11 Vista caption=%t: no-frame hint=%t, WM frame=%v, client=%v", custom, noFrameHint, frame, client)
+		})
+		if err == nil || time.Now().After(end) {
+			return err
+		}
+	}
+}
+
+// Exercise GTK's actual caption buttons on both display backends.
 func gtkTitlebarActions(d *desktop) (func(string) bool, func(), error) {
 	lib, err := purego.Dlopen("libgtk-3.so.0", purego.RTLD_NOW|purego.RTLD_LOCAL)
 	if err != nil {
@@ -281,9 +365,10 @@ func gtkTitlebarActions(d *desktop) (func(string) bool, func(), error) {
 		release()
 		return nil, nil, err
 	}
-	var titlebar, style func(unsafe.Pointer) unsafe.Pointer
+	var titlebar, child, style func(unsafe.Pointer) unsafe.Pointer
 	var height func(unsafe.Pointer) int32
 	var allocation func(unsafe.Pointer, *[4]int32)
+	var margin func(unsafe.Pointer, uint32, *[4]int16)
 	var hasClass func(unsafe.Pointer, string) int32
 	var hasInputWindow, focusOnClick, canFocus func(unsafe.Pointer) int32
 	var overlayPassThrough func(unsafe.Pointer, unsafe.Pointer) int32
@@ -294,6 +379,7 @@ func gtkTitlebarActions(d *desktop) (func(string) bool, func(), error) {
 	var pixbufWidth, pixbufHeight func(unsafe.Pointer) int32
 	for name, fn := range map[string]any{
 		"gtk_window_get_titlebar": &titlebar, "gtk_widget_get_style_context": &style,
+		"gtk_bin_get_child": &child, "gtk_style_context_get_margin": &margin,
 		"gtk_widget_get_allocated_height": &height, "gtk_style_context_has_class": &hasClass,
 		"gtk_container_forall": &each, "gtk_button_clicked": &click,
 		"gtk_widget_get_allocation": &allocation,
@@ -306,12 +392,16 @@ func gtkTitlebarActions(d *desktop) (func(string) bool, func(), error) {
 	}
 	var bar unsafe.Pointer
 	var barHeight int32
+	var headerMargin [4]int16 // GtkBorder: left, right, top, bottom
 	var dark bool
 	application.InvokeSync(func() {
 		bar = titlebar(d.home.NativeWindow())
 		if bar != nil && hasClass(style(bar), "vista-titlebar") != 0 {
 			barHeight = height(bar)
 			dark = hasClass(style(bar), "vista-dark") != 0
+			if header := child(bar); header != nil {
+				margin(style(header), g.titlebar.styleState(style(header)), &headerMargin)
+			}
 		}
 	})
 	tokens, err := web.WindowCaptionStyle()
@@ -319,7 +409,8 @@ func gtkTitlebarActions(d *desktop) (func(string) bool, func(), error) {
 		release()
 		return nil, nil, err
 	}
-	wantHeight := int32(tokens.Button + 2*tokens.PaddingBlock + 1)
+	// GTK's solid CSD theme can overlap the header with its own outer border.
+	wantHeight := int32(tokens.Button+2*tokens.PaddingBlock+1) + int32(headerMargin[2]) + int32(headerMargin[3])
 	if barHeight != wantHeight || !dark {
 		release()
 		return nil, nil, fmt.Errorf("expected a %dpx Modal-height titlebar with the WebView's dark appearance, got height=%d dark=%t", wantHeight, barHeight, dark)
@@ -497,9 +588,35 @@ func verifyGTKTitlebarMotion(d *desktop, lib uintptr, caption *linuxTitlebar) er
 }
 
 func exerciseGTKWindow(d *desktop) error {
+	var xID string
+	if os.Getenv("GDK_BACKEND") == "x11" {
+		lib, err := purego.Dlopen("libgtk-3.so.0", purego.RTLD_NOW|purego.RTLD_LOCAL)
+		if err != nil {
+			return err
+		}
+		defer purego.Dlclose(lib)
+		var gdkWindow func(unsafe.Pointer) unsafe.Pointer
+		var xid func(unsafe.Pointer) uintptr
+		purego.RegisterLibFunc(&gdkWindow, lib, "gtk_widget_get_window")
+		purego.RegisterLibFunc(&xid, lib, "gdk_x11_window_get_xid")
+		xID = application.InvokeSyncWithResult(func() string {
+			return strconv.FormatUint(uint64(xid(gdkWindow(d.home.NativeWindow()))), 10)
+		})
+	}
 	visible := func(want bool) bool {
 		for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(25 * time.Millisecond) {
-			if d.home.IsVisible() == want {
+			if d.home.IsVisible() != want {
+				continue
+			}
+			if xID == "" {
+				return true
+			}
+			// GTK marks the widget visible before the X11 WM manages it. Wait
+			// for the WM to finish mapping or withdrawing it before the next action.
+			ctx, cancel := context.WithDeadline(context.Background(), end)
+			out, err := exec.CommandContext(ctx, "xprop", "-id", xID, "WM_STATE").Output()
+			cancel()
+			if err == nil && strings.Contains(string(out), "window state: Normal") == want {
 				return true
 			}
 		}
@@ -546,7 +663,7 @@ func exerciseGTKWindow(d *desktop) error {
 		application.InvokeSync(func() { d.recordWindow(d.home); state = d.presentation })
 		if state.Maximised {
 			if width < 320 || state.Width != width || state.Height != height {
-				return errors.New("maximizing replaced the remembered normal size")
+				return fmt.Errorf("maximizing replaced the remembered normal size: %dx%d -> %dx%d", width, height, state.Width, state.Height)
 			}
 			break
 		}
@@ -560,6 +677,24 @@ func exerciseGTKWindow(d *desktop) error {
 	for end := time.Now().Add(3 * time.Second); d.home.IsMaximised(); time.Sleep(25 * time.Millisecond) {
 		if time.Now().After(end) {
 			return errors.New("the Vista restore control did not unmaximize the window")
+		}
+	}
+	// X11 exposes iconification via the WM. Wayland does not report minimized
+	// state to the client, so it cannot use this state assertion.
+	if os.Getenv("GDK_BACKEND") == "x11" {
+		if !press("minimize") {
+			return errors.New("the Vista minimize control is missing")
+		}
+		for end := time.Now().Add(3 * time.Second); !d.home.IsMinimised(); time.Sleep(25 * time.Millisecond) {
+			if time.Now().After(end) {
+				return errors.New("the Vista minimize control did not iconify the X11 window")
+			}
+		}
+		application.InvokeSync(d.showHome)
+		for end := time.Now().Add(3 * time.Second); d.home.IsMinimised(); time.Sleep(25 * time.Millisecond) {
+			if time.Now().After(end) {
+				return errors.New("the X11 window did not restore after minimizing")
+			}
 		}
 	}
 	return nil

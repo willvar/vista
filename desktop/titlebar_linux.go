@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/png"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -187,7 +188,7 @@ type linuxTitlebar struct {
 	curveTo                         func(unsafe.Pointer, float64, float64, float64, float64, float64, float64)
 	closePath, fill                 func(unsafe.Pointer)
 
-	waylandType       func() uintptr
+	displayTypes      []func() uintptr
 	display, screen   func(unsafe.Pointer) unsafe.Pointer
 	builder           func(string, int) unsafe.Pointer
 	object            func(unsafe.Pointer, string) unsafe.Pointer
@@ -234,7 +235,6 @@ type linuxTitlebar struct {
 func bindLinuxTitlebar(lib uintptr) *linuxTitlebar {
 	t := new(linuxTitlebar)
 	for name, dest := range map[string]any{
-		"gdk_wayland_display_get_type":              &t.waylandType,
 		"gtk_widget_get_display":                    &t.display,
 		"gtk_widget_get_screen":                     &t.screen,
 		"gtk_builder_new_from_string":               &t.builder,
@@ -289,6 +289,16 @@ func bindLinuxTitlebar(lib uintptr) *linuxTitlebar {
 		}
 		purego.RegisterFunc(dest, symbol)
 	}
+	// GDK can be built without either backend. Do not require both symbols
+	// just to install the caption on the backend that is actually in use.
+	for _, name := range []string{"gdk_wayland_display_get_type", "gdk_x11_display_get_type"} {
+		if symbol, err := purego.Dlsym(lib, name); err == nil {
+			var displayType func() uintptr
+			purego.RegisterFunc(&displayType, symbol)
+			t.displayTypes = append(t.displayTypes, displayType)
+		}
+	}
+
 	return t
 }
 
@@ -402,11 +412,13 @@ var captionMarkPNG = sync.OnceValue(func() []byte {
 
 func (g *linuxGTKAPI) installTitlebar(window unsafe.Pointer, dark bool) bool {
 	t := g.titlebar
-	if t == nil {
+	if t == nil || window == nil {
 		return false
 	}
 	display := t.display(window)
-	if display == nil || g.isA(display, t.waylandType()) == 0 {
+	if display == nil || !slices.ContainsFunc(t.displayTypes, func(displayType func() uintptr) bool {
+		return g.isA(display, displayType()) != 0
+	}) {
 		return false
 	}
 	style, err := web.WindowCaptionStyle()
@@ -445,6 +457,9 @@ func (g *linuxGTKAPI) installTitlebar(window unsafe.Pointer, dark bool) bool {
 	}
 	// Pass-through keeps the native drag region and window actions unchanged.
 	g.connect(t.object(builder, "scrim"), "draw", t.drawScrim, nil, 0, 0)
+	// The home window is still hidden. GTK requests client-side decorations
+	// on first map, including suppression of the X11 window-manager frame.
+	// Keep GtkWindow decorated so GTK owns caption gestures and resize grips.
 	t.setTitlebar(window, t.object(builder, "chrome"))
 	g.connect(window, "window-state-event", t.stateChange, t.object(builder, "maximize"), 0, 1) // G_CONNECT_AFTER
 	t.scrimDepth = 0

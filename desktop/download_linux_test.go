@@ -44,7 +44,7 @@ func nativeDownloadFixture(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func verifyGTKDownloads(d *desktop) error {
-	// Drive Wails' real GTK dialogs in the private Wayland session. No mock
+	// Drive Wails' real GTK dialogs in the private desktop session. No mock
 	// chooser, replacement transfer function, or host downloads directory.
 	lib, err := purego.Dlopen("libgtk-3.so.0", purego.RTLD_NOW|purego.RTLD_LOCAL)
 	if err != nil {
@@ -197,7 +197,15 @@ func verifyGTKDownloads(d *desktop) error {
 		}
 	}
 	open(testGTKInline)
-	return wait("inline resource did not open as a page", func() bool { return windowCount() == 2 })
+	if err := wait("inline resource did not open as a page", func() bool { return windowCount() == 2 }); err != nil {
+		return err
+	}
+	for _, w := range d.app.Window.GetAll() {
+		if w != d.home && w.IsVisible() {
+			return verifyGTKWindowFrame(w, false)
+		}
+	}
+	return errors.New("inline resource window disappeared")
 }
 
 func TestLinuxDownloadStagesWithoutOverwrite(t *testing.T) {

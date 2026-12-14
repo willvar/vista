@@ -344,10 +344,13 @@ def main():
         test = output / ("vista.test.exe" if sys.platform == "win32" else "vista.test")
         run([sys.executable, "desktop/build.py", "--test", "--output", str(test)], env)
         test_env = dict(env, VISTA_TEST_DESKTOP=str(packed))
+        if system == "linux":
+            test_env.update(VISTA_TEST_X11_DISPLAY=os.environ.get("VISTA_TEST_X11_DISPLAY", ""),
+                            VISTA_TEST_X11_XAUTHORITY=os.environ.get("VISTA_TEST_X11_XAUTHORITY", ""))
         platform_tests = {
             "windows": ["TestNativeWindowsTray", "TestWindowsLoginEntry", "TestNativeDesktopCaptionOriginHop"],
             "linux": ["TestNativeLinuxTray", "TestLinuxLoginSetting", "TestDesktopExecEscapesFieldCodes",
-                      "TestNativeLinuxWindowRecovery", "TestNativeLinuxDesktopNoCGO"],
+                      "TestNativeLinuxWindowRecovery", "TestNativeLinuxX11Titlebar", "TestNativeLinuxDesktopNoCGO"],
             "darwin": ["TestNativeDarwinDesktop", "TestNativeMacEarlyActivation", "TestNativeMacNavigation", "TestMacLoginSetting", "TestNativeDesktopCaptionOriginHop"],
         }[system]
         required = ["TestDesktopInstanceID", "TestLoginFileOwnsOnlyItsEntry", *platform_tests]

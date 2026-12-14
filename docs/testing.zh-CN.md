@@ -123,6 +123,6 @@ Windows 在 PowerShell 设置对应环境变量，路径使用 `.exe`。也可�
 例如，用 `timeoutSeconds: 180` 执行 `GOWORK=off go test -timeout=120s ./internal/agent`，让 Go 在 shell 清理进程前打印超时堆栈。
 测试套件可能超过前台超时时，使用受管后台工作并读取保存的输出，不增加或移除 shell 的最长时限。
 
-运行 `sh scripts/ci_linux_desktop.sh --target linux/amd64 --version dev`，在隔离的 KDE Wayland 会话验收解包产物（目标架构须匹配本机）。Windows 验收使用 Explorer 托盘。macOS 在 GitHub 的 Aqua 会话运行 `python3 scripts/ci_native.py --target darwin/arm64`（或 Intel 目标）。同一个无 CGO 解包程序必须通过 CLI、服务/Worker、端口恢复和原生桌面检查。
+运行 `sh scripts/ci_linux_desktop.sh --target linux/amd64 --version dev`，在隔离的 KDE 会话验收解包产物（目标架构须匹配本机）。GTK 窗口检查分别在 Wayland 和 XWayland 下运行；XWayland 检查对比客户区和窗管外框的边界，验证只有 Vista 主窗口不再带系统外框。此 CI 会话不运行独立的 X 服务器。Windows 验收使用 Explorer 托盘。macOS 在 GitHub 的 Aqua 会话运行 `python3 scripts/ci_native.py --target darwin/arm64`（或 Intel 目标）。同一个无 CGO 解包程序必须通过 CLI、服务/Worker、端口恢复和原生桌面检查。
 
 macOS runner 解包后验证应用签名，并经 Launch Services 打开窗口。归档验证直接检查本机签好的原包，不重新签名。对于 ad hoc 签名，使用 `syspolicy_check` 确认产物缺少分发信任。原生运行器自行构建且不接收预制产物时，带版本号的任务可以使用已配置的 Developer ID Application 和公证凭据，再验证公证票据。系统策略评估不是对带下载隔离标记的应用点击「仍要打开」；原生检查也不模拟这一操作、菜单栏实操或实际重新登录。

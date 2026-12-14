@@ -37,7 +37,7 @@ A locally built `Vista.app` is not notarized by Apple. If macOS blocks it on fir
 
 ## Window and service lifetime
 
-On macOS, Windows, and Linux Wayland, the main window’s title bar follows the WebUI’s workspace dialog style. Drag an empty part of the title bar to move the window. Windows and Linux Wayland place the window controls on the right; macOS keeps the system traffic lights on the left. On Windows, the maximize button supports Snap Layouts, and the system title bar remains available until the WebUI supplies its caption layout. Other windows and Linux X11 keep their existing decorations.
+On macOS, Windows, and Linux (Wayland, XWayland, and X11), the main window’s title bar follows the WebUI’s workspace dialog style. Drag an empty part of the title bar to move the window. Windows and Linux place the window controls on the right; macOS keeps the system traffic lights on the left. On Windows, the maximize button supports Snap Layouts, and the system title bar remains available until the WebUI supplies its caption layout. On Linux, GTK draws the title bar and handles window gestures. Other windows keep their existing decorations.
 
 Vista remembers the main window’s normal size and maximized state. Minimized or hidden windows reopen like normal windows, and the window manager places them. The tray menu and its dialogs follow the language selected in the desktop window, not a separate browser tab.
 

@@ -37,7 +37,7 @@ Linux 服务继承了用户消息总线但没有继承显示变量时，如果�
 
 ## 窗口与服务生命周期
 
-在 macOS、Windows 和 Linux Wayland 下，主窗口标题栏沿用 WebUI 工作区对话框的样式。拖动标题栏留白可移动窗口。Windows 和 Linux Wayland 将窗口按钮放在右侧；macOS 保留左侧的系统红黄绿按钮。Windows 的最大化按钮支持贴靠布局，WebUI 提供标题栏布局前仍使用系统标题栏。其他窗口和 Linux X11 保留原有标题栏。
+在 macOS、Windows 和 Linux（Wayland、XWayland 和 X11）下，主窗口标题栏沿用 WebUI 工作区对话框的样式。拖动标题栏留白可移动窗口。Windows 和 Linux 将窗口按钮放在右侧；macOS 保留左侧的系统红黄绿按钮。Windows 的最大化按钮支持贴靠布局，WebUI 提供标题栏布局前仍使用系统标题栏。Linux 由 GTK 绘制标题栏并处理窗口手势。其他窗口保留原有装饰。
 
 Vista 保存主窗口的普通尺寸和最大化状态，不把最小化或隐藏到托盘记为下次打开的状态。窗口位置由桌面环境管理。托盘菜单和弹窗跟随桌面窗口的 Vista 语言，不受另一个浏览器标签页影响。
 
