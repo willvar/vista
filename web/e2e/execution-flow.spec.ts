@@ -2557,13 +2557,25 @@ test('child labels and stop controls stay above their steps, with full assignmen
     await expect(row).toContainText(`Independent result from ${id}.`)
     await tool.click()
   }
-  const reasoningText = 'I have read the source and am checking the default port, environment overrides, and the configuration validation rules.'
-  fixture.append('model_reasoning_delta', { taskId: 'child-b', parentTaskId: 'main', depth: 1, turn: 5, content: reasoningText })
+  const lead = 'I have read the source and am checking the default port.'
+  const detail = 'Compare the final configuration validation rules.'
+  fixture.append('model_reasoning_delta', { taskId: 'child-b', parentTaskId: 'main', depth: 1, turn: 5, content: `${lead}\n\n${'Check environment overrides. '.repeat(9)}\n\n**${detail}**` })
   await scrollToTraceStep(page, trace, fixture.runId, 'reasoning/child-b/5', 'end')
   const reasoning = trace.locator('[data-step-key="reasoning/child-b/5"]')
-  await expect(reasoning.locator('.trace-reasoning')).toHaveText(reasoningText)
+  const reasoningToggle = reasoning.locator('.ui-thought-chain-node-header')
+  await expect(reasoningToggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(reasoningToggle).toContainText('Model reasoning')
+  await expect(reasoningToggle.locator('.trace-input-preview')).toContainText(lead)
+  await expect(reasoningToggle.locator('.ui-thought-chain-node-title')).toHaveCSS('white-space', 'nowrap')
+  await expect(reasoning.locator('.trace-reasoning')).toHaveCount(0)
   await expect(reasoning.locator('.trace-agent-role')).toHaveText('Child session 2')
-  await expectOwnerAbove(reasoning.locator('.trace-agent-role'), reasoning.locator('[data-stop-task="child-b"]'), reasoning.locator('.trace-reasoning'))
+  await expectOwnerAbove(reasoning.locator('.trace-agent-role'), reasoning.locator('[data-stop-task="child-b"]'), reasoningToggle)
+  await reasoningToggle.click()
+  await expect(reasoning.locator('.trace-reasoning strong')).toHaveText(detail)
+  await expect(reasoningToggle.locator('.trace-input-preview')).toHaveCount(0)
+  await reasoningToggle.click()
+  await expect(reasoningToggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(reasoning.locator('.trace-reasoning')).toHaveCount(0)
   await assertSessionTerminology(page)
   await assertNoHorizontalOverflow(page)
   expect(fixture.unexpected).toEqual([])
@@ -2573,7 +2585,9 @@ test('child labels and stop controls stay above their steps, with full assignmen
 test('child report stays on its own completion row when earlier output is filled @responsive', async ({ page, mockOrigin }) => {
   const runId = 'child-report', createdAt = '2026-01-01T12:00:00Z'
   const task = { id: 'main/check', parentId: 'main', title: 'Check the routes' }
-  const text = 'Found one unregistered route. 检查完成。'
+  const fragment = 'Found one unregistered route.'
+  const rest = '\n\n检查完成。'
+  const text = fragment + rest
   const path = `/sessions/execution-session/runs/${runId}/model-output?turn=2`
   const tool = (callId: string, summary: string) => ({ status: 'succeeded', tool: { name: 'read_file', callId, summary }, content: '{}' })
   const add = (sequence: number, kind: string, data: object): StreamEvent => ({ sequence, kind, createdAt, data: { runId, ...data } })
@@ -2582,27 +2596,41 @@ test('child report stays on its own completion row when earlier output is filled
     add(2, 'agent_task', { taskId: task.id, task: { ...task, status: 'started' } }),
     add(3, 'tool', { taskId: task.id, ...tool('routes', 'routes.ts') }),
     add(4, 'tool', tool('app', 'app.ts')),
-    add(5, 'agent_task', { taskId: task.id, task: { ...task, status: 'succeeded', report: { runId, turn: 2, bytes: Buffer.byteLength(text) } } }),
+    add(5, 'model_delta', { taskId: task.id, depth: 1, turn: 2, content: fragment }),
+    add(6, 'agent_task', { taskId: task.id, task: { ...task, status: 'succeeded', report: { runId, turn: 2, bytes: Buffer.byteLength(text) } } }),
   ], { outputContents: { [path]: text } })
   const trace = page.locator('.run-trace')
   const result = trace.locator('[data-step-key="outcome/main/check"]')
   await scrollToTraceStep(page, trace, runId, 'outcome/main/check', 'end')
   await expect(result.locator('.trace-agent-role')).toHaveText('Child session 1')
-  await expect(result).toHaveAttribute('data-timeline-sequence', '5')
+  await expect(result).toHaveAttribute('data-timeline-sequence', '6')
   const toggle = result.locator('.ui-thought-chain-node-header')
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(toggle).toContainText('Child session result')
+  await expect(toggle.locator('.trace-input-preview')).toHaveText(fragment)
+  await expect(result.locator('.trace-step-details')).toHaveCount(0)
   expect(fixture.outputReads).toEqual([])
   await toggle.click()
-  await expect(result.locator('.trace-report-body')).toHaveText(text)
+  await expect(result.locator('.trace-report-body p')).toHaveText([fragment, rest.trim()])
   expect(fixture.outputReads).toEqual([`${path}&full=1`])
   await expect(result.locator('.trace-report')).toHaveCount(1)
   // When a missing fragment becomes available, the already-open row keeps
   // its identity and uses the resident text rather than showing two copies.
-  fixture.append('model_delta', { taskId: task.id, depth: 1, turn: 2, content: text })
+  fixture.append('model_delta', { taskId: task.id, depth: 1, turn: 2, content: rest })
   await expect(result.locator('.trace-report')).toHaveCount(0)
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
   await expect(trace.locator('.trace-report-body')).toHaveCount(1)
-  await expect(result).toHaveAttribute('data-timeline-sequence', '5')
+  await expect(result).toHaveAttribute('data-timeline-sequence', '6')
+  // A fresh view collapses even a report whose full body is already present.
+  await page.reload()
+  await scrollToTraceStep(page, trace, runId, 'outcome/main/check', 'end')
+  await expect(toggle).not.toContainText('Child session result')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(toggle.locator('.trace-input-preview')).toHaveText(`${fragment} ${rest.trim()}`)
+  await expect(result.locator('.trace-report-body')).toHaveCount(0)
+  await toggle.click()
+  await expect(result.locator('.trace-report-body p')).toHaveText([fragment, rest.trim()])
+  expect(fixture.outputReads).toEqual([`${path}&full=1`])
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(result.locator('.trace-report-body')).toHaveCount(0)

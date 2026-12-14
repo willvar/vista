@@ -14,7 +14,7 @@ const props = defineProps<{
 const emit = defineEmits<{ expand: [node: RunTraceNode, open: boolean]; retry: [node: RunTraceNode]; measure: [element: Element | null] }>()
 const { statusLabel } = useWorkspace()
 const rows = computed(() => props.items.flatMap((item, index) => props.layout[item.key] ? [{ item, index, layout: props.layout[item.key]! }] : []))
-const expanded = (item: Node) => props.open[item.key] ?? !!item.reportComplete
+const expanded = (item: Node) => !!props.open[item.key]
 </script>
 
 <template>

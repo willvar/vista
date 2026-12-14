@@ -18,11 +18,14 @@ const emit = defineEmits<{ expand: [open: boolean]; retry: [node: RunTraceNode] 
 const { t } = useI18n()
 const slots = useSlots()
 const ToolOutput = () => slots['tool-output']?.({ node: props.item, expanded: props.expanded })
-const disclosureKind = computed(() => props.item.kind === 'tool' || props.item.kind === 'source' || !!props.item.assignment || !!props.item.report)
+const childReasoning = computed(() => props.item.kind === 'reasoning' && !!props.item.ownerLabel)
+const bodyDisclosure = computed(() => childReasoning.value || !!props.item.report)
+const disclosureKind = computed(() => props.item.kind === 'tool' || props.item.kind === 'source' || !!props.item.assignment || bodyDisclosure.value)
 const markdown = computed(() => renderMarkdown(props.item.kind === 'reasoning' ? reasoningDisplayText(props.item.body) : props.item.body))
 const inputText = computed(() => props.item.kind === 'tool' ? props.item.input?.command || props.item.summary || '' : props.item.kind === 'source' ? props.item.body : '')
 const inputPreview = computed(() => {
   if (props.item.assignment) return props.expanded ? '' : props.item.assignment.preview
+  if (bodyDisclosure.value) return props.expanded ? '' : compactTraceText(props.item.body, 180)
   const preview = toolSummaryText(props.item.toolName, inputText.value).replace(/\s+/g, ' ').trim()
   return props.item.ownerLabel ? compactTraceText(preview, 180) : preview
 })
@@ -42,8 +45,8 @@ function toggle() { if (collapsible.value) emit('expand', !props.expanded) }
     <span :id="`${nodeId(item.key)}-owner`" class="trace-agent-role">{{ item.ownerLabel }}</span>
     <div class="trace-step-actions"><slot name="actions" /></div>
   </div>
-  <div v-if="item.kind === 'reasoning'" :id="nodeId(item.key)" class="trace-reasoning markdown" :class="{ 'trace-child-reasoning': item.ownerLabel }" :aria-label="t('modelReasoning')" v-html="markdown"></div>
-  <div v-else class="ui-thought-chain trace-process-message" :class="{ 'trace-child-step': item.ownerLabel }">
+  <div v-if="item.kind === 'reasoning' && !childReasoning" :id="nodeId(item.key)" class="trace-reasoning markdown" :aria-label="t('modelReasoning')" v-html="markdown"></div>
+  <div v-else class="ui-thought-chain trace-process-message" :class="{ 'trace-wrap-title': item.ownerLabel && !bodyDisclosure }">
     <div class="ui-thought-chain-node" :class="`ui-thought-chain-node-${item.status || 'default'}`">
       <div class="ui-thought-chain-node-box">
         <div class="trace-step-head">
@@ -55,9 +58,9 @@ function toggle() { if (collapsible.value) emit('expand', !props.expanded) }
         <div v-if="!item.ownerLabel" class="trace-step-actions"><slot name="actions" /></div>
         </div>
         <p v-if="item.error && (item.kind === 'outcome' || item.ownerLabel && item.kind === 'tool' && !expanded)" class="trace-agent-error error">{{ item.error }}</p>
-        <div v-if="item.report && !item.reportComplete && !expanded && item.body" class="trace-step-details markdown" v-html="markdown"></div>
         <div v-if="!disclosureKind || (collapsible && expanded)" :id="`${nodeId(item.key)}-content`" class="trace-step-details">
-        <template v-if="item.assignment">
+        <div v-if="childReasoning" class="trace-reasoning markdown" :aria-label="t('modelReasoning')" v-html="markdown"></div>
+        <template v-else-if="item.assignment">
           <div class="ui-thought-chain-node-description">{{ item.assignment.meta }}</div>
           <p class="trace-agent-purpose">{{ item.assignment.purpose }}</p>
         </template>
@@ -96,16 +99,14 @@ function toggle() { if (collapsible.value) emit('expand', !props.expanded) }
 <style scoped>
 .trace-reasoning{margin:.35rem 0 .85rem;color:var(--muted);font-size:15px;line-height:1.7}
 .trace-reasoning :deep(strong){font-weight:500}
-.trace-step-owner,.trace-child-reasoning{padding-inline-start:24px}
-.trace-step-owner{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .4rem;min-width:0}
+.trace-step-owner{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .4rem;min-width:0;padding-inline-start:24px}
 .trace-step-head{display:flex;align-items:baseline;gap:.4rem;min-width:0}
 .trace-step-head>.ui-thought-chain-node-header{flex:1;min-width:0}
 .trace-step-actions{display:flex;gap:.35rem;align-items:center;align-self:center;flex:none}
 .trace-step-actions:empty{display:none}
 .trace-step-owner .trace-step-actions{flex-wrap:wrap;justify-content:flex-end;max-width:100%;margin-inline-start:auto}
 .trace-agent-role{flex:none;padding:.1rem .4rem;border-radius:4px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:500;white-space:nowrap}
-.trace-child-step .ui-thought-chain-node-title{white-space:normal;overflow-wrap:anywhere}
-.trace-child-reasoning{overflow-wrap:anywhere}
+.trace-wrap-title .ui-thought-chain-node-title{white-space:normal;overflow-wrap:anywhere}
 .trace-agent-purpose,.trace-agent-error{margin:.25rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 .trace-agent-error{padding-inline-start:24px}
 @media(max-width:600px){
