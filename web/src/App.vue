@@ -50,6 +50,7 @@ const layout = ref<HTMLElement | null>(null)
 const sessionsPanel = ref<HTMLElement | null>(null)
 const sessionsBackdrop = ref<HTMLElement | null>(null)
 const { loading: sidebarLoading, failed: sidebarFailed, hasMore: sidebarHasMore, snapshot: sidebarSnapshot } = sidebar
+const sidebarPending = computed(() => sidebarLoading.value || (!sessionsReady.value && stateConnection.value.phase !== 'error'))
 const sessionList = ref<HTMLUListElement | null>(null)
 const sidebarSentinel = ref<HTMLElement | null>(null)
 watchEffect(cleanup => {
@@ -177,7 +178,7 @@ function isExecuting(item: Session) {
         <div class="sidebar-section-label"><span>{{ t('recentConversations') }}</span><small>{{ openTotal || '' }}</small>
           <SessionSortMenu v-model="sidebarSort" :disabled="busy || !!renamingSession || !openTotal" />
         </div>
-        <v-empty v-if="sidebarSnapshot && serverStatus && !openSessions.length" class="vista-empty-state vista-empty-state-compact sidebar-empty" :description="t(totalSessions ? 'noOpenSessions' : 'createSessionHint')" />
+        <v-empty v-if="!sidebarPending && !sidebarFailed && sidebarSnapshot && serverStatus && !openSessions.length" class="vista-empty-state vista-empty-state-compact sidebar-empty" :description="t(totalSessions ? 'noOpenSessions' : 'createSessionHint')" />
         <ul ref="sessionList"><li v-for="item in sidebarSessions" :key="item.id" :data-session-id="item.id" class="session-card" :class="{ selected: selectedRoot === item.id }" role="button" tabindex="0" :aria-label="t('activateSession', { title: displaySessionTitle(item) })" :aria-current="selectedRoot === item.id ? 'page' : undefined" @click="activateSession(item)" @keydown.enter.prevent="activateSession(item)" @keydown.space.prevent="activateSession(item)">
           <InlineSessionTitle :session="item" :editing="renamingSession === item.id" @update:editing="updateRenaming(item, $event)">
             <strong class="session-name" :class="{ unread: !!sessionListActivity(item).unreadId }">{{ displaySessionTitle(item) }}</strong>
@@ -194,7 +195,7 @@ function isExecuting(item: Session) {
             <span role="status">{{ t('sessionPageLoadFailed') }}</span>
             <v-button variant="text" @click="sidebar.retry">{{ t('retry') }}</v-button>
           </li>
-          <li v-else-if="sidebarLoading && openSessions.length" class="sidebar-page-status" role="status">
+          <li v-else-if="sidebarPending" class="sidebar-page-status" role="status">
             <LoadingIcon />{{ t('loadingSessions') }}
           </li>
           <li v-if="sidebarHasMore" ref="sidebarSentinel" class="sidebar-page-sentinel" aria-hidden="true"></li>

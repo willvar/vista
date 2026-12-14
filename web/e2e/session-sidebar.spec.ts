@@ -26,12 +26,24 @@ test('infinite sidebar retains a second-page anchor after remote close and recon
     const url = new URL(request.url())
     if (request.method() === 'GET' && url.pathname === '/api/sessions') reads.push(url.searchParams)
   })
-  await page.goto(vista.origin + '/')
-  if (isMobile) await page.locator('.mobile-sessions-trigger:visible').tap()
+  let releaseFirstPage!: () => void
+  const firstPage = new Promise<void>(resolve => { releaseFirstPage = resolve })
+  await page.route('**/api/sessions?*', async route => {
+    await firstPage
+    await route.continue()
+  }, { times: 1 })
   const sidebar = page.locator('.sessions-panel')
+  const loading = sidebar.getByRole('status').filter({ hasText: 'Loading conversations…' })
+  try {
+    await page.goto(vista.origin + '/')
+    if (isMobile) await page.locator('.mobile-sessions-trigger:visible').tap()
+    await expect(loading).toBeVisible()
+    await expect(sidebar.locator('.sidebar-empty')).toHaveCount(0)
+  } finally { releaseFirstPage() }
   const list = sidebar.locator('ul').first()
   const rows = sidebar.locator('.session-card')
   await expect(rows).toHaveCount(20)
+  await expect(loading).toHaveCount(0)
   expect(reads.map(q => [q.get('page'), q.get('pageSize')])).toEqual([['1', '20']])
   await list.evaluate(element => { element.scrollTop = element.scrollHeight })
   await expect(rows).toHaveCount(40)
@@ -97,9 +109,15 @@ test('a failed next page keeps existing rows and a retried old order cannot leak
   let fail = true
   let release!: () => void
   const held = new Promise<void>(resolve => { release = resolve })
+  let releaseSortedPage!: () => void
+  const sortedPage = new Promise<void>(resolve => { releaseSortedPage = resolve })
   let requested = false
   await page.route('**/api/sessions?*', async route => {
     const params = new URL(route.request().url()).searchParams
+    if (params.get('open') === 'true' && params.get('page') === '1' && params.get('sort') === 'title-asc') {
+      await sortedPage
+      return route.continue()
+    }
     if (params.get('open') !== 'true' || params.get('page') !== '2' || params.has('sort')) return route.continue()
     if (fail) { fail = false; return route.fulfill({ status: 503, body: 'Controlled page failure' }) }
     const response = await route.fetch()
@@ -124,14 +142,18 @@ test('a failed next page keeps existing rows and a retried old order cannot leak
     await expect(loading).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     await sidebar.getByRole('button', { name: 'Sort sessions', exact: true }).click()
     await page.getByRole('menuitemradio', { name: 'Title: A–Z', exact: true }).click()
+    await expect(rows).toHaveCount(0)
+    await expect(loading).toBeVisible()
+    releaseSortedPage()
     await expect(rows.first()).toHaveAttribute('data-session-id', seeded.at(-1)!.id)
     await expect(rows).toHaveCount(20)
+    await expect(loading).toHaveCount(0)
     release()
     await list.evaluate(element => { element.scrollTop = element.scrollHeight })
     await expect(rows).toHaveCount(26)
     expect(await rows.evaluateAll(elements => elements.map(row => (row as HTMLElement).dataset.sessionId)))
       .toEqual([seeded.at(-1)!, ...seeded.slice(1, -1), seeded[0]!].map(row => row.id))
-  } finally { release() }
+  } finally { releaseSortedPage(); release() }
 })
 
 test('sidebar restores the saved order on the first page request after reload and in a new tab', async ({ page, vista }) => {
