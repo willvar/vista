@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -42,7 +43,7 @@ func TestNativeLinuxTray(t *testing.T) {
 	if os.Getenv("WAYLAND_DISPLAY") == "" {
 		t.Fatal("test requires an isolated Wayland desktop with a tray panel")
 	}
-	for _, mode := range []string{"desktop-first", "web-first", "tray-at-launch"} {
+	for _, mode := range []string{"desktop-first", "web-first", "tray-at-launch", "service-before-login"} {
 		t.Run(mode, func(t *testing.T) { testNativeLinuxTray(t, binary, mode) })
 	}
 	t.Run("binary-replacement", func(t *testing.T) { testNativeTrayReplacement(t, binary) })
@@ -150,10 +151,19 @@ printf '%s\n' "$1" > "$VISTA_TEST_BROWSER_URL"
 	})
 	if mode != "web-first" {
 		var args []string
-		if mode == "tray-at-launch" {
+		switch mode {
+		case "tray-at-launch":
 			args = []string{"--tray"}
+		case "service-before-login":
+			args = []string{"serve"}
+			// Start the real service without the graphical environment. The
+			// private KDE tray and compositor are already ready for recovery.
+			exportTrayTestLoginEnvironment(t, bus, "XDG_SESSION_TYPE=wayland")
 		}
 		cmd := exec.Command(binary, args...)
+		if mode == "service-before-login" {
+			cmd.Env = trayTestBeforeLogin(cmd.Environ())
+		}
 		cmd.Stdout, cmd.Stderr = log, log
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
@@ -183,6 +193,17 @@ printf '%s\n' "$1" > "$VISTA_TEST_BROWSER_URL"
 	cancelOwner()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if mode == "service-before-login" {
+		data, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", firstOwner))
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries := strings.Split(string(data), "\x00")
+		if !slices.Contains(entries, "WAYLAND_DISPLAY="+os.Getenv("WAYLAND_DISPLAY")) ||
+			!slices.Contains(entries, "XDG_SESSION_TYPE=wayland") || slices.Contains(entries, "GDK_BACKEND=x11") {
+			t.Fatal("tray did not inherit the login's Wayland session or was forced to X11")
+		}
 	}
 	item := bus.Object(service, dbus.ObjectPath("/"+path))
 	assertLinuxTrayArtwork(t, item, launchDark)
@@ -342,11 +363,42 @@ func (v *trayTestLoginEnvironment) Get(iface, property string) (dbus.Variant, *d
 	return dbus.MakeVariant(v.entries), nil
 }
 
-func testNativeTrayReplacement(t *testing.T, binary string) {
+func trayTestRuntimeDir(t *testing.T) string {
+	t.Helper()
 	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
 	if os.Getenv("WAYLAND_DISPLAY") != "vista-test" || !strings.HasPrefix(filepath.Base(runtimeDir), "vista-wl.") {
-		t.Fatal("replacement test must use the private CI desktop session")
+		t.Fatal("login environment fixture must use the private CI desktop session")
 	}
+	return runtimeDir
+}
+
+func exportTrayTestLoginEnvironment(t *testing.T, bus *dbus.Conn, extra ...string) *trayTestLoginEnvironment {
+	t.Helper()
+	entries := append([]string{"WAYLAND_DISPLAY=vista-test", "XDG_RUNTIME_DIR=" + trayTestRuntimeDir(t)}, extra...)
+	manager := &trayTestLoginEnvironment{entries: entries, read: make(chan struct{}, 1)}
+	if err := bus.Export(manager, "/org/freedesktop/systemd1", "org.freedesktop.DBus.Properties"); err != nil {
+		t.Fatal(err)
+	}
+	name, err := bus.RequestName("org.freedesktop.systemd1", dbus.NameFlagDoNotQueue)
+	if err != nil || name != dbus.RequestNameReplyPrimaryOwner {
+		t.Fatalf("cannot provide the login-manager fixture on the private bus: %v %v", name, err)
+	}
+	return manager
+}
+
+func trayTestBeforeLogin(env []string) []string {
+	return slices.DeleteFunc(env, func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		switch key {
+		case "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XDG_SESSION_TYPE", "GDK_BACKEND":
+			return true
+		}
+		return false
+	})
+}
+
+func testNativeTrayReplacement(t *testing.T, binary string) {
+	trayTestRuntimeDir(t)
 	bus, err := dbus.ConnectSessionBus()
 	if err != nil {
 		t.Fatal(err)
@@ -427,7 +479,7 @@ func testNativeTrayReplacement(t *testing.T, binary string) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	start := exec.CommandContext(ctx, installed, "start")
-	start.Env = append(os.Environ(), "DISPLAY=", "WAYLAND_DISPLAY=", "WAYLAND_SOCKET=")
+	start.Env = append(trayTestBeforeLogin(start.Environ()), "WAYLAND_SOCKET=")
 	out, err := start.CombinedOutput()
 	cancel()
 	if err != nil {
@@ -455,14 +507,7 @@ func testNativeTrayReplacement(t *testing.T, binary string) {
 	waitDesktop(t, "the previous companion owns the tray", func() bool {
 		return len(items()) == 1 && len(linuxTrayItems(context.Background(), bus, uint32(old.Process.Pid))) == 1
 	})
-	manager := &trayTestLoginEnvironment{entries: []string{"WAYLAND_DISPLAY=" + os.Getenv("WAYLAND_DISPLAY"), "XDG_RUNTIME_DIR=" + runtimeDir}, read: make(chan struct{}, 1)}
-	if err := bus.Export(manager, "/org/freedesktop/systemd1", "org.freedesktop.DBus.Properties"); err != nil {
-		t.Fatal(err)
-	}
-	name, err := bus.RequestName("org.freedesktop.systemd1", dbus.NameFlagDoNotQueue)
-	if err != nil || name != dbus.RequestNameReplyPrimaryOwner {
-		t.Fatalf("cannot provide the login-manager fixture on the private bus: %v %v", name, err)
-	}
+	manager := exportTrayTestLoginEnvironment(t, bus)
 	// Deliberately keep the old image's single-instance name held while the
 	// replacement starts. This is our own fixture child, not a running desktop.
 	if err := old.Process.Signal(syscall.SIGSTOP); err != nil {

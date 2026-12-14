@@ -58,7 +58,7 @@ func loginTrayDisplay(ctx context.Context, bus *dbus.Conn) []string {
 		return nil
 	}
 	entries, _ := property.Value().([]string)
-	var display, authority, wayland, runtimeDir string
+	var display, authority, wayland, runtimeDir, sessionType string
 	for _, entry := range entries {
 		key, val, _ := strings.Cut(entry, "=")
 		switch key {
@@ -70,6 +70,8 @@ func loginTrayDisplay(ctx context.Context, bus *dbus.Conn) []string {
 			wayland = val
 		case "XDG_RUNTIME_DIR":
 			runtimeDir = val
+		case "XDG_SESSION_TYPE":
+			sessionType = val
 		}
 	}
 	var env []string
@@ -93,6 +95,9 @@ func loginTrayDisplay(ctx context.Context, bus *dbus.Conn) []string {
 				env = append(env, "XAUTHORITY="+authority)
 			}
 		}
+	}
+	if len(env) != 0 && (sessionType == "wayland" || sessionType == "x11") {
+		env = append(env, "XDG_SESSION_TYPE="+sessionType)
 	}
 	return env
 }

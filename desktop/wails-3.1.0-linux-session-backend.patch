@@ -1,0 +1,20 @@
+--- a/pkg/application/application_linux_purego_gtk3_generated.go
++++ b/pkg/application/application_linux_purego_gtk3_generated.go
+@@ -15,5 +14,0 @@
+-	if os.Getenv("GDK_BACKEND") == "" &&
+-		(os.Getenv("XDG_SESSION_TYPE") == "" || os.Getenv("XDG_SESSION_TYPE") == "unspecified" || os.Getenv("XDG_SESSION_TYPE") == "x11") {
+-		_ = os.Setenv("GDK_BACKEND", "x11")
+-	}
+-
+--- a/pkg/application/linux_purego_gtk3_generated.go
++++ b/pkg/application/linux_purego_gtk3_generated.go
+@@ -8,0 +9 @@
++	"os"
+@@ -91,0 +93,7 @@
++
++	// Choose a default only for the actual desktop, not for service/CLI processes.
++	session := os.Getenv("XDG_SESSION_TYPE")
++	hasWayland := os.Getenv("WAYLAND_DISPLAY") != "" || os.Getenv("WAYLAND_SOCKET") != ""
++	if os.Getenv("GDK_BACKEND") == "" && (session == "x11" || (session != "wayland" && !hasWayland)) {
++		_ = os.Setenv("GDK_BACKEND", "x11")
++	}

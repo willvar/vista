@@ -28,7 +28,7 @@ llvm-cvtres /MACHINE:ARM64 /TIMESTAMP:0 /OUT:icon_windows_arm64.syso "$tmp/vista
 | macOS | System WKWebView |
 
 Linux desktop mode uses Wails Purego. Building does not need GTK/WebKitGTK headers; service and CLI modes do not require the graphical libraries. The Linux executable still needs the system C runtime. Linux uses the desktop environment's StatusNotifierItem host and shows the window if no tray is usable.
-If the Linux service inherits the session bus but not its display, the tray can reuse the login session's display information when that session has a tray host.
+If the Linux service inherits the session bus but not its display, the tray can reuse the login session's display and session type when that session has a tray host. The desktop chooses its display backend at launch unless the caller explicitly sets `GDK_BACKEND`.
 After the executable changes, the new tray waits for the old desktop instance to release ownership.
 
 ## First launch on macOS
