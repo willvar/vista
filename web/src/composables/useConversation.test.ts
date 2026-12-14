@@ -280,6 +280,24 @@ test('opening a conversation follows the Settings default without rewriting its 
   assert.equal(f.conversation.selected.value?.manualModelKey, 'other')
 })
 
+test('disabling a connection clears the unsent welcome choice without restoring it on enable', async t => {
+  const { conversation, modelCatalog } = fixture(t)
+  const other = { key: 'other', id: 'other-model', recognized: true, provider: 'openai-chat' }
+  const before = { ...modelCatalog.value, models: [...modelCatalog.value.models, other], settingsRevision: 'epoch:1' }
+  modelCatalog.value = before
+  await conversation.chooseModelOverride(other.key)
+  assert.equal(conversation.modelOverrideKey.value, other.key)
+  // Discovery alone does not clear the choice.
+  modelCatalog.value = { ...before, models: before.models.filter(row => row.key !== other.key) }
+  assert.equal(conversation.modelOverrideKey.value, other.key)
+  modelCatalog.value = before
+  modelCatalog.value = { ...before, models: before.models.map(row => row.key === other.key ? { ...row, disabled: true } : row), settingsRevision: 'epoch:2' }
+  assert.equal(conversation.modelOverrideKey.value, '')
+  assert.equal(conversation.selectedModel.value, 'example')
+  modelCatalog.value = { ...before, settingsRevision: 'epoch:3' }
+  assert.equal(conversation.modelOverrideKey.value, '')
+})
+
 test('a scoped override survives changing defaults and does not fall back when unavailable', async t => {
   let saved: Session = { ...session('a'), modelOverrideKey: 'other', modelOverrideRevision: 1, manualModelKey: 'other' }
   const { conversation, modelCatalog } = fixture(t, (path, request) => {

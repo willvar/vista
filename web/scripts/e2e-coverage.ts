@@ -60,7 +60,7 @@ const groups: Record<string, string[]> = {
   hostCapabilities: ['provider-import', 'extension-import', 'layer-navigation'],
 }
 const consumers: [RegExp, string[]][] = [
-  [/^web\/src\/(?:composables\/useInteractionPreferences\.ts|pages\/SettingsPage\.vue)|^internal\/store\/model_selection\.go$/, ['models', 'conversation']],
+  [/^web\/src\/(?:composables\/useInteractionPreferences\.ts|pages\/SettingsPage\.vue)|^internal\/store\/model_selection(?:_reset)?\.go$/, ['models', 'conversation']],
   [/^web\/src\/AppProvider\.vue$/, ['controls']],
   [/^web\/src\/composables\/attachmentUploads\.ts$|^sdk\/src\/(?:uploads|messageBody)\.ts$|^internal\/(?:server|store)\/(?:uploads?|resource_transfers|message_text|long_message).*\.go$/, ['conversation', 'sidebar']],
   [/^web\/src\/ResourceStorage(?:Settings|Destination)\.vue$|^internal\/(?:server|store|resources)\/.*(?:capacity|reservation).*\.go$|^internal\/(?:resources\/(?:pool|quota)|server\/resource_storage_config).*\.go$/, ['about', 'conversation']],
@@ -111,7 +111,7 @@ const consumers: [RegExp, string[]][] = [
   [/^internal\/store\/compaction|^internal\/server\/(?:compaction|worker_results_context)/, ['conversation']],
   [/^internal\/store\/(?:branch_history|history_versions|branches)\.go$|^internal\/server\/revert\.go$|^web\/src\/ConversationHistoryVersions\.vue$/, ['conversation', 'sessions']],
   [/^internal\/store\/(?:display_messages|message_results|conversation_snapshot|conversation_opening|records)|^internal\/server\/(?:events|compaction_messages|message_results|snapshot_cache)/, ['conversation', 'sessions', 'statistics']],
-  [/^internal\/provider\/(?:prompt_cache|cache_|bedrock_cache|codex_routing|request_state|catalog(?:_credentials|_resolve)?\.go$)|^internal\/modelcatalog\/|^internal\/server\/(?:model_settings|custom_models|local_models|model_directory|model_selection|model_credentials|provider_settings|provider_import|processing_tiers|connection_statistics)/, ['models', 'conversation']],
+  [/^internal\/provider\/(?:prompt_cache|cache_|bedrock_cache|codex_routing|request_state|catalog(?:_credentials|_resolve)?\.go$)|^internal\/modelcatalog\/|^internal\/server\/(?:model_settings|custom_models|local_models|model_directory|model_selection|model_credentials|provider_settings|provider_network|provider_removal|provider_import|processing_tiers|connection_statistics)/, ['models', 'conversation']],
   [/^web\/src\/(?:Provider|Model|DefaultModel|Reasoning|ConversationResponseOptions|ConnectionUsage)|^web\/src\/(?:state\/model|composables\/useProvider)|^internal\/(?:model|models|selection)\//, ['models', 'conversation']],
   [/^web\/src\/(?:AgentSettings|Delegation|BranchingSettings)|^internal\/(?:agentconfig)\//, ['personalization', 'conversation']],
   [/^web\/src\/(?:Skill)|^internal\/skill/, ['skills', 'conversation']],

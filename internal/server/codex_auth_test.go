@@ -76,20 +76,14 @@ func startTestCodexLogin(t *testing.T, app *App, input string) providerLogin {
 
 func awaitTestCodexLogin(t *testing.T, app *App, id string) providerLogin {
 	t.Helper()
-	for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); {
-		w := httptest.NewRecorder()
-		app.providerLoginStatus(w, httptest.NewRequest(http.MethodGet, "/api/provider-auth/codex/"+id, nil))
-		var login providerLogin
-		if err := json.Unmarshal(w.Body.Bytes(), &login); err != nil {
-			t.Fatal(err)
-		}
-		if login.Status != "pending" {
-			return login
-		}
-		time.Sleep(10 * time.Millisecond)
+	app.background.Wait()
+	w := httptest.NewRecorder()
+	app.providerLoginStatus(w, httptest.NewRequest(http.MethodGet, "/api/provider-auth/codex/"+id, nil))
+	var login providerLogin
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &login) != nil {
+		t.Fatalf("read login status: %d %s", w.Code, w.Body)
 	}
-	t.Fatal("login never finished")
-	return providerLogin{}
+	return login
 }
 
 func TestCodexLoginConnectReloadReauthenticateAndDisconnect(t *testing.T) {
@@ -149,14 +143,15 @@ func TestCodexLoginConnectReloadReauthenticateAndDisconnect(t *testing.T) {
 	if err := app.changeProviderSettings(ctx, http.MethodPut, providerSettingsInput{Key: anchor.Key, Name: "Final name", Provider: "catalog", ProviderID: "openai-codex", CredentialMode: "oauth"}); err != nil {
 		t.Fatal(err)
 	}
+	fallback := addProviderTestFallback(t, app)
 	if err := app.changeProviderSettings(ctx, http.MethodDelete, providerSettingsInput{Key: anchor.Key}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("disconnect retained account credential")
 	}
-	if models := app.modelsSnapshot(); len(models.Models) != 0 || models.Default != "" {
-		t.Fatal("disconnect retained Codex inventory")
+	if models := app.modelsSnapshot(); len(models.Models) != 1 || models.Models[0].Key != fallback || models.Default != fallback {
+		t.Fatal("disconnect retained Codex inventory or lost the fallback")
 	}
 }
 

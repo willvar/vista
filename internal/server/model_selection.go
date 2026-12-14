@@ -81,7 +81,43 @@ func (a *App) preferences(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+var errModelSelectionChanged = errors.New("model settings changed; choose a model again")
+
+func (a *App) modelSelectionRevision() uint64 {
+	a.modelMu.RLock()
+	defer a.modelMu.RUnlock()
+	return a.modelRevision
+}
+
+// Resolve credentials and model capabilities before locking. Only the final
+// selection write is serialized with disabling or deleting a connection.
+func (a *App) saveSessionModelSelection(ctx context.Context, id string, patch store.SessionSelectionPatch, revision uint64) (store.Session, error) {
+	a.modelMu.RLock()
+	defer a.modelMu.RUnlock()
+	if revision != a.modelRevision {
+		return store.Session{}, errModelSelectionChanged
+	}
+	for _, choice := range []struct {
+		key        *string
+		connection *string
+	}{
+		{patch.ModelOverrideKey, &patch.ModelOverrideConnection},
+		{patch.ManualModelKey, &patch.ManualModelConnection},
+	} {
+		if choice.key == nil || *choice.key == "" {
+			continue
+		}
+		index := slices.IndexFunc(a.models.Models, func(row configuredModel) bool { return row.Key == *choice.key && row.Available() })
+		if index < 0 {
+			return store.Session{}, errModelSelectionChanged
+		}
+		*choice.connection = a.models.Models[index].GenerationConnectionRef()
+	}
+	return a.store.PatchSessionSelection(ctx, id, patch)
+}
+
 func (a *App) initializeSessionSelection(ctx context.Context, id string) (store.Session, error) {
+	revision := a.modelSelectionRevision()
 	prefs, err := a.store.Preferences(ctx)
 	if err != nil {
 		return store.Session{}, err
@@ -99,19 +135,20 @@ func (a *App) initializeSessionSelection(ctx context.Context, id string) (store.
 	if resolveErr == nil && preferred != "" {
 		key = selected
 	}
-	return a.store.PatchSessionSelection(ctx, id, store.SessionSelectionPatch{ManualModelKey: &key})
+	return a.saveSessionModelSelection(ctx, id, store.SessionSelectionPatch{ManualModelKey: &key}, revision)
+}
+
+func selectableChatModel(row configuredModel, showUnrecognized bool) bool {
+	return row.Available() && (showUnrecognized || row.Recognized())
 }
 
 func configuredChatKey(catalog modelCatalog, showUnrecognized bool) string {
-	if catalog.Default != "" {
-		for _, row := range catalog.Models {
-			if row.Key == catalog.Default && row.Available() && (showUnrecognized || row.Recognized()) {
-				return row.Key
-			}
+	for _, row := range catalog.Models {
+		if (catalog.Default == "" || row.Key == catalog.Default) && selectableChatModel(row, showUnrecognized) {
+			return row.Key
 		}
-		return ""
 	}
-	return initialVisibleModelKey(catalog, showUnrecognized)
+	return ""
 }
 
 func initialVisibleModelKey(catalog modelCatalog, showUnrecognized bool) string {
@@ -187,7 +224,7 @@ func (a *App) conversationOverride(ctx context.Context, key string) (string, err
 	if err != nil {
 		return "", err
 	}
-	catalog := a.modelsSnapshot()
+	catalog := a.modelsWithConfiguredDefault()
 	if key == "" {
 		return configuredChatKey(catalog, prefs.ShowUnrecognizedModels), nil
 	}
@@ -211,6 +248,7 @@ func (a *App) sessionSelection(w http.ResponseWriter, r *http.Request, id string
 		http.Error(w, "invalid session selection", 400)
 		return
 	}
+	revision := a.modelSelectionRevision()
 	if patch.ModelOverrideKey != nil {
 		if patch.ManualModelKey != nil || patch.ManualReasoningEffort != nil || patch.ProcessingTier != nil {
 			http.Error(w, "change the model separately from its response settings", 400)
@@ -256,7 +294,11 @@ func (a *App) sessionSelection(w http.ResponseWriter, r *http.Request, id string
 			return
 		}
 	}
-	value, err := a.store.PatchSessionSelection(r.Context(), id, patch)
+	value, err := a.saveSessionModelSelection(r.Context(), id, patch, revision)
+	if errors.Is(err, errModelSelectionChanged) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	if errors.Is(err, store.ErrBusy) || errors.Is(err, store.ErrClosed) {
 		http.Error(w, "cannot change the model of a closed conversation or one with pending inputs", http.StatusConflict)
 		return
@@ -290,6 +332,12 @@ func applyManualSelection(model *modelcfg.Model, session store.Session, input se
 	return effort, provider.ApplyProcessingTier(model, tier)
 }
 
+// A reset leaves the historic run key alone. A revision with neither saved
+// choice means it must no longer participate in selecting future models.
+func sessionFollowsModelDefault(session store.Session) bool {
+	return session.ModelOverrideRevision > 0 && session.ModelOverrideKey == "" && session.ManualModelKey == ""
+}
+
 func sessionModelKey(session store.Session, explicit string) string {
 	if explicit != "" {
 		return explicit
@@ -300,10 +348,21 @@ func sessionModelKey(session store.Session, explicit string) string {
 	if session.ManualModelKey != "" {
 		return session.ManualModelKey
 	}
+	if sessionFollowsModelDefault(session) {
+		return ""
+	}
 	return session.ModelKey
 }
 
+func sessionVisibleModelKey(catalog modelCatalog, session store.Session, key string, showUnrecognized bool) string {
+	if key == "" && (catalog.Default == "" || sessionFollowsModelDefault(session)) {
+		return configuredChatKey(catalog, showUnrecognized)
+	}
+	return visibleModelKey(catalog, key, showUnrecognized)
+}
+
 func (a *App) resolveSelection(ctx context.Context, sessionID string, input selectionInput) (modelcfg.Model, string, error) {
+	revision := a.modelSelectionRevision()
 	session, err := a.store.Get(ctx, sessionID)
 	if err != nil {
 		return modelcfg.Model{}, "", err
@@ -313,7 +372,7 @@ func (a *App) resolveSelection(ctx context.Context, sessionID string, input sele
 	if err != nil {
 		return modelcfg.Model{}, "", err
 	}
-	key = visibleModelKey(a.modelsSnapshot(), key, prefs.ShowUnrecognizedModels)
+	key = sessionVisibleModelKey(a.modelsWithConfiguredDefault(), session, key, prefs.ShowUnrecognizedModels)
 	if key == "" {
 		return modelcfg.Model{}, "", errors.New("Choose an available conversation model in Settings")
 	}
@@ -329,6 +388,10 @@ func (a *App) resolveSelection(ctx context.Context, sessionID string, input sele
 	if err != nil {
 		return modelcfg.Model{}, "", err
 	}
-	_, err = a.store.PatchSessionSelection(ctx, sessionID, store.SessionSelectionPatch{ManualModelKey: &key, ManualReasoningEffort: &effort, ProcessingTier: &model.ProcessingTier})
+	patch := store.SessionSelectionPatch{}
+	if !sessionFollowsModelDefault(session) {
+		patch = store.SessionSelectionPatch{ManualModelKey: &key, ManualReasoningEffort: &effort, ProcessingTier: &model.ProcessingTier}
+	}
+	_, err = a.saveSessionModelSelection(ctx, sessionID, patch, revision)
 	return model, key, err
 }

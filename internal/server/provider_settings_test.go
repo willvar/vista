@@ -15,6 +15,24 @@ import (
 	"vista/internal/store"
 )
 
+// Use one explicitly configured model so fixtures can disconnect their
+// original provider without waiting for network discovery.
+func addProviderTestFallback(t *testing.T, app *App) string {
+	t.Helper()
+	input := providerSettingsInput{Name: "Fallback", Provider: "openai-chat", ProviderID: "custom", CredentialMode: "bearer",
+		BaseURL: "https://fallback.example.test/v1", APIKey: "fallback-test-key", IDs: []string{"gpt-6-luna"}}
+	if err := app.changeProviderSettings(t.Context(), http.MethodPost, input); err != nil {
+		t.Fatalf("save fallback connection: %v", err)
+	}
+	for _, row := range app.modelsSnapshot().Models {
+		if row.Name == input.Name && row.ID == input.IDs[0] && row.Available() && row.Recognized() {
+			return row.Key
+		}
+	}
+	t.Fatal("fallback connection has no viable conversation model")
+	return ""
+}
+
 func TestProviderSaveReturnsAcceptedSettingsWithoutCredentials(t *testing.T) {
 	app := &App{configDir: t.TempDir()}
 	if err := os.Chmod(app.configDir, 0700); err != nil {
@@ -210,11 +228,12 @@ func TestProviderConnectionLifecycle(t *testing.T) {
 	if reloaded, err := modelcatalog.Load(dir); err != nil || reloaded.Default != discoveredKey {
 		t.Fatalf("default did not survive reload: %v", err)
 	}
+	fallback := addProviderTestFallback(t, app)
 	if response := call(app.providerSettings, http.MethodDelete, providerSettingsInput{Key: anchor}); response.Code != http.StatusNoContent {
 		t.Fatalf("disconnect: %d %s", response.Code, response.Body.String())
 	}
-	if catalog := app.modelsSnapshot(); len(catalog.Models) != 0 || catalog.Default != "" {
-		t.Fatal("disconnect left provider models available")
+	if catalog := app.modelsSnapshot(); len(catalog.Models) != 1 || catalog.Models[0].Key != fallback || catalog.Default != fallback {
+		t.Fatal("disconnect retained provider models or lost the fallback")
 	}
 }
 

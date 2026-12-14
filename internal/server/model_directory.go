@@ -54,6 +54,10 @@ func (a *App) commitModelSettings(ctx context.Context, snapshot modelSettingsSna
 }
 
 func (a *App) commitModelSettingsLocked(ctx context.Context, snapshot modelSettingsSnapshot, raw modelCatalog, inventoryChange bool) error {
+	return a.commitModelSettingsWithResetLocked(ctx, snapshot, raw, inventoryChange, nil, nil)
+}
+
+func (a *App) commitModelSettingsWithResetLocked(ctx context.Context, snapshot modelSettingsSnapshot, raw modelCatalog, inventoryChange bool, resetModelKeys, resetConnectionRefs map[string]bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -69,7 +73,12 @@ func (a *App) commitModelSettingsLocked(ctx context.Context, snapshot modelSetti
 		if err := modelcatalog.Remove(a.configDir); err != nil {
 			return modelcatalog.NewSettingsError("settings_unavailable", "Could not remove model settings.", nil)
 		}
+		ids, err := a.resetProviderSelections(ctx, snapshot, resetModelKeys, resetConnectionRefs)
+		if err != nil {
+			return err
+		}
 		a.publishBaseModelsLocked(fallback)
+		a.notifySelectionReset(ids)
 		return a.removeDisconnectedCodex(snapshot.raw, raw)
 	}
 	if inventoryChange {
@@ -87,6 +96,10 @@ func (a *App) commitModelSettingsLocked(ctx context.Context, snapshot modelSetti
 	if err != nil {
 		return err
 	}
+	ids, err := a.resetProviderSelections(ctx, snapshot, resetModelKeys, resetConnectionRefs)
+	if err != nil {
+		return err
+	}
 	if !inventoryChange {
 		// Availability alone does not invalidate or need to reload any inventory.
 		a.baseModels = resolved
@@ -94,14 +107,39 @@ func (a *App) commitModelSettingsLocked(ctx context.Context, snapshot modelSetti
 		if !a.rebuildModelsLocked() {
 			a.updates.notify("models") // The saved connection can have no discovered models.
 		}
+		a.notifySelectionReset(ids)
 		return nil
 	}
 	a.publishBaseModelsLocked(resolved)
+	a.notifySelectionReset(ids)
 	if a.ctx != nil {
 		a.background.Go(func() { a.refreshCustomModels(a.ctx) })
 		a.background.Go(func() { a.refreshCopilotModels(a.ctx) })
 	}
 	return a.removeDisconnectedCodex(snapshot.raw, raw)
+}
+
+func (a *App) resetProviderSelections(ctx context.Context, snapshot modelSettingsSnapshot, keys, connections map[string]bool) ([]string, error) {
+	if len(keys) == 0 || a.store == nil {
+		return nil, nil
+	}
+	// Settings and sessions have separate stores. Publish only after both
+	// writes succeed; restore the saved settings if the session reset fails.
+	ids, err := a.store.ClearModelSelections(ctx, keys, connections)
+	if err == nil {
+		return ids, nil
+	}
+	if _, restoreErr := modelcatalog.Save(a.configDir, snapshot.raw); restoreErr != nil {
+		return nil, modelcatalog.NewSettingsError("settings_unavailable", "Could not clear model selections or restore the previous connection settings.", nil)
+	}
+	return nil, modelcatalog.NewSettingsError("settings_unavailable", "Could not clear model selections. The connection was not changed.", nil)
+}
+
+func (a *App) notifySelectionReset(ids []string) {
+	a.hub.selectionReset(ids)
+	if len(ids) > 0 {
+		a.updates.notify("sessions")
+	}
 }
 
 func (a *App) removeDisconnectedCodex(before, after modelCatalog) error {
@@ -155,6 +193,9 @@ func (a *App) changeProviderSettings(ctx context.Context, method string, input p
 	}
 	if input.Revision != "" && input.Revision != a.modelSettingsVersion(snapshot.revision) {
 		return modelcatalog.NewSettingsError("settings_conflict", "Model settings changed; reload before saving.", nil)
+	}
+	if method == http.MethodDelete {
+		return a.removeProviderAvailability(ctx, snapshot, input.Key, true, input.ExpectedReplacement, input.ExpectedClearsDefault)
 	}
 	raw, err := modelcatalog.ChangeConnection(ctx, snapshot.raw, snapshot.exists, method, input)
 	if err != nil {

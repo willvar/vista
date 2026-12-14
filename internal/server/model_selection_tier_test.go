@@ -6,17 +6,18 @@ import (
 	"vista/internal/store"
 )
 
-func TestManualSelectionDoesNotGuessAmongMultipleModels(t *testing.T) {
+func TestSelectionUsesImplicitDefaultUntilExplicitChoice(t *testing.T) {
 	a := selectionApp(t)
 	ctx := context.Background()
+	first := a.models.Models[0].Key
 	extra := a.models.Models[0]
 	extra.Key = "different-connection"
 	a.models.Models = append(a.models.Models, extra)
 	if _, err := a.store.Create(ctx, "empty", "title"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := a.resolveSelection(ctx, "empty", selectionInput{}); err == nil {
-		t.Fatal("silently picked a model")
+	if _, key, err := a.resolveSelection(ctx, "empty", selectionInput{}); err != nil || key != first {
+		t.Fatalf("without a saved choice, select the first usable model: got %q, want %q (%v)", key, first, err)
 	}
 	if _, key, err := a.resolveSelection(ctx, "empty", selectionInput{ModelKey: extra.Key}); err != nil || key != extra.Key {
 		t.Fatalf("explicit model: %q %v", key, err)

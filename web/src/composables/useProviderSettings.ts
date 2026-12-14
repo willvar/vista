@@ -1,10 +1,19 @@
-import { computed, onScopeDispose, reactive, ref, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, reactive, ref, shallowRef, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ControlElement, JsonSchema7, UISchemaElement } from '@jsonforms/core'
 import { VistaAPIError } from '@vista/client'
-import type { VistaClient, createWorkspaceSync, AgentSettings, ModelCatalog, ModelInfo, ModelSetting, ModelSettings, PromptCaching, ProviderSetup } from '@vista/client'
+import type { VistaClient, createWorkspaceSync, AgentSettings, GenerationKind, ModelCatalog, ModelInfo, ModelSetting, ModelSettings, PromptCaching, ProviderSetup } from '@vista/client'
 import { languages } from '../i18n/languages.ts'
 import { readLanguagePreference, setLanguagePreference, type LanguagePreference } from '../i18n'
+
+type ProviderImpact = {
+  settingsRevision: string
+  replacement?: Pick<ModelInfo, 'key' | 'id' | 'name' | 'modelName'>
+  purposes: GenerationKind[]
+  clearsDefault: boolean
+}
+type ProviderChange = { key: string; name: string; action: 'disable' | 'remove' }
+type ProviderChangeError = 'providerImpactFailed' | 'providerChangeConflict' | 'providerChangeFailed'
 
 type SettingsDependencies = {
   client: VistaClient
@@ -64,8 +73,6 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
     catch (cause) { settingsError.value = String(cause) }
     finally { visibilityBusy.value = false }
   }
-  const providerDisconnectTarget = ref<{ key: string; name: string } | null>(null)
-  const providerDisconnectError = ref('')
   const settings = ref<ModelSettings>({ default: '', models: [] })
   const agentInstructions = ref('')
   const agentInstructionsPath = ref('')
@@ -473,14 +480,14 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
     return [...groups.values()]
   })
   const changingProvider = ref('')
-  async function setProviderEnabled(model: ModelSetting, enabled: boolean) {
+  async function enableProvider(key: string) {
     const revision = settings.value.settingsRevision
-    if (settingsBusy.value || !revision || !model.connectionKey) return
+    if (settingsBusy.value || !revision) return
     settingsBusy.value = true
-    changingProvider.value = model.connectionKey
+    changingProvider.value = key
     settingsError.value = ''
     try {
-      const saved = await api<ModelSettings>('/provider-config', { method: 'PATCH', body: JSON.stringify({ key: model.connectionKey, disabled: !enabled, revision }) })
+      const saved = await api<ModelSettings>('/provider-config', { method: 'PATCH', body: JSON.stringify({ key, disabled: false, revision }) })
       acceptModelSettings(saved)
     } catch (cause) { settingsError.value = cause instanceof Error ? cause.message : String(cause) }
     finally { changingProvider.value = ''; settingsBusy.value = false }
@@ -515,15 +522,65 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
     }
     finally { if (connectionRequest === request) connectionRequest = undefined; settingsBusy.value = false }
   }
-  async function disconnectProvider(key: string) {
-    settingsBusy.value = true
-    providerDisconnectError.value = ''
+  const providerChange = shallowRef<ProviderChange>()
+  const providerChangeOpen = ref(false)
+  const providerImpact = shallowRef<ProviderImpact>()
+  const providerChangeError = ref<ProviderChangeError>()
+  let impactRequest: AbortController | undefined
+  function cancelProviderChange() {
+    impactRequest?.abort()
+    impactRequest = undefined
+    // Keep the summary stable during the dialog's exit animation.
+    providerChangeOpen.value = false
+  }
+  onScopeDispose(cancelProviderChange)
+  function changeError(cause: unknown, fallback: ProviderChangeError): ProviderChangeError {
+    if (cause instanceof VistaAPIError) {
+      if (cause.status === 409) return 'providerChangeConflict'
+    }
+    return fallback
+  }
+  async function loadProviderImpact() {
+    const target = providerChange.value
+    if (!providerChangeOpen.value || !target || impactRequest || settingsBusy.value) return
+    const request = new AbortController()
+    impactRequest = request
+    providerImpact.value = undefined
+    providerChangeError.value = undefined
     try {
-      await api('/provider-config', { method: 'DELETE', body: JSON.stringify({ key }) })
-      if (modelDraft.value.key === key) resetModelDraft()
-      providerDisconnectTarget.value = null
-    } catch (e) { providerDisconnectError.value = String(e) }
-    finally { settingsBusy.value = false }
+      const impact = await api<ProviderImpact>(`/provider-config/impact?${new URLSearchParams({ key: target.key })}`, { signal: request.signal })
+      if (request.signal.aborted) return
+      if (impact?.settingsRevision) providerImpact.value = impact
+      else providerChangeError.value = 'providerImpactFailed'
+    } catch (cause) {
+      if (!request.signal.aborted) providerChangeError.value = changeError(cause, 'providerImpactFailed')
+    } finally { if (impactRequest === request) impactRequest = undefined }
+  }
+  function previewProviderChange(key: string, name: string, action: ProviderChange['action']) {
+    if (providerChangeOpen.value || settingsBusy.value) return
+    providerChange.value = { key, name, action }
+    providerChangeOpen.value = true
+    void loadProviderImpact()
+  }
+  async function confirmProviderChange() {
+    const target = providerChange.value, impact = providerImpact.value
+    if (!providerChangeOpen.value || !target || !impact || settingsBusy.value) return
+    const input = { key: target.key, revision: impact.settingsRevision, expectedReplacement: impact.replacement?.key ?? '',
+      expectedClearsDefault: impact.clearsDefault }
+    settingsBusy.value = true
+    settingsError.value = ''
+    const stillOpen = () => providerChangeOpen.value && providerChange.value === target
+    try {
+      if (target.action === 'disable') {
+        const saved = await api<ModelSettings>('/provider-config', { method: 'PATCH', body: JSON.stringify({ ...input, disabled: true }) })
+        if (stillOpen()) acceptModelSettings(saved)
+      } else await api('/provider-config', { method: 'DELETE', body: JSON.stringify(input) })
+      if (stillOpen()) cancelProviderChange()
+    } catch (cause) {
+      if (!stillOpen()) return
+      providerImpact.value = undefined
+      providerChangeError.value = changeError(cause, 'providerChangeFailed')
+    } finally { settingsBusy.value = false }
   }
   async function setDefaultModel(key: string) {
     settingsBusy.value = true
@@ -542,23 +599,11 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
     } catch (e) { settingsError.value = String(e) }
     finally { settingsBusy.value = false }
   }
-  async function confirmDisconnectProvider() {
-    const target = providerDisconnectTarget.value
-    if (target) await disconnectProvider(target.key)
-  }
-  function showProviderDisconnect(key: string, name: string) {
-    providerDisconnectError.value = ''
-    providerDisconnectTarget.value = { key, name }
-  }
-  function updateProviderDisconnect(show: boolean, key: string, name: string) {
-    if (show) showProviderDisconnect(key, name)
-    else if (providerDisconnectTarget.value?.key === key) providerDisconnectTarget.value = null
-  }
-
   return {
     languagePreference, languageChoice, languageOptions, regionOptions, settingsBusy, settingsError,
     showUnrecognizedModels, visibilityBusy, setShowUnrecognizedModels,
-    providerDisconnectTarget, providerDisconnectError, settings,
+    providerChange, providerChangeOpen, providerImpact, providerChangeError,
+    previewProviderChange, loadProviderImpact, cancelProviderChange, confirmProviderChange, settings,
     agentInstructions, agentInstructionsPath, savedAgentInstructions,
     maxDelegationDepth,
     agentSettingsDraft, agentSettingsSchema, agentSettingsResetKey,
@@ -573,6 +618,6 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
     modelCredentials, modelCredentialsSchema, modelCredentialsUISchema, modelCredentialsValid, showModelCredentials,
     updateSelectedModels, changeProvider, clearCustomModels,
     startProviderConnection, cancelModelForm, loadModelSettings, editProvider, providerGroups,
-    saveProvider, setDefaultModel, setDefaultReasoning, setProviderEnabled, changingProvider, confirmDisconnectProvider, updateProviderDisconnect,
+    saveProvider, setDefaultModel, setDefaultReasoning, enableProvider, changingProvider,
   }
 }

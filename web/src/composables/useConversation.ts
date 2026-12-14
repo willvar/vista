@@ -68,6 +68,13 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   }
   const selectedModel = computed(() => chosenModel(modelOverrideKey.value))
   const selectedModelInfo = computed(() => visibleModels(modelCatalog.value).find(model => model.key === selectedModel.value))
+  watch(modelCatalog, (catalog, previous) => {
+    const key = welcomeModelOverrideKey.value
+    if (!key || !catalog.settingsRevision || catalog.settingsRevision === previous.settingsRevision) return
+    if (previous.models.some(model => model.key === key) && !catalog.models.some(model => model.key === key && !model.disabled)) {
+      welcomeModelOverrideKey.value = ''
+    }
+  }, { flush: 'sync' })
   const pendingBusy = ref<Record<string, boolean>>({})
   const compaction = ref<CompactionStatus | null>(null)
   const contextUsage = ref<ContextUsage | null>(null)

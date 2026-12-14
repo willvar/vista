@@ -136,11 +136,13 @@ type sessionRow struct {
 	PendingRunID   string `gorm:"column:pending_run_id"`
 	CreatedAt      string `gorm:"column:created_at"`
 
-	ModelOverrideKey      string `gorm:"not null;default:''"`
-	ModelOverrideRevision int64  `gorm:"not null;default:0"`
-	ManualModelKey        string `gorm:"column:manual_model_key;not null;default:''"`
-	ManualReasoningEffort string `gorm:"column:manual_reasoning_effort;not null;default:''"`
-	ProcessingTier        string `gorm:"not null;default:''"`
+	ModelOverrideKey        string `gorm:"not null;default:''"`
+	ModelOverrideRevision   int64  `gorm:"not null;default:0"`
+	ModelOverrideConnection string `gorm:"not null;default:''"`
+	ManualModelConnection   string `gorm:"not null;default:''"`
+	ManualModelKey          string `gorm:"column:manual_model_key;not null;default:''"`
+	ManualReasoningEffort   string `gorm:"column:manual_reasoning_effort;not null;default:''"`
+	ProcessingTier          string `gorm:"not null;default:''"`
 
 	InputQueuePaused bool  `gorm:"column:input_queue_paused;not null;default:false"`
 	ReadSequence     int64 `gorm:"column:read_sequence;not null;default:0"`
@@ -155,7 +157,7 @@ func sessionFromRow(row sessionRow) Session {
 	item.ManualModelKey, item.ManualReasoningEffort = row.ManualModelKey, row.ManualReasoningEffort
 	item.ProcessingTier, item.InputQueuePaused = row.ProcessingTier, row.InputQueuePaused
 	item.ReadSequence = row.ReadSequence
-	if item.ManualModelKey == "" {
+	if item.ManualModelKey == "" && item.ModelOverrideRevision == 0 {
 		item.ManualModelKey = item.ModelKey
 	}
 	if row.PendingKind != "" {

@@ -480,6 +480,7 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("/api/model-config", a.modelSettings)
 	mux.HandleFunc("/api/generation-models", a.generationCandidates)
 	mux.HandleFunc("/api/provider-config", a.providerSettings)
+	mux.HandleFunc("/api/provider-config/impact", a.providerRemovalImpact)
 	mux.HandleFunc("/api/provider-import", a.importProviders)
 	mux.HandleFunc("/api/extension-import", a.importExtensions)
 	mux.HandleFunc("/api/provider-auth/codex", a.startProviderLogin)
@@ -702,6 +703,7 @@ func (a *App) sessions(w http.ResponseWriter, r *http.Request) {
 			input.Title = "New session"
 		}
 		var override string
+		modelRevision := a.modelSelectionRevision()
 		if input.ModelOverrideKey != "" {
 			var err error
 			override, err = a.conversationOverride(r.Context(), input.ModelOverrideKey)
@@ -717,12 +719,16 @@ func (a *App) sessions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if override != "" {
-			item, err = a.store.PatchSessionSelection(r.Context(), id, store.SessionSelectionPatch{ModelOverrideKey: &override, ManualModelKey: &override})
+			item, err = a.saveSessionModelSelection(r.Context(), id, store.SessionSelectionPatch{ModelOverrideKey: &override, ManualModelKey: &override}, modelRevision)
 		} else {
 			item, err = a.initializeSessionSelection(r.Context(), id)
 		}
 		if err != nil {
 			_ = a.store.Delete(r.Context(), id)
+			if errors.Is(err, errModelSelectionChanged) {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
 			http.Error(w, "could not initialize session preferences", 500)
 			return
 		}

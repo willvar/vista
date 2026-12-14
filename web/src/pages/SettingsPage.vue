@@ -32,6 +32,7 @@ import VistaMark from '../VistaMark.vue'
 import { IconChartBar, IconReload } from '@tabler/icons-vue'
 import { useWorkspace } from '../composables/useWorkspace'
 import { useProviderSettings } from '../composables/useProviderSettings'
+import { displayModelName } from '../composables/usePresentation'
 import { useAppearance } from '../ui/appearance'
 import { replyUsageFields, setReplyUsage, showsReplyUsage } from '../ui/replyUsagePreferences'
 import { readClientRuntime } from '../state/clientRuntime'
@@ -165,7 +166,8 @@ function instructionsFocus() { return document.getElementById('fullscreen-agent-
 const {
   languagePreference, languageChoice, languageOptions, regionOptions, settingsBusy, settingsError,
   showUnrecognizedModels, visibilityBusy, setShowUnrecognizedModels,
-  providerDisconnectTarget, providerDisconnectError, settings, acceptModelSettings,
+  providerChange, providerChangeOpen, providerImpact, providerChangeError,
+  previewProviderChange, loadProviderImpact, cancelProviderChange, confirmProviderChange, settings, acceptModelSettings,
   agentInstructions,
   maxDelegationDepth,
   agentSettingsDraft, agentSettingsSchema,
@@ -179,21 +181,20 @@ const {
   modelCredentials, modelCredentialsSchema, modelCredentialsUISchema, modelCredentialsValid, showModelCredentials,
   updateSelectedModels, changeProvider,
   startProviderConnection, cancelModelForm, loadModelSettings, editProvider, providerGroups,
-  saveProvider, clearCustomModels, setDefaultModel, setDefaultReasoning, setProviderEnabled, changingProvider, confirmDisconnectProvider, updateProviderDisconnect,
+  saveProvider, clearCustomModels, setDefaultModel, setDefaultReasoning, enableProvider, changingProvider,
 } = useProviderSettings(workspace)
+const disablingProvider = computed(() => providerChange.value?.action === 'disable')
+const providerChangeTitle = computed(() => t(disablingProvider.value ? 'disableProviderConnection' : 'disconnectProvider'))
+const providerReplacementLabel = computed(() => {
+  const replacement = providerImpact.value?.replacement
+  return replacement ? [replacement.name?.trim(), displayModelName(replacement)].filter(Boolean).join(' · ') : ''
+})
+const purposeLabels = { image: 'generationImage', video: 'generationVideo', decision: 'generationDecision' } as const
+watch(() => route.fullPath, cancelProviderChange)
 const missingDefaultModel = computed(() => !!settings.value.default && !modelCatalog.value.models.some(model => model.key === settings.value.default))
 const defaultModelKey = computed(() => modelCatalog.value.conversationDefault ?? modelCatalog.value.default)
-const adjustableModels = computed(() => visibleModels(modelCatalog.value).filter(model => (model.reasoningOptions?.length || 0) > 1))
-const defaultReasoningModel = computed(() => adjustableModels.value.find(model => model.key === defaultModelKey.value))
-// Browsing other models' reasoning defaults must never change the conversation model.
-const otherReasoningTarget = ref('')
-const otherReasoningModels = computed(() => adjustableModels.value.filter(model => model.key !== defaultModelKey.value))
-const otherReasoningModel = computed(() => otherReasoningModels.value.find(model => model.key === otherReasoningTarget.value) ?? otherReasoningModels.value[0])
-const reasoningModelChoices = computed(() => {
-  const keys = new Set(otherReasoningModels.value.map(model => model.key))
-  return defaultModelChoices.value.map(group => ({ ...group, options: group.options.filter(option => keys.has(option.value)) }))
-    .filter(group => group.options.length)
-})
+const defaultReasoningModel = computed(() => visibleModels(modelCatalog.value)
+  .find(model => model.key === defaultModelKey.value && (model.reasoningOptions?.length || 0) > 1))
 function effortChoices(model: ModelInfo) {
   return (model.reasoningOptions || []).map(value => ({ value, label: reasoningChoiceLabel(value, t) }))
 }
@@ -304,7 +305,6 @@ delegationLayer.onLeave(() => !agentSettingsBusy.value)
 
 watch([() => route.name, () => route.query.session], () => {
   importedCount.value = 0
-  providerDisconnectTarget.value = null
   if (route.name === 'settings-personalization' || route.name === 'settings-general') void loadAgentSettings()
   else if (route.name === 'settings') void loadModelSettings()
 }, { immediate: true })
@@ -313,7 +313,7 @@ watch([() => route.name, () => route.query.session], () => {
 <template>
 <WorkspaceModal ref="modal" :open="true" width="max-content" :title="settingsTitle" :page-class="settingsIndex ? 'settings-page settings-index' : 'settings-page'"
   :close-label="t('closeSettings')" :back-label="t(settingsIndex ? 'backToConversation' : 'backToSettings')"
-  :keyboard="!hasLayer && !generationWorkflowOpen && !providerDisconnectTarget && !providerImportOpen && !mcpModalOpen && !skillModalOpen && !searchModalOpen && !networkModalOpen && !providerDiscardOpen && !storageModalOpen && !resetModalOpen && !restartModalOpen && !statisticsModalOpen && !environmentCheckOpen" @cancel="back" @back="back">
+  :keyboard="!hasLayer && !generationWorkflowOpen && !providerChangeOpen && !providerImportOpen && !mcpModalOpen && !skillModalOpen && !searchModalOpen && !networkModalOpen && !providerDiscardOpen && !storageModalOpen && !resetModalOpen && !restartModalOpen && !statisticsModalOpen && !environmentCheckOpen" @cancel="back" @back="back">
         <template #header-actions>
             <v-button v-if="route.name === 'settings-about'" variant="text" class="icon-button" :aria-label="t('advancedSettings')" :title="t('advancedSettings')" @click="advancedLayer.open()"><template #icon><IconAdjustments aria-hidden="true" /></template></v-button>
             <EnvironmentCheckSettings v-if="route.name === 'settings-about'" :client="workspace.client" @modal-open="environmentCheckOpen = $event" />
@@ -433,33 +433,18 @@ watch([() => route.name, () => route.query.session], () => {
           <v-alert v-if="importedCount" type="success" role="status" :message="t('providerImportSuccess', { count: importedCount })" />
           <GenerationSettings :settings="settings" :client="workspace.client" :state-sync="workspace.stateSync" :disabled="settingsBusy" @saved="acceptModelSettings" @workflow-open="generationWorkflowOpen = $event">
             <div class="generation-binding" data-generation-purpose="chat">
-              <label for="generation-chat-model">{{ t('generationChat') }}</label>
-              <div class="chat-model-controls">
+              <div class="chat-model-controls" :class="{ 'with-reasoning': defaultReasoningModel }">
                 <div class="default-model-setting">
+                  <label for="generation-chat-model">{{ t('generationChat') }}</label>
                   <v-select id="generation-chat-model" :value="defaultModelKey" :options="defaultModelChoices" show-search wide-dropdown option-filter-prop="searchText" option-label-prop="fullLabel" :placeholder="t('chooseModel')" :disabled="settingsBusy || !defaultModelChoices.length" @update:value="setDefaultModel(String($event))" />
-                  <p v-if="missingDefaultModel" class="provider-help" role="status">{{ t('modelUnavailable') }} · {{ t('chooseModel') }}</p>
                 </div>
-                <div v-if="defaultReasoningModel" class="default-reasoning-setting reasoning-controls">
+                <div v-if="defaultReasoningModel" class="default-reasoning-setting">
                   <label for="default-reasoning-effort">{{ t('defaultReasoningEffort') }}</label>
                   <v-select id="default-reasoning-effort" :key="defaultReasoningModel.key" :value="defaultReasoningModel.defaultReasoningEffort" :options="effortChoices(defaultReasoningModel)"
-                    :disabled="settingsBusy" aria-describedby="default-reasoning-hint"
+                    :disabled="settingsBusy"
                     @update:value="defaultReasoningModel && setDefaultReasoning(defaultReasoningModel.key, String($event))" />
-                  <p id="default-reasoning-hint" class="provider-help">{{ t('defaultReasoningHint') }}</p>
                 </div>
-                <details v-if="otherReasoningModel" class="other-model-reasoning">
-                  <summary>{{ t('otherModelReasoningEffort') }}</summary>
-                  <div class="reasoning-controls">
-                    <label for="other-reasoning-model">{{ t('model') }}</label>
-                    <v-select id="other-reasoning-model" :value="otherReasoningModel.key" :options="reasoningModelChoices"
-                      show-search wide-dropdown option-filter-prop="searchText" option-label-prop="fullLabel"
-                      :disabled="settingsBusy" @update:value="otherReasoningTarget = String($event)" />
-                    <label for="other-reasoning-effort">{{ t('defaultReasoningEffort') }}</label>
-                    <v-select id="other-reasoning-effort" :key="otherReasoningModel.key" :value="otherReasoningModel.defaultReasoningEffort" :options="effortChoices(otherReasoningModel)"
-                      :disabled="settingsBusy" aria-describedby="other-reasoning-hint"
-                      @update:value="setDefaultReasoning(otherReasoningModel.key, String($event))" />
-                    <p id="other-reasoning-hint" class="provider-help">{{ t('defaultReasoningHint') }}</p>
-                  </div>
-                </details>
+                <p v-if="missingDefaultModel" class="provider-help" role="status">{{ t('modelUnavailable') }} · {{ t('chooseModel') }}</p>
                 <div class="model-visibility-setting general-setting">
                   <div>
                     <label for="show-unrecognized-models">{{ t('showUnrecognizedModels') }}</label>
@@ -480,7 +465,7 @@ watch([() => route.name, () => route.query.session], () => {
                     <strong>{{ group.name }}</strong>
                     <v-switch v-if="group.models[0]!.connectionKey" :checked="!group.models[0]!.disabled" :disabled="settingsBusy"
                       :loading="changingProvider === group.key" :aria-label="t('providerEnable', { name: group.name })"
-                      aria-describedby="provider-availability-hint" @update:checked="setProviderEnabled(group.models[0]!, $event)" />
+                      aria-describedby="provider-availability-hint" @update:checked="$event ? enableProvider(group.key) : previewProviderChange(group.key, group.name, 'disable')" />
                     <span v-if="group.models[0]!.disabled" class="provider-disabled">{{ t('providerDisabled') }}</span>
                   </div>
                   <small class="provider-type">{{ providerTypeLabel(group.kind, group.protocol) }}</small>
@@ -490,9 +475,7 @@ watch([() => route.name, () => route.query.session], () => {
                   <v-button @click="openConnectionUsage(group.models[0]!)">{{ t('connectionUsage') }}</v-button>
                   <template v-if="group.models.every(model => model.editable)">
                     <v-button :disabled="settingsBusy" @click="providerLayer.open(group.models[0]!.key)">{{ t('edit') }}</v-button>
-                    <confirm-popover :show="providerDisconnectTarget?.key === group.models[0]!.key" :message="t('disconnectProviderConfirm', { name: group.name })" :cancel-text="t('cancel')" :confirm-text="t('disconnectProvider')" :busy="settingsBusy" :error="providerDisconnectError" popover-class="provider-disconnect-popover" @update:show="updateProviderDisconnect($event, group.models[0]!.key, group.name)" @confirm="confirmDisconnectProvider">
-                      <template #trigger><v-button danger :disabled="settingsBusy">{{ t('disconnectProvider') }}</v-button></template>
-                    </confirm-popover>
+                    <v-button danger :disabled="settingsBusy" @click="previewProviderChange(group.key, group.name, 'remove')">{{ t('disconnectProvider') }}</v-button>
                   </template>
                   <v-button v-else :disabled="settingsBusy" @click="providerLayer.open(group.models[0]!.key)">{{ t('networkProxy') }}</v-button>
                 </div>
@@ -528,6 +511,30 @@ watch([() => route.name, () => route.query.session], () => {
         </div>
         </div>
       </WorkspaceModal>
+
+  <v-modal :open="providerChangeOpen" :title="providerChangeTitle" :ok-text="providerChangeTitle" :z-index="1200" :width="480" class="provider-change-modal" destroy-on-hidden
+    :keyboard="!settingsBusy" :mask-closable="!settingsBusy" :close-disabled="settingsBusy" :confirm-loading="settingsBusy"
+    :ok-button-props="{ danger: true, disabled: !providerImpact }" :cancel-button-props="{ disabled: settingsBusy }"
+    :styles="{ container: { display: 'flex', flexDirection: 'column', maxHeight: 'calc(var(--viewport-height) - 2rem)' }, body: { minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' } }"
+    @cancel="!settingsBusy && cancelProviderChange()" @ok="confirmProviderChange">
+    <div v-if="providerChange" class="provider-change-summary">
+      <p>{{ t(disablingProvider ? 'disableProviderConfirm' : 'disconnectProviderConfirm', { name: providerChange.name }) }}</p>
+      <template v-if="providerChangeError">
+        <v-alert type="error" :message="t(providerChangeError)" />
+        <v-button @click="loadProviderImpact">{{ t('retry') }}</v-button>
+      </template>
+      <template v-else-if="providerImpact">
+        <p v-if="providerImpact.clearsDefault">{{ t('providerImpactClearsDefault') }} {{ t('providerImpactSessions') }}</p>
+        <p v-else>{{ providerReplacementLabel ? t('providerImpactReplacement', { model: providerReplacementLabel }) : t('providerImpactDefaultUnchanged') }}</p>
+        <div v-if="providerImpact.purposes?.length">
+          <p>{{ t('providerImpactPurposeSelections') }}</p>
+          <ul><li v-for="purpose in providerImpact.purposes" :key="purpose">{{ t(purposeLabels[purpose]) }}</li></ul>
+        </div>
+        <p v-if="!providerImpact.clearsDefault">{{ t('providerImpactSessions') }}</p>
+      </template>
+      <p v-else role="status">{{ t('providerImpactLoading') }}</p>
+    </div>
+  </v-modal>
   <AboutAdvancedSettings :narrow="mobile" :fixed-listener="fixedListener" :open="aboutAdvancedOpen" :client="workspace.client" :status="serverStatus" v-model:debug-mode="debugMode" />
   <v-modal :open="instructionsEditorOpen" :title="t('globalInstructions')" :closable="false" :close-disabled="agentSettingsBusy" :keyboard="!agentSettingsBusy && !instructionsReloadOpen" :mask-closable="!agentSettingsBusy && !instructionsReloadOpen" :z-index="1200" width="100%"
     class="instructions-editor-modal" wrap-class-name="instructions-editor-wrap" destroy-on-hidden :initial-focus-el="instructionsFocus"
@@ -631,22 +638,22 @@ watch([() => route.name, () => route.query.session], () => {
 
 .settings-nav { overflow-y: auto; }
 .settings-nav > a { flex: none; }
-.chat-model-controls, .default-model-setting, .reasoning-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
-.chat-model-controls { gap: 10px; }
-.chat-model-controls .default-model-setting { margin: 0; }
+.chat-model-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px 10px; }
+.chat-model-controls.with-reasoning { grid-template-columns: minmax(0, 1fr) minmax(8rem, .6fr); }
+.chat-model-controls :is(.default-model-setting, .default-reasoning-setting) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 0; }
+.chat-model-controls.with-reasoning > :is(.default-model-setting, .default-reasoning-setting) { grid-row: span 2; grid-template-rows: subgrid; }
+.chat-model-controls label { color: var(--text-secondary); font-size: var(--font-size-body); font-weight: 500; }
+.chat-model-controls > :is(.provider-help, .model-visibility-setting) { grid-column: 1 / -1; }
 .chat-model-controls .ui-select { width: 100%; }
-.reasoning-controls label { font-weight: 500; }
-.other-model-reasoning summary { padding-block: 6px; cursor: pointer; color: var(--text-secondary); }
-.other-model-reasoning summary:focus-visible { outline: var(--focus-outline, 2px solid var(--accent)); outline-offset: 2px; }
-.other-model-reasoning .reasoning-controls { margin-block: 6px; }
-@media (pointer: coarse) {
-  .other-model-reasoning summary { min-height: 44px; align-content: center; }
-}
 .model-visibility-setting { margin: 0; gap: 8px; }
 .provider-kind-select,.provider-kind-field,.provider-public-config,.provider-auth-info,.provider-login-workflow { grid-column: 1 / -1; min-width: 0; }
 .provider-proxy-field { grid-column: 1 / -1; min-width: 0; }
 .provider-login-workflow { margin: 0; padding: 0; border: 0; }
 .provider-availability-hint { margin: 0; color: var(--muted); font-size: var(--font-size-small); }
+:global(.provider-change-modal > .ui-modal-container > .ui-modal-footer) { flex: none; flex-wrap: wrap; }
+.provider-change-summary { display: grid; justify-items: start; gap: 8px; overflow-wrap: anywhere; }
+.provider-change-summary p, .provider-change-summary ul { margin: 0; }
+.provider-change-summary ul { padding-inline-start: 1.5em; }
 .provider-identity { min-width: 0; }
 .provider-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
 .provider-disabled { color: var(--muted); font-size: var(--font-size-small); }

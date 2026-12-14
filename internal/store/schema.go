@@ -18,6 +18,7 @@ func (s *Store) initializeSchema() error {
    pending_kind TEXT NOT NULL DEFAULT '', pending_content TEXT NOT NULL DEFAULT '', pending_run_id TEXT NOT NULL DEFAULT '',
    pinned INTEGER NOT NULL DEFAULT 0,
    model_override_key TEXT NOT NULL DEFAULT '', model_override_revision INTEGER NOT NULL DEFAULT 0,
+   model_override_connection TEXT NOT NULL DEFAULT '', manual_model_connection TEXT NOT NULL DEFAULT '',
    manual_model_key TEXT NOT NULL DEFAULT '', manual_reasoning_effort TEXT NOT NULL DEFAULT '', processing_tier TEXT NOT NULL DEFAULT '',
    input_queue_paused INTEGER NOT NULL DEFAULT 0, read_sequence INTEGER NOT NULL DEFAULT 0,
    open_revision INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL

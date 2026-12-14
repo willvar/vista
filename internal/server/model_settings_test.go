@@ -671,11 +671,12 @@ func TestModelSettingsSaveLiveAndKeepCredentialsPrivate(t *testing.T) {
 	if err != nil || reloaded.Models[0].ID != "tool-model-2" || reloaded.Models[0].APIKey != "private-key" || reloaded.Models[0].Authentication != "bearer" {
 		t.Fatal("reload lost connection settings")
 	}
+	fallback := addProviderTestFallback(t, app)
 	if err := app.changeProviderSettings(context.Background(), http.MethodDelete, providerSettingsInput{Key: reloaded.Models[0].Key}); err != nil {
 		t.Fatal(err)
 	}
-	if catalog := app.modelsSnapshot(); catalog.Default != "" || len(catalog.Models) != 0 {
-		t.Fatal("disconnect did not leave an empty catalog")
+	if catalog := app.modelsSnapshot(); catalog.Default != fallback || len(catalog.Models) != 1 || catalog.Models[0].Key != fallback {
+		t.Fatal("disconnect did not leave only the fallback model")
 	}
 }
 
@@ -702,15 +703,20 @@ func TestModelSettingsUseConfigurationDirectory(t *testing.T) {
 	}
 	empty := modelCatalog{}
 	app := &App{dir: stateDir, configDir: configDir, baseModels: empty, models: empty}
-	if err := app.changeProviderSettings(context.Background(), http.MethodPost, providerSettingsInput{Name: "Example", Provider: "openai-chat", ProviderID: "custom", CredentialMode: "bearer", BaseURL: "http://127.0.0.1:12001/v1", APIKey: "test-key", IDs: []string{"test-model"}}); err != nil {
+	// A saved connection without an inventory can be removed without losing a
+	// conversation model, so this still exercises deletion of the models section.
+	input := providerSettingsInput{Name: "Example", Provider: "openai-chat", ProviderID: "custom", CredentialMode: "bearer", BaseURL: "http://127.0.0.1:12001/v1", APIKey: "test-key"}
+	if err := app.changeProviderSettings(t.Context(), http.MethodPost, input); err != nil {
 		t.Fatalf("save configuration: %v", err)
 	}
 	raw, exists, err := modelcatalog.Read(configDir)
-	if err != nil || !exists || len(raw.Models) != 1 || raw.Models[0].ID != "test-model" {
+	if err != nil || !exists || len(raw.Models) != 1 || !raw.Models[0].ConnectionOnly() || raw.Models[0].Name != input.Name || raw.Models[0].BaseURL != input.BaseURL {
 		t.Fatalf("configuration was not saved in its directory: exists=%v err=%v", exists, err)
 	}
-	if err := app.changeProviderSettings(context.Background(), http.MethodDelete, providerSettingsInput{Key: raw.Models[0].Key}); err != nil {
-		t.Fatalf("delete configuration: %v", err)
+	w := httptest.NewRecorder()
+	app.providerSettings(w, httptest.NewRequest(http.MethodDelete, "/api/provider-config", strings.NewReader(`{"key":"`+raw.Models[0].Key+`","expectedReplacement":""}`)))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("delete configuration: %d %s", w.Code, w.Body)
 	}
 	if _, exists, err := configstore.Read(configDir, configstore.Models); err != nil || exists {
 		t.Fatalf("models section remains after disconnect: exists=%v err=%v", exists, err)

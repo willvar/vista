@@ -11,10 +11,14 @@ Connections have independent IDs. Credentials, discovery, editing, defaults, and
 Successful `POST` / `PUT /api/provider-config` responses return the same credential-redacted settings snapshot and `settingsRevision` as `GET /api/model-config`.
 The editor accepts that snapshot before closing; older responses cannot replace newer settings received through synchronization.
 
-In **Settings → Service connections**, switch off a saved connection next to its name to hide all of its models in the composer and default model picker.
-It cannot be selected for new executions while off. Existing selections are not silently moved to another connection, and executions already in progress keep their configuration.
-Credentials, the connection's model inventory, history and usage statistics are retained; switch it back on to make its models available again. Environment-only connections are managed outside this switch.
-`PATCH /api/provider-config` with `key`, `disabled` and the current `revision` changes only availability and returns the same redacted settings snapshot.
+In **Settings → Service connections**, use the switch to turn off a saved connection, or remove the connection altogether.
+Both actions clear its specialized model bindings and return conversations using it to **Follow default**. Re-enabling the connection restores the candidates, not those choices.
+If the default conversation model is affected, Vista selects the first remaining selectable conversation model in catalog order. If none remains, Vista clears the default and prompts you to set up a usable model before starting a new conversation. Disabled or unusable connections stay visible in settings.
+The confirmation shows the affected purposes and replacement before applying the change. Conversation history, usage statistics and active runs are not cleared. Turning the switch off keeps the connection and its credentials; removing it deletes that saved configuration.
+Environment-only connections are managed outside this switch. Scheduled tasks with explicit model choices keep those choices and require attention if the model is unavailable.
+`GET /api/provider-config/impact?key=…` previews the affected purposes and whether the default model will be replaced or cleared, without changing settings.
+Send `revision` and the expected outcomes `expectedReplacement` (the replacement key or an empty string) and `expectedClearsDefault` (the preview’s `clearsDefault`) with `PATCH /api/provider-config` (`key`, `disabled`) or `DELETE /api/provider-config` (`key`) to reject a stale confirmation.
+On success, the availability patch returns the redacted settings snapshot; deletion returns HTTP 204 and publishes the committed state.
 
 A custom connection selects one conversation API format for all its models:
 

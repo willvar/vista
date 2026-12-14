@@ -11,10 +11,12 @@ import (
 func (a *App) patchProviderSettings(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	var input struct {
-		Key      string  `json:"key"`
-		ProxyID  *string `json:"proxyId"`
-		Disabled *bool   `json:"disabled"`
-		Revision string  `json:"revision"`
+		Key                   string  `json:"key"`
+		ProxyID               *string `json:"proxyId"`
+		Disabled              *bool   `json:"disabled"`
+		Revision              string  `json:"revision"`
+		ExpectedReplacement   *string `json:"expectedReplacement"`
+		ExpectedClearsDefault *bool   `json:"expectedClearsDefault"`
 	}
 	if decodeSettingsRequest(r.Body, &input) != nil || input.Key == "" || len(input.Key) > 64 ||
 		(input.ProxyID == nil) == (input.Disabled == nil) || input.ProxyID != nil && len(*input.ProxyID) > 80 {
@@ -34,9 +36,17 @@ func (a *App) patchProviderSettings(w http.ResponseWriter, r *http.Request) {
 		settingsHTTPError(w, errors.New("only saved model connections can be enabled or disabled"), 400)
 		return
 	}
+	if input.Disabled != nil && *input.Disabled {
+		if err := a.removeProviderAvailability(r.Context(), snapshot, input.Key, false, input.ExpectedReplacement, input.ExpectedClearsDefault); err != nil {
+			settingsHTTPError(w, err, http.StatusBadRequest)
+			return
+		}
+		a.writeModelSettings(w)
+		return
+	}
 	var anchor *configuredModel
 	for _, model := range snapshot.raw.Models {
-		if model.Key == input.Key {
+		if model.Key == input.Key && model.Generation == nil {
 			anchor = &model
 			break
 		}

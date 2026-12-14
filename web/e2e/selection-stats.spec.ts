@@ -9,14 +9,20 @@ test('connection usage reports real calls without ranking or loading when closed
   await input.press('Control+Enter')
   await expect(page.locator('article.assistant').last()).toContainText('Mock reply: Hi')
   await expect(page.locator('.model-ttft').last()).not.toContainText('—')
+  await vista.api('/provider-config', { method: 'POST', body: JSON.stringify({
+    name: 'Standby connection', provider: 'openai-chat', providerId: 'custom',
+    baseUrl: vista.modelEndpoint, credentialMode: 'bearer', apiKey: 'test-key', ids: [vista.modelId],
+  }) })
   const requests: string[] = []
   page.on('request', request => { if (request.url().includes('/api/connection-statistics?')) requests.push(request.url()) })
   await page.goto(`${vista.origin}/settings`)
   await page.getByRole('link', { name: 'Service connections', exact: true }).click()
-  const usage = page.getByRole('button', { name: 'Usage statistics', exact: true }).first()
+  const connection = page.locator('.configured-provider').filter({ hasText: 'Layout test' })
+  const usage = connection.getByRole('button', { name: 'Usage statistics', exact: true })
   await expect(usage).toBeVisible()
-  const enabled = page.getByRole('switch', { name: 'Enable Layout test', exact: true })
+  const enabled = connection.getByRole('switch', { name: 'Enable Layout test', exact: true })
   await enabled.click()
+  await page.getByRole('dialog', { name: 'Disable provider connection', exact: true }).getByRole('button', { name: 'Disable provider connection', exact: true }).click()
   await expect(enabled).not.toBeChecked()
   expect(requests).toEqual([])
   await usage.click()

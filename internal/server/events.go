@@ -184,6 +184,20 @@ func (h *eventHub) titleChanged(rootID string) {
 	}
 }
 
+// A settings reset changes checkpoint metadata, not the durable event log.
+func (h *eventHub) selectionReset(ids []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, id := range ids {
+		for client := range h.clients[id] {
+			select {
+			case client.title <- struct{}{}: // Request a fresh checkpoint.
+			default:
+			}
+		}
+	}
+}
+
 func (h *eventHub) subscriberCount() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()

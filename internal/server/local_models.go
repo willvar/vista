@@ -17,6 +17,15 @@ func (a *App) modelsSnapshot() modelCatalog {
 	return a.models
 }
 
+// Selection needs the saved default, not the catalog's unfiltered runtime fallback.
+func (a *App) modelsWithConfiguredDefault() modelCatalog {
+	a.modelMu.RLock()
+	defer a.modelMu.RUnlock()
+	catalog := a.models
+	catalog.Default = a.baseModels.Default
+	return catalog
+}
+
 func (a *App) pollLocalModels(ctx context.Context) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()

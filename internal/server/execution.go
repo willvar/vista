@@ -654,6 +654,11 @@ func (a *App) launchQueuedInput(sessionID string) {
 	// Preserve existing queue selection semantics. The response-options
 	// override cannot change while queued or paused inputs still exist.
 	model, _, err := a.resolveSelection(a.ctx, sessionID, selectionInput{})
+	if errors.Is(err, errModelSelectionChanged) {
+		// A committed settings reset can race this queue wake. Resolve the
+		// fresh session once before treating it as an unavailable model.
+		model, _, err = a.resolveSelection(a.ctx, sessionID, selectionInput{})
+	}
 	if err != nil {
 		_ = a.store.MarkQueuedInputs(a.ctx, sessionID, "", "interrupted")
 		a.admissionLock().Unlock()

@@ -62,15 +62,17 @@ func (selectionQueuedRow) TableName() string { return "queued_inputs" }
 func (runSelectionRow) TableName() string    { return "run_model_selections" }
 
 type SessionSelectionPatch struct {
-	ModelOverrideKey      *string `json:"modelOverrideKey"` // Empty follows the configured default.
-	ManualModelKey        *string `json:"manualModelKey"`
-	ManualReasoningEffort *string `json:"manualReasoningEffort"`
-	ProcessingTier        *string `json:"processingTier"`
+	ModelOverrideKey        *string `json:"modelOverrideKey"` // Empty follows the configured default.
+	ManualModelKey          *string `json:"manualModelKey"`
+	ManualReasoningEffort   *string `json:"manualReasoningEffort"`
+	ProcessingTier          *string `json:"processingTier"`
+	ModelOverrideConnection string  `json:"-"`
+	ManualModelConnection   string  `json:"-"`
 }
 
 func (s *Store) initModelSelectionSchema() error {
 	// Add session settings and read position through GORM.
-	for _, field := range []string{"ModelOverrideKey", "ModelOverrideRevision", "ManualModelKey", "ManualReasoningEffort", "ProcessingTier", "InputQueuePaused", "ReadSequence", "Pinned"} {
+	for _, field := range []string{"ModelOverrideKey", "ModelOverrideRevision", "ModelOverrideConnection", "ManualModelConnection", "ManualModelKey", "ManualReasoningEffort", "ProcessingTier", "InputQueuePaused", "ReadSequence", "Pinned"} {
 		if !s.orm.Migrator().HasColumn(&sessionRow{}, field) {
 			if err := s.orm.Migrator().AddColumn(&sessionRow{}, field); err != nil {
 				return err
@@ -208,6 +210,7 @@ func (s *Store) PatchSessionSelection(ctx context.Context, id string, patch Sess
 					return ErrBusy
 				}
 				values["model_override_key"] = *patch.ModelOverrideKey
+				values["model_override_connection"] = patch.ModelOverrideConnection
 				values["model_override_revision"] = current.ModelOverrideRevision + 1
 			} else {
 				// Repeated requests must not affect a queued execution or its settings.
@@ -216,6 +219,7 @@ func (s *Store) PatchSessionSelection(ctx context.Context, id string, patch Sess
 		}
 		if patch.ManualModelKey != nil {
 			values["manual_model_key"] = *patch.ManualModelKey
+			values["manual_model_connection"] = patch.ManualModelConnection
 			if *patch.ManualModelKey != current.ManualModelKey {
 				values["processing_tier"] = ""
 				values["manual_reasoning_effort"] = ""

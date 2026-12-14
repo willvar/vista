@@ -13,6 +13,7 @@ import { isPlainEscape } from './useEscape'
 import { quoteStoragePrefix } from '../state/quotedReply'
 import { trackActivity } from '../client/activity'
 import { vistaActivity } from '../state/vistaActivity'
+import { visibleModels } from '../state/modelVisibility'
 
 function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, compactHeight: Readonly<Ref<boolean>>) {
   const route = useRoute()
@@ -95,7 +96,7 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
   const totalSessions = computed(() => serverStatus.value?.sessions.total ?? openTotal.value)
   const settingsOpen = computed(() => route.name === 'settings' || String(route.name).startsWith('settings-'))
   const sessionManagerOpen = computed(() => route.name === 'session-manager')
-  const needsProvider = computed(() => modelsReady.value && !modelCatalog.value.models.some(model => model.provider))
+  const needsProvider = computed(() => modelsReady.value && visibleModels(modelCatalog.value).length === 0)
   const interactionPreferences = useInteractionPreferences(client, cause => { error.value = String(cause) }, workspaceId)
   const revisions = { sessions: 0, models: 0, status: 0 }
   const stateConnection = ref<StateConnection>({ phase: 'connecting' })

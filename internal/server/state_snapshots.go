@@ -29,9 +29,7 @@ func (a *App) publicModelsSnapshot(ctx context.Context) (publicModelCatalog, err
 	a.modelMu.RLock()
 	models, revision := a.models, a.modelRevision
 	configured := models
-	if a.baseModels.Default != "" {
-		configured.Default = a.baseModels.Default
-	}
+	configured.Default = a.baseModels.Default
 	a.modelMu.RUnlock()
 	items := models.Public()
 	for i := range items {

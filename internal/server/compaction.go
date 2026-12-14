@@ -41,7 +41,7 @@ func (a *App) compactSession(w http.ResponseWriter, r *http.Request, sessionID s
 		http.Error(w, "could not read model preferences", 500)
 		return
 	}
-	key := visibleModelKey(a.modelsSnapshot(), input.ModelKey, prefs.ShowUnrecognizedModels)
+	key := sessionVisibleModelKey(a.modelsWithConfiguredDefault(), session, input.ModelKey, prefs.ShowUnrecognizedModels)
 	if key == "" {
 		http.Error(w, "no visible model is available; review model connections", 400)
 		return

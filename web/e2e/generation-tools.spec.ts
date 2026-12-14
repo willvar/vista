@@ -100,7 +100,7 @@ test('chooses classified media and decision models by name from saved connection
     for (const binding of await bindings.all()) {
       await expect.poll(() => binding.evaluate(element => {
         const bounds = element.getBoundingClientRect()
-        const label = element.querySelector(':scope > label')!.getBoundingClientRect()
+        const label = element.querySelector(':scope > label, label[for="generation-chat-model"]')!.getBoundingClientRect()
         const select = element.querySelector('.ui-select')!.getBoundingClientRect()
         return select.width > 0 && label.bottom <= select.top + 1
           && Math.abs(label.left - select.left) <= 1 && select.right <= bounds.right + 1
@@ -199,17 +199,42 @@ test('chooses classified media and decision models by name from saved connection
     const outsider = await vista.api('/sessions', { method: 'POST', body: '{}' })
     expect(outsider.id).not.toBe(sessionId)
     expect((await page.request.get(`${vista.origin}/api/sessions/${outsider.id}/resources/${hash}`)).status()).toBe(404)
-    const current = await vista.api('/model-config')
-    const account = current.models.find((row: { connectionId?: string }) => row.connectionId === connection)
-    await vista.api('/provider-config', { method: 'PATCH', body: JSON.stringify({ key: account.key, disabled: true, revision: current.settingsRevision }) })
-    await page.goto(`${vista.origin}/settings/models?session=${sessionId}`)
-    const unavailable = page.locator('[data-generation-purpose="image"] .generation-legacy')
-    await expect(unavailable).toContainText('Existing test gateway')
-    expect((await vista.api('/generation-models')).some((row: { connection: string }) => row.connection === connection)).toBe(false)
-    await unavailable.getByRole('button', { name: 'Clear binding', exact: true }).click()
-    await expect(unavailable).toHaveCount(0)
-    expect((await vista.api('/model-config')).generation.map((row: { kind: string }) => row.kind)).toEqual(['video', 'decision'])
   } finally { fixture.closeAllConnections(); await new Promise<void>(r => fixture.close(() => r())) }
+})
+
+test('disabling a connection clears its specialized model choices and enabling it does not restore them', { tag: '@responsive' }, async ({ page, vista }) => {
+  const fixture = createServer((req, res) => {
+    if (req.url !== '/gateway/models') return res.writeHead(404).end()
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify({ data: advertised }))
+  })
+  try {
+    const account = 'Existing test gateway'
+    const connection = await connect(vista, await waitListening(fixture), account)
+    for (const [purpose, model] of [['image', 'fixture-image'], ['video', 'fixture-video'], ['decision', 'fixture-decider']]) {
+      await bind(vista, purpose!, connection, model!)
+    }
+    await page.goto(`${vista.origin}/settings/models`)
+    const specialized = page.locator('[data-generation-purpose]:not([data-generation-purpose="chat"])')
+    const selected = specialized.locator('.generation-legacy, .ui-select-selection-item:not(.ui-select-placeholder)')
+    await expect(selected).toHaveText(['Fixture Canvas', 'Fixture Clip', 'Fixture Judge'].map(name => `${account} · ${name}`))
+    const toggle = page.getByRole('switch', { name: `Enable ${account}`, exact: true })
+    await toggle.click()
+    const dialog = page.getByRole('dialog', { name: 'Disable provider connection', exact: true })
+    await expect(dialog.getByRole('listitem')).toHaveText(['Generate images', 'Generate videos', 'Classification and scoring'])
+    await dialog.getByRole('button', { name: 'Disable provider connection', exact: true }).click()
+    await expect(toggle).not.toBeChecked()
+    await expect(selected).toHaveCount(0)
+    await expect(specialized.locator('.ui-select-placeholder')).toHaveText(['Choose a model', 'Choose a model', 'Choose a model'])
+    expect((await vista.api('/model-config')).generation).toEqual([])
+    expect((await vista.api('/generation-models')).some((row: { connection: string }) => row.connection === connection)).toBe(false)
+    await toggle.click()
+    await expect(toggle).toBeChecked()
+    await page.reload()
+    await expect(specialized.getByRole('combobox', { name: 'Generate images', exact: true })).toBeEnabled()
+    await expect(selected).toHaveCount(0)
+    expect((await vista.api('/model-config')).generation).toEqual([])
+  } finally { fixture.closeAllConnections(); await new Promise<void>(resolve => { fixture.close(() => resolve()) }) }
 })
 
 test('same-run generated images appear once after generation, including on reload', { tag: '@responsive' }, async ({ page, vista }) => {

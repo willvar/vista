@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import { test, expect, type VistaFixture } from './fixtures'
-import { closeSettings } from './settings-navigation'
+import { closeSettings, openSettingsSection } from './settings-navigation'
+import type { ModelCatalog, ModelSettings } from '@vista/client'
 import { deferClickFrames } from './deferred-frames'
 import { settleLayout } from './layout-ready'
 
@@ -200,49 +201,220 @@ test('an all-hidden inventory disables selection until enabled in settings', asy
 })
 })
 
-test('disabling a saved connection removes all its models and leaves other connections usable @responsive', async ({ page, vista }) => {
+test('disabling a connection replaces the default, clears session overrides and does not restore them on enable @responsive', async ({ page, vista }) => {
   const stop = await inventory(vista, [
     { id: 'private-a', name: 'Private Alpha', input_modalities: ['text'] },
     { id: 'private-b', name: 'Private Beta', input_modalities: ['text'] },
   ])
   const conversation = await page.context().newPage()
   try {
-    const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
     const settings = `${vista.origin}/settings/models`
-    await Promise.all([page.goto(settings), conversation.goto(`${vista.origin}/sessions/${session.id}`)])
+    await page.goto(settings)
     const picker = page.locator('.default-model-setting').getByRole('combobox')
     const options = page.locator('.ui-select-dropdown:visible')
     await picker.click()
     await options.getByRole('option', { name: 'Private Alpha', exact: true }).click()
-    await expect(page.locator('.default-model-setting')).toContainText('Private Alpha')
-    await expect(conversation.locator('.composer-model')).toHaveCount(0)
+    await expect(picker).toHaveValue('Metadata test · Private Alpha')
 
+    const { models }: ModelCatalog = await vista.api('/models')
+    const fallback = models.find(model => model.name === 'Layout test')!
+    const fallbackLabel = `Layout test · ${fallback.modelName || fallback.id}`
+    const override = models.find(model => model.id === 'private-b')!
+    const session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ modelOverrideKey: override.key }) })
+    await conversation.goto(`${vista.origin}/sessions/${session.id}`)
+    const responseOptions = conversation.getByRole('button', { name: 'Response options', exact: true })
+    await expect(responseOptions).toHaveText('Private Beta')
+    await page.bringToFront()
+
+    const writes: { method: string; body: unknown }[] = []
+    const previews: string[] = []
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (url.pathname === '/api/provider-config/impact') previews.push(url.searchParams.get('key')!)
+      if (url.pathname === '/api/provider-config' && ['PATCH', 'DELETE'].includes(request.method())) {
+        writes.push({ method: request.method(), body: request.postDataJSON() })
+      }
+    })
+    const config: ModelSettings = await vista.api('/model-config')
+    const key = config.models.find(model => model.name === 'Metadata test')!.connectionKey!
     const toggle = page.getByRole('switch', { name: 'Enable Metadata test', exact: true })
     const remaining = page.getByRole('switch', { name: 'Enable Layout test', exact: true })
     const row = page.locator('.configured-provider').filter({ hasText: 'Metadata test' })
+    const dialog = page.getByRole('dialog', { name: 'Disable provider connection', exact: true })
+    const confirm = dialog.getByRole('button', { name: 'Disable provider connection', exact: true })
+    const scroll = () => toggle.evaluate(el => el.closest('.settings-content')!.scrollTop)
     await expect(toggle).toBeChecked()
+    await toggle.scrollIntoViewIfNeeded()
+    await toggle.focus()
+    const at = await scroll()
+    await toggle.press('Space')
+    await expect(dialog).toBeFocused()
+    await expect(dialog.getByText(`The default conversation model will change to ${fallbackLabel}.`, { exact: true })).toBeVisible()
+    await expect(dialog.getByText('Any sessions using this connection will follow the default conversation model.', { exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(dialog).toBeHidden()
+    await expect(toggle).toBeFocused()
+    expect(await scroll()).toBe(at)
+    await expect(page).toHaveURL(settings)
+    await expect(toggle).toBeChecked()
+    expect(writes).toEqual([])
+
+    const previewResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/provider-config/impact')
     await toggle.click()
+    const impact = await (await previewResponse).json()
+    expect(impact.replacement.key).toBe(fallback.key)
+    await confirm.click()
+    await expect(dialog).toBeHidden()
     await expect(toggle).not.toBeChecked()
     await expect(row.getByText('Disabled', { exact: true })).toBeVisible()
     await expect(row.getByRole('button', { name: 'Usage statistics', exact: true })).toBeVisible()
     await expect(remaining).toBeChecked()
-    await expect(conversation.locator('.sender-setup')).toBeVisible()
+    await expect(picker).toHaveValue(fallbackLabel)
+    await expect(responseOptions).toHaveText('')
+    await expect(conversation.getByRole('textbox', { name: 'Send a message', exact: true })).toBeEnabled()
+    expect(writes).toEqual([{ method: 'PATCH', body: { key, disabled: true, revision: impact.settingsRevision, expectedReplacement: fallback.key, expectedClearsDefault: false } }])
+    expect((await vista.api('/model-config')).default).toBe(fallback.key)
+    expect((await vista.api(`/sessions/${session.id}/checkpoint`)).session.modelOverrideKey || '').toBe('')
 
     await picker.click()
     await expect(options.locator('.ui-select-group-label')).toHaveText(['Layout test'])
     await picker.press('Escape')
 
-    // A reload must not restore a disabled connection or silently replace its selected model.
+    // Reload both views, then enable without a preview; previous selections stay cleared.
     await Promise.all([page.reload(), conversation.reload()])
+    await page.bringToFront()
     await expect(toggle).not.toBeChecked()
-    await expect(conversation.locator('.sender-setup')).toBeVisible()
+    await expect(picker).toHaveValue(fallbackLabel)
+    await expect(responseOptions).toHaveText('')
+    const previousPreviews = previews.length
     await toggle.click()
     await expect(toggle).toBeChecked()
+    expect(previews).toHaveLength(previousPreviews)
+    expect(writes).toHaveLength(2)
+    expect(writes[1]).toEqual({ method: 'PATCH', body: { key, disabled: false, revision: expect.any(String) } })
+    await expect(picker).toHaveValue(fallbackLabel)
     await picker.click()
     await expect(options.getByRole('option', { name: 'Private Alpha', exact: true })).toBeVisible()
     await expect(options.getByRole('option', { name: 'Private Beta', exact: true })).toBeVisible()
+    await conversation.bringToFront()
+    await responseOptions.click()
+    await expect(conversation.getByRole('combobox', { name: 'Model', exact: true })).toHaveValue('Follow default')
+    expect((await vista.api(`/sessions/${session.id}/checkpoint`)).session.modelOverrideKey || '').toBe('')
+
+    // The advanced Layout test connection supports disabling but not removal.
+    // Leave the editable Metadata connection as the sole active one to test removal.
+    await page.bringToFront()
+    if (await options.isVisible()) await picker.press('Escape')
+    await remaining.click()
+    await expect(confirm).toBeEnabled()
+    await confirm.click()
+    await expect(remaining).not.toBeChecked()
+    const emptyDefault = 'The default conversation model will be cleared. A usable model is required to start a new conversation. ' +
+      'Any sessions using this connection will follow the default conversation model.'
+    const setup = conversation.getByRole('link', { name: 'Connect a provider to get started', exact: true })
+    const composer = conversation.getByRole('textbox', { name: 'Send a message', exact: true })
+    await toggle.click()
+    await expect(dialog.locator('.provider-change-summary > p').filter({ hasText: emptyDefault })).toBeVisible()
+    await expect(confirm).toBeEnabled()
+    await confirm.click()
+    await expect(toggle).not.toBeChecked()
+    await expect(setup).toBeVisible()
+    await expect(composer).toHaveCount(0)
+    expect((await vista.api('/model-config')).default).toBe('')
+    expect((await vista.api('/models')).conversationDefault).toBe('')
+    expect(writes.at(-1)?.body).toMatchObject({ key, disabled: true, expectedReplacement: '', expectedClearsDefault: true })
+
+    await toggle.click()
+    await expect(toggle).toBeChecked()
+    await expect(composer).toBeEnabled()
+    await expect(picker).toHaveValue('Metadata test · Private Alpha')
+    await row.getByRole('button', { name: 'Remove provider connection', exact: true }).click()
+    const remove = page.getByRole('dialog', { name: 'Remove provider connection', exact: true })
+    await expect(remove.locator('.provider-change-summary > p').filter({ hasText: emptyDefault })).toBeVisible()
+    await remove.getByRole('button', { name: 'Remove provider connection', exact: true }).click()
+    await expect(row).toHaveCount(0)
+    await expect(setup).toBeVisible()
+    expect(writes.at(-1)).toMatchObject({ method: 'DELETE', body: { key, expectedReplacement: '', expectedClearsDefault: true } })
+    expect((await vista.api('/model-config')).default).toBe('')
   } finally {
     await conversation.close()
     await stop()
   }
+})
+
+test('provider confirmation cancels pending previews and requires a fresh review after a conflict @responsive', async ({ page, vista }) => {
+  let previews = 0
+  const writes: unknown[] = []
+  let releasePreview = () => {}
+  const pending = new Promise<void>(resolve => { releasePreview = resolve })
+  const impactPath = '**/api/provider-config/impact?*'
+  await page.route(impactPath, async route => {
+    const revision = ++previews
+    if (revision === 1) {
+      await pending
+      await route.fulfill({ json: { settingsRevision: 'cancelled', purposes: [], clearsDefault: true } }).catch(() => {})
+      return
+    }
+    const replacement = { key: `fallback-${revision}`, id: 'fallback-id', name: 'Standby', modelName: `Standby model ${revision}` }
+    await route.fulfill({ json: { settingsRevision: `fixture:${revision}`, replacement,
+      purposes: ['image', 'video', 'decision'], clearsDefault: false } })
+  })
+  await page.route('**/api/provider-config', async route => {
+    if (route.request().method() !== 'PATCH') return route.continue()
+    writes.push(route.request().postDataJSON())
+    await route.fulfill({ status: writes.length === 1 ? 409 : 400,
+      json: { code: writes.length === 1 ? 'settings_conflict' : 'provider_change_failed', message: 'Internal fixture error' } })
+  })
+  try {
+    await page.goto(`${vista.origin}/settings`)
+    await openSettingsSection(page, 'models')
+    const settings = page.url()
+    const toggle = page.getByRole('switch', { name: 'Enable Layout test', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Disable provider connection', exact: true })
+    const confirm = dialog.getByRole('button', { name: 'Disable provider connection', exact: true })
+    const replacement = (revision: number) => dialog.getByText(`The default conversation model will change to Standby · Standby model ${revision}.`, { exact: true })
+    await toggle.press('Space')
+    await expect.poll(() => previews).toBe(1)
+    await expect(dialog).toBeFocused()
+    await expect(dialog.getByRole('status')).toHaveText('Checking which model selections will be affected…')
+    await expect(confirm).toBeDisabled()
+    const aborted = page.waitForEvent('requestfailed', request => new URL(request.url()).pathname === '/api/provider-config/impact')
+    await page.keyboard.press('Escape')
+    await aborted
+    await expect(dialog).toBeHidden()
+    await expect(toggle).toBeFocused()
+    await expect(page).toHaveURL(settings)
+    expect(writes).toEqual([])
+
+    await toggle.click()
+    await expect(replacement(2)).toBeVisible()
+    releasePreview()
+    await expect(dialog.getByRole('listitem')).toHaveText(['Generate images', 'Generate videos', 'Classification and scoring'])
+    await expect(confirm).toBeInViewport({ ratio: 1 })
+    await confirm.click()
+    await expect(dialog.getByText('Model settings changed. Check the impact again before confirming.', { exact: true })).toBeVisible()
+    await expect(confirm).toBeDisabled()
+    await expect(replacement(2)).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(replacement(3)).toBeVisible()
+    expect(writes).toEqual([{ key: 'test', disabled: true, revision: 'fixture:2', expectedReplacement: 'fallback-2', expectedClearsDefault: false }])
+    await confirm.click()
+    await expect(dialog.getByText('Vista couldn’t change this connection.', { exact: true })).toBeVisible()
+    await expect(confirm).toBeDisabled()
+    expect(writes[1]).toEqual({ key: 'test', disabled: true, revision: 'fixture:3', expectedReplacement: 'fallback-3', expectedClearsDefault: false })
+
+    // A transient confirmation never contributes a history entry or reopens on restoration.
+    await page.goBack()
+    await expect(dialog).toBeHidden()
+    await expect(page).not.toHaveURL(settings)
+    await page.goForward()
+    await expect(page).toHaveURL(settings)
+    await expect(toggle).toBeChecked()
+    await expect(dialog).toBeHidden()
+    await page.reload()
+    await expect(toggle).toBeChecked()
+    await expect(dialog).toBeHidden()
+    expect(previews).toBe(3)
+    expect(writes).toHaveLength(2)
+  } finally { releasePreview() }
 })

@@ -267,7 +267,6 @@ test.describe('custom provider dialogs', () => {
   test.use({ providerOutput: 'perplexity' })
 
   test('connect and edit use a second dialog and return to the provider list', async ({ page, vista }, testInfo) => {
-    await vista.api('/provider-config', { method: 'DELETE', body: JSON.stringify({ key: 'test' }) })
     await page.goto(vista.origin + '/settings/models')
     const settings = page.locator('.settings-page')
     const dialog = page.locator('.provider-connection-modal')
@@ -325,16 +324,26 @@ test.describe('custom provider dialogs', () => {
     await discard.getByRole('button', { name: 'Discard unsaved changes', exact: true }).click()
     await expect(form).toHaveCount(0)
     await expect(connection).toBeVisible()
-    expect((await vista.api('/model-config')).models[0].name).toBe('Modal provider')
+    expect((await vista.api('/model-config')).models.map((model: { name: string }) => model.name)).toContain('Modal provider')
     await connection.getByRole('button', { name: 'Edit', exact: true }).click()
     await expect(name).toHaveValue('Modal provider')
     await dialog.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(form).toHaveCount(0)
     await expect(settings).toBeVisible()
 
+    const preview = page.waitForResponse(response => new URL(response.url()).pathname === '/api/provider-config/impact')
     await connection.getByRole('button', { name: 'Remove provider connection', exact: true }).click()
-    await page.locator('.provider-disconnect-popover').getByRole('button', { name: 'Remove provider connection', exact: true }).click()
-    await expect(settings.locator('.configured-provider')).toHaveCount(0)
+    const previewResponse = await preview
+    const plan = await previewResponse.json()
+    const removal = page.getByRole('dialog', { name: 'Remove provider connection', exact: true })
+    await expect(removal.getByText('The default conversation model won’t change.', { exact: true })).toBeVisible()
+    const deleted = page.waitForResponse(response => new URL(response.url()).pathname === '/api/provider-config' && response.request().method() === 'DELETE')
+    await removal.getByRole('button', { name: 'Remove provider connection', exact: true }).click()
+    const response = await deleted
+    expect(response.status()).toBe(204)
+    expect(response.request().postDataJSON()).toEqual({ key: new URL(previewResponse.url()).searchParams.get('key'), revision: plan.settingsRevision, expectedReplacement: '', expectedClearsDefault: false })
+    await expect(connection).toHaveCount(0)
+    await expect(settings.locator('.configured-provider .provider-title strong')).toHaveText(['Layout test'])
     await expect(connect).toBeVisible()
     await expect(form).toHaveCount(0)
   })

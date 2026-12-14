@@ -11,28 +11,30 @@ import (
 
 // ConnectionInput describes the editable connection fields, independent of HTTP.
 type ConnectionInput struct {
-	PromptCaching    *modelcfg.PromptCaching  `json:"promptCaching,omitempty"`
-	ProxyIDSpecified bool                     `json:"-"`
-	Revision         string                   `json:"revision,omitempty"`
-	ResponsesRoute   *modelcfg.ResponsesRoute `json:"responsesRoute,omitempty"`
-	ProxyID          string                   `json:"proxyId"`
-	Key              string                   `json:"key"`
-	Name             string                   `json:"name"`
-	Provider         string                   `json:"provider"`
-	ProviderID       string                   `json:"providerId"`
-	BaseURL          string                   `json:"baseUrl"`
-	APIKey           string                   `json:"apiKey"`
-	Headers          map[string]string        `json:"headers"`
-	CopilotAuth      *copilotauth.Options     `json:"copilotAuth"`
-	IDs              []string                 `json:"ids"`
-	CredentialMode   string                   `json:"credentialMode"`
-	AccessToken      string                   `json:"accessToken"`
-	Region           string                   `json:"region"`
-	Project          string                   `json:"project"`
-	Location         string                   `json:"location"`
-	ResourceName     string                   `json:"resourceName"`
-	DeploymentID     string                   `json:"deploymentId"`
-	APIVersion       string                   `json:"apiVersion"`
+	PromptCaching         *modelcfg.PromptCaching  `json:"promptCaching,omitempty"`
+	ProxyIDSpecified      bool                     `json:"-"`
+	Revision              string                   `json:"revision,omitempty"`
+	ExpectedReplacement   *string                  `json:"expectedReplacement,omitempty"`
+	ExpectedClearsDefault *bool                    `json:"expectedClearsDefault,omitempty"`
+	ResponsesRoute        *modelcfg.ResponsesRoute `json:"responsesRoute,omitempty"`
+	ProxyID               string                   `json:"proxyId"`
+	Key                   string                   `json:"key"`
+	Name                  string                   `json:"name"`
+	Provider              string                   `json:"provider"`
+	ProviderID            string                   `json:"providerId"`
+	BaseURL               string                   `json:"baseUrl"`
+	APIKey                string                   `json:"apiKey"`
+	Headers               map[string]string        `json:"headers"`
+	CopilotAuth           *copilotauth.Options     `json:"copilotAuth"`
+	IDs                   []string                 `json:"ids"`
+	CredentialMode        string                   `json:"credentialMode"`
+	AccessToken           string                   `json:"accessToken"`
+	Region                string                   `json:"region"`
+	Project               string                   `json:"project"`
+	Location              string                   `json:"location"`
+	ResourceName          string                   `json:"resourceName"`
+	DeploymentID          string                   `json:"deploymentId"`
+	APIVersion            string                   `json:"apiVersion"`
 }
 
 // SettingsError gives clients stable recovery actions without matching prose.
@@ -113,26 +115,11 @@ func ChangeConnection(ctx context.Context, raw Catalog, exists bool, method stri
 		for _, model := range raw.Models {
 			if !SameConnection(*previous, model) {
 				retained = append(retained, model)
+			} else if raw.Default == model.Key {
+				raw.Default = ""
 			}
 		}
 		raw.Models = retained
-		if len(raw.Models) == 0 {
-			raw.Default = ""
-			return raw, nil
-		}
-		foundDefault := false
-		for _, model := range raw.Models {
-			foundDefault = foundDefault || model.Key == raw.Default
-		}
-		if !foundDefault {
-			raw.Default = ""
-			for _, row := range retained {
-				if row.ChatEligible() {
-					raw.Default = row.Key
-					break
-				}
-			}
-		}
 		return raw, nil
 	}
 

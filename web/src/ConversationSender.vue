@@ -228,7 +228,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-        <div v-if="needsProvider" class="composer sender-card">
+        <div v-if="needsProvider && !agentWorking && !pendingQuestion" class="composer sender-card">
           <div v-if="$slots.execution" class="sender-status"><slot name="execution" /></div>
           <router-link class="sender-setup" :to="{ name: 'settings', query: modalQuery() }">
             <span>{{ t('configureModelToStart') }}</span><IconArrowRight aria-hidden="true" />
