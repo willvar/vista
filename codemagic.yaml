@@ -15,7 +15,7 @@ workflows:
       vars:
         VISTA_SOURCE: ${{ inputs.source }}
         VISTA_BUILD_VERSION: ${{ inputs.release_version }}
-        GOTOOLCHAIN: go1.27.4
+        GOTOOLCHAIN: go1.27.5
         GOWORK: 'off'
         PYTHONDONTWRITEBYTECODE: '1'
         VISTA_PREBUILT_WEB: '1'
@@ -28,7 +28,7 @@ workflows:
           test -z "$(git status --porcelain --untracked-files=all)"
           git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$PWD/.github/release-signers" verify-commit HEAD
           PYTHONPATH=scripts python3 -B -c 'import os; from ci_release import require_release_version; require_release_version(os.environ["VISTA_BUILD_VERSION"])'
-          test "$(go env GOVERSION)" = go1.27.4
+          test "$(go env GOVERSION)" = go1.27.5
           npm --prefix web ci --ignore-scripts --no-audit --no-fund
           make web VISTA_PREBUILT_WEB=0
           make check-licenses
