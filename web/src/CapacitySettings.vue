@@ -4,11 +4,13 @@ import { useI18n } from 'vue-i18n'
 import type { JsonSchema, ControlElement, VerticalLayout } from '@jsonforms/core'
 import { Alert as VAlert } from './ui'
 import SchemaForm from './SchemaForm.vue'
+import { hostCapabilities } from './state/hostCapabilities'
 import type { FormIssue } from './schema/validation'
 import type { VistaClient, MemoryConfig, ServerStatus } from '@vista/client'
 const props = defineProps<{ client: VistaClient; status: ServerStatus | null; disabled?: boolean }>()
 const emit = defineEmits<{ busy: [busy: boolean]; submit: [] }>()
 const { t } = useI18n({ useScope: 'global' })
+const processLimits = !hostCapabilities.iosApp
 const presets: Omit<MemoryConfig, 'backgroundJobsPerSession'>[] = [
   { budgetMiB: 512, workerMiB: 384, concurrentRuns: 1 },
   { budgetMiB: 1024, workerMiB: 768, concurrentRuns: 2 },
@@ -22,20 +24,20 @@ const draft = ref<MemoryConfig>({ budgetMiB: 2048, workerMiB: 1024, concurrentRu
 const busy = ref(false), error = ref(''), editorValid = ref(false), editorDirty = ref(false), editorEpoch = ref(0)
 watch(busy, value => emit('busy', value), { flush: 'sync' })
 onUnmounted(() => emit('busy', false))
-const equal = (a: MemoryConfig, b: MemoryConfig) => a.budgetMiB === b.budgetMiB && a.workerMiB === b.workerMiB && a.concurrentRuns === b.concurrentRuns && a.backgroundJobsPerSession === b.backgroundJobsPerSession
-const presetFor = (value: MemoryConfig) => presets.find(item => item.budgetMiB === value.budgetMiB && item.workerMiB === value.workerMiB && item.concurrentRuns === value.concurrentRuns)?.budgetMiB ?? 'custom'
-const dirty = computed(() => !!saved.value && (editorDirty.value || !equal(saved.value, draft.value)))
-const schema = computed<JsonSchema>(() => ({ type: 'object', additionalProperties: false, required: ['budgetMiB', 'workerMiB', 'concurrentRuns', 'backgroundJobsPerSession'], properties: {
+const fields = processLimits ? ['budgetMiB', 'workerMiB', 'concurrentRuns', 'backgroundJobsPerSession'] as const : ['budgetMiB', 'concurrentRuns'] as const
+const presetFor = (value: MemoryConfig) => presets.find(item => item.budgetMiB === value.budgetMiB && (!processLimits || item.workerMiB === value.workerMiB) && item.concurrentRuns === value.concurrentRuns)?.budgetMiB ?? 'custom'
+const dirty = computed(() => !!saved.value && (editorDirty.value || fields.some(field => saved.value![field] !== draft.value[field])))
+const schema = computed<JsonSchema>(() => ({ type: 'object', additionalProperties: false, required: [...fields], properties: {
   budgetMiB: { type: 'integer', title: `${t('memoryBudget')} (MiB)`, minimum: 256, maximum: 1048576 },
-  workerMiB: { type: 'integer', title: `${t('memoryWorkerLimit')} (MiB)`, minimum: 128, maximum: 1048576 },
+  ...(processLimits ? { workerMiB: { type: 'integer', title: `${t('memoryWorkerLimit')} (MiB)`, minimum: 128, maximum: 1048576 } } : {}),
   concurrentRuns: { type: 'integer', title: t('memoryConcurrentRuns'), description: t('memoryConcurrentRunsHint'), minimum: 1, maximum: 128 },
-  backgroundJobsPerSession: { type: 'integer', title: t('backgroundJobsPerSession'), description: t('backgroundJobsPerSessionHint'), minimum: 1, maximum: 1024 },
+  ...(processLimits ? { backgroundJobsPerSession: { type: 'integer', title: t('backgroundJobsPerSession'), description: t('backgroundJobsPerSessionHint'), minimum: 1, maximum: 1024 } } : {}),
 } }))
-const uischema: VerticalLayout = { type: 'VerticalLayout', elements: ['budgetMiB', 'workerMiB', 'concurrentRuns', 'backgroundJobsPerSession'].map(field => ({ type: 'Control', scope: `#/properties/${field}` })) }
-function validLimits(value: Record<string, unknown>): FormIssue[] { return typeof value.workerMiB === 'number' && typeof value.budgetMiB === 'number' && value.workerMiB > value.budgetMiB ? [{ path: '/workerMiB', message: t('configWorkerBudget') }] : [] }
+const uischema: VerticalLayout = { type: 'VerticalLayout', elements: fields.map(field => ({ type: 'Control', scope: `#/properties/${field}` })) }
+function validLimits(value: Record<string, unknown>): FormIssue[] { return processLimits && typeof value.workerMiB === 'number' && typeof value.budgetMiB === 'number' && value.workerMiB > value.budgetMiB ? [{ path: '/workerMiB', message: t('configWorkerBudget') }] : [] }
 const document = computed<Record<string, unknown>>({
-  get: () => ({ ...draft.value }),
-  set: value => { draft.value = { budgetMiB: value.budgetMiB as number, workerMiB: value.workerMiB as number, concurrentRuns: value.concurrentRuns as number, backgroundJobsPerSession: value.backgroundJobsPerSession as number }; preset.value = presetFor(draft.value) },
+  get: () => Object.fromEntries(fields.map(field => [field, draft.value[field]])),
+  set: value => { draft.value = { ...draft.value, ...value }; preset.value = presetFor(draft.value) },
 })
 function receive(config: MemoryConfig, reset = false) {
   const editing = dirty.value || editorDirty.value || !!saved.value && preset.value !== presetFor(saved.value)
@@ -61,7 +63,7 @@ async function save() {
   if (!dirty.value) return true
   if (!editorValid.value || busy.value || !saved.value) return false
   busy.value = true; error.value = ''
-  try { receive(await props.client.request<MemoryConfig>('/memory-config', { method: 'PUT', body: JSON.stringify(draft.value) }), true); return true }
+  try { receive(await props.client.request<MemoryConfig>('/memory-config', { method: 'PUT', body: JSON.stringify(document.value) }), true); return true }
   catch (cause) { error.value = String(cause); return false }
   finally { busy.value = false }
 }
@@ -70,7 +72,7 @@ defineExpose({ dirty, valid: editorValid, ready: computed(() => !!saved.value), 
 <template>
   <section class="memory-settings" aria-labelledby="memory-settings-heading">
     <h3 id="memory-settings-heading">{{ t('memorySettings') }}</h3>
-    <p>{{ t('memorySettingsHint') }}</p>
+    <p>{{ t(processLimits ? 'memorySettingsHint' : 'memoryIOSHint') }}</p>
     <div v-if="status?.capacity" class="memory-usage" role="status">{{ t('memoryUsage', { used: Math.ceil(status.capacity.residentBytes / 1048576), limit: status.capacity.config.budgetMiB }) }}</div>
     <form @submit.prevent="emit('submit')">
       <SchemaForm v-if="saved" id="capacity-preset" v-model="presetDocument" :schema="presetSchema" :uischema="presetUISchema" :disabled="busy || disabled" :reset-key="editorEpoch" />

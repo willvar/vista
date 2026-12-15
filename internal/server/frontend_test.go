@@ -52,14 +52,19 @@ func TestFrontendDocumentDeclaresServingHost(t *testing.T) {
 	if !bytes.Contains(standard.Body.Bytes(), []byte(`<html data-vista-host="service">`)) {
 		t.Fatal("ordinary Vista document did not declare service hosting")
 	}
-	handler := (&App{mobileApp: true}).handler()
-	req := httptest.NewRequest("GET", "http://127.0.0.1:5186/settings/models?layer=import:", nil)
-	req.Header.Set("If-None-Match", standard.Header().Get("ETag"))
-	mobile := httptest.NewRecorder()
-	handler.ServeHTTP(mobile, req)
-	if mobile.Code != http.StatusOK || mobile.Header().Get("ETag") == standard.Header().Get("ETag") ||
-		!bytes.Contains(mobile.Body.Bytes(), []byte(`<html data-vista-host="mobile-app">`)) {
-		t.Fatalf("mobile-host document reused the service representation: %d %v", mobile.Code, mobile.Header())
+	etags := map[string]bool{standard.Header().Get("ETag"): true}
+	for _, host := range []string{"android-app", "ios-app"} {
+		handler := (&App{appHost: host}).handler()
+		req := httptest.NewRequest("GET", "http://127.0.0.1:5186/settings/mcp?layer=mcp-editor:remote", nil)
+		req.Header.Set("If-None-Match", standard.Header().Get("ETag"))
+		mobile := httptest.NewRecorder()
+		handler.ServeHTTP(mobile, req)
+		etag := mobile.Header().Get("ETag")
+		if mobile.Code != http.StatusOK || etag == "" || etags[etag] ||
+			!bytes.Contains(mobile.Body.Bytes(), []byte(`<html data-vista-host="`+host+`">`)) {
+			t.Fatalf("%s document did not declare a distinct host: %d %v", host, mobile.Code, mobile.Header())
+		}
+		etags[etag] = true
 	}
 }
 

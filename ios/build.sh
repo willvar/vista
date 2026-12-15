@@ -78,6 +78,7 @@ with open(path, 'wb') as output:
                                           {'UISceneConfigurationName': 'Vista', 'UISceneDelegateClassName': 'VistaScene'}]}},
         'UISupportedInterfaceOrientations': ['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'],
         'UISupportedInterfaceOrientations~ipad': ['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'],
+        'NSLocalNetworkUsageDescription': 'Vista needs to connect to model or storage services you configure on your local network.',
         'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
     }, output)
 PY

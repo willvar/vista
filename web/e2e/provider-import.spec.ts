@@ -47,7 +47,7 @@ test('OpenCode import follows the serving host rather than the viewport @respons
   // the real Vista service; no UA, WebView globals or media query changes.
   await page.route(`${vista.origin}/settings/**`, async route => {
     const response = await route.fetch()
-    const html = (await response.text()).replace('data-vista-host="service"', 'data-vista-host="mobile-app"')
+    const html = (await response.text()).replace('data-vista-host="service"', 'data-vista-host="android-app"')
     await route.fulfill({ status: response.status(), contentType: 'text/html', body: html })
   })
   for (const [path, heading, label] of sections) {

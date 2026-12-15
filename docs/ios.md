@@ -2,7 +2,7 @@
 
 [简体中文](./ios.zh-CN.md)
 
-Vista runs its WebUI and Go service inside the iOS app. Conversations and settings are stored in the app's private directory. iOS can suspend or terminate the app in the background; do not rely on it for unattended execution. Local shell commands, desktop helper processes, and MCP extensions are not available in this app.
+Vista runs its WebUI and Go service inside the iOS app. Conversations and settings are stored in the app's private directory. iOS can suspend or terminate the app in the background; do not rely on it for unattended execution. Local shell commands, desktop helper processes, and MCP extensions (including remote HTTP MCP servers) are not available in this app.
 
 ## Build and test
 
@@ -26,4 +26,6 @@ The IPA has no Apple distribution signature or provisioning profile. Check it ag
 - The Go service and Workers run in the app process. Workers preserve the existing protocol and Profile storage scope, but do not have independent process memory limits. The app uses iOS memory headroom for admission.
 - The WebView accesses the embedded frontend and existing HTTP/SSE API at the fixed `127.0.0.1:5186` loopback address. The native host installs the private HttpOnly cookie before navigation. The app has no public listener, port setting, or desktop restart control.
 - On backgrounding, the app closes the listener and its HTTP connections without shutting down the Go service. On foreground activation, it rebinds the same address and installs a fresh cookie before the WebUI resumes; the page stays open if rebinding succeeds. If the port is in use, free it and tap **Retry**; Vista does not choose a different port.
+- Scheduled tasks may miss their planned time while the device is locked or Vista is suspended. Catch-up follows the existing schedule rules and does not wake the app. Use a Vista service that stays running for unattended work.
+- To connect to a model or storage service on your local network, keep Vista in the foreground and allow access when iOS asks. If you previously denied it, turn on Local Network for Vista under Settings → Privacy & Security, then try the connection again.
 - Download original in the WebUI preview saves through the system Files picker.

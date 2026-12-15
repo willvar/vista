@@ -166,6 +166,9 @@ func (a *App) mcpLoginStatus(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	if a.rejectUnsupportedMCP(w) {
+		return
+	}
 	var input struct {
 		CallbackURL string `json:"callbackUrl"`
 	}

@@ -43,9 +43,9 @@ func (a *App) serveFrontendFile(w http.ResponseWriter, r *http.Request, name str
 		http.Error(w, "asset unavailable", http.StatusInternalServerError)
 		return
 	}
-	if name == "index.html" && a.mobileApp {
+	if name == "index.html" && a.appHost != "" {
 		// Describe the server hosting the page before the WebUI or native bridge runs.
-		data = bytes.Replace(data, []byte(`data-vista-host="service"`), []byte(`data-vista-host="mobile-app"`), 1)
+		data = bytes.Replace(data, []byte(`data-vista-host="service"`), []byte(`data-vista-host="`+a.appHost+`"`), 1)
 	}
 	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))

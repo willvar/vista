@@ -51,6 +51,21 @@ func TestMemorySettingsCommitUpdatesLiveWorkersAndSurvivesReload(t *testing.T) {
 	}
 }
 
+func TestIOSMemoryBudgetDoesNotRequireProcessLimits(t *testing.T) {
+	app := newSearchSettingsApp(t)
+	app.appHost = "ios-app"
+	app.memoryConfig = memoryConfig{2048, 1024, 4, 6}
+	w := httptest.NewRecorder()
+	app.memorySettingsHTTP(w, httptest.NewRequest(http.MethodPut, "/api/memory-config", strings.NewReader(`{"budgetMiB":512,"concurrentRuns":2}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("total budget below the old Worker limit was rejected: %d %s", w.Code, w.Body.String())
+	}
+	config, err := loadMemoryConfig(app.configDir)
+	if err != nil || config.BudgetMiB != 512 || config.ConcurrentRuns != 2 || config.BackgroundJobsPerSession != 6 || app.memorySettings() != config {
+		t.Fatalf("iOS capacity change did not survive reload: %+v %v", config, err)
+	}
+}
+
 func TestMediaAdmissionRSSPreservesFullWorkerMetrics(t *testing.T) {
 	w := &worker{metrics: workerproto.Metrics{RSSBytes: 10, PeakRSSBytes: 20, HeapBytes: 7, SampledAt: "earlier"}}
 	app := &App{ctx: context.Background(), workers: map[string]*worker{"session": w}}

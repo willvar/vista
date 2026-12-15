@@ -1,8 +1,8 @@
 package server
 
 import (
+	"net/http"
 	"os"
-	"runtime"
 	"time"
 
 	"vista/internal/mcphost"
@@ -10,8 +10,18 @@ import (
 	"vista/internal/workerproto"
 )
 
+func (a *App) supportsMCP() bool { return a.appHost != iosAppHost }
+
+func (a *App) rejectUnsupportedMCP(w http.ResponseWriter) bool {
+	if a.supportsMCP() {
+		return false
+	}
+	settingsHTTPError(w, modelcatalog.NewSettingsError("mcp_unsupported_on_host", "MCP extensions are not supported by this host", nil), http.StatusNotImplemented)
+	return true
+}
+
 func (a *App) startMCPHost() {
-	if runtime.GOOS == "ios" {
+	if !a.supportsMCP() {
 		return // iOS does not launch the desktop MCP helper process.
 	}
 	a.mcpHost = mcphost.NewProcess(mcphost.ProcessOptions{

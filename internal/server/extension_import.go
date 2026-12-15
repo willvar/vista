@@ -89,6 +89,9 @@ func (a *App) importExtensions(w http.ResponseWriter, r *http.Request) {
 		settingsHTTPError(w, errors.New("invalid extension import request"), http.StatusBadRequest)
 		return
 	}
+	if input.Kind == "mcp" && a.rejectUnsupportedMCP(w) {
+		return
+	}
 	var preview extensionImportPreview
 	var err error
 	if input.Kind == "mcp" {

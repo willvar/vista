@@ -215,6 +215,7 @@ func (p *workspaces) open(id string) (*workspaceRuntime, error) {
 	if err != nil {
 		return nil, err
 	}
+	app.appHost = p.device.appHost
 	app.listenerPort, app.listenerHost = p.device.listenerPort, p.device.listenerHost
 	h := newAppHandler(app, nil)
 	runtime := &workspaceRuntime{appHandler: h, unlock: func() { instance.Unlock(lock) }}

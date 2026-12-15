@@ -8,6 +8,7 @@ import { Alert, Button, Empty, InputNumber, Modal, Select } from './ui'
 import ScheduleClockInput from './ScheduleClockInput.vue'
 import ScheduleDateTimeInput from './ScheduleDateTimeInput.vue'
 import { scheduleClock, scheduleDateTime } from './state/scheduleTiming'
+import { hostCapabilities } from './state/hostCapabilities'
 import { useWorkspace } from './composables/useWorkspace'
 import { useStateQuery } from './composables/useStateQuery'
 import { useRouteLayer } from './composables/routeLayers'
@@ -15,6 +16,7 @@ import { modelPickerOptions } from './composables/usePresentation'
 import { workspaceIdPattern, routeWorkspaceId } from './client/workspaceScope'
 
 const { t, locale } = useI18n({ useScope: 'global' })
+const mobileServiceHint = hostCapabilities.iosApp ? 'scheduleIOSHint' : hostCapabilities.androidApp ? 'scheduleAndroidHint' : undefined
 const { client, stateSync, modelCatalog, modelLabel, settingProviderName, workspaceId, pathInWorkspace, router } = useWorkspace()
 const inScope = (route: RouteLocationNormalized) => route.name === 'settings-schedules' && routeWorkspaceId(route.params) === workspaceId
 const editorLayer = useRouteLayer('schedule-editor', inScope)
@@ -216,7 +218,7 @@ defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
       <Button v-if="before" :disabled="historyLoading" @click="readHistory(true)">{{ t('scheduleOlder') }}</Button>
     </template>
     <template v-else>
-      <div class="settings-toolbar"><p>{{ t('scheduleServiceHint') }}</p></div>
+      <div class="settings-toolbar"><p>{{ t(mobileServiceHint || 'scheduleServiceHint') }}</p></div>
       <Alert v-if="error || actionError" type="error" :message="error || actionError" />
       <Empty v-if="!loading && !items.length" :description="t('scheduleEmpty')" />
       <ul class="schedule-list">
@@ -243,6 +245,7 @@ defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
     <Alert v-if="editorError || editorStale" type="error" :message="editorError || t('scheduleConflict')" />
     <p v-if="editorLoading" role="status">{{ t('uiLoading') }}</p>
     <form v-if="editor" id="schedule-form" class="schedule-editor" @submit.prevent="save">
+      <p v-if="mobileServiceHint" class="schedule-summary">{{ t(mobileServiceHint) }}</p>
       <FieldRoot id="schedule-name" class="schedule-field" required :disabled="saving">
         <FieldLabel>{{ t('scheduleName') }}</FieldLabel>
         <FieldInput v-model="editor.name" class="ui-input" maxlength="200" />

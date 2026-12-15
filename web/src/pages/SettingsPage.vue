@@ -89,6 +89,7 @@ const sections = [
   { name: 'settings-storage', label: 'storageSettings', icon: IconDatabase },
   { name: 'settings-about', label: 'aboutSettings', icon: IconInfoCircle },
 ]
+const visibleSections = sections.filter(section => !hostCapabilities.iosApp || section.name !== 'settings-mcp')
 const sessionQuery = computed(() => route.query.session ? { session: route.query.session } : {})
 const hasLayer = computed(() => layerTokens(route).length > 0)
 const settingsIndex = computed(() => route.name === 'settings-index')
@@ -101,7 +102,7 @@ const settingsLayerKinds: Record<string, string[]> = {
   settings: ['connection', 'connection-usage'],
   'settings-personalization': ['instructions', 'delegation'],
   'settings-skills': ['skill'],
-  'settings-mcp': ['mcp-editor'],
+  'settings-mcp': hostCapabilities.iosApp ? [] : ['mcp-editor'],
   'settings-network': ['proxy-profile'],
   'settings-storage': ['storage-config'],
   'settings-search': ['search-key'],
@@ -324,13 +325,16 @@ watch([() => route.name, () => route.query.session], () => {
         </template>
         <div class="settings-body">
         <nav class="settings-nav" :class="{ 'settings-directory': settingsIndex }" :aria-label="t('settings')">
-          <router-link v-for="section in sections" :key="section.name" class="settings-directory-row" :to="{ name: section.name, query: sessionQuery }" :replace="!mobile" :class="{ active: route.name === section.name }" :aria-current="route.name === section.name ? 'page' : undefined"><component :is="section.icon" aria-hidden="true" /><span>{{ t(section.label) }}</span><IconChevronRight class="settings-nav-chevron" aria-hidden="true" /></router-link>
+          <router-link v-for="section in visibleSections" :key="section.name" class="settings-directory-row" :to="{ name: section.name, query: sessionQuery }" :replace="!mobile" :class="{ active: route.name === section.name }" :aria-current="route.name === section.name ? 'page' : undefined"><component :is="section.icon" aria-hidden="true" /><span>{{ t(section.label) }}</span><IconChevronRight class="settings-nav-chevron" aria-hidden="true" /></router-link>
         </nav>
         <NetworkSettings ref="sectionActions" v-if="route.name === 'settings-network'" @modal-open="networkModalOpen = $event" />
         <SearchSettings v-if="route.name === 'settings-search'" @modal-open="searchModalOpen = $event" />
         <ScheduleSettings ref="sectionActions" v-if="route.name === 'settings-schedules'" />
         <StatisticsSettings ref="sectionActions" v-if="route.name === 'settings-statistics'" @modal-open="statisticsModalOpen = $event" />
-        <MCPSettings ref="sectionActions" v-if="route.name === 'settings-mcp'" @modal-open="mcpModalOpen = $event" />
+        <MCPSettings ref="sectionActions" v-if="route.name === 'settings-mcp' && !hostCapabilities.iosApp" @modal-open="mcpModalOpen = $event" />
+        <div v-else-if="route.name === 'settings-mcp'" class="settings-content">
+          <v-alert type="info" show-icon :message="t('mcpIOSUnavailable')" />
+        </div>
         <SkillsSettings ref="sectionActions" v-if="route.name === 'settings-skills'" @modal-open="skillModalOpen = $event" />
         <ResourceStorageSettings ref="sectionActions" v-if="route.name === 'settings-storage'" @modal-open="storageModalOpen = $event" />
         <ConfigurationImport v-if="importKind" :key="importKind" ref="providerImport" :kind="importKind" @modal-open="providerImportOpen = $event" @imported="onImported" />
@@ -571,6 +575,7 @@ watch([() => route.name, () => route.query.session], () => {
       <SchemaForm v-if="modelDraft.kind" id="model-connection-config" class="provider-public-config" v-model="modelConfig"
         :schema="modelConfigSchema" :uischema="modelConfigUISchema" :disabled="settingsBusy || loginBusy" :reset-key="modelConfigResetKey" :normalize-draft="normalizeModelConfigDraft"
         @validity="modelConfigValid = $event" @dirty="modelConfigDirty = $event" />
+      <p v-if="hostCapabilities.iosApp && modelConfigSchema.properties?.baseUrl" class="provider-help">{{ t('iosLocalNetworkHint') }}</p>
       <p v-if="modelDraft.kind" class="provider-help">{{ t('configEditorPrivateHint') }}</p>
       <div v-if="modelDraft.kind" class="provider-proxy-field">
         <v-alert v-if="networkConfigData.error.value" type="error" role="alert" :message="networkConfigData.error.value" />

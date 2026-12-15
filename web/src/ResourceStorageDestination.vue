@@ -4,6 +4,7 @@ import { useRoute, useRouter, type RouteLocationNormalized } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Alert as VAlert, Button as VButton, Empty as VEmpty, Modal as VModal, Select as VSelect, Spin as VSpin } from './ui'
 import SchemaForm from './SchemaForm.vue'
+import { hostCapabilities } from './state/hostCapabilities'
 import { useLeaveConfirmation, useRouteLayer } from './composables/routeLayers'
 import { useWorkspace } from './composables/useWorkspace'
 import type { ResourceStorageConfiguration, ResourceStoragePreset, ResourceStorageRequest, ResourceStorageStatus } from '@vista/client'
@@ -238,6 +239,7 @@ defineExpose({ headerAction: computed(() => ({ label: 'storageAdd', run: openNew
         <SchemaForm id="dofs-storage" v-model="draft" :schema="dofsSchema" :uischema="dofsUI" :validate="credentialIssues" :disabled="blocked || stale" :key="resetKey" draft-updates
           @validity="valid = $event" @dirty="dirty = $event" @update:model-value="checked = false; failure = ''" />
       </template>
+      <p v-if="hostCapabilities.iosApp && editorType === 's3'" class="storage-hint">{{ t('iosLocalNetworkHint') }}</p>
       <p v-if="checked" role="status">{{ t('storageCheckPassed') }}</p>
       <v-alert v-if="failure" type="error" role="alert" :message="failure" />
       <div class="storage-actions storage-footer">

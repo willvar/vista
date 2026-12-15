@@ -52,6 +52,38 @@ func mcpConfigDir(t *testing.T) string {
 	return dir
 }
 
+func TestIOSRejectsMCPActionsWithoutChangingSavedSettings(t *testing.T) {
+	a := &App{configDir: mcpConfigDir(t), appHost: "ios-app", mcpServers: []workerproto.MCPServer{
+		{ID: "saved", Name: "Saved", Transport: "http", Endpoint: "https://example.invalid/mcp"},
+	}}
+	if err := writeMCPConfig(a.configDir, a.mcpServers); err != nil {
+		t.Fatal(err)
+	}
+	before := mcpAPI(t, a, "GET", "/mcp-config", nil, 200).Body.String()
+	for _, tc := range []struct{ method, path, body string }{
+		{"POST", "/mcp-config", `{"name":"Extra","transport":"http","endpoint":"https://example.invalid/mcp"}`},
+		{"PUT", "/mcp-config", `{"id":"saved","name":"Changed","transport":"http","endpoint":"https://example.invalid/mcp"}`},
+		{"PATCH", "/mcp-config", `{"id":"saved","disabled":true}`},
+		{"DELETE", "/mcp-config", `{"id":"saved"}`},
+		{"POST", "/mcp-servers/saved/check", ""},
+		{"POST", "/mcp-servers/saved/login", ""},
+		{"POST", "/mcp-auth/saved", `{"callbackUrl":"https://example.invalid/callback"}`},
+		{"POST", "/extension-import", `{"source":"opencode","kind":"mcp","action":"preview"}`},
+		{"POST", "/extension-import", `{"source":"opencode","kind":"mcp","action":"import"}`},
+	} {
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, httptest.NewRequest(tc.method, "/api"+tc.path, strings.NewReader(tc.body)))
+		if w.Code != http.StatusNotImplemented || !strings.Contains(w.Body.String(), `"code":"mcp_unsupported_on_host"`) {
+			t.Fatalf("%s %s: %d %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+	loaded, err := loadMCPConfig(a.configDir)
+	if err != nil || len(loaded) != 1 || loaded[0].Name != "Saved" || loaded[0].Disabled ||
+		len(a.currentMCPServers()) != 0 || mcpAPI(t, a, "GET", "/mcp-config", nil, 200).Body.String() != before {
+		t.Fatalf("unsupported MCP changed saved settings or supplied an execution config: %+v %v", loaded, err)
+	}
+}
+
 func TestMCPSettingsCRUDAndExecutionSnapshots(t *testing.T) {
 	a := &App{configDir: mcpConfigDir(t)}
 	config := workerproto.MCPServer{ID: "remote", Name: "remote", Transport: "http", Endpoint: "https://mcp.example/tools", Token: "private-token"}

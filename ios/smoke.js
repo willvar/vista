@@ -100,6 +100,7 @@
     await element('.welcome-intro .welcome-icon')
     await element('html[data-vista-page-ready][data-vista-ios-presented]')
     require(window._vistaIOSApp === true, 'native host marker missing')
+    require(document.documentElement.dataset.vistaHost === 'ios-app', 'iOS serving host marker missing')
     require(location.origin === 'http://127.0.0.1:5186', `unexpected app origin: ${location.origin}`)
     await waitForSafeArea()
     require(!document.cookie.includes('vista_app='), 'private cookie is visible to JS')

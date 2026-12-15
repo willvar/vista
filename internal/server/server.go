@@ -77,7 +77,7 @@ type App struct {
 	environmentCheck       environmentCheck
 	listenerPort           func() int
 	listenerHost           string
-	mobileApp              bool
+	appHost                string // Empty for the standalone service.
 	portChange             func(http.ResponseWriter, *http.Request, RuntimeConfig, string, bool)
 	storageConfigMu        sync.Mutex
 	storageMigrationMu     sync.Mutex
@@ -135,6 +135,8 @@ type App struct {
 	searchProviders        []workerproto.SearchProvider
 	searchConfig           searchSettingsConfig
 }
+
+const iosAppHost = "ios-app"
 
 // A Server process keeps its identity when a full reset replaces its App.
 var processInstanceID = uuid.NewString()
@@ -218,7 +220,9 @@ func Run(portOverride int, startRestart func(port int) (wait func() error, err e
 		app.workspaces.bindActivity(app)
 		app.listenerPort = func() int { return listener.Addr().(*net.TCPAddr).Port }
 		app.listenerHost = listener.Addr().(*net.TCPAddr).IP.String()
-		app.mobileApp = localAddress != ""
+		if localAddress != "" {
+			app.appHost = runtime.GOOS + "-app"
+		}
 		if err := app.start(); err != nil {
 			app.closeContext()
 			app.stopAll()

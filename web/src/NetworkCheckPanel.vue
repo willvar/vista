@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SchemaForm from './SchemaForm.vue'
+import { hostCapabilities } from './state/hostCapabilities'
 import { Alert as VAlert, Button as VButton } from './ui'
 import type { NetworkCheck } from '@vista/client'
 const props = defineProps<{ perform: (target: string, signal: AbortSignal) => Promise<NetworkCheck>; disabled?: boolean; revisionKey?: string | number }>()
@@ -30,6 +31,7 @@ onBeforeUnmount(invalidate)
     <SchemaForm id="network-check" class="network-check-form" v-model="target" :schema="schema" :uischema="uischema" :disabled="busy || disabled" @validity="valid = $event">
       <template #target-after><v-button class="network-check-action" type="button" :loading="busy" :disabled="!valid || disabled" @click="check">{{ t('networkCheck') }}</v-button></template>
     </SchemaForm>
+    <p v-if="hostCapabilities.iosApp">{{ t('iosLocalNetworkHint') }}</p>
     <v-alert v-if="error" type="error" role="alert" :message="error" />
     <v-alert v-if="result" :type="result.ok ? 'success' : 'error'" :role="result.ok ? 'status' : 'alert'"
       :message="result.ok ? t('networkCheckSuccess', { status: result.httpStatus }) : t('networkCheckFailure', { stage: result.stage, error: result.error })" />

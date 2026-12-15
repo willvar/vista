@@ -63,6 +63,9 @@ func (a *App) mcpConfigSnapshotLocked() mcpConfigSnapshot {
 // Each execution retains its configuration versions in the shared MCP host.
 // Saving settings does not change a running execution's snapshot.
 func (a *App) currentMCPServers() []workerproto.MCPServer {
+	if !a.supportsMCP() {
+		return nil
+	}
 	a.mcpMu.Lock()
 	defer a.mcpMu.Unlock()
 	policy, policyErr := a.globalNetworkPolicy()
@@ -110,6 +113,9 @@ func (a *App) mcpSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodPatch && r.Method != http.MethodDelete {
 		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if a.rejectUnsupportedMCP(w) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
@@ -268,6 +274,9 @@ func (a *App) mcpServerAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if a.rejectUnsupportedMCP(w) {
 		return
 	}
 	a.mcpMu.Lock()

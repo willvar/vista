@@ -83,8 +83,16 @@ func (a *App) memorySettingsHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	input := memoryConfig{BackgroundJobsPerSession: a.memorySettings().BackgroundJobsPerSession}
-	if decodeSettingsRequest(r.Body, &input) != nil || !validMemoryConfig(input) {
+	saved := a.memorySettings()
+	input := memoryConfig{BackgroundJobsPerSession: saved.BackgroundJobsPerSession}
+	decodeErr := decodeSettingsRequest(r.Body, &input)
+	if a.appHost == iosAppHost {
+		// These limits do not apply to iOS. Keep the stored configuration
+		// readable by other hosts even when the total budget is reduced.
+		input.WorkerMiB = min(saved.WorkerMiB, input.BudgetMiB)
+		input.BackgroundJobsPerSession = saved.BackgroundJobsPerSession
+	}
+	if decodeErr != nil || !validMemoryConfig(input) {
 		http.Error(w, "budgetMiB: 256–1048576; workerMiB: 128–budgetMiB; concurrentRuns: 1–128; backgroundJobsPerSession: 1–1024", 400)
 		return
 	}

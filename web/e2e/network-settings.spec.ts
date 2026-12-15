@@ -330,7 +330,11 @@ test.describe('network configuration', () => {
     await proxy.click()
     await expect(option('Proxy Q · In use').getByText('In use', { exact: true })).toBeVisible()
     await closeOptions()
-    await save.click()
+    const [cleared] = await Promise.all([
+      page.waitForResponse(response => response.url() === `${vista.origin}/api/network-config` && response.request().method() === 'PUT'),
+      save.click(),
+    ])
+    expect(cleared.ok()).toBe(true)
     await expect(save).toBeDisabled()
     expect((await vista.api('/network-config')).config.globalProxy).toBe('')
     await proxy.click()
