@@ -2520,10 +2520,13 @@ test('child labels and stop controls stay above their steps, with full assignmen
   await expect(trace.locator('[data-step-key="tool/main/read-main"] .trace-agent-role')).toHaveCount(0)
   const expectOwnerAbove = async (label: Locator, stop: Locator, content: Locator) => {
     await expect.poll(async () => {
-      const [badge, button, body] = await Promise.all([label.boundingBox(), stop.boundingBox(), content.boundingBox()])
-      return !!badge && !!button && !!body && badge.x < button.x && Math.abs(badge.y + badge.height / 2 - button.y - button.height / 2) < 2
+      const [badge, button, body, icon] = await Promise.all([
+        label.boundingBox(), stop.boundingBox(), content.boundingBox(), content.locator('.ui-thought-chain-node-icon').boundingBox(),
+      ])
+      return !!badge && !!button && !!body && !!icon && Math.abs(badge.x - icon.x) < 1
+        && badge.x < button.x && Math.abs(badge.y + badge.height / 2 - button.y - button.height / 2) < 2
         && Math.max(badge.y + badge.height, button.y + button.height) <= body.y + 1
-    }, { message: 'The badge and stop button share a line above the step' }).toBe(true)
+    }, { message: 'The badge aligns with the status icon and shares a line with the stop button above the step' }).toBe(true)
   }
   const identities = [
     { id: 'child-a', number: 1, parent: 'Main session' },

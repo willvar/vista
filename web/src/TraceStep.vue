@@ -99,7 +99,7 @@ function toggle() { if (collapsible.value) emit('expand', !props.expanded) }
 <style scoped>
 .trace-reasoning{margin:.35rem 0 .85rem;color:var(--muted);font-size:15px;line-height:1.7}
 .trace-reasoning :deep(strong){font-weight:500}
-.trace-step-owner{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .4rem;min-width:0;padding-inline-start:24px}
+.trace-step-owner{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .4rem;min-width:0}
 .trace-step-head{display:flex;align-items:baseline;gap:.4rem;min-width:0}
 .trace-step-head>.ui-thought-chain-node-header{flex:1;min-width:0}
 .trace-step-actions{display:flex;gap:.35rem;align-items:center;align-self:center;flex:none}
