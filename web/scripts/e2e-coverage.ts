@@ -80,6 +80,7 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/(?:App|WorkspaceMenu|WorkspaceManager)\.vue$/, ['sidebar']],
   [/^web\/src\/(?:SessionSortMenu\.vue|composables\/useSidebarSessions\.ts)$|^sdk\/src\/sessionPages\.ts$/, ['sessions', 'sidebar']],
   [/^internal\/server\/(?:workspaces|workspace_delete)\.go$|^web\/src\/(?:Workspace(?:Menu|Manager)\.vue|client\/workspaceScope\.|ui\/workspaceIcons\.ts)/, ['sessions', 'models', 'about', 'navigation']],
+  [/^web\/src\/client\/conversationLinks\./, ['sessions']],
   [/^internal\/store\/(?:branches|branch_history|branch_workspace)\.go$|^internal\/server\/revert\.go$|^web\/src\/state\/conversationBranches\.ts$/, ['conversation', 'sessions']],
   [/^internal\/namesort\//, ['sessions', 'models']],
   [/^internal\/(?:store|server)\/session_title\.go$|^web\/src\/composables\/usePresentation\.ts$/, ['conversation', 'sessions']],

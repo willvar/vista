@@ -80,7 +80,7 @@ function toggle() { if (collapsible.value) emit('expand', !props.expanded) }
           <small v-if="loading" class="trace-step-loading" role="status">{{ t('traceStepLoading') }}</small>
           <div v-if="failure" class="trace-step-error"><small role="alert">{{ t('traceStepUnavailable') }}</small><Button @click="emit('retry', item)">{{ t('retry') }}</Button></div>
           <ToolOutput v-if="item.kind === 'tool'" />
-          <a v-else-if="item.kind === 'source'" :href="item.body" target="_blank" rel="noopener noreferrer">{{ item.body }}</a>
+          <a v-else-if="item.kind === 'source'" class="trace-source-link" :href="item.body" target="_blank" rel="noopener noreferrer">{{ item.body }}</a>
           <div v-else-if="item.kind === 'text' || item.markdown" class="markdown" v-html="markdown"></div>
           <template v-else>
             <ol v-if="item.retryReasons?.length" class="trace-retry-reasons">

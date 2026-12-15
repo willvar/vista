@@ -49,6 +49,69 @@ test('a direct conversation opens while its workspace list is held', { tag: '@re
   } finally { held.release() }
 })
 
+test.describe('conversation links in replies', () => {
+  test.use({ replyWithPrompt: true })
+
+  test('a same-service conversation link reuses the workspace and preserves the draft', { tag: '@responsive' }, async ({ page, context, vista, hasTouch }) => {
+    const archive = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Linked archive' }) })
+    const target = `/sessions/${archive.id}`
+    await vista.api(`${target}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Previously saved reply' }) })
+    await expect.poll(async () => {
+      const { session } = await vista.api(`${target}/checkpoint`)
+      return !session.executing && !!session.latestReplySequence
+    }).toBe(true)
+    await vista.api(`${target}/close`, { method: 'POST' })
+    const entry = `${vista.origin}${target}?history=1`
+    const source = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Link source' }) })
+    const path = `/sessions/${source.id}`
+    await vista.api(`${path}/messages`, { method: 'POST', body: JSON.stringify({
+      content: `[Read saved history](${entry})`,
+    }) })
+    await page.goto(vista.origin + path)
+    const link = page.locator('.messages article.assistant .markdown').getByRole('link', { name: 'Read saved history' })
+    const draft = page.locator('.sender-card textarea')
+    await expect(link).toBeVisible()
+    await draft.fill('Keep this source draft')
+    await expect.poll(async () => (await vista.api(`/drafts/${source.id}`)).text).toBe('Keep this source draft')
+
+    const openedAt = await page.evaluate(() => performance.timeOrigin)
+    const documentRequests: string[] = [], snapshots: string[] = []
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (request.resourceType() === 'document') documentRequests.push(url.pathname)
+      if (url.pathname === `/api${target}/snapshot`) snapshots.push(request.method())
+    })
+    const pagesBefore = context.pages().length
+    await link.click()
+    await expect(page).toHaveURL(entry)
+    await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
+    await expect(page.locator('.messages article.assistant .markdown')).toHaveText('Mock reply: Previously saved reply')
+    await expect(page.locator('.messages article.assistant .markdown')).toBeInViewport()
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(openedAt)
+    expect(context.pages()).toHaveLength(pagesBefore)
+    expect(documentRequests).toEqual([])
+    expect(snapshots).toEqual(['GET'])
+    expect((await vista.api(`${target}/checkpoint`)).session.open).toBe(false)
+
+    await page.goBack()
+    await expect(page).toHaveURL(vista.origin + path)
+    await expect(draft).toHaveValue('Keep this source draft')
+    if (!hasTouch) {
+      const [tab] = await Promise.all([
+        context.waitForEvent('page'),
+        link.click({ modifiers: ['ControlOrMeta'] }),
+      ])
+      try {
+        await expect(tab).toHaveURL(entry)
+        await expect(page).toHaveURL(vista.origin + path)
+      } finally { await tab.close() }
+    }
+    await page.goForward()
+    await expect(page).toHaveURL(entry)
+    await expect(page.locator('.messages article.assistant .markdown')).toHaveText('Mock reply: Previously saved reply')
+  })
+})
+
 test('switching sessions ignores a delayed history response and keeps the new draft', { tag: '@smoke' }, async ({ page, vista }) => {
   const first = await vista.api('/sessions', { method: 'POST', body: '{}' })
   const second = await vista.api('/sessions', { method: 'POST', body: '{}' })

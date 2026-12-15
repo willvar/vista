@@ -8,6 +8,7 @@ import App from './App.vue'
 import AppProvider from './AppProvider.vue'
 import DesktopTitlebar from './DesktopTitlebar.vue'
 import { workspaceHome, workspaceIdPattern, routeWorkspaceId } from './client/workspaceScope'
+import { installConversationLinks } from './client/conversationLinks'
 import MessageFilePreview from './MessageFilePreview.vue'
 import ConversationPage from './pages/ConversationPage.vue'
 import { i18n, initializeLanguage } from './i18n'
@@ -56,7 +57,10 @@ router.beforeEach(to => !(to.params.workspacePrefix || to.params.workspaceId) ||
 installAssetRecovery(router)
 const Root = { render: () => h(AppProvider, null, { default: () => [h(DesktopTitlebar), h(RouterView), h(MessageFilePreview)] }) }
 initializeLanguage().then(async () => {
-  createApp(Root).use(router).use(i18n).mount('#app')
+  const root = document.getElementById('app')!
+  const app = createApp(Root).use(router).use(i18n)
+  app.onUnmount(installConversationLinks(router, root))
+  app.mount(root)
   await router.isReady()
   await nextTick()
   // Signal that the workspace shell can draw. Background data can still be loading.
