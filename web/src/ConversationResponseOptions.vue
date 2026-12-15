@@ -4,12 +4,11 @@ import { useI18n } from 'vue-i18n'
 import { IconAdjustmentsHorizontal } from '@tabler/icons-vue'
 import { Button as VButton, Popover as VPopover, Select as VSelect } from './ui'
 import { useWorkspace } from './composables/useWorkspace'
-import { displayModelName } from './composables/usePresentation'
 import { visibleModels } from './state/modelVisibility'
 
 const { t } = useI18n({ useScope: 'global' })
 const { conversation, busy, senderDisabled, route, mobileSessionsOpen, modelCatalog, modelChoices, modelsReady } = useWorkspace()
-const { selectedModel, selectedModelInfo, selectedReasoning, reasoningChoices, selectedProcessingTier, processingTiers, chooseProcessingTier,
+const { selectedModel, selectedReasoning, reasoningChoices, selectedProcessingTier, processingTiers, chooseProcessingTier,
   modelOverrideKey, chooseModelOverride, canChooseModel, pendingModelLocked, agentWorking } = conversation
 const open = ref(false)
 const modelID = useId()
@@ -17,7 +16,8 @@ const modelHintID = useId()
 const effortID = useId()
 const tierID = useId()
 const hintID = useId()
-const badgeID = useId()
+const overrideDescription = computed(() => modelOverrideKey.value || selectedReasoning.value || selectedProcessingTier.value
+  ? t('responseOptionsCustomized') : undefined)
 const hasReasoningChoices = computed(() => reasoningChoices.value.length > 1)
 const hasProcessingTier = computed(() => !!(processingTiers.value.length || selectedProcessingTier.value))
 // Group and label models only when the popover mounts its options.
@@ -28,7 +28,6 @@ const modelOptions = computed(() => [
   { value: '', label: t('followDefaultModel') }, ...modelChoices.value,
   ...(modelOverrideKey.value && !selectedModel.value ? [{ value: modelOverrideKey.value, label: t('modelUnavailable'), disabled: true }] : []),
 ])
-const modelName = computed(() => modelOverrideKey.value && selectedModelInfo.value ? displayModelName(selectedModelInfo.value) : '')
 const modelHint = computed(() => pendingModelLocked.value ? t('modelSelectionPendingInputs') : agentWorking.value ? t('modelSelectionNextRun') : '')
 const tierIsAvailable = computed(() => processingTiers.value.includes(selectedProcessingTier.value))
 const effortOptions = computed(() => [
@@ -40,8 +39,6 @@ const tierOptions = computed(() => [{ value: '', label: t('default') },
   ...processingTiers.value.map(value => ({ value, label: t(`processingTier_${value}`) })),
   ...(selectedProcessingTier.value && !tierIsAvailable.value
     ? [{ value: selectedProcessingTier.value, label: t('processingTierUnavailable'), disabled: true }] : [])])
-const tierBadge = computed(() => tierIsAvailable.value && selectedProcessingTier.value && selectedProcessingTier.value !== 'standard'
-  ? t(`processingTier_${selectedProcessingTier.value}`) : '')
 watch([() => route.fullPath, mobileSessionsOpen, hasResponseOptions], () => { open.value = false })
 </script>
 
@@ -81,19 +78,18 @@ watch([() => route.fullPath, mobileSessionsOpen, hasResponseOptions], () => { op
         </p>
       </div>
     </template>
-    <v-button variant="text" class="icon-button header-status-trigger response-options-trigger" :class="{ 'has-label': modelName || tierBadge }"
-      :aria-label="t('responseOptions')" :aria-describedby="tierBadge ? badgeID : undefined" :title="modelName || t('responseOptions')">
+    <v-button variant="text" class="icon-button header-status-trigger response-options-trigger"
+      :aria-label="t('responseOptions')" :aria-description="overrideDescription"
+      :title="overrideDescription ? `${t('responseOptions')} · ${overrideDescription}` : t('responseOptions')">
       <IconAdjustmentsHorizontal aria-hidden="true" />
-      <span v-if="modelName" class="response-options-model-name" aria-hidden="true">{{ modelName }}</span>
-      <span v-if="tierBadge" :id="badgeID" class="response-options-badge" :title="tierBadge">{{ tierBadge }}</span>
+      <span v-if="overrideDescription" class="response-options-override-dot" aria-hidden="true" />
     </v-button>
   </v-popover>
 </template>
 
 <style scoped>
-.response-options-trigger.ui-btn.has-label{width:auto;min-width:0;gap:.25rem;padding-inline:.35rem}
-.response-options-model-name{max-inline-size:clamp(4rem,16vw,10rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.75rem}
-.response-options-badge{max-inline-size:6rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent);font-size:.75rem}
+.response-options-trigger{position:relative}
+.response-options-override-dot{position:absolute;inset-block-start:4px;inset-inline-end:4px;width:6px;height:6px;border-radius:50%;background:color-mix(in srgb,var(--muted),var(--accent) 42%);box-shadow:0 0 0 1px var(--surface);pointer-events:none}
 .response-options-panel{display:grid;gap:.55rem}
 .response-options-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:.65rem}
 .response-options-row label{overflow-wrap:anywhere}

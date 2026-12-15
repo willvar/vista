@@ -1206,6 +1206,7 @@ export default {
   "modelSelectionPendingInputs": "モデルを切り替える前に、保留中の入力を処理するか削除してください。",
   "modelSelectionNextRun": "次回の実行から適用されます。実行中のモデルは変わりません。",
   "responseOptions": "回答オプション",
+  "responseOptionsCustomized": "カスタマイズ済み",
   "processingTierLabel": "処理ティア",
   "providerTierDefault": "サービスの既定値",
   "processingTierUnavailable": "ティアを利用できません",

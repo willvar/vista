@@ -1206,6 +1206,7 @@ export default {
   "modelSelectionPendingInputs": "Обработайте или удалите ожидающие сообщения перед сменой модели.",
   "modelSelectionNextRun": "Применяется со следующего запуска. Текущий запуск сохраняет свою модель.",
   "responseOptions": "Параметры ответа",
+  "responseOptionsCustomized": "Настроено вручную",
   "processingTierLabel": "Режим обработки",
   "providerTierDefault": "По умолчанию у поставщика",
   "processingTierUnavailable": "Режим недоступен",

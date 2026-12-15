@@ -223,7 +223,8 @@ test('disabling a connection replaces the default, clears session overrides and 
     const session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ modelOverrideKey: override.key }) })
     await conversation.goto(`${vista.origin}/sessions/${session.id}`)
     const responseOptions = conversation.getByRole('button', { name: 'Response options', exact: true })
-    await expect(responseOptions).toHaveText('Private Beta')
+    const indicator = responseOptions.locator('.response-options-override-dot')
+    await expect(indicator).toBeVisible()
     await page.bringToFront()
 
     const writes: { method: string; body: unknown }[] = []
@@ -270,7 +271,7 @@ test('disabling a connection replaces the default, clears session overrides and 
     await expect(row.getByRole('button', { name: 'Usage statistics', exact: true })).toBeVisible()
     await expect(remaining).toBeChecked()
     await expect(picker).toHaveValue(fallbackLabel)
-    await expect(responseOptions).toHaveText('')
+    await expect(indicator).toHaveCount(0)
     await expect(conversation.getByRole('textbox', { name: 'Send a message', exact: true })).toBeEnabled()
     expect(writes).toEqual([{ method: 'PATCH', body: { key, disabled: true, revision: impact.settingsRevision, expectedReplacement: fallback.key, expectedClearsDefault: false } }])
     expect((await vista.api('/model-config')).default).toBe(fallback.key)
@@ -285,7 +286,7 @@ test('disabling a connection replaces the default, clears session overrides and 
     await page.bringToFront()
     await expect(toggle).not.toBeChecked()
     await expect(picker).toHaveValue(fallbackLabel)
-    await expect(responseOptions).toHaveText('')
+    await expect(indicator).toHaveCount(0)
     const previousPreviews = previews.length
     await toggle.click()
     await expect(toggle).toBeChecked()

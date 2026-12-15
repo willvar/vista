@@ -1206,6 +1206,7 @@ export default {
   "modelSelectionPendingInputs": "Procesa o elimina las entradas pendientes antes de cambiar de modelo.",
   "modelSelectionNextRun": "Se aplica a partir de la próxima ejecución. La actual conserva su modelo.",
   "responseOptions": "Opciones de respuesta",
+  "responseOptionsCustomized": "Personalizadas",
   "processingTierLabel": "Nivel de procesamiento",
   "providerTierDefault": "Predeterminado del proveedor",
   "processingTierUnavailable": "Nivel no disponible",

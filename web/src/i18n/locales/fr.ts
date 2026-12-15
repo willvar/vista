@@ -1206,6 +1206,7 @@ export default {
   "modelSelectionPendingInputs": "Traitez ou supprimez les entrées en attente avant de changer de modèle.",
   "modelSelectionNextRun": "S’applique à la prochaine exécution. L’exécution en cours garde son modèle.",
   "responseOptions": "Options de réponse",
+  "responseOptionsCustomized": "Personnalisées",
   "processingTierLabel": "Niveau de traitement",
   "providerTierDefault": "Défaut du fournisseur",
   "processingTierUnavailable": "Niveau indisponible",

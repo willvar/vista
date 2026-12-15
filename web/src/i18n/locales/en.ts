@@ -1203,6 +1203,7 @@ export default {
   "modelSelectionPendingInputs": "Finish or remove pending inputs before changing the model.",
   "modelSelectionNextRun": "Applies to the next run. The current run keeps its model.",
   "responseOptions": "Response options",
+  "responseOptionsCustomized": "Customized",
   "processingTierLabel": "Processing tier",
   "providerTierDefault": "Provider default",
   "processingTierUnavailable": "Tier unavailable",

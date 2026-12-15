@@ -1206,6 +1206,7 @@ export default {
   "modelSelectionPendingInputs": "请先处理或移除待发送输入，再切换模型。",
   "modelSelectionNextRun": "从下次执行起生效；当前执行继续使用原模型。",
   "responseOptions": "回答选项",
+  "responseOptionsCustomized": "已自定义",
   "processingTierLabel": "处理档位",
   "providerTierDefault": "跟随服务商",
   "processingTierUnavailable": "档位不可用",

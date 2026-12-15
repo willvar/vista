@@ -1206,6 +1206,7 @@ export default {
   "modelSelectionPendingInputs": "Verarbeiten oder entfernen Sie ausstehende Eingaben, bevor Sie das Modell wechseln.",
   "modelSelectionNextRun": "Gilt ab der nächsten Ausführung. Die aktuelle behält ihr Modell.",
   "responseOptions": "Antwortoptionen",
+  "responseOptionsCustomized": "Angepasst",
   "processingTierLabel": "Verarbeitungsstufe",
   "providerTierDefault": "Anbieterstandard",
   "processingTierUnavailable": "Stufe nicht verfügbar",

@@ -1206,6 +1206,7 @@ export default {
   "modelSelectionPendingInputs": "모델을 바꾸기 전에 대기 중인 입력을 처리하거나 삭제하세요.",
   "modelSelectionNextRun": "다음 실행부터 적용됩니다. 현재 실행의 모델은 바뀌지 않습니다.",
   "responseOptions": "응답 옵션",
+  "responseOptionsCustomized": "사용자 설정",
   "processingTierLabel": "처리 등급",
   "providerTierDefault": "서비스 기본값",
   "processingTierUnavailable": "사용할 수 없는 등급",
