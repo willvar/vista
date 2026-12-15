@@ -81,9 +81,9 @@ test('model defaults update following conversations without replacing independen
     await expect(setting).toHaveValue(label)
   }
   await trigger.click()
-  await expect(effort).toHaveValue(/^Follow default/)
+  await expect(effort).toHaveValue('Follow default')
   await chooseDefault('High')
-  await expect(effort).toHaveAccessibleDescription('High')
+  await expect(effort).toHaveValue('Follow default')
   await effort.click()
   await page.getByRole('option', { name: 'Low', exact: true }).click()
   const selection = async () => (await vista.api(`/sessions/${chat.id}/checkpoint`)).session.manualReasoningEffort
@@ -97,7 +97,7 @@ test('model defaults update following conversations without replacing independen
   await page.reload()
   await trigger.click()
   await expect(effort).toHaveValue('Follow default')
-  await expect(effort).toHaveAccessibleDescription('Max')
+  await expect(page.getByRole('dialog', { name: 'Response options', exact: true }).getByText('Max', { exact: true })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await page.locator('.sender-card textarea').fill('Follow the model default')
   await page.getByRole('button', { name: 'Send', exact: true }).click()

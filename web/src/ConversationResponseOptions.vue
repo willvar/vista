@@ -15,7 +15,6 @@ const open = ref(false)
 const modelID = useId()
 const modelHintID = useId()
 const effortID = useId()
-const effortHintID = useId()
 const tierID = useId()
 const hintID = useId()
 const badgeID = useId()
@@ -32,7 +31,6 @@ const modelOptions = computed(() => [
 const modelName = computed(() => modelOverrideKey.value && selectedModelInfo.value ? displayModelName(selectedModelInfo.value) : '')
 const modelHint = computed(() => pendingModelLocked.value ? t('modelSelectionPendingInputs') : agentWorking.value ? t('modelSelectionNextRun') : '')
 const tierIsAvailable = computed(() => processingTiers.value.includes(selectedProcessingTier.value))
-const defaultEffort = computed(() => reasoningChoices.value.find(option => option.value === selectedModelInfo.value?.defaultReasoningEffort))
 const effortOptions = computed(() => [
   { value: '', label: t('followDefaultModel') },
   ...reasoningChoices.value.filter(option => option.value === 'none'),
@@ -64,12 +62,9 @@ watch([() => route.fullPath, mobileSessionsOpen, hasResponseOptions], () => { op
           <p v-if="modelHint" :id="modelHintID">{{ modelHint }}</p>
         </div>
         <div v-if="hasReasoningChoices" class="response-options-row">
-          <div>
-            <label :for="effortID">{{ t('reasoningEffort') }}</label>
-            <small v-if="!selectedReasoning && defaultEffort" :id="effortHintID">{{ defaultEffort.label }}</small>
-          </div>
+          <label :for="effortID">{{ t('reasoningEffort') }}</label>
           <v-select :id="effortID" :value="selectedReasoning" :options="effortOptions" wide-dropdown
-            :aria-label="t('reasoningEffort')" :aria-describedby="!selectedReasoning && defaultEffort ? effortHintID : undefined"
+            :aria-label="t('reasoningEffort')"
             :disabled="senderDisabled || busy"
             @update:value="selectedReasoning = String($event ?? '')" />
         </div>
@@ -101,8 +96,7 @@ watch([() => route.fullPath, mobileSessionsOpen, hasResponseOptions], () => { op
 .response-options-badge{max-inline-size:6rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent);font-size:.75rem}
 .response-options-panel{display:grid;gap:.55rem}
 .response-options-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:.65rem}
-.response-options-row label,.response-options-row small{overflow-wrap:anywhere}
-.response-options-row small{display:block;color:var(--muted)}
+.response-options-row label{overflow-wrap:anywhere}
 .response-options-row .ui-select{width:100%}
 .response-options-cost,.response-options-model p{margin:.35rem 0 0;color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
 </style>
