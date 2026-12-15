@@ -2,7 +2,7 @@
 import GenerationCard from '../GenerationCard.vue'
 import { generationCards, type GenerationCard as GenerationResult } from '../state/generationCards'
 import { markdownResourceImages } from '../ui/markdown'
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Empty as VEmpty, Alert as VAlert, Button as VButton, Modal as VModal, Spin as VSpin } from '../ui'
 import { IconMenu2, IconArrowBarDown, IconPencil, IconSubtask } from '@tabler/icons-vue'
@@ -23,8 +23,6 @@ import { useReplyImageNames } from '../composables/useReplyImageNames'
 import RunTrace from '../RunTrace.vue'
 import RenderGuard from '../RenderGuard.vue'
 import MessageMarkdown from '../MessageMarkdown.vue'
-import RunToolOutput from '../RunToolOutput.vue'
-import BackgroundProcesses from '../BackgroundProcesses.vue'
 import { continuationFooters, conversationTimeline, recentSentMessage, type TimelineLayout, type TimelineEntry, type TraceTimelineEntry } from '../state/conversationTimeline'
 import { createRunTraceView, type RunTraceViewState } from '../state/runTraceView'
 import { displayOutputKey, needsFullDisplayText, needsFullMessageText, jobActive } from '@vista/client'
@@ -168,7 +166,26 @@ function runModelName(message: Message) {
   return historicalModelLabel(messageModelIdentity(message, modelByRun.value))
 }
 const messageList = ref<HTMLElement | null>(null)
-const processes = ref<InstanceType<typeof BackgroundProcesses> | null>(null)
+const RunToolOutput = defineAsyncComponent(() => import('../RunToolOutput.vue'))
+type ProcessDialog = typeof import('../BackgroundProcesses.vue').default
+const processDialog = shallowRef<ProcessDialog>()
+const processes = ref<InstanceType<ProcessDialog> | null>(null)
+async function openProcesses(id?: string) {
+  const session = selected.value?.id
+  if (!session) return
+  const revision = viewRevision.value
+  const current = () => selected.value?.id === session && viewRevision.value === revision
+  try {
+    if (!processes.value) {
+      const { default: dialog } = await import('../BackgroundProcesses.vue')
+      if (!current()) return
+      processDialog.value = dialog
+      await nextTick()
+    }
+    if (current()) processes.value?.open(id)
+  } catch (cause) { if (current()) renderFailure(cause) }
+}
+watch(() => selected.value?.id, () => { processDialog.value = undefined })
 const paused = ref(false)
 const requestedTraces = shallowRef(new Set<string>())
 const openingIndexes = ref(true)
@@ -246,9 +263,17 @@ function rowReady(row: TimelineEntry) {
   return (tracesByRun.value.get(row.message?.runId || row.generation?.runId || '') || []).every(key => settledTraces.value.has(key))
 }
 const openingReady = ref(false)
+const openingReply = computed(() => {
+  const session = selected.value
+  const sequence = session?.latestReplySequence || 0
+  if (!sequence || sequence <= (session?.readSequence || 0) || hasNewer.value) return
+  // A later user turn still takes precedence over the earlier reply.
+  if (history.items.value.some(item => item.role === 'user' && item.sequence > sequence)) return
+  return history.items.value.find(item => item.sequence === sequence && item.role === 'assistant' && !item.progress && !item.contextSummary)?.displayKey
+})
 const seededTraces = computed(() => new Set(availableTraces.value.filter(source => openingEvents.value.has(source.segment.runId)).map(source => source.segment.key)))
 const scrolling = useConversationScroll({ element: messageList, rows: timeline, session: () => selected.value?.id,
-  prepared: history.prepared, openingReady, readableSavedReply, rowReady,
+  prepared: history.prepared, openingReady, readableSavedReply, rowReady, openingReply: () => openingReply.value,
   seedRow: row => !agentWorking.value && (row.trace ? seededTraces.value.has(row.trace) : openingEvents.value.has(row.message?.runId || row.generation?.runId || '')),
   missing: history.missing, paused, earlier: history.earlier, viewportBudget: true })
 const { showJumpToLatest } = scrolling
@@ -497,7 +522,7 @@ onUnmounted(() => {
           <WorkerStatus v-if="debugMode && selected.open" :key="selected.id" :memory="selectedWorkerMemory" :available="workerAvailable(selected.id)" />
           <ContextCompaction :key="selected.id" :usage="contextUsage" :disabled="!canCompact || !workerAvailable(selected.id)" @inspect="inspectContextUsage" @compact="compactSession" />
           <v-button v-if="jobs.length" variant="text" class="icon-button header-status-trigger background-processes-trigger"
-            :aria-label="t('backgroundProcessCount', { count: runningJobs })" :title="t('backgroundProcessCount', { count: runningJobs })" @click="processes?.open()">
+            :aria-label="t('backgroundProcessCount', { count: runningJobs })" :title="t('backgroundProcessCount', { count: runningJobs })" @click="openProcesses()">
             <IconSubtask aria-hidden="true" /><span class="background-processes-count">{{ runningJobs }}</span></v-button>
           <ConversationResponseOptions :key="selected.id" />
         </div>
@@ -549,7 +574,7 @@ onUnmounted(() => {
                 :run-id="source.segment.runId"
                 :all-artifacts="artifacts"
                 :all-jobs="jobs"
-                @open-job="id => processes?.open(id)"
+                @open-job="openProcesses"
               />
             </template>
 
@@ -578,7 +603,7 @@ onUnmounted(() => {
         </div>
         <MessageQuoteSelection :root="messageList" :session-id="selected.id" :disabled="busy || !selected.open || route.name !== 'session' || mobileSessionsOpen" @quote="workspace.conversation.quoteSelection" />
         <PendingInputs :items="pendingInputs" :paused="inputQueuePaused" :busy="pendingBusy" :mutate="mutateInput" @resume="resumeInputs" />
-        <ConversationSender @send="prepareForSend" @locate-quote="locateQuote">
+        <ConversationSender v-if="selected.open" @send="prepareForSend" @locate-quote="locateQuote">
           <template v-if="showExecution" #execution>
             <ConversationExecution :key="selected.id" :status="agentStatus" :clock="executionClock" :compacting="compacting" :manual="manualCompacting || compactionRequestPending" :compaction="compactionResult || (compacting ? compaction : null)" />
           </template>
@@ -611,7 +636,7 @@ onUnmounted(() => {
         </template>
       </v-modal>
 
-      <BackgroundProcesses v-if="selected" :key="selected.id" ref="processes" :session-id="selected.id" :jobs="jobs" />
+      <component :is="processDialog" v-if="selected && processDialog" :key="selected.id" ref="processes" :session-id="selected.id" :jobs="jobs" />
       <v-modal :open="!!withdrawTarget" centered :width="480" :title="t('withdrawMessageTitle')" :confirm-loading="busy" :ok-text="t('withdrawMessage')" :cancel-text="t('cancel')" :mask-closable="!busy" :closable="!busy" :keyboard="!busy" :cancel-button-props="{ disabled: busy }" @cancel="withdrawTarget = null" @ok="confirmWithdrawal">
         <p>{{ t(withdrawTarget?.preview.branching === false ? 'withdrawMessageInPlaceBody' : 'withdrawMessageBody') }}</p>
         <p class="rollback-scope">{{ t('rollbackFilesRetained') }}</p>

@@ -14,6 +14,7 @@ export function useConversationScroll(options: {
   prepared: Ref<boolean>
   openingReady?: Ref<boolean>
   seedRow?: (row: TimelineEntry) => boolean
+  openingReply?: () => string | undefined
   readableSavedReply?: (row: TimelineEntry) => boolean
   rowReady?: (row: TimelineEntry) => boolean
   missing: Ref<Set<string>>
@@ -867,6 +868,13 @@ export function useConversationScroll(options: {
     const current = presenting = generation
     await nextTick()
     if (current !== generation) return
+    const reply = options.openingReply?.()
+    // Reuse the reader's destination path without requesting earlier history.
+    if (reply && !location.value && following.value && !input && !paused.value && !jumpPhase.value
+      && reply !== available.value.at(-1)?.key && knownOrder.value.has(reply)) {
+      const signal = beginLocation(true)
+      if (!revealLocation(signal, reply, () => {})) restoreLocation(signal)
+    }
     // A source can be clicked before the initial history has been presented.
     follow('auto', true)
     await frame()

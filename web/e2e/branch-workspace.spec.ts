@@ -184,7 +184,7 @@ test('closing and deleting a conversation apply once to every branch', { tag: '@
     await expect(row).toHaveCount(0)
     await expect(page).toHaveURL(vista.origin + '/')
     for (const id of ids) expect((await checkpoint(id)).session).toMatchObject({ open: false, executing: false })
-    await expect(observe.locator('.sender-card textarea')).toBeDisabled()
+    await expect(observe.locator('.sender-card')).toHaveCount(0)
     await expect(observe.locator('article.user')).toContainText('A branch with live work')
     expect((await vista.api('/status')).workerMetrics.every((worker: { sessionId: string }) => !ids.includes(worker.sessionId))).toBe(true)
   } finally { release() }

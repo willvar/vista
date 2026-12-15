@@ -173,7 +173,7 @@ test('reopening a conversation closed by another client restores delivery and pr
   await page.locator('.sender-card textarea').fill('Keep this draft while closed')
   await vista.api(`/sessions/${id}/close`, { method: 'POST' })
   await page.evaluate(() => window.dispatchEvent(new Event('online')))
-  await expect(page.locator('.sender-card textarea')).toBeDisabled()
+  await expect(page.locator('.sender-card')).toHaveCount(0)
   const closedStreams = await page.evaluate(() => (window as any).__conversationDelivery.streams)
   await expect(page.locator('.conversation-sync-notice')).toHaveCount(0)
   await vista.api(`/sessions/${id}/open`, { method: 'POST' })

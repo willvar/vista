@@ -87,6 +87,7 @@ test.describe('conversation links in replies', () => {
     await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
     await expect(page.locator('.messages article.assistant .markdown')).toHaveText('Mock reply: Previously saved reply')
     await expect(page.locator('.messages article.assistant .markdown')).toBeInViewport()
+    await expect(page.locator('.sender-card')).toHaveCount(0)
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(openedAt)
     expect(context.pages()).toHaveLength(pagesBefore)
     expect(documentRequests).toEqual([])

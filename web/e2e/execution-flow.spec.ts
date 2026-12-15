@@ -1317,6 +1317,23 @@ test('a short opening seed fills a tall viewport from saved history without scro
   expect(fixture.unexpected).toEqual([])
 })
 
+test('opening shows an unread reply before a long execution tail and acknowledges it', { tag: '@responsive' }, async ({ page, mockOrigin }) => {
+  const runId = 'unread-with-tail', createdAt = '2026-01-01T12:00:00Z'
+  const reply: Message = { id: 'first-reply', runId, role: 'assistant', sequence: 2, content: 'Saved reply before more steps.', createdAt }
+  const source: StreamEvent[] = [
+    { sequence: 1, kind: 'run_started', data: { runId, runtime: true }, createdAt },
+    { sequence: 2, kind: 'message', data: reply, createdAt },
+  ]
+  for (let i = 3; i <= 42; i++) source.push({ sequence: i, kind: 'tool', createdAt,
+    data: { runId, status: 'succeeded', tool: { callId: `step-${i}`, name: 'read_file', summary: `Step ${i}` }, content: '{}' } })
+  const fixture = await mockExecution(page, mockOrigin, source, { messages: [reply] })
+  await expect(page.locator('[data-reply-sequence="2"] .markdown')).toBeInViewport()
+  await expect.poll(() => fixture.session.readSequence).toBe(reply.sequence)
+  await page.getByRole('button', { name: 'Jump to latest', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Read file: Step 42', exact: true })).toBeInViewport()
+  expect(fixture.unexpected).toEqual([])
+})
+
 test('long chronological execution uses native rows and loads full outputs only on request', async ({ page, mockOrigin }, testInfo) => {
   // Includes travelling from the tail to the beginning of a 500-step run.
   test.setTimeout(180_000)
@@ -3255,6 +3272,11 @@ test('background process monitor reads bounded live ranges and leaves trace as a
   events.push({ sequence: 3, kind: 'tool', createdAt: '2026-01-01T12:00:03Z', data: { runId, turn: 1, taskId: 'main', status: 'started', tool, content: '' } })
   events.push({ sequence: 4, kind: 'tool', createdAt: '2026-01-01T12:00:04Z', data: { runId, turn: 1, taskId: 'main', status: 'succeeded', tool, content: JSON.stringify({ jobId: job.id, status: 'running', requiredForRun: true }) } })
   const outputPath = `/sessions/execution-session/jobs/${job.id}/output`
+  const detailChunks: string[] = []
+  page.on('request', request => {
+    const match = new URL(request.url()).pathname.match(/\/assets\/(BackgroundProcesses|RunToolOutput)-[^/]+\.js$/)
+    if (match) detailChunks.push(match[1]!)
+  })
   const fixture = await mockExecution(page, mockOrigin, events, { jobs: [job], outputContents: { [outputPath]: initial } })
   const trace = page.locator(`.run-trace[data-run-id="${runId}"]`)
   const execution = page.locator('.sender-card .conversation-execution')
@@ -3267,11 +3289,13 @@ test('background process monitor reads bounded live ranges and leaves trace as a
   await expect(execution).toContainText('Waiting for model response')
   fixture.append('model_result', { turn: 2, taskId: 'main', modelResult: { provider: 'openai-chat', id: 'gpt-6-astra', finishReason: 'stop' } })
   expect(fixture.outputReads).toEqual([])
+  expect(detailChunks).toEqual([])
   // The independent entry works without opening the execution trace.
   await page.getByRole('button', { name: 'Background processes 1', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Background processes', exact: true })
   const output = dialog.locator('.process-output-viewport')
   await expect(output).toContainText('Running job ending')
+  expect(detailChunks).toEqual(['BackgroundProcesses'])
   await expect(dialog).toContainText('Expires')
   const updated = initial + '\nLive update ending — 新输出 🙂.\n'
   fixture.outputContents.set(outputPath, updated)
@@ -3285,6 +3309,7 @@ test('background process monitor reads bounded live ranges and leaves trace as a
   expect(fixture.outputReads).toHaveLength(closedReads)
   await readFull(nodeTitle(trace, runId, 'tool/main/live-command'))
   await expect(trace.getByRole('button', { name: 'View process', exact: true })).toBeVisible()
+  expect(detailChunks).toEqual(['BackgroundProcesses', 'RunToolOutput'])
   await expect(trace.locator('pre.trace-output')).toHaveCount(0)
   await expect(trace.getByRole('button', { name: 'Stop process' })).toHaveCount(0)
   expect(fixture.outputReads).toHaveLength(closedReads)
