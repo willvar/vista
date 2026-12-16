@@ -13,6 +13,7 @@ import MessageFilePreview from './MessageFilePreview.vue'
 import ConversationPage from './pages/ConversationPage.vue'
 import { i18n, initializeLanguage } from './i18n'
 import { installAssetRecovery, showBootFailure } from './asset-recovery'
+import { installMobilePageMotion } from './ui/mobilePageMotion'
 import './style.css'
 const SettingsPage = () => import('./pages/SettingsPage.vue')
 const SessionManagerPage = () => import('./pages/SessionManagerPage.vue')
@@ -55,6 +56,7 @@ const router = createRouter({ history: createWebHistory(), routes: [{
 // Reject a partially matched or noncanonical prefix.
 router.beforeEach(to => !(to.params.workspacePrefix || to.params.workspaceId) || routeWorkspaceId(to.params) !== 'default' || '/')
 installAssetRecovery(router)
+installMobilePageMotion(router)
 const Root = { render: () => h(AppProvider, null, { default: () => [h(DesktopTitlebar), h(RouterView), h(MessageFilePreview)] }) }
 initializeLanguage().then(async () => {
   const root = document.getElementById('app')!

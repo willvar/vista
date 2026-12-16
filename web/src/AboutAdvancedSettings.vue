@@ -106,7 +106,7 @@ async function save() {
 </script>
 
 <template>
-  <TabbedModal mobile-page class="about-advanced-modal workspace-page-shell" :open="open" :title="title" :items="tabs" :active-key="activeTab" :page-layout="pageLayout" @update:active-key="selectTab"
+  <TabbedModal mobile-page :mobile-page-exit="layer.pageExit" class="about-advanced-modal workspace-page-shell" :open="open" :title="title" :items="tabs" :active-key="activeTab" :page-layout="pageLayout" @update:active-key="selectTab"
     :styles="pageLayout === 'directory' ? { body: { padding: 0 } } : undefined"
     :z-index="1100" destroy-on-hidden :close-disabled="busy" :keyboard="!busy" :mask-closable="!busy"
     :ok-text="t('saveChanges')" :confirm-loading="saving" :ok-button-props="{ disabled: !dirty || !ready || busy }"

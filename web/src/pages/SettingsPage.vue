@@ -323,10 +323,12 @@ watch([() => route.name, () => route.query.session], () => {
               <template #icon><IconPlus v-if="route.name === 'settings' || route.name === 'settings-mcp' || route.name === 'settings-network' || route.name === 'settings-schedules' || route.name === 'settings-storage'" aria-hidden="true" /><IconReload v-else-if="route.name === 'settings-statistics'" aria-hidden="true" /><IconRefresh v-else aria-hidden="true" /></template>
             </v-button>
         </template>
-        <div class="settings-body">
-        <nav class="settings-nav" :class="{ 'settings-directory': settingsIndex }" :aria-label="t('settings')">
+        <div class="settings-body ui-page-stack">
+        <nav class="settings-nav ui-page-underlay" :class="{ 'settings-directory': mobile }" :inert="mobile && !settingsIndex" :aria-label="t('settings')">
           <router-link v-for="section in visibleSections" :key="section.name" class="settings-directory-row" :to="{ name: section.name, query: sessionQuery }" :replace="!mobile" :class="{ active: route.name === section.name }" :aria-current="route.name === section.name ? 'page' : undefined"><component :is="section.icon" aria-hidden="true" /><span>{{ t(section.label) }}</span><IconChevronRight class="settings-nav-chevron" aria-hidden="true" /></router-link>
         </nav>
+        <Transition name="ui-page-pane" :css="mobile">
+        <div v-if="!settingsIndex" class="settings-panel ui-page-pane">
         <NetworkSettings ref="sectionActions" v-if="route.name === 'settings-network'" @modal-open="networkModalOpen = $event" />
         <SearchSettings v-if="route.name === 'settings-search'" @modal-open="searchModalOpen = $event" />
         <ScheduleSettings ref="sectionActions" v-if="route.name === 'settings-schedules'" />
@@ -514,6 +516,8 @@ watch([() => route.name, () => route.query.session], () => {
           </dl>
         </div>
         </div>
+        </Transition>
+        </div>
       </WorkspaceModal>
 
   <v-modal :open="providerChangeOpen" :title="providerChangeTitle" :ok-text="providerChangeTitle" :z-index="1200" :width="480" class="provider-change-modal" destroy-on-hidden
@@ -561,7 +565,7 @@ watch([() => route.name, () => route.query.session], () => {
       <div class="agent-instructions-footer"><v-button type="submit" variant="primary" :loading="agentSettingsBusy" :disabled="!agentFieldValidity.delegationDepth || !canSaveAgentField('delegationDepth')">{{ t('saveChanges') }}</v-button></div>
     </form>
   </v-modal>
-  <v-modal mobile-page :open="modelFormOpen" centered :z-index="1200" width="min(640px, calc(100vw - 2rem))"
+  <v-modal mobile-page :open="modelFormOpen" :mobile-page-exit="providerLayer.pageExit" centered :z-index="1200" width="min(640px, calc(100vw - 2rem))"
     class="provider-connection-modal" :title="editingProvider ? t('editProviderConnection') : t('connectProvider')"
     :footer="null" :close-disabled="settingsBusy" :keyboard="!settingsBusy && !providerDiscardOpen" :mask-closable="!settingsBusy && !providerDiscardOpen" destroy-on-hidden
     :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }"
@@ -609,7 +613,7 @@ watch([() => route.name, () => route.query.session], () => {
       <div class="actions"><v-button type="button" :disabled="settingsBusy" @click="providerLayer.close">{{ t('cancel') }}</v-button><v-button v-if="modelDraft.kind && (modelDraft.credentialMode !== 'oauth' || editingProvider)" type="submit" variant="primary" :loading="settingsBusy" :disabled="settingsBusy || loginBusy || !canSaveProvider || !providerProxyValid || !networkConfigData.value.value">{{ editingProvider ? t('saveChanges') : t('connectProvider') }}</v-button></div>
     </form>
   </v-modal>
-  <v-modal mobile-page :open="!!usageConnection" :title="t('connectionUsageTitle', { name: usageConnection?.name || '' })" :footer="null"
+  <v-modal mobile-page :open="!!usageConnection" :mobile-page-exit="usageLayer.pageExit" :title="t('connectionUsageTitle', { name: usageConnection?.name || '' })" :footer="null"
     class="connection-usage-modal" :width="860" :z-index="1200" destroy-on-hidden @cancel="usageLayer.close()">
     <template #header-actions>
       <v-select v-model:value="usageDays" class="connection-usage-period" :options="usagePeriods" :aria-label="t('statisticsPeriod')" />
@@ -643,6 +647,11 @@ watch([() => route.name, () => route.query.session], () => {
 
 .settings-nav { overflow-y: auto; }
 .settings-nav > a { flex: none; }
+.settings-panel { display: contents; }
+@media (max-width: 830px) {
+  .settings-body.ui-page-stack { display: grid; }
+  .settings-panel { display: flex; flex-direction: column; overflow: hidden; }
+}
 .chat-model-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px 10px; }
 .chat-model-controls.with-reasoning { grid-template-columns: minmax(0, 1fr) minmax(8rem, .6fr); }
 .chat-model-controls :is(.default-model-setting, .default-reasoning-setting) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 0; }

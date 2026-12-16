@@ -9,7 +9,7 @@ import { workspaceHome } from './client/workspaceScope'
 import { workspaceIcon, workspaceIconPage, workspaceIconPages, type WorkspaceIcon } from './ui/workspaceIcons'
 import { useWorkspace } from './composables/useWorkspace'
 
-const props = defineProps<{ open: boolean; workspaces: WorkspaceEntry[]; currentId: string; loadFailed: boolean }>()
+const props = defineProps<{ open: boolean; mobilePageExit: import('./ui/mobilePageMotion').MobilePageExit; workspaces: WorkspaceEntry[]; currentId: string; loadFailed: boolean }>()
 const emit = defineEmits<{
   cancel: []; closed: []; retry: []; save: [space: WorkspaceEntry, created: boolean]; remove: [id: string]; busy: [busy: boolean]
 }>()
@@ -150,7 +150,7 @@ async function submit(event?: SubmitEvent) {
 </script>
 
 <template>
-  <v-modal :open="open" :mobile-page="!confirmingDelete" :title="title" centered :z-index="1200" destroy-on-hidden
+  <v-modal :open="open" :mobile-page="!confirmingDelete" :mobile-page-exit="mobilePageExit" :title="title" centered :z-index="1200" destroy-on-hidden
     width="min(520px, calc(100vw - 32px))" class="workspace-manager" :close-label="t('close')"
     :close-disabled="busy" :keyboard="!busy" :mask-closable="!busy && !action" :footer="editorOpen ? undefined : null"
     :after-close="() => emit('closed')" @cancel="back">

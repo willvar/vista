@@ -1,4 +1,5 @@
 import type { Component, CSSProperties } from 'vue'
+import type { MobilePageExit } from './mobilePageMotion'
 
 export interface TextAreaRef {
   focus: (options?: FocusOptions & { cursor?: 'start' | 'end' }) => void
@@ -12,6 +13,7 @@ export interface ModalProps {
   footer?: null
   centered?: boolean
   mobilePage?: boolean
+  mobilePageExit?: MobilePageExit
   closable?: boolean
   closeLabel?: string
   closeDisabled?: boolean

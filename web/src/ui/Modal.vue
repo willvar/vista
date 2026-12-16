@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { DialogPositioner, DialogBackdrop, DialogContent, DialogRoot, type DialogInteractOutsideEvent } from '@ark-ui/vue/dialog'
-import { computed, inject, onMounted, provide, ref, shallowRef, watchEffect, type CSSProperties, type Ref } from 'vue'
+import { computed, inject, onMounted, provide, ref, shallowRef, watch, watchEffect, type CSSProperties, type Ref } from 'vue'
+import { routerKey } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import Button from './Button.vue'
 import ModalHeader from './ModalHeader.vue'
+import { openMobilePage, registerMobilePage } from './mobilePageMotion'
 import type { ModalProps } from './types'
 defineOptions({ inheritAttrs: false })
 const props = withDefaults(defineProps<ModalProps>(), { closable: true, keyboard: true, maskClosable: true, width: 520, zIndex: 1000 })
@@ -37,6 +39,17 @@ watchEffect(onCleanup => {
   onCleanup(() => listeners.abort())
 })
 const content = ref<{ $el: HTMLElement }>()
+const router = inject(routerKey, undefined)
+watch([dialogOpen, content], ([open, view]) => {
+  const page = view?.$el
+  if (open && props.mobilePage && page instanceof HTMLElement) openMobilePage(page, router)
+}, { flush: 'post' })
+watchEffect(onCleanup => {
+  const page = content.value?.$el
+  if (dialogOpen.value && props.mobilePage && props.mobilePageExit && page instanceof HTMLElement) {
+    onCleanup(registerMobilePage(page, props.mobilePageExit))
+  }
+}, { flush: 'post' })
 // Outside detection is deferred. An interaction that started while locked
 // must not inherit a later unlock before Ark delivers its outside callback.
 const blockedInteractions = new WeakSet<Event>()
@@ -87,7 +100,7 @@ function exitComplete() { props.afterClose?.() }
     :initial-focus-el="initialFocus" :final-focus-el="finalFocusEl" @interact-outside="interactOutside" @open-change="!$event.open && close()" @exit-complete="exitComplete">
     <Teleport to="body">
       <DialogBackdrop class="ui-modal-mask" :class="[rootClass, { 'ui-modal-page-mask': mobilePage }]" :style="[{ zIndex }, styles?.mask]" />
-      <DialogPositioner class="ui-modal-wrap" :class="[wrapClassName, rootClass, { 'ui-modal-page': mobilePage }]" :style="[{ zIndex }, pageViewport]">
+      <DialogPositioner class="ui-modal-wrap" :class="[wrapClassName, rootClass, { 'ui-modal-page': mobilePage, 'ui-modal-local-page': mobilePage && !mobilePageExit }]" :style="[{ zIndex }, pageViewport]">
         <div v-bind="$attrs" class="ui-modal" :style="[{ width: typeof width === 'number' ? `${width}px` : width }, $attrs.style]">
           <DialogContent ref="content" class="ui-modal-container" :style="styles?.container">
             <slot v-if="$slots.header" name="header" />

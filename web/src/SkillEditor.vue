@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onScopeDispose, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Alert, Button, Modal, TextArea, Tree } from './ui'
 import { IconArrowLeft } from '@tabler/icons-vue'
@@ -23,6 +23,11 @@ const activePath = ref('SKILL.md')
 const document = computed(() => documents[activePath.value])
 const dirtyPaths = computed(() => Object.values(documents).filter(file => file.kind === 'text' && file.content !== file.original).map(file => file.path))
 const loading = ref(false), initialized = ref(false), saving = ref(false), error = ref(''), conflict = ref(false), discardCount = ref(0)
+const mobileViewport = window.matchMedia('(max-width: 830px)')
+const mobile = ref(mobileViewport.matches)
+function updateViewport() { mobile.value = mobileViewport.matches }
+mobileViewport.addEventListener('change', updateViewport)
+onScopeDispose(() => mobileViewport.removeEventListener('change', updateViewport))
 const mobileFileOpen = computed(() => fileLayer.current.value !== undefined)
 const canSave = computed(() => props.skill.source === 'user' && !loading.value && !saving.value && !!document.value?.sha256 && dirtyPaths.value.includes(activePath.value))
 const basePath = computed(() => `/skills/${encodeURIComponent(props.skill.id)}`)
@@ -102,7 +107,7 @@ function showRoutedFile(path: string | undefined) {
 }
 watch(fileLayer.current, showRoutedFile)
 function openFile(path: string) {
-  if (window.matchMedia('(max-width: 830px)').matches) void fileLayer.open(path)
+  if (mobile.value) void fileLayer.open(path)
   else void selectFile(path)
 }
 function confirmDiscard(count = dirtyPaths.value.length) {
@@ -129,13 +134,14 @@ onUnmounted(() => controller.abort())
 </script>
 
 <template>
-  <Modal mobile-page :open="true" :title="t(skill.source === 'system' ? 'skillView' : 'skillEdit')" :footer="null" :z-index="1200" width="min(1080px, calc(100vw - 2rem))" root-class="skill-editor-modal" :close-disabled="saving" :keyboard="!saving && !discardOpen" :mask-closable="!saving && !discardOpen" @cancel="close">
+  <Modal mobile-page :mobile-page-exit="editor.pageExit" :open="true" :title="t(skill.source === 'system' ? 'skillView' : 'skillEdit')" :footer="null" :z-index="1200" width="min(1080px, calc(100vw - 2rem))" root-class="skill-editor-modal" :close-disabled="saving" :keyboard="!saving && !discardOpen" :mask-closable="!saving && !discardOpen" @cancel="close">
     <Alert v-if="error && !initialized" type="error" role="alert" :message="error" />
     <Button v-if="error && !initialized" @click="initialize">{{ t('retry') }}</Button>
     <p v-if="loading && !initialized" role="status">{{ t('skillsLoading') }}</p>
-    <div class="skill-browser" :class="{ 'skill-file-open': mobileFileOpen }">
-      <nav class="skill-file-tree" :aria-label="t('skillFiles')"><Tree :nodes="nodes" :value="activePath" :label="t('skillFiles')" @update:value="openFile" /></nav>
-      <section class="skill-file-content">
+    <div class="skill-browser ui-page-stack">
+      <nav class="skill-file-tree ui-page-underlay" :inert="mobile && mobileFileOpen" :aria-label="t('skillFiles')"><Tree :nodes="nodes" :value="activePath" :label="t('skillFiles')" @update:value="openFile" /></nav>
+      <Transition name="ui-page-pane" :css="mobile">
+      <section v-show="!mobile || mobileFileOpen" class="skill-file-content ui-page-pane">
         <div class="skill-file-heading"><Button class="skill-files-back" variant="text" @click="fileLayer.close"><IconArrowLeft aria-hidden="true" />{{ t('skillFiles') }}</Button><strong>{{ activePath }}<span v-if="dirtyPaths.includes(activePath)" class="skill-dirty-mark"> ●</span></strong></div>
         <Alert v-if="error && initialized" type="error" role="alert" :message="error" />
         <Button v-if="error && initialized && !document" @click="selectFile(activePath)">{{ t('retry') }}</Button>
@@ -149,6 +155,7 @@ onUnmounted(() => controller.abort())
           <p v-if="activePath === 'SKILL.md' && skill.source !== 'system'" class="skills-hint">{{ t('skillContentHint') }}</p>
         </template>
       </section>
+      </Transition>
     </div>
     <div class="skill-form-footer"><small v-if="dirtyPaths.length" class="skills-hint">{{ t('skillUnsavedFiles', { count: dirtyPaths.length }) }}</small><div class="skill-form-actions"><Button :disabled="saving" @click="close">{{ t('close') }}</Button><Button v-if="skill.source !== 'system'" variant="primary" :loading="saving" :disabled="!canSave" @click="save">{{ t('saveChanges') }}</Button></div></div>
   </Modal>
@@ -166,7 +173,7 @@ onUnmounted(() => controller.abort())
 .skill-files-back{display:none}.skill-dirty-mark{color:var(--accent)}
 .skills-hint{color:var(--muted);font-size:var(--font-size-body);line-height:1.6;margin:0}
 .skill-form-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.8rem;margin-top:1rem}.skill-form-actions{display:flex;gap:.5rem;margin-inline-start:auto}
-@media(max-width:830px){:global(.skill-editor-modal .ui-modal-body){display:flex;flex-direction:column}.skill-browser{display:block;flex:1;height:auto;min-height:0}.skill-form-footer{flex:none}.skill-file-tree{height:100%;padding:0;border:0}.skill-file-content{display:none;height:100%}.skill-file-open .skill-file-tree{display:none}.skill-file-open .skill-file-content{display:flex}.skill-files-back{display:inline-flex}.skill-form-footer{gap:.5rem}}
+@media(max-width:830px){:global(.skill-editor-modal .ui-modal-body){display:flex;flex-direction:column}.skill-browser{grid-template:minmax(0,1fr) / minmax(0,1fr);gap:0;flex:1;height:auto;min-height:0}.skill-form-footer{flex:none}.skill-file-tree{height:100%;padding:0;border:0}.skill-file-content{height:100%}.skill-files-back{display:inline-flex}.skill-form-footer{gap:.5rem}}
 @media(min-width:831px) and (max-height:520px){.skill-browser{height:calc(var(--viewport-height) * .48)}}
 @media(max-height:520px){.skill-form-footer{margin-top:.5rem}.skill-content-input{min-height:70px!important}}
 </style>

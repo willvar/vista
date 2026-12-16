@@ -2,6 +2,7 @@
 import { onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Modal, ModalHeader, type ModalProps } from './ui'
+import type { MobilePageExit } from './ui/mobilePageMotion'
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -29,9 +30,12 @@ function afterClose() {
 // Switching settings tabs reuses the same overlay and keeps the modal open.
 const router = useRouter()
 const overlay = router.currentRoute.value.meta.workspaceOverlay
+const mobilePageExit: MobilePageExit = (to, from) => !!overlay && from.meta.workspaceOverlay === overlay && to.meta.workspaceOverlay !== overlay
 // A rejected editor guard must not start dismissing the workspace underneath it.
 const stopMotionGuard = router.beforeResolve((to, from) => {
   if (!overlay || from.meta.workspaceOverlay !== overlay) return
+  // The narrow page moves before the route removes it.
+  if (window.matchMedia('(max-width: 830px)').matches) return
   // Lazy route functions become component objects after loading; their identity
   // is not a stable way to recognize another tab of the same overlay.
   if (from.meta.workspaceOverlay && to.meta.workspaceOverlay === from.meta.workspaceOverlay) {
@@ -53,7 +57,7 @@ const styles = {
 </script>
 
 <template>
-  <Modal :open="visible" mobile-page centered :width="width" :footer="null" :keyboard="keyboard" :after-close="afterClose"
+  <Modal :open="visible" mobile-page :mobile-page-exit="mobilePageExit" centered :width="width" :footer="null" :keyboard="keyboard" :after-close="afterClose"
     :styles="styles" class="workspace-modal workspace-page-shell" wrap-class-name="workspace-modal-wrap" @cancel="emit('cancel')">
     <template #header />
     <section class="workspace modal-page" :class="pageClass">

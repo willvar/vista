@@ -69,6 +69,7 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/(?:index\.html|src\/(?:VistaMark\.vue|VistaStartupMark\.vue|brand\/))/, ['brand', 'about']],
   [/^web\/src\/(?:pages\/ConversationPage\.vue|composables\/useWorkspace\.ts)$/, ['conversation', 'sessions', 'sidebar']],
   [/^internal\/(?:provider\/(?:reasoning_controls|session_reasoning|omp_catalog(?:_update)?)\.go|modelcatalog\/custom_model_metadata\.go)$/, ['models', 'about', 'conversation']],
+  [/^web\/src\/(?:WorkspaceModal\.vue|ui\/(?:Modal\.vue|types\.ts|mobilePageMotion\.(?:css|ts)))$/, ['navigation', 'about', 'skills', 'network', 'models', 'sessions', 'schedules', 'mcp', 'operationProgress']],
   [/^web\/src\/composables\/routeLayers\.ts$|^web\/e2e\/controls\/LayerNavigation\.vue$/, ['navigation', 'about', 'models', 'skills', 'network', 'search', 'mcp', 'personalization']],
   [/^web\/src\/composables\/useDrawerSwipe\.ts$/, ['sidebar', 'navigation']],
   [/^web\/src\/(?:android-host-state\.ts|Message(?:File(?:Preview)?|Images)\.vue|File(?:Pdf|Text)Preview\.vue|composables\/(?:useMessage(?:Image|File)Route|useReplyImageNames)\.ts|ui\/(?:(?:filePreview|fileTextMarkup|imageDownload|markdown)\.ts|messageFile\.(?:ts|css)))$/, ['navigation', 'conversation']],

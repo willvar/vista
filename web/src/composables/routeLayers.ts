@@ -95,7 +95,12 @@ export function useRouteLayer(name: string, inScope: (route: RouteLocationNormal
     onScopeDispose(router.beforeEach(check))
   }
 
-  return { current, open, close, captureClose, complete, drop, onLeave }
+  // An editor replacing its identifier within one layer is not a return.
+  function pageExit(to: RouteLocationNormalized, from: RouteLocationNormalized) {
+    return tokenIn(from) !== undefined && (from.path !== to.path || from.query.session !== to.query.session || tokenIn(to) === undefined)
+  }
+
+  return { current, open, close, captureClose, complete, drop, onLeave, pageExit }
 }
 
 // The confirmation belongs to the pending action, not to browser history.

@@ -60,7 +60,7 @@ async function recordPreviewOpening(page: Page) {
   await page.evaluate(() => {
     document.documentElement.removeAttribute('data-preview-open-motion')
     document.addEventListener('animationstart', event => {
-      if (event.animationName !== 'ui-dialog-in' || !(event.target instanceof Element) ||
+      if (!['ui-dialog-in', 'ui-page-push'].includes(event.animationName) || !(event.target instanceof Element) ||
         !event.target.matches('.message-file-preview .ui-modal-container')) return
       document.documentElement.setAttribute('data-preview-open-motion', event.animationName)
     })
@@ -72,7 +72,7 @@ async function recordPreviewExit(page: Page, bodySelector: string) {
     const container = document.querySelector('.message-file-preview .ui-modal-container[data-state="open"]')!
     document.documentElement.removeAttribute('data-preview-exit-title')
     container.addEventListener('animationstart', event => {
-      if (event.target !== container || (event as AnimationEvent).animationName !== 'ui-dialog-out' || !container.querySelector(selector)) return
+      if (event.target !== container || !['ui-dialog-out', 'ui-page-pop'].includes((event as AnimationEvent).animationName) || !container.querySelector(selector)) return
       document.documentElement.setAttribute('data-preview-exit-title', container.querySelector('.ui-modal-title')?.textContent?.trim() || '')
     })
   }, bodySelector)
@@ -215,10 +215,10 @@ test('uploaded files and published reply files share one card without changing e
   const preview = page.getByRole('dialog', { name: 'source.txt' })
   await expect(preview.locator('pre')).toHaveText('original')
   if (narrow) {
-    expect(await preview.boundingBox()).toEqual({ x: 0, y: 0, width: viewport.width, height: viewport.height })
+    await expect(html).toHaveAttribute('data-preview-open-motion', 'ui-page-push')
     await expect(preview).toHaveCSS('animation-name', 'none')
+    expect(await preview.boundingBox()).toEqual({ x: 0, y: 0, width: viewport.width, height: viewport.height })
     await expect(page.locator('.ui-modal-page-mask')).toBeHidden()
-    await expect(html).not.toHaveAttribute('data-preview-open-motion')
   } else await expect(html).toHaveAttribute('data-preview-open-motion', 'ui-dialog-in')
   if (!hasTouch) {
     const [download] = await Promise.all([page.waitForEvent('download'), preview.getByRole('link', { name: 'Download original file' }).click()])
@@ -231,8 +231,7 @@ test('uploaded files and published reply files share one card without changing e
   await page.goBack()
   await expect(preview).toHaveCount(0)
   await expect(page).toHaveURL(initialURL)
-  if (narrow) await expect(html).not.toHaveAttribute('data-preview-exit-title')
-  else await expect(html).toHaveAttribute('data-preview-exit-title', 'source.txt')
+  await expect(html).toHaveAttribute('data-preview-exit-title', 'source.txt')
   const messages: Message[] = await vista.api(path + '/messages')
   const sent = messages.find(message => message.role === 'user')!
   const enteredPath = `.message-row[data-timeline-sequence="${sent.sequence}"] .message-file`

@@ -15,10 +15,14 @@ const modalProps = computed(() => {
 <template>
   <Modal v-bind="{ ...$attrs, ...modalProps }" class="ui-tabbed-modal" @update:open="emit('update:open', $event)" @cancel="emit('cancel')" @ok="emit('ok')">
     <template v-if="$slots['header-actions']" #header-actions><slot name="header-actions" /></template>
-    <div v-if="$slots.directory" v-show="pageLayout === 'directory'" class="ui-tabbed-modal-directory"><slot name="directory" /></div>
-    <Tabs v-show="pageLayout !== 'directory'" :class="{ 'ui-tabbed-modal-page': pageLayout === 'panel' }" :active-key="activeKey" :items="items" :label="title" orientation="vertical" preserve-content @update:active-key="emit('update:activeKey', $event)">
-      <template v-for="item in items" :key="item.value" #[item.value]><slot :name="item.value" /></template>
-    </Tabs>
+    <div class="ui-tabbed-modal-views" :class="{ 'ui-page-stack': pageLayout }">
+      <div v-if="$slots.directory" v-show="pageLayout" class="ui-tabbed-modal-directory ui-page-underlay" :inert="pageLayout === 'panel'"><slot name="directory" /></div>
+      <Transition name="ui-page-pane" :css="!!pageLayout">
+        <Tabs v-show="pageLayout !== 'directory'" class="ui-page-pane" :class="{ 'ui-tabbed-modal-page': pageLayout }" :active-key="activeKey" :items="items" :label="title" orientation="vertical" preserve-content @update:active-key="emit('update:activeKey', $event)">
+          <template v-for="item in items" :key="item.value" #[item.value]><slot :name="item.value" /></template>
+        </Tabs>
+      </Transition>
+    </div>
     <template v-if="$slots.footer" #footer><slot name="footer" /></template>
   </Modal>
 </template>
@@ -26,6 +30,8 @@ const modalProps = computed(() => {
 <style>
 .ui-tabbed-modal .ui-modal-container { display: flex; flex-direction: column; height: min(600px, calc(var(--viewport-height) - 2rem)); overflow: hidden; }
 .ui-tabbed-modal .ui-modal-body, .ui-tabbed-modal .ui-tabs { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.ui-tabbed-modal-views { display: contents; }
+.ui-tabbed-modal-views.ui-page-stack { display: grid; flex: 1; min-width: 0; min-height: 0; }
 .ui-tabbed-modal-directory { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .ui-tabbed-modal .ui-tabbed-modal-page .ui-tabs-nav { display: none; }
 .ui-tabbed-modal .ui-tabs { gap: 20px; }

@@ -135,7 +135,7 @@ function remove(id: string) {
       </div>
     </template>
   </v-popover>
-  <WorkspaceManager :open="managerOpen" :workspaces="workspaces" :current-id="workspaceId" :load-failed="readError"
+  <WorkspaceManager :open="managerOpen" :mobile-page-exit="manager.pageExit" :workspaces="workspaces" :current-id="workspaceId" :load-failed="readError"
     @cancel="manager.close()" @retry="load()" @save="save" @remove="remove" @busy="busy = $event"
     @closed="trigger?.$el.focus({ preventScroll: true })" />
 </template>
