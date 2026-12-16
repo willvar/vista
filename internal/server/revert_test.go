@@ -359,3 +359,100 @@ func TestWithdrawBranchRetainsOnlyEditableAttachmentReferences(t *testing.T) {
 		t.Fatalf("fork accepted a different session's attachment: %v", err)
 	}
 }
+
+func TestWithdrawalWaitsForSelectedJobAndKeepsHistoryOnStopFailure(t *testing.T) {
+	a, earlier := revertApp(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	id, runID := earlier.SessionID, uuid.NewString()
+	if err := a.store.SetOpen(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	message, _, err := a.store.BeginRun(ctx, id, runID, uuid.NewString(), "start work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := store.Job{ID: uuid.NewString(), SessionID: id, RunID: runID, Command: "keep working", Status: "starting"}
+	if event, err := a.store.RecordJob(ctx, job); err != nil || event == nil {
+		t.Fatalf("start job: %+v %v", event, err)
+	}
+	if _, err := a.store.FinishRun(ctx, id, runID, uuid.NewString(), "succeeded", "started"); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/sessions/" + id + "/messages/" + message.ID
+	preview := httptest.NewRecorder()
+	a.session(preview, httptest.NewRequestWithContext(ctx, http.MethodGet, path+"/draft", nil))
+	var draft revertedConversation
+	if err := json.Unmarshal(preview.Body.Bytes(), &draft); preview.Code != http.StatusOK || err != nil || len(draft.JobsToStop) != 1 || draft.JobsToStop[0].ID != job.ID {
+		t.Fatalf("incorrect draft preview: %d %s %v", preview.Code, preview.Body, err)
+	}
+	request := func(confirm bool) *httptest.ResponseRecorder {
+		change := draft.HistoryChange
+		change.StopJobs = confirm
+		body, _ := json.Marshal(change)
+		w := httptest.NewRecorder()
+		a.session(w, httptest.NewRequestWithContext(ctx, http.MethodPost, path+"/revert", bytes.NewReader(body)))
+		return w
+	}
+	if w := request(false); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"withdrawal_jobs_changed"`) {
+		t.Fatalf("old client cannot stop an undisclosed job: %d %s", w.Code, w.Body)
+	}
+	if w := request(true); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"withdrawal_job_stop_failed"`) || !strings.Contains(w.Body.String(), job.ID) {
+		t.Fatalf("unavailable worker must identify the affected job: %d %s", w.Code, w.Body)
+	}
+	checkUnchanged := func() {
+		t.Helper()
+		if versions, err := a.store.HistoryVersions(ctx, id, 0); err != nil || len(versions.Items) != 0 {
+			t.Fatalf("changed history before stop: %+v %v", versions, err)
+		}
+		if _, err := a.store.RevertTarget(ctx, id, message.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkUnchanged()
+	commands := make(chan workerproto.Command, 1)
+	a.workers[id] = &worker{input: &contextNoticeAckSink{beforeWrite: func(data []byte) error {
+		var command workerproto.Command
+		if err := json.Unmarshal(data, &command); err != nil {
+			return err
+		}
+		select {
+		case commands <- command:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}}
+	var response *httptest.ResponseRecorder
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		response = request(true)
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case command := <-commands:
+		if command.Action != "stop_job_for_withdrawal" || command.JobID != job.ID || command.RunID != runID {
+			t.Fatalf("wrong stop command: %+v", command)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	checkUnchanged()
+	job.Status = "interrupted"
+	if event, err := a.store.RecordJob(ctx, job); err != nil || event == nil {
+		t.Fatalf("stop job: %+v %v", event, err)
+	}
+	a.hub.notify(id)
+	select {
+	case <-done:
+		if response.Code != http.StatusOK || len(commands) != 0 {
+			t.Fatalf("wrong withdrawal result: %d %s", response.Code, response.Body)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err := a.store.RevertTarget(ctx, id, message.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("message not withdrawn: %v", err)
+	}
+}

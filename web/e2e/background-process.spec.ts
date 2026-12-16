@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures'
+import { scrollToMessage } from './conversation-scroll'
 
 test.use({ backgroundProcess: true })
 
@@ -175,4 +176,105 @@ test('advance warning stays nonterminal in the process monitor and survives relo
   if(pass===0)await page.reload()
  }
  await page.getByRole('dialog',{name:'Background processes',exact:true}).getByRole('button',{name:'Stop process',exact:true}).click()
+})
+
+
+test('in-place withdrawal keeps earlier processes and stops only processes in the removed history', { tag: '@responsive' }, async ({ page, vista, isMobile }) => {
+  await vista.api('/agent-settings', { method: 'PUT', body: JSON.stringify({ automaticTitles: false }) })
+  const session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Scoped withdrawal' }) })
+  const path = `/sessions/${session.id}`
+  const readJobs = (): Promise<{ id: string; runId: string; bytes: number; status: string; terminationReason?: string }[]> => vista.api(`${path}/jobs`)
+  const send = async (content: string) => {
+    const { message } = await vista.api(`${path}/messages`, { method: 'POST', body: JSON.stringify({ content }) })
+    await expect.poll(async () => (await vista.api(`${path}/checkpoint`)).session.executing).toBe(false)
+    return message
+  }
+  const before = await send('Start timed process')
+  const middle = await send('Start process')
+  const tail = await send('Withdraw only this message')
+  const jobs = await readJobs()
+  expect(jobs).toHaveLength(2)
+  const keep = jobs.find(job => job.runId === before.runId)!
+  const stop = jobs.find(job => job.runId === middle.runId)!
+  expect(keep.status).toBe('running')
+  expect(stop.status).toBe('running')
+
+  await page.goto(vista.origin + path)
+  const confirmation = page.getByRole('dialog', { name: 'Withdraw this message?', exact: true })
+  const openWithdrawal = async (message: { sequence: number; id: string }) => {
+    const article = (await scrollToMessage(page, message.sequence)).locator('article.user')
+    if (!isMobile) await article.hover()
+    const preview = page.waitForResponse(response => response.url().endsWith(`${path}/messages/${message.id}/draft`) && response.ok())
+    await article.getByRole('button', { name: 'Withdraw message', exact: true }).click()
+    await expect(confirmation).toBeVisible()
+    return (await preview).json()
+  }
+  const confirm = async (message: { id: string; content: string }) => {
+    const response = page.waitForResponse(reply => reply.url().endsWith(`${path}/messages/${message.id}/revert`) && reply.request().method() === 'POST')
+    await confirmation.getByRole('button', { name: 'Withdraw message', exact: true }).click()
+    const replied = await response
+    expect(replied.status(), replied.ok() ? 'withdrawal accepted' : await replied.text()).toBe(200)
+    await expect(confirmation).toHaveCount(0)
+    await expect(page.locator('.sender-card textarea')).toHaveValue(message.content)
+  }
+
+  const later = await openWithdrawal(tail)
+  expect(later.jobsToStop ?? []).toEqual([])
+  const bytes = (await readJobs()).find(job => job.id === keep.id)!.bytes
+  // Do not let the test pass just because the jobs happened to be quiet.
+  await expect.poll(async () => (await readJobs()).find(job => job.id === keep.id)!.bytes).toBeGreaterThan(bytes)
+  await confirm(tail)
+  expect((await readJobs()).map(job => job.id).sort()).toEqual([keep.id, stop.id].sort())
+
+  const affected = await openWithdrawal(middle)
+  expect(affected.jobsToStop).toEqual([expect.objectContaining({ id: stop.id })])
+  await expect(confirmation).toContainText('monitor ready')
+  await expect(confirmation.getByText(stop.id, { exact: true })).toBeVisible()
+  await expect(confirmation.getByText(keep.id, { exact: true })).toHaveCount(0)
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(confirmation).toHaveCount(0)
+  expect((await readJobs()).every(job => job.status === 'running')).toBe(true)
+  await openWithdrawal(middle)
+  await confirm(middle)
+  expect(await readJobs()).toEqual([expect.objectContaining({ id: keep.id, status: 'running' })])
+
+  await page.reload()
+  await page.getByRole('button', { name: 'Background processes 1', exact: true }).click()
+  const processes = page.getByRole('dialog', { name: 'Background processes', exact: true })
+  await expect(processes.locator('.process-output-viewport')).toContainText('live tick')
+  await processes.getByRole('button', { name: 'Stop process', exact: true }).click()
+  await expect.poll(async () => (await readJobs())[0].terminationReason).toBe('stopped')
+
+  // The retained job's manual stop still delivers its normal completion;
+  // wait for that reply before switching the history for inspection.
+  await expect.poll(async () => {
+    const events: { kind: string; sequence: number; data: { kind?: string; sourceId?: string } }[] =
+      await vista.api(`${path}/event-page`)
+    const completion = events.find(event => event.kind === 'runtime_event' && event.data.kind === 'job' && event.data.sourceId === keep.id)
+    return completion && events.some(event => event.kind === 'run_finished' && event.sequence > completion.sequence)
+  }).toBe(true)
+
+  // The saved view proves the removed process really stopped; it was not
+  // merely hidden from the active view by the history change.
+  const { items: [saved] } = await vista.api(`${path}/history-versions`)
+  const history = `${path}/history-versions/${saved.version}`
+  const { throughSequence } = await vista.api(history)
+  await vista.api(history, { method: 'POST', body: JSON.stringify({ throughSequence }) })
+  expect((await readJobs()).find(job => job.id === stop.id)).toMatchObject({ status: 'interrupted', terminationReason: 'stopped' })
+})
+
+test('withdrawing a reply waiting for its background process stops both', async ({ vista }) => {
+  const session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Waiting withdrawal' }) })
+  const path = `/sessions/${session.id}`
+  const { message } = await vista.api(`${path}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Wait for process' }) })
+  await expect.poll(async () => (await vista.api(`${path}/jobs`))[0]?.status).toBe('running')
+  expect((await vista.api(`${path}/checkpoint`)).session.executing).toBe(true)
+  const { branching, throughSequence, jobsToStop } = await vista.api(`${path}/messages/${message.id}/draft`)
+  expect(jobsToStop).toHaveLength(1)
+  const result = await vista.api(`${path}/messages/${message.id}/revert`, {
+    method: 'POST', body: JSON.stringify({ branching, throughSequence, stopJobs: true }),
+  })
+  expect(result.message.content).toBe(message.content)
+  expect(await vista.api(`${path}/messages`)).toEqual([])
+  expect(await vista.api(`${path}/jobs`)).toEqual([])
 })

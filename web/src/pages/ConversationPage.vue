@@ -148,9 +148,10 @@ const runningJobs = computed(() => jobs.value.filter(jobActive).length)
 const showExecution = computed(() => agentWorking.value || compacting.value || !!compactionResult.value)
 const executionClock = computed(() => manualCompacting.value || compactionRequestPending.value || compactionResult.value ? null : runClock.value)
 const withdrawTarget = ref<{ message: Message; preview: MessageDraft } | null>(null)
+const withdrawJobs = computed(() => withdrawTarget.value?.preview.branching === false
+  ? withdrawTarget.value.preview.jobsToStop : undefined)
 watch(() => selected.value?.id, () => { withdrawTarget.value = null })
 async function requestWithdrawal(message: Message) {
-  rollbackFailure.value = ''
   const preview = await previewWithdrawal(message)
   if (preview) withdrawTarget.value = { message, preview }
 }
@@ -655,11 +656,22 @@ onUnmounted(() => {
       </v-modal>
 
       <component :is="processDialog" v-if="selected && processDialog" :key="selected.id" ref="processes" :session-id="selected.id" :jobs="jobs" />
-      <v-modal :open="!!withdrawTarget" centered :width="480" :title="t('withdrawMessageTitle')" :confirm-loading="busy" :ok-text="t('withdrawMessage')" :cancel-text="t('cancel')" :mask-closable="!busy" :closable="!busy" :keyboard="!busy" :cancel-button-props="{ disabled: busy }" @cancel="withdrawTarget = null" @ok="confirmWithdrawal">
+      <v-modal :open="!!withdrawTarget" centered :width="480" :title="t('withdrawMessageTitle')" :confirm-loading="busy" :ok-text="t('withdrawMessage')" :cancel-text="t('cancel')" :mask-closable="!busy" :closable="!busy" :keyboard="!busy" :cancel-button-props="{ disabled: busy }"
+        :ok-button-props="{ disabled: rollbackFailure?.reviewRequired }" @cancel="withdrawTarget = null" @ok="confirmWithdrawal">
         <p>{{ t(withdrawTarget?.preview.branching === false ? 'withdrawMessageInPlaceBody' : 'withdrawMessageBody') }}</p>
+        <template v-if="withdrawJobs?.length">
+          <p>{{ t('withdrawJobsBeforeMessage') }}</p>
+          <ul class="withdraw-jobs" tabindex="0" :aria-label="t('backgroundProcesses')">
+            <li v-for="job in withdrawJobs" :key="job.id">
+              <code v-if="job.command" class="withdraw-job-command" dir="auto">{{ job.command }}</code>
+              <bdi class="withdraw-job-id">{{ job.id }}</bdi>
+            </li>
+          </ul>
+        </template>
         <p class="rollback-scope">{{ t('rollbackFilesRetained') }}</p>
         <p v-if="draft || attachedImages.length">{{ t('withdrawDraftWarning') }}</p>
-        <v-alert v-if="rollbackFailure" type="error" show-icon :message="rollbackFailure" />
+        <v-alert v-if="rollbackFailure" type="error" show-icon :message="rollbackFailure.message"
+          :description="rollbackFailure.reviewRequired ? t('withdrawalReviewAgain', { action: t('withdrawMessage') }) : undefined" />
       </v-modal>
 </template>
 
@@ -673,6 +685,9 @@ onUnmounted(() => {
 .conversation-sync-notice{padding:8px 16px;border-bottom:1px solid var(--border)}
 .conversation-sync-notice[role="alert"]{color:var(--danger)}
 .conversation-render-notice{padding:12px 0}
+.withdraw-jobs{max-block-size:min(12rem,28dvh);overflow:auto;overflow-wrap:anywhere;padding-inline-start:1.5em}
+.withdraw-job-command{white-space:pre-wrap}
+.withdraw-job-id{display:block;color:var(--muted);font-size:var(--font-size-small)}
 @media(pointer:coarse){.composer-hint{display:none}}
 @media(max-height:520px){
   .conversation-column.has-execution .jump-latest{left:auto;right:.5rem;transform:none}

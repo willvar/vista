@@ -6,7 +6,9 @@
 「设置 → 个性化 → 分支」默认关闭，同一空间的设备共用设置。
 关闭时，编辑后重发或确认撤回保留原会话地址，并把换掉的历史保存为可恢复版本，不另建分支。
 网页只在已发送的消息工具区提供分支左右切换，不提供单独的历史恢复按钮。
-确认撤回最新用户消息时，Vista 会停止正在生成的回复，再把消息放回输入框。有新的输入或其他待处理工作时，Vista 不会停止或丢弃这些工作来完成撤回。
+确认原地撤回最新用户消息时，Vista 会停止正在生成的回复，再把消息放回输入框。
+同一确认框会列出在本次移除的历史中启动、且尚未结束的后台进程。Vista 会等它们结束再撤回；如果有进程停不下来，会保留原会话历史。
+更早启动的进程继续运行，仍可在「后台进程」中查看和停止。Vista 不会为了撤回而丢弃新输入，也不会停止或丢弃待答问题等其他冲突工作。
 其他原地改动仍需等待当前会话的工作结束，或先处理待处理项。
 开启时，重发或撤回会在所选用户消息的发送时刻建立新分支，原分支和其中的工作不受影响。
 两种模式都保留更早已保存的消息及回复，包括同次执行里的早期回复。撤回把原文和附件放回输入框，不自动发送。
@@ -23,9 +25,12 @@
 
 `GET /api/sessions/{id}/branches` 列出各分支地址、来源消息，以及分支自身首条用户消息（如已存在）。响应包含消息标识和序号，不包含消息正文。`PUT /api/sessions/{id}/branch-preference` 把指定的已打开分支设为该会话的偏好。有已打开的派生分支时，会话列表快照包含有界的 `branchGroup` 入口和状态摘要，不改变分支自己的执行、已读状态。分支撤回返回新会话。原地改动和恢复都核对客户端所看版本的历史边界，保存引用并写入会话更新事件。网页使用 `POST /api/sessions/{id}/group/close` 关闭整组会话，使用 `DELETE /api/sessions/{id}/group` 删除整组会话。两个入口均从指定会话找到原会话，作用于整组（包括已关闭的分支），成功返回 `{sessionIds}`。单分支接口保持原有范围，仍拒绝删除存在依赖分支的祖先。以前破坏性撤回删掉的内容不能事后恢复。
 
+原地撤回的 `GET /api/sessions/{id}/messages/{messageId}/draft` 在需要停止后台进程时返回 `jobsToStop`。客户端展示该列表后，才在 `POST /api/sessions/{id}/messages/{messageId}/revert` 中提交 `stopJobs: true`，并沿用预览的 `throughSequence`。服务端会重新校验范围；`withdrawal_jobs_changed` 要求重新预览，`withdrawal_job_stop_failed` 会在 `details.jobId` 中指出无法停止的进程，并保留原历史。
+
 ## 验证
 
 - `internal/store/branches_test.go`：保留原历史、单前台执行和压缩边界隔离。
 - `internal/server/revert_test.go`：保留附件归属并恢复输入数据，不修改文件。
 - `internal/store/history_versions_test.go` 和 `web/e2e/conversation-history-versions.spec.ts`：原地改写、恢复、原有分支和用户偏好。
+- `internal/store/withdrawal_jobs_test.go` 和 `web/e2e/background-process.spec.ts`：撤回范围、过期确认、保留进程的输出与控制。
 - `web/e2e/message-revert.spec.ts`：编辑、撤回、插话、运行中分叉和已发生的文件改动。

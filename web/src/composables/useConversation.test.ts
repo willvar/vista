@@ -201,7 +201,9 @@ function fixture(t: TestContext, response?: (path: string, options?: RequestInit
   }
   const scope = effectScope()
   const preferences = scope.run(() => useInteractionPreferences())!
-  const conversation = scope.run(() => useConversation({ client, sessions, modelCatalog, error, busy, refresh: async () => { refreshes++ }, translate: (key, values) => key === 'quoteNumber' ? `Quote ${values?.number}` : key, interactionPreferences: preferences, onSessionStarted }))!
+  const conversation = scope.run(() => useConversation({ client, sessions, modelCatalog, error, busy, refresh: async () => { refreshes++ },
+    translate: (key, values) => key === 'quoteNumber' ? `Quote ${values?.number}` : values?.job ? `${key}: ${values.job}` : key,
+    interactionPreferences: preferences, onSessionStarted }))!
   t.after(() => scope.stop())
   return { conversation, sessions, modelCatalog, error, busy, saved, streams, preferences, client, refreshes: () => refreshes }
 }
@@ -2082,6 +2084,8 @@ test('entering edit only prepares a draft and cancel restores the previous draft
   assert.equal(conversation.editingMessage.value, null)
 })
 
+const withdrawalJobs = [{ id: 'job-a', command: 'sleep 120' }, { id: 'job-b', command: 'sleep 240' }]
+
 test('in-place editing sends one versioned replacement and preserves the unrelated draft', async t => {
   const original = { ...message('original', 2, 'run'), content: 'Original question' }
   const replacement = { ...message('replacement', 20, 'new-run'), content: 'Edited question' }
@@ -2089,7 +2093,7 @@ test('in-place editing sends one versioned replacement and preserves the unrelat
   const sent: Record<string, unknown>[] = []
   let replaced = false
   const { conversation } = fixture(t, (path, options) => {
-    if (path.endsWith('/original/draft')) return Promise.resolve({ message: original, images: [], ...historyChange })
+    if (path.endsWith('/original/draft')) return Promise.resolve({ message: original, images: [], ...historyChange, jobsToStop: withdrawalJobs })
     if (path.endsWith('/messages') && options?.method === 'POST') {
       sent.push(JSON.parse(String(options.body))); replaced = true
       return Promise.resolve({ runId: replacement.runId, message: replacement })
@@ -2112,15 +2116,18 @@ test('in-place editing sends one versioned replacement and preserves the unrelat
 
 test('withdrawal returns the original attachments and leaves an idle draft', async t => {
   const original = { ...message('original', 2, 'run'), content: 'Original question', imageCount: 1 }
-  const draft = { message: original, images: [{ name: 'source.png', mediaType: 'image/png', hash: 'a'.repeat(64), bytes: 20 }] }
+  const draft = { message: original, branching: false, throughSequence: 8, jobsToStop: withdrawalJobs,
+    images: [{ name: 'source.png', mediaType: 'image/png', hash: 'a'.repeat(64), bytes: 20 }] }
   let withdrawn = false
+  let revertBody: unknown
   const order: string[] = []
   const { conversation, client } = fixture(t, (path, options) => {
     if (path.endsWith('/original/draft')) { order.push('draft'); return Promise.resolve(draft) }
     if (path.endsWith('/original/revert') && options?.method === 'POST') {
       order.push('revert')
+      revertBody = JSON.parse(String(options.body))
       withdrawn = true
-      return Promise.resolve(draft)
+      return Promise.resolve({ message: original, images: draft.images })
     }
     if (path.endsWith('/messages')) return Promise.resolve(withdrawn ? [] : [original])
   })
@@ -2130,7 +2137,12 @@ test('withdrawal returns the original attachments and leaves an idle draft', asy
     return new Blob(['original image bytes'], { type: 'image/png' })
   }
   await conversation.selectSession(session('a'))
-  assert.equal(await conversation.withdrawMessage(original), true)
+  const preview = await conversation.previewWithdrawal(original)
+  assert.ok(preview)
+  assert.deepEqual(preview.jobsToStop, withdrawalJobs)
+  assert.deepEqual(order, ['draft'], 'Previewing does not withdraw the message')
+  assert.equal(await conversation.withdrawMessage(original, preview), true)
+  assert.deepEqual(revertBody, { branching: false, throughSequence: 8, stopJobs: true })
   assert.equal(conversation.messages.value.length, 0)
   assert.equal(conversation.draft.value, original.content)
   assert.equal(conversation.attachedImages.value[0]?.name, 'source.png')
@@ -2138,6 +2150,82 @@ test('withdrawal returns the original attachments and leaves an idle draft', asy
   assert.equal(conversation.agentWorking.value, false)
   assert.deepEqual(order, ['draft', 'image', 'revert'])
 })
+
+for (const { label, branching, jobsToStop } of [
+  { label: 'an in-place withdrawal without jobs', branching: false },
+  { label: 'an empty list', branching: false, jobsToStop: [] },
+  { label: 'a branch', branching: true },
+]) {
+  test(`withdrawal confirmation omits stopJobs for ${label}`, async t => {
+    const original = message('original', 2, 'run')
+    const draft = { message: original, images: [], branching, throughSequence: 8, ...(jobsToStop ? { jobsToStop } : {}) }
+    const requests: Array<{ method: string; body?: unknown }> = []
+    const { conversation } = fixture(t, (path, options) => {
+      if (path.endsWith('/original/draft')) {
+        requests.push({ method: options?.method || 'GET' })
+        return Promise.resolve(draft)
+      }
+      if (path.endsWith('/original/revert')) {
+        requests.push({ method: options?.method || 'GET', body: JSON.parse(String(options?.body)) })
+        return Promise.resolve({ message: original, images: [], session: branching ? session('b') : undefined })
+      }
+    })
+    await conversation.selectSession(session('a'))
+    const preview = await conversation.previewWithdrawal(original)
+    assert.ok(preview)
+    assert.equal(await conversation.withdrawMessage(original, preview), true)
+    assert.deepEqual(requests, [{ method: 'GET' }, { method: 'POST', body: { branching, throughSequence: 8 } }])
+    assert.equal(conversation.selected.value?.id, branching ? 'b' : 'a')
+    assert.equal(conversation.draft.value, original.content)
+  })
+}
+
+for (const [problem, localized] of [
+  [{ code: 'withdrawal_jobs_changed' }, 'withdrawalJobsChanged'],
+  [{ code: 'withdrawal_job_stop_failed', details: { jobId: 'job-b' } }, 'withdrawalJobStopFailed: sleep 240'],
+  [{ code: 'withdrawal_job_stop_failed', details: { jobId: 'unlisted' } }, 'withdrawalJobStopFailed: unlisted'],
+] as const) {
+  test(`withdrawal requires a new review after ${localized}`, async t => {
+    const original = message('original', 2, 'run')
+    const bodies: unknown[] = []
+    let previews = 0
+    const api = createVistaClient({ fetch: async (_path, options) => {
+      bodies.push(JSON.parse(String(options?.body)))
+      return bodies.length === 1
+        ? Response.json({ ...problem, message: 'Raw diagnostic text' }, { status: 409 })
+        : Response.json({ message: original, images: [] })
+    } })
+    const { conversation, busy, error, refreshes } = fixture(t, (path, options) => {
+      if (path.endsWith('/original/draft')) return Promise.resolve({ message: original, images: [], branching: false,
+        ...(++previews === 1 ? { throughSequence: 8, jobsToStop: withdrawalJobs } : { throughSequence: 9 }) })
+      if (path.endsWith('/original/revert')) return api.request(path, options)
+      if (path.endsWith('/messages')) return Promise.resolve(bodies.length > 1 ? [] : [original])
+    })
+    await conversation.selectSession(session('a'))
+    conversation.draft.value = 'Keep the existing draft'
+    const preview = await conversation.previewWithdrawal(original)
+    assert.ok(preview)
+    assert.equal(await conversation.withdrawMessage(original, preview), false)
+    assert.deepEqual(conversation.rollbackFailure.value, { message: localized, reviewRequired: true })
+    assert.equal(conversation.messages.value[0]?.id, original.id)
+    assert.equal(conversation.draft.value, 'Keep the existing draft')
+    assert.equal(busy.value, false)
+    assert.equal(error.value, '')
+    assert.equal(refreshes(), 0)
+    assert.equal(previews, 1)
+    assert.equal(await conversation.withdrawMessage(original, preview), false, 'Do not submit the failed preview again')
+    const confirmed = { branching: false, throughSequence: 8, stopJobs: true }
+    assert.deepEqual(bodies, [confirmed])
+
+    const latest = await conversation.previewWithdrawal(original)
+    assert.ok(latest)
+    assert.equal(conversation.rollbackFailure.value, undefined)
+    assert.equal(previews, 2)
+    assert.deepEqual(bodies, [confirmed], 'Reopening the preview must not retry the mutation')
+    assert.equal(await conversation.withdrawMessage(original, latest), true)
+    assert.deepEqual(bodies, [confirmed, { branching: false, throughSequence: 9 }])
+  })
+}
 
 test('failed attachment recovery leaves sent history and the current draft intact', async t => {
   const original = { ...message('original', 2, 'run'), imageCount: 1 }
@@ -2154,7 +2242,7 @@ test('failed attachment recovery leaves sent history and the current draft intac
   assert.equal(mutations, 0)
   assert.equal(conversation.messages.value[0]?.id, original.id)
   assert.equal(conversation.draft.value, 'Keep my current draft')
-  assert.match(conversation.rollbackFailure.value, /Original download interrupted/)
+  assert.match(conversation.rollbackFailure.value?.message ?? '', /Original download interrupted/)
 })
 
 test('switching conversations during attachment recovery cannot withdraw the previous message', async t => {

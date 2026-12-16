@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"vista/internal/resources"
 	"vista/internal/store"
+	"vista/internal/workerproto"
 )
 
 func (a *App) lockSessionMutation(id string) func() {
@@ -25,15 +26,16 @@ func (a *App) lockSessionMutation(id string) func() {
 
 type revertedImage = resources.Ref
 type revertedConversation struct {
-	Message store.Message   `json:"message"`
-	Images  []revertedImage `json:"images"`
-	Session *store.Session  `json:"session,omitempty"`
+	Message    store.Message         `json:"message"`
+	Images     []revertedImage       `json:"images"`
+	Session    *store.Session        `json:"session,omitempty"`
+	JobsToStop []store.WithdrawalJob `json:"jobsToStop,omitempty"`
 	store.HistoryChange
 }
 
 func (a *App) messageDraft(ctx context.Context, sessionID, messageID string) (revertedConversation, error) {
 	message, images, change, err := a.store.HistoryDraft(ctx, sessionID, messageID)
-	return revertedConversation{Message: message, Images: append([]revertedImage{}, images...), HistoryChange: change}, err
+	return revertedConversation{Message: message, Images: append([]revertedImage{}, images...), HistoryChange: change, JobsToStop: change.JobsToStop}, err
 }
 
 func (a *App) revertConversation(ctx context.Context, sessionID, messageID string, change store.HistoryChange, retain ...resources.Ref) (revertedConversation, error) {
@@ -66,15 +68,21 @@ func (a *App) revertConversation(ctx context.Context, sessionID, messageID strin
 // Worker result commits and wakeups do not take that lock.
 func (a *App) withdrawInPlace(ctx context.Context, sessionID, messageID string, change store.HistoryChange) error {
 	for {
-		_, runID, err := a.store.WithdrawInPlace(ctx, sessionID, messageID, change)
+		_, stops, err := a.store.WithdrawInPlace(ctx, sessionID, messageID, change)
 		if err != nil {
 			return err
 		}
-		if runID == "" {
+		switch {
+		case stops.RunID != "":
+			// Stop the reply first: while it runs it can still start more jobs.
+			err = a.stopWithdrawalReply(ctx, sessionID, stops.RunID)
+		case len(stops.Jobs) != 0:
+			err = a.stopWithdrawalJobs(ctx, sessionID, stops.Jobs)
+		default:
 			a.notifySession(sessionID, "sessions")
 			return nil
 		}
-		if err := a.stopWithdrawalReply(ctx, sessionID, runID); err != nil {
+		if err != nil {
 			return err
 		}
 	}
@@ -107,8 +115,66 @@ func (a *App) stopWithdrawalReply(ctx context.Context, sessionID, runID string) 
 	}
 }
 
+type withdrawalJobStopError struct {
+	jobID string
+	cause error
+}
+
+func (e *withdrawalJobStopError) Error() string {
+	return fmt.Sprintf("could not stop background job %s: %v", e.jobID, e.cause)
+}
+
+func (e *withdrawalJobStopError) Unwrap() error { return e.cause }
+
+func (a *App) stopWithdrawalJobs(ctx context.Context, sessionID string, jobs []store.WithdrawalJob) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	wake, unwatch := a.hub.watchRun(sessionID)
+	defer unwatch()
+	for _, job := range jobs {
+		if err := ctx.Err(); err != nil {
+			return &withdrawalJobStopError{job.ID, err}
+		}
+		if err := a.sendWorker(sessionID, workerproto.Command{Action: "stop_job_for_withdrawal", RunID: job.RunID, JobID: job.ID}); err != nil {
+			// The worker or job might have exited since the plan was read.
+			stored, readErr := a.store.GetJob(ctx, sessionID, job.ID)
+			if readErr != nil || stored.Status == "starting" || stored.Status == "running" {
+				return &withdrawalJobStopError{job.ID, err}
+			}
+		}
+	}
+	for _, job := range jobs {
+		for {
+			stored, err := a.store.GetJob(ctx, sessionID, job.ID)
+			if err != nil {
+				return &withdrawalJobStopError{job.ID, err}
+			}
+			if stored.Status != "starting" && stored.Status != "running" {
+				break
+			}
+			select {
+			case <-wake:
+			case <-ctx.Done():
+				return &withdrawalJobStopError{job.ID, ctx.Err()}
+			case <-a.ctx.Done():
+				return a.ctx.Err()
+			}
+		}
+	}
+	return nil
+}
+
 func revertHTTPError(w http.ResponseWriter, err error) {
+	var jobFailure *withdrawalJobStopError
 	switch {
+	case errors.As(err, &jobFailure):
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		jsonOut(w, map[string]any{"code": "withdrawal_job_stop_failed", "message": "Could not stop a background job. The message was not withdrawn.", "details": map[string]string{"jobId": jobFailure.jobID}})
+	case errors.Is(err, store.ErrWithdrawalJobsChanged):
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		jsonOut(w, map[string]string{"code": "withdrawal_jobs_changed", "message": err.Error()})
 	case errors.Is(err, store.ErrBusy), errors.Is(err, store.ErrBranchRunning), errors.Is(err, store.ErrClosed), errors.Is(err, store.ErrHistoryChanged), errors.Is(err, store.ErrHistoryBusy):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, store.ErrNotFound):
@@ -148,6 +214,7 @@ func (a *App) revertMessage(w http.ResponseWriter, r *http.Request, sessionID, m
 		return
 	}
 	draft.Session = result.Session
+	draft.JobsToStop = nil
 	jsonOut(w, draft)
 }
 

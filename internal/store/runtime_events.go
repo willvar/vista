@@ -32,6 +32,15 @@ func (s *Store) RecordRuntimeEvent(ctx context.Context, sessionID string, notice
 	if !errors.Is(err, ErrNotFound) {
 		return nil, false, err
 	}
+	if notice.Kind == "job" || notice.Kind == "job_warning" {
+		// A job may finish naturally just as its history is withdrawn. Do
+		// not let a late notice from that job start a new reply after the cut.
+		var removed bool
+		if err := tx.WithContext(ctx).Raw(`SELECT EXISTS(SELECT 1 FROM jobs j WHERE j.session_id=? AND j.id=?
+ AND NOT EXISTS(SELECT 1 FROM history_owned_jobs h WHERE h.session_id=j.session_id AND h.id=j.id))`, sessionID, notice.SourceID).Row().Scan(&removed); err != nil || removed {
+			return nil, false, err
+		}
+	}
 	var enabled bool
 	err = tx.WithContext(ctx).Raw(`SELECT EXISTS(SELECT 1 FROM runs r JOIN sessions s ON s.id=r.session_id
  WHERE r.id=? AND r.session_id=? AND s.is_open=1 AND r.status IN ('running','succeeded')

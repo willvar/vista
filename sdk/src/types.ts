@@ -149,9 +149,18 @@ export type ConversationBranch = {
   id: string; rootId: string; parentId?: string; forkMessageId?: string; forkBefore?: number; createdAt: string; open: boolean
   firstMessageId?: string; firstMessageSequence?: number
 }
-export type HistoryChange = { branching?: boolean; throughSequence?: number }
+export type HistoryChange = {
+  branching?: boolean
+  throughSequence?: number
+  /** Opt in to stopping jobs after reviewing an in-place withdrawal's jobsToStop. */
+  stopJobs?: boolean
+}
 export type ImageRef = { hash: string; name: string; mediaType: string; bytes: number; referenceOnly?: boolean; messageText?: boolean }
-export type MessageDraft = HistoryChange & { message: Message; images: ImageRef[]; session?: Session }
+export type MessageDraft = Pick<HistoryChange, 'branching' | 'throughSequence'> & {
+  message: Message; images: ImageRef[]; session?: Session
+  /** Present only for in-place withdrawals with jobs to stop. Commands are bounded previews. */
+  jobsToStop?: Pick<Job, 'id' | 'command'>[]
+}
 export type HistoryVersion = { version: number; createdAt: string; reason: 'edit' | 'withdraw' | 'restore' }
 export type HistoryVersionList = { items: HistoryVersion[]; nextBefore?: number }
 export type HistoryVersionPreview = { throughSequence: number; messages: { role: string; content: string }[] | null }

@@ -142,6 +142,10 @@ func (c *workerResultConsumer) consume(result workerproto.Result) error {
 			return errors.New("invalid runtime event")
 		}
 		event, ready, err := c.store.RecordRuntimeEvent(c.ctx, c.sessionID, *notice)
+		if err == nil && event == nil {
+			// The job's history was already withdrawn; acknowledge the late notice.
+			return c.send(workerproto.Command{Action: "ack", RunID: result.RunID, AckID: result.AckID})
+		}
 		if err := c.persisted(result, event, err, result.AckID); err != nil {
 			return err
 		}

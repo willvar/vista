@@ -172,7 +172,7 @@ func runIO(parent context.Context, configDir string, commands io.Reader, results
 		} else if err := emit(result); err != nil {
 			return err
 		}
-		if job.Status != "starting" && job.Status != "running" || job.Change == "warning" {
+		if !job.SuppressCompletion && (job.Status != "starting" && job.Status != "running" || job.Change == "warning") {
 			recipient := job.TaskID
 			if recipient == "" {
 				recipient = "main"
@@ -359,11 +359,15 @@ func runIO(parent context.Context, configDir string, commands io.Reader, results
 			activeMu.Unlock()
 			continue
 		}
-		if command.Action == "stop_job" {
+		if command.Action == "stop_job" || command.Action == "stop_job_for_withdrawal" {
 			if command.JobID == "" {
 				return errors.New("missing background job ID")
 			}
-			_ = jobs.Stop(command.JobID)
+			if command.Action == "stop_job_for_withdrawal" {
+				_ = jobs.StopForWithdrawal(command.JobID)
+			} else {
+				_ = jobs.Stop(command.JobID)
+			}
 			continue
 		}
 		if command.Action == "stop_agent" {

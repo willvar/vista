@@ -128,7 +128,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   const quotedTexts = computed(() => formattedDraft.value.items)
   const editingMessage = ref<Message | null>(null)
   const editingHistory = ref<HistoryChange>()
-  const rollbackFailure = ref('')
+  const rollbackFailure = ref<{ message: string; reviewRequired?: true }>()
   const analyzingFailure = ref('')
   const canAnalyzeFailure = computed(() => interactionPreferences.ready.value && !!selectedModelInfo.value?.provider)
   let editBackup: { draft: string; quote: QuotedReply | null; images: File[] } | null = null
@@ -621,7 +621,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   function clearSession(loadDraft = true) {
     if (persisted) restoringDraft = true
     cancelEditMessage()
-    rollbackFailure.value = ''
+    rollbackFailure.value = undefined
     if (!selected.value) welcomeImages = [...attachedImages.value]
     else localReasoning.value = undefined
     firstSendController?.abort()
@@ -931,15 +931,27 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     const owner = startBusy()
     try {
       const preview = await request<MessageDraft>(scope, `/sessions/${scope.id}/messages/${message.id}/draft`)
-      if (current(scope)) return preview
+      if (current(scope)) {
+        rollbackFailure.value = undefined
+        return preview
+      }
     } catch (failure) { report(scope, failure) }
     finally { endBusy(scope, owner) }
   }
+  function withdrawalJobProblem(failure: unknown, preview?: MessageDraft) {
+    if (!(failure instanceof VistaAPIError) || failure.status !== 409) return
+    if (failure.code === 'withdrawal_jobs_changed') return t('withdrawalJobsChanged')
+    if (failure.code !== 'withdrawal_job_stop_failed') return
+    const id = failure.details?.jobId
+    if (typeof id !== 'string' || !id) return t('withdrawalJobStopFailedUnknown')
+    const command = preview?.jobsToStop?.find(job => job.id === id)?.command.trim()
+    return t('withdrawalJobStopFailed', { job: command || id })
+  }
   async function withdrawMessage(message: Message, preview?: MessageDraft) {
     const scope = currentScope
-    if (!scope || !current(scope) || !selected.value?.open || message.role !== 'user' || busy.value) return false
+    if (!scope || !current(scope) || !selected.value?.open || message.role !== 'user' || busy.value || rollbackFailure.value?.reviewRequired) return false
     const owner = startBusy()
-    rollbackFailure.value = ''
+    rollbackFailure.value = undefined
     try {
       // Rollback releases ownership held only by discarded history. Recover
       // the originals first, while their download URLs remain authorized.
@@ -950,8 +962,14 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
         files = await draftFiles(scope, original.images)
         if (!current(scope)) return false
       }
+      // Only the preview shown for confirmation can authorize stopping jobs.
+      const change: HistoryChange | undefined = preview && {
+        branching: preview.branching,
+        throughSequence: preview.throughSequence,
+        ...(preview.branching === false && preview.jobsToStop?.length ? { stopJobs: true } : {}),
+      }
       const result = await request<MessageDraft>(scope, `/sessions/${scope.id}/messages/${message.id}/revert`, {
-        method: 'POST', ...(preview ? { body: JSON.stringify({ branching: preview.branching, throughSequence: preview.throughSequence }) } : {}),
+        method: 'POST', body: change && JSON.stringify(change),
       })
       if (!current(scope)) return false
       editingMessage.value = null
@@ -975,7 +993,15 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       if (!result.session) await reloadAfterRollback()
       return true
     } catch (failure) {
-      if (current(scope)) { rollbackFailure.value = String(failure); error.value = rollbackFailure.value; await refresh() }
+      if (!current(scope)) return false
+      const problem = withdrawalJobProblem(failure, preview)
+      if (problem) rollbackFailure.value = { message: problem, reviewRequired: true }
+      else {
+        const message = String(failure)
+        rollbackFailure.value = { message }
+        error.value = message
+        await refresh()
+      }
       return false
     } finally { endBusy(scope, owner) }
   }

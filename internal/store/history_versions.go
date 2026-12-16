@@ -6,19 +6,45 @@ import (
 	"math"
 
 	"vista/internal/resources"
+	"vista/internal/workerproto"
 
 	"gorm.io/gorm"
 )
 
 var ErrHistoryChanged = errors.New("the conversation history or branching preference changed")
 var ErrHistoryBusy = errors.New("finish pending work before replacing conversation history")
+var ErrWithdrawalJobsChanged = errors.New("background jobs changed; review the withdrawal again")
 
 // HistoryChange carries the behavior the client actually presented. An old
 // client can use the original fork operation only while branching is enabled.
 // The durable cursor identifies the history that was shown for confirmation.
 type HistoryChange struct {
-	Branching       *bool  `json:"branching"`
-	ThroughSequence *int64 `json:"throughSequence"`
+	Branching       *bool           `json:"branching"`
+	ThroughSequence *int64          `json:"throughSequence"`
+	StopJobs        bool            `json:"stopJobs,omitempty"`
+	JobsToStop      []WithdrawalJob `json:"-"` // server-side preview, never accepted from the client
+}
+
+type WithdrawalJob struct {
+	ID            string `json:"id"`
+	Command       string `json:"command"`
+	RunID         string `json:"-"`
+	StartSequence int64  `json:"-"`
+}
+
+type WithdrawalStops struct {
+	RunID string
+	Jobs  []WithdrawalJob
+}
+
+func withdrawalJobs(ctx context.Context, tx *gorm.DB, sessionID string, before int64) ([]WithdrawalJob, error) {
+	var jobs []WithdrawalJob
+	// Use creation, not the latest event or the run ID: an interjection can
+	// cut a run in two, and a retained job may still be producing output.
+	err := tx.WithContext(ctx).Raw(`SELECT j.id,j.command,j.run_id,`+jobStartSequence+` AS start_sequence
+ FROM history_owned_jobs j WHERE j.session_id=? AND j.status IN ('starting','running')
+ AND start_sequence>=? ORDER BY start_sequence`, sessionID, before).Scan(&jobs).Error
+	return jobs, err
 }
 
 // HistoryDraft captures the proposed operation and attachments in one read view.
@@ -45,6 +71,16 @@ func (s *Store) HistoryDraft(ctx context.Context, sessionID, messageID string) (
 			return err
 		}
 		change = HistoryChange{Branching: &mode, ThroughSequence: &through}
+		if !mode {
+			change.JobsToStop, err = withdrawalJobs(ctx, view.orm, sessionID, message.Sequence)
+			if err != nil {
+				return err
+			}
+			for i := range change.JobsToStop {
+				job := &change.JobsToStop[i]
+				job.Command = workerproto.TextPreview(job.Command, 160)
+			}
+		}
 		return nil
 	})
 	if err == nil {
@@ -103,10 +139,10 @@ func checkHistoryChange(ctx context.Context, tx *gorm.DB, sessionID string, expe
  s.pending_kind<>''
  OR EXISTS(SELECT 1 FROM queued_inputs WHERE session_id=s.id AND status IN ('queued','paused'))
  OR EXISTS(SELECT 1 FROM agent_tasks WHERE session_id=s.id AND status='started' AND (run_id IS NOT active.id OR background=1))
- OR EXISTS(SELECT 1 FROM jobs WHERE session_id=s.id AND status IN ('starting','running'))
+ OR (? AND EXISTS(SELECT 1 FROM jobs WHERE session_id=s.id AND status IN ('starting','running')))
  OR EXISTS(SELECT 1 FROM artifacts WHERE session_id=s.id AND status='started' AND run_id IS NOT active.id)
  OR EXISTS(SELECT 1 FROM runtime_events WHERE session_id=s.id AND status IN ('pending','restart'))
- FROM sessions s LEFT JOIN runs active ON active.session_id=s.id AND active.status='running' WHERE s.id=?`, sessionID).Row().Scan(&open, &through, &running, &busy)
+ FROM sessions s LEFT JOIN runs active ON active.session_id=s.id AND active.status='running' WHERE s.id=?`, withdrawID == "", sessionID).Row().Scan(&open, &through, &running, &busy)
 	if err != nil {
 		return "", err
 	}
@@ -116,7 +152,17 @@ func checkHistoryChange(ctx context.Context, tx *gorm.DB, sessionID string, expe
 	if expected == nil || *expected < 0 || *expected > through {
 		return "", ErrHistoryChanged
 	}
-	if *expected != through || running != "" {
+	changed := *expected != through
+	if changed && withdrawID != "" {
+		// A job update alone does not change the history being confirmed. New
+		// affected jobs are checked against the original cursor separately.
+		err := tx.WithContext(ctx).Raw(`SELECT EXISTS(SELECT 1 FROM events WHERE session_id=? AND sequence>?
+ AND kind NOT IN ('job','job_output'))`, sessionID, *expected).Row().Scan(&changed)
+		if err != nil {
+			return "", err
+		}
+	}
+	if changed || running != "" {
 		var sameReply bool
 		if withdrawID != "" {
 			// Only the latest user message in the live tail can tolerate its own
@@ -130,14 +176,14 @@ func checkHistoryChange(ctx context.Context, tx *gorm.DB, sessionID string, expe
  AND (r.id=? OR (?='' AND (SELECT MIN(e.sequence) FROM events e WHERE e.session_id=m.session_id AND e.kind='run_finished'
    AND json_extract(e.data,'$.runId')=r.id)>?))
  AND NOT EXISTS(SELECT 1 FROM events e WHERE e.session_id=m.session_id AND e.sequence>?
-   AND (e.kind='conversation_reverted' OR e.kind GLOB 'input_*' OR json_extract(e.data,'$.runId')<>r.id)))`,
+   AND e.kind NOT IN ('job','job_output') AND (e.kind='conversation_reverted' OR e.kind GLOB 'input_*' OR json_extract(e.data,'$.runId')<>r.id)))`,
 				sessionID, withdrawID, *expected, running, running, *expected, *expected).Row().Scan(&sameReply)
 			if err != nil {
 				return "", err
 			}
 		}
 		if !sameReply {
-			if *expected != through {
+			if changed {
 				return "", ErrHistoryChanged
 			}
 			return "", ErrHistoryBusy
@@ -226,32 +272,51 @@ func cutHistory(ctx context.Context, tx *gorm.DB, sessionID, messageID, reason s
 	return marker, nil
 }
 
-// WithdrawInPlace either cuts the history or records cancellation intent for
-// the returned run. The caller must stop that run and retry the same change.
-func (s *Store) WithdrawInPlace(ctx context.Context, sessionID, messageID string, change HistoryChange) (Event, string, error) {
+// WithdrawInPlace cuts history only after all affected work has settled. The
+// caller stops the returned work and retries against the same confirmation.
+func (s *Store) WithdrawInPlace(ctx context.Context, sessionID, messageID string, change HistoryChange) (Event, WithdrawalStops, error) {
 	tx, err := s.begin(ctx, nil)
 	if err != nil {
-		return Event{}, "", err
+		return Event{}, WithdrawalStops{}, err
 	}
 	defer tx.Rollback()
 	if err := checkInPlaceBranching(ctx, tx, change); err != nil {
-		return Event{}, "", err
+		return Event{}, WithdrawalStops{}, err
 	}
 	runID, err := checkHistoryChange(ctx, tx, sessionID, change.ThroughSequence, messageID)
 	if err != nil {
-		return Event{}, "", err
+		return Event{}, WithdrawalStops{}, err
+	}
+	var before int64
+	if err := tx.WithContext(ctx).Raw(`SELECT sequence FROM history_messages WHERE session_id=? AND id=? AND role='user'`, sessionID, messageID).Row().Scan(&before); err != nil {
+		return Event{}, WithdrawalStops{}, err
+	}
+	jobs, err := withdrawalJobs(ctx, tx, sessionID, before)
+	if err != nil {
+		return Event{}, WithdrawalStops{}, err
+	}
+	for _, job := range jobs {
+		// Active status is monotone: a job still active now and started by
+		// the preview cursor was active in that preview. Never stop a new job
+		// admitted after the confirmation was shown (or an old API client's).
+		if !change.StopJobs || job.StartSequence > *change.ThroughSequence {
+			return Event{}, WithdrawalStops{}, ErrWithdrawalJobsChanged
+		}
 	}
 	if runID != "" {
 		if err := recordRunCancellation(ctx, tx, sessionID, runID); err != nil {
-			return Event{}, "", err
+			return Event{}, WithdrawalStops{}, err
 		}
-		return Event{}, runID, tx.Commit().Error
+		return Event{}, WithdrawalStops{RunID: runID}, tx.Commit().Error
+	}
+	if len(jobs) != 0 {
+		return Event{}, WithdrawalStops{Jobs: jobs}, nil
 	}
 	event, err := cutHistory(ctx, tx, sessionID, messageID, "withdraw")
 	if err != nil {
-		return Event{}, "", err
+		return Event{}, WithdrawalStops{}, err
 	}
-	return event, "", tx.Commit().Error
+	return event, WithdrawalStops{}, tx.Commit().Error
 }
 
 func (s *Store) RestoreHistoryVersion(ctx context.Context, sessionID string, version int64, expected *int64) (Event, error) {

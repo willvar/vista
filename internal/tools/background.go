@@ -19,42 +19,44 @@ const DefaultBackgroundJobs = 4
 const MaxBackgroundJobs = 1024
 
 type BackgroundJob struct {
-	CallID            string `json:"callId,omitempty"`
-	TaskID            string `json:"taskId,omitempty"`
-	ParentTaskID      string `json:"parentTaskId,omitempty"`
-	ID                string `json:"id"`
-	RunID             string `json:"runId"`
-	Directory         string `json:"directory"`
-	Command           string `json:"command"`
-	OutputPath        string `json:"outputPath"`
-	Status            string `json:"status"`
-	Bytes             int64  `json:"bytes"`
-	ExitCode          int    `json:"exitCode"`
-	Complete          bool   `json:"complete"`
-	Error             string `json:"error,omitempty"`
-	StartedAt         string `json:"startedAt,omitempty"`
-	ExpiresAt         string `json:"expiresAt,omitempty"`
-	WarnAt            string `json:"warnAt,omitempty"`
-	WarnedAt          string `json:"warnedAt,omitempty"`
-	DeadlineRevision  uint64 `json:"deadlineRevision,omitempty"`
-	Signal            string `json:"signal,omitempty"`
-	TerminationReason string `json:"terminationReason,omitempty"`
-	Change            string `json:"-"`
+	CallID             string `json:"callId,omitempty"`
+	TaskID             string `json:"taskId,omitempty"`
+	ParentTaskID       string `json:"parentTaskId,omitempty"`
+	ID                 string `json:"id"`
+	RunID              string `json:"runId"`
+	Directory          string `json:"directory"`
+	Command            string `json:"command"`
+	OutputPath         string `json:"outputPath"`
+	Status             string `json:"status"`
+	Bytes              int64  `json:"bytes"`
+	ExitCode           int    `json:"exitCode"`
+	Complete           bool   `json:"complete"`
+	Error              string `json:"error,omitempty"`
+	StartedAt          string `json:"startedAt,omitempty"`
+	ExpiresAt          string `json:"expiresAt,omitempty"`
+	WarnAt             string `json:"warnAt,omitempty"`
+	WarnedAt           string `json:"warnedAt,omitempty"`
+	DeadlineRevision   uint64 `json:"deadlineRevision,omitempty"`
+	Signal             string `json:"signal,omitempty"`
+	TerminationReason  string `json:"terminationReason,omitempty"`
+	Change             string `json:"-"`
+	SuppressCompletion bool   `json:"-"`
 }
 
 type backgroundProcess struct {
 	// Serialize metadata writes, never hard termination, across output, warnings,
 	// deadline updates and exit. The manager mutex owns the remaining fields.
-	events     sync.Mutex
-	job        BackgroundJob
-	cancel     context.CancelFunc
-	done       chan struct{}
-	deadline   time.Time
-	warnBefore time.Duration
-	timer      *time.Timer
-	warning    *time.Timer
-	terminal   bool
-	stopReason string
+	events             sync.Mutex
+	job                BackgroundJob
+	cancel             context.CancelFunc
+	done               chan struct{}
+	deadline           time.Time
+	warnBefore         time.Duration
+	timer              *time.Timer
+	warning            *time.Timer
+	terminal           bool
+	stopReason         string
+	suppressCompletion bool
 }
 
 // BackgroundManager belongs to one persistent Session Worker, not one run.
@@ -221,6 +223,7 @@ func (m *BackgroundManager) Start(ctx context.Context, stateDir, runID, director
 	fail := func(status, message string) {
 		m.mu.Lock()
 		job.TerminationReason = process.stopReason
+		job.SuppressCompletion = process.suppressCompletion
 		m.mu.Unlock()
 		if job.TerminationReason == "timeout" {
 			status, message = "interrupted", context.DeadlineExceeded.Error()
@@ -357,6 +360,7 @@ func (m *BackgroundManager) Start(ctx context.Context, stateDir, runID, director
 		m.mu.Lock()
 		job := process.job
 		reason := process.stopReason
+		job.SuppressCompletion = process.suppressCompletion
 		m.mu.Unlock()
 		job.Bytes = writer.bytes
 		if cmd.ProcessState != nil {
@@ -447,7 +451,13 @@ func (m *BackgroundManager) UpdateTimeout(ctx context.Context, id, expectedExpir
 	return candidate, nil
 }
 
-func (m *BackgroundManager) Stop(id string) error {
+func (m *BackgroundManager) Stop(id string) error { return m.stop(id, false) }
+
+// A withdrawal records the final process state without asking the model to
+// react to work that the user has agreed to remove from the conversation.
+func (m *BackgroundManager) StopForWithdrawal(id string) error { return m.stop(id, true) }
+
+func (m *BackgroundManager) stop(id string, suppressCompletion bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := m.active[id]
@@ -457,6 +467,7 @@ func (m *BackgroundManager) Stop(id string) error {
 	if p.stopReason == "" {
 		p.stopReason = "stopped"
 	}
+	p.suppressCompletion = p.suppressCompletion || suppressCompletion
 	p.cancel()
 	return nil
 }
