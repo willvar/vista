@@ -38,13 +38,16 @@ export function continuationFooters(messages: readonly Message[], activeRunId = 
 }
 
 // Use the measured DOM viewport, not prefetch or bottom-follow intent.
-// A reference is useful only after the user's complete row has left above it.
-export function recentSentMessage(messages: readonly ConversationItem[], firstVisibleSequence?: number): ConversationItem | undefined {
+// The first row may still show only controls or padding below its content.
+export function recentSentMessage(messages: readonly ConversationItem[], firstVisibleSequence?: number,
+  contentAbove?: (message: ConversationItem) => boolean): ConversationItem | undefined {
   if (firstVisibleSequence === undefined) return
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!
     if (message.role !== 'user' || message.contextSummary) continue
-    return message.displaySequence < firstVisibleSequence && (message.content.trim() || message.imageCount) ? message : undefined
+    if (!message.content.trim() && !message.imageCount) return
+    if (message.displaySequence < firstVisibleSequence || message.displaySequence === firstVisibleSequence && contentAbove?.(message)) return message
+    return
   }
 }
 

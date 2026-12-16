@@ -289,13 +289,31 @@ watch(() => scrolling.presented.value && !scrolling.following.value && !scrollin
   retainHistoryWindow()
   browsingHistory.value = true
 })
-const recentSent = computed(() => {
+function sentContentAbove(message: ConversationItem) {
+  const view = messageList.value
+  if (!view?.clientHeight) return false
+  // Probe only the source at the viewport boundary. The content children
+  // include attachments, but exclude the bubble padding and the row footer.
+  const parts = view.querySelectorAll(`[data-display-key="${CSS.escape(message.displayKey)}"] article.user .ui-bubble-content > *`)
+  const top = view.getBoundingClientRect().top + view.clientTop
+  let measured = false
+  for (const part of parts) {
+    const box = part.getBoundingClientRect()
+    if (!box.height) continue
+    if (box.bottom > top) return false
+    measured = true
+  }
+  return measured
+}
+const recentSent = shallowRef<ConversationItem>()
+watchEffect(() => {
   // Navigation preparation keeps the readable window; keep its header geometry too.
-  if (!scrolling.presented.value || hasNewer.value || route.name !== 'session'
-    || pendingInputs.value.length || mobileSessionsOpen.value) return
+  const hidden = !scrolling.presented.value || hasNewer.value || route.name !== 'session'
+    || pendingInputs.value.length || mobileSessionsOpen.value
+  if (hidden) { recentSent.value = undefined; return }
   const first = scrolling.viewport.value[0]
-  return recentSentMessage(messages.value, first ? scrolling.rows.value[first.index]?.sequence : undefined)
-})
+  recentSent.value = recentSentMessage(messages.value, first ? scrolling.rows.value[first.index]?.sequence : undefined, sentContentAbove)
+}, { flush: 'post' })
 const replyFooters = computed(() => continuationFooters(workspace.conversation.messages.value,
   agentWorking.value && !hasNewer.value ? activeRunID.value : ''))
 const visibleMessages = computed(() => scrolling.layouts.value.flatMap(layout => {

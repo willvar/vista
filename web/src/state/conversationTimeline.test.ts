@@ -42,8 +42,9 @@ test('messages and execution steps share event order and stable keys across prep
   const sent = { ...message(2), role: 'user', content: 'The latest request' }
   const rows = [{ ...message(1), role: 'user' }, sent, message(6)]
   assert.equal(recentSentMessage(rows), undefined)
-  assert.equal(recentSentMessage(rows, 1), undefined, 'Reading earlier history must not pin the latest request')
-  assert.equal(recentSentMessage(rows, 2), undefined, 'A partly visible source does not need a duplicate reference')
+  assert.equal(recentSentMessage(rows, 1, () => true), undefined, 'Reading earlier history must not pin the latest request')
+  assert.equal(recentSentMessage(rows, 2, () => false), undefined, 'Visible content does not need a duplicate reference')
+  assert.equal(recentSentMessage(rows, 2, item => item === sent), sent, 'An in-view footer is not readable content')
   assert.equal(recentSentMessage(rows, 3), sent)
   assert.equal(recentSentMessage([...rows, { ...message(8), role: 'user' }], 6), undefined)
   const image = { ...sent, content: '', imageCount: 2 }

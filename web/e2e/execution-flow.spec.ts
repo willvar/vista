@@ -376,7 +376,7 @@ async function mockExecution(page: Page, origin: string, source = replayEvents()
     })
     if (path === '/model-catalog') return reply({ revision: 'a'.repeat(40), modelCount: 1, providerCount: 1 })
     if (path === '/user-agent') return reply({ preset: 'vista', custom: '', value: 'Vista/test', presets: [{ id: 'vista', name: 'Vista', value: 'Vista/test' }], maxLength: 512 })
-    if (path === '/models') return reply({ default: 'replay-model', models: [{ key: 'replay-model', name: 'Replay', provider: 'openai-chat', id: 'gpt-6-astra', tools: true, reasoningOptions: ['high'] }] })
+    if (path === '/models') return reply({ default: 'replay-model', models: [{ key: 'replay-model', name: 'Replay', provider: 'openai-chat', id: 'gpt-6-astra', recognized: true, tools: true, reasoningOptions: ['high'] }] })
     if (path === '/status') return reply({ state: 'running', capacity: { config: { budgetMiB: 2048, workerMiB: 1024, concurrentRuns: 4, backgroundJobsPerSession: 4 }, residentBytes: 4000000 }, sessions: { total: 1, open: 1, closed: 0, running: session.executing ? 1 : 0, workers: 1 }, workerMetrics: [{ sessionId: session.id, pid: 1, memory: { heapBytes: 1000000, rssBytes: 4000000, sampledAt: session.createdAt } }] })
     if (path === '/sessions') {
       if (!url.searchParams.has('page')) return reply([session])
@@ -671,6 +671,67 @@ test('the first live turn extends the published empty history', { tag: '@respons
     await settleLayout(page)
   }
   await expect(list.locator('.message-row')).toHaveCount(2)
+})
+
+for (const withImage of [false, true]) test(`recent sent appears above a visible first-message footer${withImage ? ' with an attachment' : ''}`, { tag: '@responsive' }, async ({ page, mockOrigin }) => {
+  const runId = 'first-sent', createdAt = '2026-01-01T12:00:00Z'
+  const sent: Message = { id: 'first-sent-user', sequence: 2, runId, role: 'user', content: 'Check this first request.', createdAt, ...(withImage ? { imageCount: 1 } : {}) }
+  const attachmentPath = `/sessions/execution-session/messages/${sent.id}`
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lN8AAAAASUVORK5CYII=', 'base64')
+  const fixture = await mockExecution(page, mockOrigin, [{ sequence: 1, kind: 'run_started', createdAt, data: { runId, runtime: true } }], { messages: [], ...(withImage ? {
+    imageContents: { [`${attachmentPath}/images/0`]: image },
+    attachmentRefs: { [`${attachmentPath}/attachments`]: [{ hash: 'a'.repeat(64), mediaType: 'image/png', name: 'fixture.png', bytes: image.length }] },
+  } : {}) })
+  const list = page.locator('.messages'), sentRow = list.locator('.message-row.user'), recent = page.locator('.conversation-recent-message')
+  const lastContent = sentRow.locator(withImage ? '.message-file' : '.markdown')
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect.poll(() => fixture.sseRequests).toBe(1)
+  fixture.messages.push(sent)
+  fixture.append('message', sent)
+  await expect(lastContent).toBeInViewport()
+  await expect(recent).toHaveCount(0)
+
+  const reply: Message = { id: 'first-sent-reply', sequence: 3, runId, role: 'assistant', content: 'A paragraph of reply text.\n\n'.repeat(40), createdAt }
+  fixture.messages.push(reply)
+  fixture.session.executing = false
+  fixture.append('run_finished', { status: 'succeeded', message: reply })
+  await expect(list.locator('.message-row.assistant .markdown')).toContainText('A paragraph of reply text.')
+  await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
+  await expect(recent).toBeVisible()
+  await scrollConversationTo(page, 0)
+  await expect(sentRow.locator('.markdown')).toBeInViewport()
+  await expect(recent).toHaveCount(0)
+
+  async function scrollPast(content: Locator) {
+    const fraction = await content.evaluate(element => {
+      const view = element.closest('.messages')!
+      const end = view.scrollTop + element.getBoundingClientRect().bottom - view.getBoundingClientRect().top
+      return (end + 8) / (view.scrollHeight - view.clientHeight)
+    })
+    await scrollConversationTo(page, fraction)
+    await settleLayout(page)
+  }
+  if (withImage) {
+    const text = sentRow.locator('.markdown')
+    await scrollPast(text)
+    await expect(text).not.toBeInViewport()
+    await expect(lastContent).toBeInViewport()
+    await expect(recent).toHaveCount(0)
+  }
+  // Keep the row's end in the viewport, just after its last readable content.
+  await scrollPast(lastContent)
+  await expect(lastContent).not.toBeInViewport()
+  await expect(sentRow).toBeInViewport()
+  await expect(recent).toBeVisible()
+  const top = await list.evaluate(element => element.scrollTop)
+  await recent.getByRole('button', { name: 'View sent message', exact: true }).click()
+  await expect(page.locator('.recent-sent-original .markdown')).toHaveText(sent.content)
+  expect(await list.evaluate(element => element.scrollTop)).toBe(top)
+  await page.keyboard.press('Escape')
+  await scrollConversationTo(page, 0)
+  await expect(recent).toHaveCount(0)
+  await expect(sentRow.locator('.markdown')).toBeInViewport()
+  expect(fixture.unexpected).toEqual([])
 })
 
 test('runtime-only completion stays below an older reply @responsive', async ({ page, mockOrigin }) => {
