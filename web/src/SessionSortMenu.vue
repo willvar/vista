@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useBackSurface } from './ui/mobileBack'
 import { useI18n } from 'vue-i18n'
 import { MenuRoot, MenuTrigger, MenuPositioner, MenuContent, MenuRadioItemGroup, MenuRadioItem, MenuItemText, MenuItemIndicator } from '@ark-ui/vue/menu'
 import { IconCheck, IconSortAscending, IconSortDescending } from '@tabler/icons-vue'
 import { Button as VButton } from './ui'
 import type { SessionSort } from '@vista/client'
 
+const open = ref(false)
+const content = ref<{ $el: HTMLElement }>()
+useBackSurface(() => open.value ? content.value?.$el : undefined, () => { open.value = false; return true })
 const sort = defineModel<SessionSort>({ required: true })
 defineProps<{ disabled?: boolean }>()
 const { t } = useI18n({ useScope: 'global' })
@@ -20,7 +24,7 @@ const sortTitle = computed(() => `${t('sortSessions')}: ${sortOptions.value.find
 </script>
 
 <template>
-<MenuRoot :positioning="{ placement: 'bottom-end', gutter: 6 }" lazy-mount unmount-on-exit>
+<MenuRoot :open="open" @open-change="open = $event.open" :positioning="{ placement: 'bottom-end', gutter: 6 }" lazy-mount unmount-on-exit>
   <MenuTrigger as-child>
     <v-button variant="text" class="icon-button session-sort-trigger" :aria-label="t('sortSessions')" :title="sortTitle"
       :disabled="disabled">
@@ -28,7 +32,7 @@ const sortTitle = computed(() => `${t('sortSessions')}: ${sortOptions.value.find
     </v-button>
   </MenuTrigger>
   <Teleport to="body"><MenuPositioner style="z-index: 1500">
-    <MenuContent class="ui-menu session-sort-menu" :aria-label="t('sortSessions')">
+    <MenuContent ref="content" class="ui-menu session-sort-menu" :aria-label="t('sortSessions')">
       <MenuRadioItemGroup v-model="sort">
         <MenuRadioItem v-for="option in sortOptions" :key="option.value" :value="option.value" class="ui-menu-item">
           <MenuItemText>{{ option.label }}</MenuItemText>

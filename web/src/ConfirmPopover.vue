@@ -22,7 +22,7 @@ watch(() => props.show, show => {
 onUnmounted(() => window.removeEventListener('keydown', onEscape, true))
 </script>
 <template>
-  <Popover :open="show" placement="top" trigger="click" :z-index="zIndex ?? 1500"
+  <Popover :open="show" placement="top" trigger="click" :z-index="zIndex ?? 1500" :back-disabled="busy || confirming"
     :root-class="['confirmation-popover', popoverClass].join(' ')"
     :styles="{ root: { maxWidth: 'min(360px, calc(100vw - 2rem))' } }"
     @open-change="changeOpen">

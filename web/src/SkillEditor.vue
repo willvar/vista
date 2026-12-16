@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Alert, Button, Modal, TextArea, Tree } from './ui'
 import { IconArrowLeft } from '@tabler/icons-vue'
 import type { TreeNode } from './ui/types'
+import { consumeMobileBack } from './ui/mobileBack'
 import { layerTokens, useLeaveConfirmation, useRouteLayer } from './composables/routeLayers'
 import { useWorkspace } from './composables/useWorkspace'
 import { VistaAPIError } from '@vista/client'
@@ -142,7 +143,7 @@ onUnmounted(() => controller.abort())
       <nav class="skill-file-tree ui-page-underlay" :inert="mobile && mobileFileOpen" :aria-label="t('skillFiles')"><Tree :nodes="nodes" :value="activePath" :label="t('skillFiles')" @update:value="openFile" /></nav>
       <Transition name="ui-page-pane" :css="mobile">
       <section v-show="!mobile || mobileFileOpen" class="skill-file-content ui-page-pane">
-        <div class="skill-file-heading"><Button class="skill-files-back" variant="text" @click="fileLayer.close"><IconArrowLeft aria-hidden="true" />{{ t('skillFiles') }}</Button><strong>{{ activePath }}<span v-if="dirtyPaths.includes(activePath)" class="skill-dirty-mark"> ●</span></strong></div>
+        <div class="skill-file-heading"><Button class="skill-files-back" variant="text" @click="!consumeMobileBack() && fileLayer.close()"><IconArrowLeft aria-hidden="true" />{{ t('skillFiles') }}</Button><strong>{{ activePath }}<span v-if="dirtyPaths.includes(activePath)" class="skill-dirty-mark"> ●</span></strong></div>
         <Alert v-if="error && initialized" type="error" role="alert" :message="error" />
         <Button v-if="error && initialized && !document" @click="selectFile(activePath)">{{ t('retry') }}</Button>
         <Button v-if="conflict" @click="reloadFile">{{ t('skillReloadFile') }}</Button>

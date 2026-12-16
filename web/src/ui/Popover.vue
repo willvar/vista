@@ -3,10 +3,11 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { PopoverPositioner, PopoverTrigger, PopoverContent, PopoverRoot, type PopoverRootProps } from '@ark-ui/vue/popover'
 import type { CSSProperties } from 'vue'
 import { placement as position } from './placement'
+import { useBackSurface } from './mobileBack'
 defineOptions({ inheritAttrs: false })
 const props = withDefaults(defineProps<{
   open?: boolean; trigger?: string | string[]; placement?: string; positioning?: PopoverRootProps['positioning']; rootClass?: string; zIndex?: number; styles?: { root?: CSSProperties }
-  closeOnEscape?: boolean; closeOnInteractOutside?: boolean
+  closeOnEscape?: boolean; closeOnInteractOutside?: boolean; backDisabled?: boolean
 }>(), { open: undefined, trigger: 'click', zIndex: 1500, closeOnEscape: true, closeOnInteractOutside: true })
 const emit = defineEmits<{ 'update:open': [open: boolean]; 'open-change': [open: boolean]; 'exit-complete': [] }>()
 const inner = ref(false)
@@ -40,6 +41,10 @@ function requestDismiss(event: CustomEvent<{ targetLayer?: HTMLElement }>) {
 // A controlled open (for example keyboard focus) supersedes pending hover work.
 watch(visible, open => { clearTimeout(timer); if (!open) pinned.value = false })
 onBeforeUnmount(() => clearTimeout(timer))
+useBackSurface(() => visible.value && props.trigger.includes('click') && (!hover.value || pinned.value) ? contentElement.value?.$el : undefined, () => {
+  if (props.closeOnEscape && !props.backDisabled) change(false)
+  return true
+})
 </script>
 
 <template>

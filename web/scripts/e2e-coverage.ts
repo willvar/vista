@@ -38,7 +38,7 @@ export const responsiveGrep = new RegExp([
 ].join('|'))
 
 const groups: Record<string, string[]> = {
-  navigation: ['layer-navigation', 'settings-navigation', 'modal-header', 'modal-motion', 'drawer-swipe', 'images', 'follow-up'],
+  navigation: ['layer-navigation', 'settings-navigation', 'modal-header', 'modal-motion', 'mobile-back', 'drawer-swipe', 'images', 'follow-up'],
   conversation: ['service-drafts', 'resumable-uploads', 'generation-tools', 'background-process', 'compaction', 'composer-sizing', 'conversation-sync', 'detached', 'empty-reply', 'execution-flow', 'failure-analysis', 'follow-up', 'images', 'interjection', 'iteration', 'layout', 'main-outputs', 'message-math', 'message-revert', 'conversation-history-versions', 'model-diagnostics', 'model-retry', 'provider-output', 'question', 'quoted-reply', 'usage', 'worker-status'],
   sessions: ['background-process', 'workspaces', 'branch-workspace', 'management-pagination', 'session-actions', 'agent-session-tools', 'session-batch', 'session-bulk', 'session-close', 'session-flow', 'session-manager', 'session-sidebar', 'session-reminders', 'session-scope', 'state-sync'],
   models: ['generation-tools', 'codex-login', 'model-catalog', 'model-names', 'model-visibility', 'onboarding', 'provider-errors', 'provider-import', 'provider-setup', 'selection-flow', 'selection-stats'],

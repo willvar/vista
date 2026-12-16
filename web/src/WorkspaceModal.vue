@@ -57,7 +57,7 @@ const styles = {
 </script>
 
 <template>
-  <Modal :open="visible" mobile-page :mobile-page-exit="mobilePageExit" centered :width="width" :footer="null" :keyboard="keyboard" :after-close="afterClose"
+  <Modal :open="visible" mobile-page :mobile-page-exit="mobilePageExit" centered :width="width" :footer="null" :keyboard="keyboard" :back-disabled="!!closeDisabled" :after-close="afterClose"
     :styles="styles" class="workspace-modal workspace-page-shell" wrap-class-name="workspace-modal-wrap" @cancel="emit('cancel')">
     <template #header />
     <section class="workspace modal-page" :class="pageClass">

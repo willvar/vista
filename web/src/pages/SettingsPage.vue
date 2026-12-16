@@ -544,7 +544,7 @@ watch([() => route.name, () => route.query.session], () => {
     </div>
   </v-modal>
   <AboutAdvancedSettings :narrow="mobile" :fixed-listener="fixedListener" :open="aboutAdvancedOpen" :client="workspace.client" :status="serverStatus" v-model:debug-mode="debugMode" />
-  <v-modal :open="instructionsEditorOpen" :title="t('globalInstructions')" :closable="false" :close-disabled="agentSettingsBusy" :keyboard="!agentSettingsBusy && !instructionsReloadOpen" :mask-closable="!agentSettingsBusy && !instructionsReloadOpen" :z-index="1200" width="100%"
+  <v-modal history-back :open="instructionsEditorOpen" :title="t('globalInstructions')" :closable="false" :close-disabled="agentSettingsBusy" :keyboard="!agentSettingsBusy && !instructionsReloadOpen" :mask-closable="!agentSettingsBusy && !instructionsReloadOpen" :z-index="1200" width="100%"
     class="instructions-editor-modal" wrap-class-name="instructions-editor-wrap" destroy-on-hidden :initial-focus-el="instructionsFocus"
     @cancel="instructionsLayer.close()">
     <template #header-actions><v-button :disabled="agentSettingsBusy" @click="instructionsLayer.close()"><IconMinimize aria-hidden="true" />{{ t('exitFullscreenEdit') }}</v-button></template>
@@ -557,7 +557,7 @@ watch([() => route.name, () => route.query.session], () => {
     <SchemaForm id="fullscreen-agent-instructions" v-model="instructionsDocument" :schema="instructionsSchema" :uischema="instructionsUISchema" class="instructions-editor-input"
       :disabled="agentSettingsLoading || agentSettingsBusy" :reset-key="agentSettingsResetKeys.instructions" @validity="agentFieldValidity.instructions = $event" />
   </v-modal>
-  <v-modal :open="delegationEditorOpen" :title="t('delegationDepth')" centered :z-index="1200" width="min(480px, calc(100vw - 2rem))" :footer="null" :close-disabled="agentSettingsBusy" :keyboard="!agentSettingsBusy" :mask-closable="!agentSettingsBusy" destroy-on-hidden @cancel="delegationLayer.close()">
+  <v-modal history-back :open="delegationEditorOpen" :title="t('delegationDepth')" centered :z-index="1200" width="min(480px, calc(100vw - 2rem))" :footer="null" :close-disabled="agentSettingsBusy" :keyboard="!agentSettingsBusy" :mask-closable="!agentSettingsBusy" destroy-on-hidden @cancel="delegationLayer.close()">
     <form class="delegation-depth-form" :aria-label="t('delegationDepth')" @submit.prevent="agentFieldValidity.delegationDepth && saveAgentSettings('delegationDepth')">
       <v-alert v-if="agentSettingsError" type="error" role="alert" :message="agentSettingsError" />
       <v-alert v-if="agentSettingsSaved" type="success" role="status" :message="t('agentSettingsSaved')" />
@@ -620,7 +620,7 @@ watch([() => route.name, () => route.query.session], () => {
     </template>
     <ConnectionUsage v-if="usageConnection" :key="`${usageConnection.models[0]!.key}:${usageDays}`" :model-key="usageConnection.models[0]!.key" :days="usageDays" :profiles="proxyProfiles" />
   </v-modal>
-  <v-modal :open="!!proxyBindingTarget" :title="t('networkProxy')" :footer="null" :z-index="1200" :close-disabled="settingsBusy" :keyboard="!settingsBusy && !providerDiscardOpen" :mask-closable="!settingsBusy && !providerDiscardOpen" @cancel="providerLayer.close">
+  <v-modal history-back :open="!!proxyBindingTarget" :title="t('networkProxy')" :footer="null" :z-index="1200" :close-disabled="settingsBusy" :keyboard="!settingsBusy && !providerDiscardOpen" :mask-closable="!settingsBusy && !providerDiscardOpen" @cancel="providerLayer.close">
     <p>{{ proxyBindingTarget?.name }}</p><router-link :to="{ name: 'settings-network', query: sessionQuery }">{{ t('networkSettings') }}</router-link>
     <ProxySelection id="advanced-provider-proxy" v-model="proxyBindingValue" :profiles="proxyProfiles" :disabled="settingsBusy || !networkConfigData.value.value" @validity="proxyBindingValid = $event" />
     <v-alert v-if="proxyBindingConflict" type="warning" role="alert" :message="t('networkConflict')" /><v-button v-if="proxyBindingConflict" @click="reloadProxyBinding">{{ t('networkReload') }}</v-button>

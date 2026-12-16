@@ -61,6 +61,7 @@ public final class VistaActivity extends Activity {
     private WebView web;
     private volatile VistaService.Endpoint displayed;
     private OnBackInvokedCallback backCallback;
+    private Object pendingBack;
     private WebMessagePort hostStatePort;
     private int startupPage;
     private volatile AndroidShare shared;
@@ -404,6 +405,7 @@ public final class VistaActivity extends Activity {
     }
 
     private void clearHostState() {
+        pendingBack = null;
         composerFocused = false;
         if (hostStatePort != null) {
             hostStatePort.close();
@@ -420,12 +422,26 @@ public final class VistaActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        // Vista's routes and page layers already live in the WebView history.
-        if (web != null && web.canGoBack()) {
-            web.goBack();
-        } else {
-            super.onBackPressed();
+        WebView view = web;
+        if (view == null || hostStatePort == null || view.getVisibility() != View.VISIBLE) {
+            backThroughHistory(view);
+            return;
         }
+        if (pendingBack != null) return;
+        Object request = new Object();
+        pendingBack = request;
+        view.evaluateJavascript("!window.dispatchEvent(new Event('vista:android-back',{cancelable:true}))", result -> {
+            if (pendingBack != request) return;
+            pendingBack = null;
+            if (view == web && !isFinishing() && !isDestroyed() && !"true".equals(result)) backThroughHistory(view);
+        });
+    }
+
+    private void backThroughHistory(WebView view) {
+        // Route layers are normal WebView entries. Only visit one when the
+        // current interaction did not consume the request (IME keeps priority).
+        if (view != null && view.canGoBack()) view.goBack();
+        else super.onBackPressed();
     }
 
     private void setBarIconAppearance(boolean lightBackground) {

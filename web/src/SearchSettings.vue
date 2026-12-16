@@ -271,7 +271,7 @@ async function updateKey(remove = false) {
     </section>
 
   </div>
-  <v-modal :open="!!editing" centered :z-index="1200" width="min(480px, calc(100vw - 2rem))"
+  <v-modal history-back :open="!!editing" centered :z-index="1200" width="min(480px, calc(100vw - 2rem))"
     :title="t('editSearchKey', { name: providerName(editing) })" :footer="null" :closable="!busy" :keyboard="!busy && !removingKey" :mask-closable="!busy && !removingKey" destroy-on-hidden
     :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }" @cancel="layer.close">
     <form v-if="editing" class="search-key-form" :aria-label="providerName(editing)" @submit.prevent="updateKey()">

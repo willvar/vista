@@ -9,6 +9,7 @@ import ScheduleClockInput from './ScheduleClockInput.vue'
 import ScheduleDateTimeInput from './ScheduleDateTimeInput.vue'
 import { scheduleClock, scheduleDateTime } from './state/scheduleTiming'
 import { hostCapabilities } from './state/hostCapabilities'
+import { consumeMobileBack } from './ui/mobileBack'
 import { useWorkspace } from './composables/useWorkspace'
 import { useStateQuery } from './composables/useStateQuery'
 import { useRouteLayer } from './composables/routeLayers'
@@ -205,7 +206,7 @@ defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
     <template v-if="historyId">
       <div class="schedule-heading">
         <h2>{{ historyItem?.name }} · {{ t('scheduleHistory') }}</h2>
-        <Button @click="historyLayer.close">{{ t('scheduledTasks') }}</Button>
+        <Button @click="!consumeMobileBack() && historyLayer.close()">{{ t('scheduledTasks') }}</Button>
       </div>
       <Alert v-if="historyError" type="error" :message="historyError" />
       <Empty v-if="!historyLoading && !history.length" :description="t('scheduleNoHistory')" />

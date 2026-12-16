@@ -4,7 +4,7 @@ import Modal from './Modal.vue'
 import Tabs from './Tabs.vue'
 import type { ModalProps, TabItem } from './types'
 defineOptions({ inheritAttrs: false })
-const props = withDefaults(defineProps<ModalProps & { activeKey: string; items: TabItem[]; pageLayout?: 'directory' | 'panel' }>(), { width: 760, closable: true, keyboard: true, maskClosable: true, zIndex: 1000 })
+const props = withDefaults(defineProps<ModalProps & { activeKey: string; items: TabItem[]; pageLayout?: 'directory' | 'panel' }>(), { width: 760, closable: true, keyboard: true, maskClosable: true, historyBack: undefined, backDisabled: undefined, zIndex: 1000 })
 const emit = defineEmits<{ 'update:open': [open: boolean]; 'update:activeKey': [key: string]; cancel: []; ok: [] }>()
 const modalProps = computed(() => {
   const { activeKey, items, pageLayout, ...modal } = props

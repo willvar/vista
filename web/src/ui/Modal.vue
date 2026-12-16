@@ -6,9 +6,10 @@ import { useI18n } from 'vue-i18n'
 import Button from './Button.vue'
 import ModalHeader from './ModalHeader.vue'
 import { openMobilePage, registerMobilePage } from './mobilePageMotion'
+import { useBackSurface } from './mobileBack'
 import type { ModalProps } from './types'
 defineOptions({ inheritAttrs: false })
-const props = withDefaults(defineProps<ModalProps>(), { closable: true, keyboard: true, maskClosable: true, width: 520, zIndex: 1000 })
+const props = withDefaults(defineProps<ModalProps>(), { closable: true, keyboard: true, maskClosable: true, historyBack: undefined, backDisabled: undefined, width: 520, zIndex: 1000 })
 const emit = defineEmits<{ 'update:open': [open: boolean]; cancel: []; ok: [] }>()
 const { t } = useI18n()
 // Vue mounts descendants first. If a URL restores both dialogs, let the parent
@@ -92,6 +93,12 @@ function initialFocus() {
   return element || null
 }
 function close() { emit('update:open', false); emit('cancel') }
+useBackSurface(() => dialogOpen.value ? content.value?.$el : undefined, () => {
+  if (props.backDisabled ?? (!props.keyboard || props.closeDisabled)) return true
+  if (props.historyBack ?? Boolean(props.mobilePageExit)) return false
+  close()
+  return true
+})
 function exitComplete() { props.afterClose?.() }
 </script>
 

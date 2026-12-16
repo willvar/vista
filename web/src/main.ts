@@ -14,6 +14,8 @@ import ConversationPage from './pages/ConversationPage.vue'
 import { i18n, initializeLanguage } from './i18n'
 import { installAssetRecovery, showBootFailure } from './asset-recovery'
 import { installMobilePageMotion } from './ui/mobilePageMotion'
+import { androidBackEvent, consumeMobileBack } from './ui/mobileBack'
+import { mobileBackHistory } from './composables/mobileHistory'
 import './style.css'
 const SettingsPage = () => import('./pages/SettingsPage.vue')
 const SessionManagerPage = () => import('./pages/SessionManagerPage.vue')
@@ -47,13 +49,15 @@ const routes: RouteRecordRaw[] = [
   { path: 'sessions/:id', name: 'session', component: ConversationPage },
   { path: ':pathMatch(.*)*', redirect: to => workspaceHome(routeWorkspaceId(to.params)) },
 ]
-const router = createRouter({ history: createWebHistory(), routes: [{
+const mobileHistory = mobileBackHistory(createWebHistory(), consumeMobileBack)
+const router = createRouter({ history: mobileHistory.history, routes: [{
   path: `/:workspacePrefix(workspaces)?/:workspaceId(${workspaceIdPattern})?`,
   component: ScopedWorkspace,
   children: routes,
 }] })
 // Optional parent parameters let named navigation inherit the current workspace.
 // Reject a partially matched or noncanonical prefix.
+mobileHistory.bind(router)
 router.beforeEach(to => !(to.params.workspacePrefix || to.params.workspaceId) || routeWorkspaceId(to.params) !== 'default' || '/')
 installAssetRecovery(router)
 installMobilePageMotion(router)
@@ -62,6 +66,11 @@ initializeLanguage().then(async () => {
   const root = document.getElementById('app')!
   const app = createApp(Root).use(router).use(i18n)
   app.onUnmount(installConversationLinks(router, root))
+  const onAndroidBack = (event: Event) => {
+    if (mobileHistory.restoring() || consumeMobileBack()) event.preventDefault()
+  }
+  window.addEventListener(androidBackEvent, onAndroidBack)
+  app.onUnmount(() => window.removeEventListener(androidBackEvent, onAndroidBack))
   app.mount(root)
   await router.isReady()
   await nextTick()

@@ -5,6 +5,7 @@ import { useVirtualizer } from '@tanstack/vue-virtual'
 import { IconChevronDown, IconX, IconCheck } from '@tabler/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { placement as position } from './placement'
+import { useBackSurface } from './mobileBack'
 import type { CSSProperties } from 'vue'
 import type { SelectOption, SelectGroup } from './types'
 import type { ComboboxRootComponent } from '@ark-ui/vue/combobox'
@@ -81,6 +82,7 @@ function openChange(value: boolean) {
   open.value = value
   if (!value) { search.value = ''; text.value = '' }
 }
+useBackSurface(() => open.value ? scrolling.value : undefined, () => { openChange(false); return true })
 // Initialize the controlled highlight with the opening gesture. Zag's native
 // opening handlers restore it in a later frame, after a key may have moved it.
 function openWithSelection(direction?: 'ArrowDown' | 'ArrowUp') {

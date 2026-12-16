@@ -14,6 +14,8 @@ export interface ModalProps {
   centered?: boolean
   mobilePage?: boolean
   mobilePageExit?: MobilePageExit
+  historyBack?: boolean
+  backDisabled?: boolean
   closable?: boolean
   closeLabel?: string
   closeDisabled?: boolean

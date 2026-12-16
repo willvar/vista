@@ -134,7 +134,7 @@ async function save() {
       <div class="debug-mode-setting general-setting"><div><label for="debug-mode">{{ t('debugMode') }}</label><p id="debug-mode-hint">{{ t('debugModeHint') }}</p></div><Switch id="debug-mode" v-model:checked="debug" :disabled="saving" :aria-label="t('debugMode')" aria-describedby="debug-mode-hint" /></div>
     </template>
   </TabbedModal>
-  <Modal :open="debugOpen" :title="t('debugMode')" :z-index="1200" width="min(480px, calc(100vw - 2rem))" destroy-on-hidden
+  <Modal history-back :open="debugOpen" :title="t('debugMode')" :z-index="1200" width="min(480px, calc(100vw - 2rem))" destroy-on-hidden
     :ok-text="t('done')" :final-focus-el="debugReturnFocus" :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }"
     @cancel="sectionLayer.close" @ok="confirmDebug">
     <p id="advanced-debug-hint" class="advanced-debug-hint">{{ t('debugModeHint') }}</p>
