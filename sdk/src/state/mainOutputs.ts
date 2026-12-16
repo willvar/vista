@@ -91,8 +91,9 @@ export function reduceMainOutputEvent(records: readonly MainOutputRecord[], even
   const data = event.data
   if (!data?.runId) return records as MainOutputRecord[]
   const main = !data.depth && (!data.taskId || data.taskId === 'main')
-  // Retry status belongs to the execution trace, not the text boundaries.
-  if (event.kind !== 'model_retry' && isTimelineEvent(event)) records = records.map(output => {
+  // Child drafts are not visible replies. Neither they nor the saved
+  // report can split a main message that is already streaming.
+  if (event.kind !== 'model_retry' && (event.kind !== 'model_delta' || main) && isTimelineEvent(event)) records = records.map(output => {
     const span = output.spans.at(-1)
     if (!span || span.closed || span.lastSequence >= event.sequence
       || event.kind === 'model_delta' && main && output.runId === data.runId && output.turn === data.turn) return output

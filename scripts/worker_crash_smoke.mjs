@@ -51,7 +51,7 @@ const provider = createServer(async (request, response) => {
   response.end(`data: ${chunk}\n\ndata: [DONE]\n\n`)
 })
 await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve))
-prepareVistaTestConfig(state)
+prepareVistaTestConfig(state, { catalog: true })
 const env = { ...process.env, VISTA_PORT: await availableVistaPort(), XDG_CONFIG_HOME: state, TMPDIR: state, VISTA_NO_BROWSER: '1', VISTA_OPENAI_API_KEY: 'crash-key', VISTA_OPENAI_BASE_URL: `http://127.0.0.1:${provider.address().port}/v1` }
 let started = false
 let childPid = 0
@@ -91,16 +91,20 @@ try {
     endpoint = new URL(restarted).origin
   }
   let recovered = false
+  const reason = masterCrash ? 'Execution interrupted by service shutdown' : 'Worker exited unexpectedly'
   for (let i = 0; i < 120; i++) {
     const status = await api('/status')
     const events = await api(`/sessions/${session.id}/event-page?after=0`)
-    const interrupted = events.some(event => event.kind === 'run_finished' && event.data.runId === run.runId && event.data.status === 'interrupted')
+    const finished = events.find(event => event.kind === 'run_finished' && event.data.runId === run.runId)
+    if (finished && (finished.data.status !== 'interrupted' || finished.data.reason !== reason)) {
+      throw new Error(`expected interrupted (${reason}), got ${JSON.stringify(finished.data)}`)
+    }
     const unknown = events.some(event => event.kind === 'tool' && event.data.runId === run.runId && event.data.status === 'unknown' && event.data.tool?.name === 'shell')
     const artifact = events.some(event => event.kind === 'artifact' && event.data.runId === run.runId && event.data.status === 'failed' && !event.data.complete)
     const resumed = events.find(event => event.kind === 'run_started' && event.data.runtime && event.data.runId !== run.runId)
     const reply = resumed && events.some(event => event.kind === 'run_finished' && event.data.runId === resumed.data.runId
       && event.data.status === 'succeeded' && event.data.message?.content === resumedText)
-    if (status.sessions.workers === 1 && !status.sessions.running && interrupted && unknown && artifact && (masterCrash ? reply : !resumed)) {
+    if (status.sessions.workers === 1 && !status.sessions.running && finished && unknown && artifact && (masterCrash ? reply : !resumed)) {
       recovered = true; break
     }
     await new Promise(resolve => setTimeout(resolve, 50))

@@ -314,7 +314,7 @@ test('reasoning and text belong to actual sibling task identities, independently
   assert.equal(a.lastSequence, 8)
 })
 
-test('child outcomes use the terminal event and replace only the exact report turn', () => {
+test('a saved report is a separate row at completion, without showing unsubmitted text', () => {
   const task = { id: 'main/routes', parentId: 'main', title: 'Read routes' }
   const other = { id: 'main/config', parentId: 'main', title: 'Check configuration' }
   const text = '找到一个未注册的路由。'
@@ -333,8 +333,13 @@ test('child outcomes use the terminal event and replace only the exact report tu
     event(11, 'runtime_event', { kind: 'agent', status: 'failed', sourceId: other.id, content: 'Check failed.' }),
   ]
   const project = (records: StreamEvent[]) => projectTraceActivity(buildRunTrace(records, options), 'run')
-  assert.deepEqual(project(events).map(row => row.sequence), [1, 4, 6, 8, 9, 10])
-  const found = (records: StreamEvent[]) => project(records).find(row => row.key === 'outcome/main/routes')!
+  const projected = project(events)
+  assert.deepEqual(projected.map(row => row.sequence), [1, 6, 9, 9, 10])
+  const outcome = projected.find(row => row.key === 'outcome/main/routes')!
+  assert.equal(outcome.report, undefined)
+  assert.equal(outcome.body, '')
+  assert.equal(project(events.slice(0, 8)).some(row => row.kind === 'report' || row.kind === 'text'), false)
+  const found = (records: StreamEvent[]) => project(records).find(row => row.key === 'report/main/routes')!
   const partial = found(events.filter(record => record.sequence !== 5))
   assert.equal(partial.reportComplete, false)
   const full = found(events)

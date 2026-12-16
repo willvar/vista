@@ -2,9 +2,10 @@
 import { computed } from 'vue'
 import { useWorkspace } from './composables/useWorkspace'
 import type { TraceNodeView as Node } from './ui/traceTypes'
-import type { RunTraceNode } from './state/runTrace'
+import { compactTraceText, type RunTraceNode } from './state/runTrace'
 import type { TimelineLayout } from './state/conversationTimeline'
 import TraceStep from './TraceStep.vue'
+import TraceReport from './TraceReport.vue'
 import TimelineItem from './TimelineItem.vue'
 
 const props = defineProps<{
@@ -20,12 +21,14 @@ const expanded = (item: Node) => !!props.open[item.key]
 <template>
   <div class="trace-steps" :data-step-count="items.length">
     <TimelineItem v-for="row in rows" :key="row.item.key" :layout="row.layout" :paused="paused" @measure="element => emit('measure', element)"
-      class="timeline-row trace-step-row trace-task trace-task-group" :class="{ 'trace-step-last': row.index === items.length - 1 }"
-      :preview="row.layout.seeking ? [row.item.ownerLabel, row.item.title, row.item.kind !== 'outcome' && row.item.eventData.status && statusLabel(row.item.eventData.status)].filter(Boolean).join(' · ') : undefined"
+      :class="row.item.report ? 'message-row assistant' : ['trace-step-row trace-task trace-task-group', { 'trace-step-last': row.index === items.length - 1 }]"
+      :preview="row.layout.seeking ? row.item.report ? compactTraceText(row.item.body, 180) : [row.item.title, row.item.taskLabel, row.item.kind !== 'outcome' && row.item.eventData.status && statusLabel(row.item.eventData.status)].filter(Boolean).join(' · ') : undefined"
       :data-step-key="row.item.key" :data-timeline-sequence="row.item.sequence" :data-timeline-expanded="expanded(row.item) || undefined"
-      :data-task-id="row.item.taskId" :data-agent-role="row.item.ownerLabel ? 'subagent' : 'main'" :data-delegated-task-id="row.item.delegatedTaskId"
+      :data-task-id="row.item.taskId" :data-delegated-task-id="row.item.delegatedTaskId"
       :data-task-status="row.item.kind === 'outcome' ? row.item.eventData.status : undefined">
-        <TraceStep :item="row.item" :session-id="sessionId" :expanded="expanded(row.item)" :loading="!!nodeLoading[row.item.lastSequence]" :failure="nodeFailure[row.item.lastSequence]" :node-id="nodeId"
+        <TraceReport v-if="row.item.report" :report="row.item.report" :session-id="sessionId" :body="row.item.body"
+          :complete="!!row.item.reportComplete" :created-at="row.item.createdAt" :display-key="row.layout.key" />
+        <TraceStep v-else :item="row.item" :expanded="expanded(row.item)" :loading="!!nodeLoading[row.item.lastSequence]" :failure="nodeFailure[row.item.lastSequence]" :node-id="nodeId"
           @expand="open => emit('expand', row.item, open)" @retry="node => emit('retry', node)">
           <template #actions><slot name="actions" :node="row.item" /></template>
           <template #tool-output="{ node, expanded }"><slot name="tool-output" :node="node" :expanded="expanded" /></template>

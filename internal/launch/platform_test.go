@@ -61,8 +61,12 @@ func TestNativeApplication(t *testing.T) {
 	var holdCompletion sync.Once
 	cancelWaiting := make(chan struct{}, 1)
 	restartWaiting := make(chan string, 4)
-	var heldRestarts sync.Map
-	var restartEvidence atomic.Int32
+	releaseRestartChild := make(chan struct{})
+	var restartEvidence, savedChildRequests, unfinishedChildRequests atomic.Int32
+	const savedTaskPrefix = "Gather restart findings for "
+	const unfinishedTaskPrefix = "Finish remaining work for "
+	const savedReport = "Saved restart findings."
+	const waitingForChild = "Waiting for the unfinished delegation."
 	const discoveredModel = "platform-discovered"
 	var delayInventory atomic.Bool
 	inventoryRequested, inventoryReady := make(chan struct{}, 1), make(chan struct{})
@@ -121,25 +125,35 @@ func TestNativeApplication(t *testing.T) {
 				break
 			}
 		}
-		original, restarted, completed := "", false, false
+		original, completed, delegated := "", false, false
+		var restartNotice workerproto.RuntimeEvent
+		savedReports := 0
 		for _, message := range request.Messages {
 			if message.Role == "user" && !isRuntimeNotice(message.Role, message.Content) {
-				original, restarted, completed = message.Content, false, false
-			}
-			if strings.HasPrefix(message.Content, "Vista service restart.") {
-				restarted = true
+				original, completed, delegated, savedReports = message.Content, false, false, 0
+				restartNotice = workerproto.RuntimeEvent{}
 			}
 			// Windows shell startup can yield the initial tool reply. Match the
 			// actual terminal output to the expected call in either delivery path.
 			output := ""
 			callID := "call_" + original
-			if message.Role == "tool" && message.ToolCallID == callID {
-				output = message.Content
-			} else if message.Role == "user" && strings.HasPrefix(message.Content, "Runtime completion event.") {
+			if message.Role == "tool" {
+				if message.ToolCallID == callID {
+					output = message.Content
+				}
+				delegated = delegated || message.ToolCallID == callID+"-unfinished"
+			} else if isRuntimeNotice(message.Role, message.Content) {
 				_, payload, ok := strings.Cut(message.Content, "\n")
 				var event workerproto.RuntimeEvent
-				if ok && json.Unmarshal([]byte(payload), &event) == nil && event.Kind == "tool" && event.SourceID == callID {
-					output = event.Content
+				if ok && json.Unmarshal([]byte(payload), &event) == nil {
+					switch {
+					case event.Kind == "tool" && event.SourceID == callID:
+						output = event.Content
+					case event.Kind == "agent" && event.SourceID == "main/"+callID+"-saved" && event.Content == savedReport:
+						savedReports++
+					case event.Kind == "service_restart":
+						restartNotice = event
+					}
 				}
 			}
 			if strings.Contains(output, "Vista 中文") && strings.Contains(output, `"exitCode":7`) {
@@ -159,11 +173,16 @@ func TestNativeApplication(t *testing.T) {
 			<-r.Context().Done()
 			return
 		}
-		if strings.HasPrefix(original, "resume-") && completed && !restarted {
-			if _, held := heldRestarts.LoadOrStore(original, true); !held {
-				restartWaiting <- original
+		if prompt, blocked := strings.CutPrefix(original, unfinishedTaskPrefix); blocked {
+			unfinishedChildRequests.Add(1)
+			select {
+			case restartWaiting <- prompt:
+			default:
 			}
-			<-r.Context().Done()
+			select {
+			case <-r.Context().Done():
+			case <-releaseRestartChild:
+			}
 			return
 		}
 		if last.Role == "user" && strings.HasPrefix(last.Content, "provider-error-") {
@@ -177,27 +196,52 @@ func TestNativeApplication(t *testing.T) {
 		}
 		delta := map[string]any{"content": "Platform verified."}
 		finish := "stop"
-		toolCall := func(name string, input any) {
+		packet := func(index int, id, name string, input any) map[string]any {
 			args, _ := json.Marshal(input)
+			return map[string]any{"index": index, "id": id, "type": "function", "function": map[string]any{"name": name, "arguments": string(args)}}
+		}
+		toolCall := func(name string, input any) {
 			id := "call_" + last.Content
 			if len(id) > 256 {
 				id = "call_fixture"
 			}
-			delta = map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": id, "type": "function", "function": map[string]any{"name": name, "arguments": string(args)}}}}
+			delta = map[string]any{"tool_calls": []any{packet(0, id, name, input)}}
 			finish = "tool_calls"
 		}
-		if strings.HasPrefix(original, "resume-") && restarted {
+		switch {
+		case strings.HasPrefix(original, savedTaskPrefix):
+			savedChildRequests.Add(1)
+			delta["content"] = savedReport
+		case strings.HasPrefix(original, "resume-") && restartNotice.Kind == "service_restart":
 			if !completed {
 				t.Error("restart lost a completed tool result")
+			}
+			want := fmt.Sprintf("%q (interrupted): %q", "main/call_"+original+"-unfinished", unfinishedTaskPrefix+original)
+			if savedReports != 1 || !strings.Contains(restartNotice.Content, want) || strings.Contains(restartNotice.Content, "main/call_"+original+"-saved") {
+				t.Errorf("restart handoff: %d retained reports, notice %q, want %q", savedReports, restartNotice.Content, want)
 			}
 			if original == "resume-restart" && request.Model != discoveredModel {
 				t.Errorf("restart replaced the manually selected model: %q", request.Model)
 			}
 			restartEvidence.Add(1)
 			delta["content"] = "Restart continuation verified."
-		} else if last.Role == "user" && last.Content == "long-finish-reason" {
+		case strings.HasPrefix(original, "resume-") && completed:
+			switch {
+			case !delegated:
+				delta = map[string]any{"tool_calls": []any{
+					packet(0, "call_"+original+"-saved", "delegate", map[string]any{"task": savedTaskPrefix + original}),
+					packet(1, "call_"+original+"-unfinished", "delegate", map[string]any{"task": unfinishedTaskPrefix + original}),
+				}}
+				finish = "tool_calls"
+			case savedReports == 1:
+				// A reply checkpoint commits this text before waiting for the required child.
+				delta["content"] = waitingForChild
+			default:
+				delta["content"] = ""
+			}
+		case last.Role == "user" && last.Content == "long-finish-reason":
 			finish = strings.Repeat("upstream-reason-", 100)
-		} else if len(request.Tools) > 0 {
+		case len(request.Tools) > 0:
 			for _, message := range request.Messages {
 				if message.Role == "system" && strings.HasPrefix(message.Content, "Runtime completion event.") {
 					t.Error("runtime completion acquired system authority")
@@ -255,7 +299,7 @@ func TestNativeApplication(t *testing.T) {
 		chunk, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": delta, "finish_reason": finish}}, "usage": map[string]int{"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110}})
 		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
 	}))
-	defer func() { releaseInventory(); resume(); model.Close() }()
+	defer func() { close(releaseRestartChild); releaseInventory(); resume(); model.Close() }()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -384,7 +428,7 @@ func TestNativeApplication(t *testing.T) {
 	var session store.Session
 	api("POST", "/sessions", map[string]string{"title": "platform check"}, &session)
 	sessionPath := "/sessions/" + session.ID
-	waitRun := func(runID, status string) {
+	waitForEvent := func(description string, matches func(store.Event) bool) store.Event {
 		t.Helper()
 		deadline := time.Now().Add(15 * time.Second)
 		var after int64
@@ -393,18 +437,27 @@ func TestNativeApplication(t *testing.T) {
 			api("GET", sessionPath+"/event-page?after="+strconv.FormatInt(after, 10), nil, &events)
 			for _, event := range events {
 				after = event.Sequence
-				var data struct{ RunID, Status, Content string }
-				_ = json.Unmarshal(event.Data, &data)
-				if event.Kind == "run_finished" && data.RunID == runID {
-					if data.Status != status {
-						t.Fatalf("run status=%s, want %s: %s", data.Status, status, event.Data)
-					}
-					return
+				if matches(event) {
+					return event
 				}
 			}
 			time.Sleep(25 * time.Millisecond)
 		}
-		t.Fatalf("run %s did not finish after event %d", runID, after)
+		t.Fatalf("did not see %s (read through event %d)", description, after)
+		return store.Event{}
+	}
+	waitRun := func(runID, status string) store.Event {
+		t.Helper()
+		return waitForEvent("finish of run "+runID, func(event store.Event) bool {
+			var data struct{ RunID, Status string }
+			if event.Kind != "run_finished" || json.Unmarshal(event.Data, &data) != nil || data.RunID != runID {
+				return false
+			}
+			if data.Status != status {
+				t.Fatalf("run status=%s, want %s: %s", data.Status, status, event.Data)
+			}
+			return true
+		})
 	}
 	submit := func(prompt string) string {
 		t.Helper()
@@ -577,6 +630,7 @@ func TestNativeApplication(t *testing.T) {
 	for _, action := range []string{"restart", "crash"} {
 		prompt := "resume-" + action
 		before := restartEvidence.Load()
+		beforeSaved, beforeUnfinished := savedChildRequests.Load(), unfinishedChildRequests.Load()
 		var interrupted string
 		if action == "restart" {
 			var run struct{ RunID string }
@@ -594,8 +648,12 @@ func TestNativeApplication(t *testing.T) {
 				t.Fatalf("held wrong task: %s", waiting)
 			}
 		case <-time.After(15 * time.Second):
-			t.Fatal("task did not reach the post-tool model request")
+			t.Fatal("unfinished delegation did not reach the model")
 		}
+		waitForEvent("main waiting for the unfinished delegation", func(event store.Event) bool {
+			var message store.Message
+			return event.Kind == "message" && json.Unmarshal(event.Data, &message) == nil && message.RunID == interrupted && message.Content == waitingForChild
+		})
 		if action == "crash" {
 			info, err := instance.Read(filepath.Join(config, "state"))
 			if err != nil {
@@ -618,7 +676,11 @@ func TestNativeApplication(t *testing.T) {
 				t.Fatalf("restart active task: %v %s", err, output)
 			}
 		}
-		waitRun(interrupted, "interrupted")
+		finished := waitRun(interrupted, "interrupted")
+		var result struct{ Reason string }
+		if err := json.Unmarshal(finished.Data, &result); err != nil || result.Reason != "Execution interrupted by service shutdown" {
+			t.Fatalf("%s recorded the wrong interruption reason: %s (%v)", action, finished.Data, err)
+		}
 		if action == "restart" {
 			select {
 			case <-inventoryRequested:
@@ -656,6 +718,34 @@ func TestNativeApplication(t *testing.T) {
 		effects, err := os.ReadFile(filepath.Join(root, prompt+".effects"))
 		if err != nil || strings.TrimSpace(string(effects)) != "completed" || inputs != 1 {
 			t.Fatalf("restart replayed input or tool effects: inputs=%d effects=%q error=%v", inputs, effects, err)
+		}
+		if saved, unfinished := savedChildRequests.Load()-beforeSaved, unfinishedChildRequests.Load()-beforeUnfinished; saved != 1 || unfinished != 1 {
+			t.Fatalf("%s replayed a delegation: saved requests=%d, unfinished requests=%d", action, saved, unfinished)
+		}
+		waitTask := func(suffix string) *workerproto.AgentTask {
+			id := "main/call_" + prompt + suffix
+			var task *workerproto.AgentTask
+			waitForEvent("terminal delegation "+id, func(event store.Event) bool {
+				var progress workerproto.Result
+				if event.Kind != "agent_task" || json.Unmarshal(event.Data, &progress) != nil || progress.RunID != interrupted || progress.Task == nil || progress.Task.ID != id || progress.Task.Status == "started" {
+					return false
+				}
+				task = progress.Task
+				return true
+			})
+			return task
+		}
+		if task := waitTask("-unfinished"); task.Status != "interrupted" || task.InterruptedBy != "service_restart" || task.Title != unfinishedTaskPrefix+prompt || task.Report != nil {
+			t.Fatalf("%s rewrote or lost the unfinished delegation: %+v", action, task)
+		}
+		saved := waitTask("-saved")
+		if saved.Status != "succeeded" || saved.Report == nil || saved.Report.RunID != interrupted {
+			t.Fatalf("%s lost the saved delegation: %+v", action, saved)
+		}
+		var report store.ModelOutputPage
+		api("GET", fmt.Sprintf("%s/runs/%s/model-output?turn=%d", sessionPath, interrupted, saved.Report.Turn), nil, &report)
+		if !report.Complete || report.Content != savedReport {
+			t.Fatalf("%s lost saved report text: %+v", action, report)
 		}
 	}
 	api("DELETE", sessionPath+"/inputs/"+oldQueue.Input.ID, nil, nil)

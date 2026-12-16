@@ -65,7 +65,7 @@ func prepareRestart(ctx context.Context, tx *gorm.DB) error {
 			continue
 		}
 		notice := workerproto.RuntimeEvent{ID: "restart/" + c.run, RunID: c.run, Recipient: "main", SourceID: c.run,
-			Kind: "service_restart", Status: "interrupted", Content: "Vista restarted during this task. Continue the user's authorized task from the retained conversation and completed tool results. A tool without a confirmed result has an unknown outcome: verify its effects before retrying. Background processes and child tasks were stopped; their preservation, reattachment or recreation is not guaranteed."}
+			Kind: "service_restart", Status: "interrupted", Content: "Vista restarted during this task. Continue the user's authorized task from the retained conversation and completed tool results. A tool without a confirmed result has an unknown outcome: verify its effects before retrying. Unfinished delegated tasks were interrupted and will not resume independently. Decide what remains using the evidence below. Managed background processes were stopped."}
 		event, err := appendEvent(ctx, tx, c.session, "runtime_event", notice)
 		if err != nil {
 			return err

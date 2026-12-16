@@ -149,3 +149,47 @@ func TestMainTaskCompletionDoesNotHideAnUnconfirmedToolFromFinalization(t *testi
 		t.Fatalf("false success: %s %v", finished.Data, err)
 	}
 }
+
+func TestOrdinaryTaskInterruptionRecordsServiceRestartOnly(t *testing.T) {
+	for _, mode := range []string{"worker-loss", "abrupt-restart", "planned-restart"} {
+		t.Run(mode, func(t *testing.T) {
+			s, ctx := runtimeStoreFixture(t)
+			task := workerproto.Result{RunID: "source", Kind: "agent_task", TaskID: "main/test", ParentTaskID: "main", Depth: 1, Task: &workerproto.AgentTask{
+				ID: "main/test", ParentID: "main", Title: "Check tests", Join: "required", Status: "started",
+			}}
+			if _, err := s.RecordAgentTask(ctx, "session", task); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "planned-restart" {
+				if err := s.PrepareRestart(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode != "abrupt-restart" {
+				if _, err := s.InterruptRunning(ctx, "session"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode != "worker-loss" {
+				if err := s.RecoverExecutions(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var data []byte
+			if err := s.db.QueryRowContext(ctx, `SELECT data FROM agent_tasks WHERE run_id=? AND task_id=?`, task.RunID, task.TaskID).Scan(&data); err != nil {
+				t.Fatal(err)
+			}
+			var result workerproto.Result
+			if err := json.Unmarshal(data, &result); err != nil {
+				t.Fatal(err)
+			}
+			want := "service_restart"
+			if mode == "worker-loss" {
+				want = ""
+			}
+			if result.Task == nil || result.Task.Status != "interrupted" || result.Task.InterruptedBy != want {
+				t.Fatalf("unexpected terminal task: %+v", result.Task)
+			}
+		})
+	}
+}

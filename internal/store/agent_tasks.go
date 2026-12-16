@@ -84,22 +84,55 @@ func (s *Store) ActiveAgentTask(ctx context.Context, sessionID, runID, taskID st
 	return active, err
 }
 
+// RestartDelegations reads terminal ordinary delegations of the interrupted
+// run. A successful notice delivered to main was committed to model history
+// in the same transaction, so it need not be handed to the model again.
+func (s *Store) RestartDelegations(ctx context.Context, sessionID, runID string, limit int) ([]workerproto.AgentTask, error) {
+	rows, err := s.orm.WithContext(ctx).Raw(`SELECT t.data FROM agent_tasks t
+ WHERE t.session_id=? AND t.run_id=? AND t.parent_task_id!='' AND t.background=0 AND t.status!='started'
+ AND (t.status!='succeeded' OR NOT EXISTS(SELECT 1 FROM runtime_events e
+ WHERE e.session_id=t.session_id AND e.event_id=t.run_id||':agent:'||t.task_id AND e.recipient='main' AND e.status='delivered'))
+ ORDER BY CASE t.status WHEN 'interrupted' THEN 0 WHEN 'succeeded' THEN 1 ELSE 2 END,t.rowid DESC LIMIT ?`, sessionID, runID, limit).Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var tasks []workerproto.AgentTask
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var result workerproto.Result
+		if err := json.Unmarshal(raw, &result); err != nil {
+			return nil, err
+		}
+		if result.Task != nil {
+			tasks = append(tasks, *result.Task)
+		}
+	}
+	return tasks, rows.Err()
+}
+
 // Worker loss stops all its tasks, including those whose foreground run already
 // ended. Persist the terminal trace instead of attempting side effects again.
 func interruptAgentTasks(ctx context.Context, tx *gorm.DB, sessionID string) ([]Event, error) {
-	rows, err := tx.WithContext(ctx).Raw(`SELECT session_id,data FROM agent_tasks WHERE status='started' AND (?='' OR session_id=?) ORDER BY rowid`, sessionID, sessionID).Rows()
+	rows, err := tx.WithContext(ctx).Raw(`SELECT t.session_id,t.data,t.background=0 AND t.parent_task_id!='' AND EXISTS(
+ SELECT 1 FROM runtime_events e WHERE e.session_id=t.session_id AND e.run_id=t.run_id AND e.status='restart')
+ FROM agent_tasks t WHERE t.status='started' AND (?='' OR t.session_id=?) ORDER BY t.rowid`, sessionID, sessionID).Rows()
 	if err != nil {
 		return nil, err
 	}
 	type pending struct {
-		sessionID string
-		result    workerproto.Result
+		sessionID  string
+		result     workerproto.Result
+		restarting bool
 	}
 	var tasks []pending
 	for rows.Next() {
 		var item pending
 		var data []byte
-		if err := rows.Scan(&item.sessionID, &data); err != nil {
+		if err := rows.Scan(&item.sessionID, &data, &item.restarting); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -117,6 +150,9 @@ func interruptAgentTasks(ctx context.Context, tx *gorm.DB, sessionID string) ([]
 	var events []Event
 	for _, item := range tasks {
 		item.result.Task.Status = "interrupted"
+		if item.restarting {
+			item.result.Task.InterruptedBy = "service_restart"
+		}
 		data, err := json.Marshal(item.result)
 		if err != nil {
 			return nil, err

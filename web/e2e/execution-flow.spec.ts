@@ -842,18 +842,6 @@ async function scrollToTraceStep(page: Page, task: Locator, runId: string, key: 
   return title
 }
 
-async function assertSessionTerminology(page: Page) {
-  const text = await page.locator('body').evaluate(element => {
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
-    const visible: string[] = []
-    while (walker.nextNode()) {
-      const parent = walker.currentNode.parentElement
-      if (parent && !parent.closest('script,style,.trace-debug-body') && parent.checkVisibility()) visible.push(walker.currentNode.textContent || '')
-    }
-    return visible.join(' ')
-  })
-  expect(text, 'Visible session labels must use session terminology; debug JSON keeps internal identifiers').not.toMatch(/\bMain\s+Agent\b|\bSubagent\b|主\s*Agent|子\s*Agent/i)
-}
 async function assertNoHorizontalOverflow(page: Page) {
   const overflow = await page.locator('.run-trace').first().evaluate(element => {
     const box = element.getBoundingClientRect()
@@ -2530,47 +2518,29 @@ test('new runs keep earlier and current internal plans out of chat and tool deta
  expect(fixture.unexpected).toEqual([])
 })
 
-test('child labels and stop controls stay above their steps, with full assignments on delegation rows @responsive', async ({ page, mockOrigin }, testInfo) => {
+test('task controls stay with running work without displaying agent roles @responsive', async ({ page, mockOrigin }, testInfo) => {
   const fixture = await mockExecution(page, mockOrigin, agentIdentityEvents())
   const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
   await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/read-main')
   await expect(trace.locator('[data-step-key="tool/main/read-main"] .trace-agent-role')).toHaveCount(0)
-  const expectOwnerAbove = async (label: Locator, stop: Locator, content: Locator) => {
-    await expect.poll(async () => {
-      const [badge, button, body, icon] = await Promise.all([
-        label.boundingBox(), stop.boundingBox(), content.boundingBox(), content.locator('.ui-thought-chain-node-icon').boundingBox(),
-      ])
-      return !!badge && !!button && !!body && !!icon && Math.abs(badge.x - icon.x) < 1
-        && badge.x < button.x && Math.abs(badge.y + badge.height / 2 - button.y - button.height / 2) < 2
-        && Math.max(badge.y + badge.height, button.y + button.height) <= body.y + 1
-    }, { message: 'The badge aligns with the status icon and shares a line with the stop button above the step' }).toBe(true)
-  }
-  const identities = [
-    { id: 'child-a', number: 1, parent: 'Main session' },
-    { id: 'child-b', number: 2, parent: 'Main session' },
-    { id: 'grandchild-a', number: 3, parent: 'Child session 1' },
-  ]
-  for (const { id, number, parent } of identities) {
+  for (const id of ['child-a', 'child-b', 'grandchild-a']) {
     const assignment = trace.locator(`[data-delegated-task-id="${id}"]`)
     await scrollToTraceStep(page, trace, fixture.runId, `assignment/${id}`)
     const toggle = assignment.locator('.ui-thought-chain-node-header')
-    await expect(toggle).toContainText(`Delegate to Child session ${number}`)
+    await expect(toggle).toContainText('Start task')
     await expect(toggle).toContainText('Inspect the shared source folder')
     await expect(assignment.locator('.trace-agent-purpose')).toHaveCount(0)
     await toggle.click()
-    await expect(assignment.locator('.ui-thought-chain-node-description')).toContainText(`Delegated by ${parent}`)
     await expect(assignment.locator('.ui-thought-chain-node-description')).toContainText('gpt-6-astra')
     await expect(assignment.locator('.trace-agent-purpose')).toContainText('完整委派说明结束。')
     await expect(toggle).not.toContainText('Inspect the shared source folder')
     await toggle.click()
     const tool = await scrollToTraceStep(page, trace, fixture.runId, `tool/${id}/read-${id}`, 'end')
     const row = trace.locator(`[data-step-key="tool/${id}/read-${id}"]`)
-    const label = row.locator('.trace-agent-role')
     const stop = row.locator(`[data-stop-task="${id}"]`)
-    const header = row.locator('.ui-thought-chain-node-header')
-    await expect(label).toHaveText(`Child session ${number}`)
-    await expectOwnerAbove(label, stop, header)
-    await expect(header).toHaveAccessibleDescription(`Child session ${number}`)
+    await expect(stop).toBeVisible()
+    await expect(stop).toHaveAccessibleName(/Stop task · Inspect the shared source folder/)
+    await expect(row.locator('.trace-agent-role')).toHaveCount(0)
     await expect(row.locator('.trace-agent-purpose')).toHaveCount(0)
     if (id === 'grandchild-a') await expect(row.locator('.trace-agent-error')).toHaveText(`Independent result from ${id}.`)
     await readFull(tool)
@@ -2588,21 +2558,39 @@ test('child labels and stop controls stay above their steps, with full assignmen
   await expect(reasoningToggle.locator('.trace-input-preview')).toContainText(lead)
   await expect(reasoningToggle.locator('.ui-thought-chain-node-title')).toHaveCSS('white-space', 'nowrap')
   await expect(reasoning.locator('.trace-reasoning')).toHaveCount(0)
-  await expect(reasoning.locator('.trace-agent-role')).toHaveText('Child session 2')
-  await expectOwnerAbove(reasoning.locator('.trace-agent-role'), reasoning.locator('[data-stop-task="child-b"]'), reasoningToggle)
+  await expect(reasoning.locator('.trace-agent-role')).toHaveCount(0)
+  await expect(reasoning.locator('[data-stop-task="child-b"]')).toHaveAccessibleName(/Stop task/)
   await reasoningToggle.click()
   await expect(reasoning.locator('.trace-reasoning strong')).toHaveText(detail)
   await expect(reasoningToggle.locator('.trace-input-preview')).toHaveCount(0)
   await reasoningToggle.click()
   await expect(reasoningToggle).toHaveAttribute('aria-expanded', 'false')
   await expect(reasoning.locator('.trace-reasoning')).toHaveCount(0)
-  await assertSessionTerminology(page)
+  await expect(trace.locator('.ui-thought-chain-node-header').filter({ hasText: /Delegate to Child session|Delegated by Main session/ })).toHaveCount(0)
   await assertNoHorizontalOverflow(page)
   expect(fixture.unexpected).toEqual([])
-  await page.screenshot({ path: testInfo.outputPath('child-label-above-step.png'), animations: 'disabled' })
+  await page.screenshot({ path: testInfo.outputPath('task-controls.png'), animations: 'disabled' })
 })
 
-test('child report stays on its own completion row when earlier output is filled @responsive', async ({ page, mockOrigin }) => {
+test('a restart-interrupted task keeps its status instead of becoming a reply @responsive', async ({ page, mockOrigin }) => {
+  const events = hydrationEvents().slice(0, 2)
+  const task = { id: 'main/check', parentId: 'main', title: 'Check the test coverage' }
+  const fixture = await mockExecution(page, mockOrigin, events)
+  fixture.append('agent_task', { taskId: task.id, task: { ...task, status: 'started' } })
+  fixture.session.executing = false
+  fixture.append('agent_task', { taskId: task.id, task: { ...task, status: 'interrupted', interruptedBy: 'service_restart' } })
+  fixture.append('run_finished', { status: 'interrupted' })
+  const status = page.locator('[data-step-key="outcome/main/check"]')
+  for (const reload of [false, true]) {
+    if (reload) await page.reload()
+    await scrollToTraceStep(page, page.locator('.run-trace'), fixture.runId, 'outcome/main/check', 'end')
+    await expect(status).toContainText('Interrupted by restart: Check the test coverage')
+    await expect(page.locator('[data-step-key="report/main/check"], [data-stop-task="main/check"]')).toHaveCount(0)
+  }
+  expect(fixture.unexpected).toEqual([])
+})
+
+test('saved task report is an ordinary reply without splitting the main stream @responsive', async ({ page, mockOrigin }) => {
   const runId = 'child-report', createdAt = '2026-01-01T12:00:00Z'
   const task = { id: 'main/check', parentId: 'main', title: 'Check the routes' }
   const fragment = 'Found one unregistered route.'
@@ -2616,44 +2604,38 @@ test('child report stays on its own completion row when earlier output is filled
     add(2, 'agent_task', { taskId: task.id, task: { ...task, status: 'started' } }),
     add(3, 'tool', { taskId: task.id, ...tool('routes', 'routes.ts') }),
     add(4, 'tool', tool('app', 'app.ts')),
-    add(5, 'model_delta', { taskId: task.id, depth: 1, turn: 2, content: fragment }),
-    add(6, 'agent_task', { taskId: task.id, task: { ...task, status: 'succeeded', report: { runId, turn: 2, bytes: Buffer.byteLength(text) } } }),
+    add(5, 'model_delta', { turn: 1, content: 'The interface returns ' }),
+    add(6, 'model_delta', { taskId: task.id, depth: 1, turn: 2, content: fragment }),
   ], { outputContents: { [path]: text } })
-  const trace = page.locator('.run-trace')
-  const result = trace.locator('[data-step-key="outcome/main/check"]')
-  await scrollToTraceStep(page, trace, runId, 'outcome/main/check', 'end')
-  await expect(result.locator('.trace-agent-role')).toHaveText('Child session 1')
-  await expect(result).toHaveAttribute('data-timeline-sequence', '6')
-  const toggle = result.locator('.ui-thought-chain-node-header')
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(toggle).toContainText('Child session result')
-  await expect(toggle.locator('.trace-input-preview')).toHaveText(fragment)
-  await expect(result.locator('.trace-step-details')).toHaveCount(0)
+  const main = page.locator('.message-row.assistant[data-timeline-sequence="5"] .markdown')
+  const result = page.locator('.message-row.assistant[data-step-key="report/main/check"]')
+  const status = page.locator('[data-step-key="outcome/main/check"]')
+  await expect(main).toHaveText('The interface returns')
+  await expect(page.getByText(fragment, { exact: true })).toHaveCount(0)
   expect(fixture.outputReads).toEqual([])
-  await toggle.click()
-  await expect(result.locator('.trace-report-body p')).toHaveText([fragment, rest.trim()])
+  fixture.append('agent_task', { taskId: task.id, task: { ...task, status: 'succeeded', report: { runId, turn: 2, bytes: Buffer.byteLength(text) } } })
+  await expect(result.locator('article.assistant .markdown p')).toHaveText([fragment, rest.trim()])
+  await expect(result).toHaveAttribute('data-timeline-sequence', '7')
+  await expect(status).toContainText('Completed')
+  await expect(status).not.toContainText(fragment)
+  await expect(status.locator('[aria-expanded]')).toHaveCount(0)
   expect(fixture.outputReads).toEqual([`${path}&full=1`])
-  await expect(result.locator('.trace-report')).toHaveCount(1)
-  // When a missing fragment becomes available, the already-open row keeps
-  // its identity and uses the resident text rather than showing two copies.
+  fixture.append('model_delta', { turn: 1, content: 'an empty list.' })
+  await expect(main).toHaveText('The interface returns an empty list.')
+  await expect(page.locator('.message-row.assistant')).toHaveCount(2)
+  await expect.poll(async () => {
+    const first = await main.boundingBox(), second = await result.boundingBox()
+    return !!first && !!second && first.y < second.y
+  }).toBe(true)
+  // Resident deltas can fill a missing fragment without creating a new row.
   fixture.append('model_delta', { taskId: task.id, depth: 1, turn: 2, content: rest })
-  await expect(result.locator('.trace-report')).toHaveCount(0)
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  await expect(trace.locator('.trace-report-body')).toHaveCount(1)
-  await expect(result).toHaveAttribute('data-timeline-sequence', '6')
-  // A fresh view collapses even a report whose full body is already present.
+  await expect(result.locator('.markdown p')).toHaveText([fragment, rest.trim()])
   await page.reload()
-  await scrollToTraceStep(page, trace, runId, 'outcome/main/check', 'end')
-  await expect(toggle).not.toContainText('Child session result')
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(toggle.locator('.trace-input-preview')).toHaveText(`${fragment} ${rest.trim()}`)
-  await expect(result.locator('.trace-report-body')).toHaveCount(0)
-  await toggle.click()
-  await expect(result.locator('.trace-report-body p')).toHaveText([fragment, rest.trim()])
-  expect(fixture.outputReads).toEqual([`${path}&full=1`])
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(result.locator('.trace-report-body')).toHaveCount(0)
+  await expect(main).toHaveText('The interface returns an empty list.')
+  await expect(result.locator('.markdown p')).toHaveText([fragment, rest.trim()])
+  await expect(result).toHaveAttribute('data-timeline-sequence', '7')
+  await expect(page.getByText(fragment, { exact: true })).toHaveCount(1)
+  expect(fixture.outputReads.filter(read => read.startsWith(path))).toEqual([`${path}&full=1`])
   await assertNoHorizontalOverflow(page)
   expect(fixture.unexpected).toEqual([])
 })
@@ -2866,7 +2848,7 @@ test('execution tool results render once, keep useful summaries, and move metada
   await expect(trace.locator('pre.trace-output').filter({ hasText: 'Source read once.' })).toHaveCount(1)
 
   await expect(nodeTitle(trace, runId, 'tool/main/checklist-updated')).toHaveCount(0)
-  for (const [callId, text] of [['empty-skills', 'No skills found'], ['delegate-started', 'Child session started']]) {
+  for (const [callId, text] of [['empty-skills', 'No skills found'], ['delegate-started', 'Task started']]) {
     const title = nodeTitle(trace, runId, `tool/main/${callId}`)
     const node = title.locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," ui-thought-chain-node ")][1]')
     await readFull(title)
@@ -3426,27 +3408,16 @@ test('requested report loading shows Retry after failure and keeps the recovered
   events.push({ sequence: 3, kind: 'agent_task', createdAt: '2026-01-01T12:00:03Z', data: { runId, taskId: 'report-child', parentTaskId: 'main', task: { id: 'report-child', parentId: 'main', title: 'Synthetic child report', status: 'succeeded', report: { runId, turn: 99, bytes: Buffer.byteLength(content) } } } })
   const outputPath = `/sessions/execution-session/runs/${runId}/model-output?turn=99`
   const fixture = await mockExecution(page, mockOrigin, events, { outputContents: { [outputPath]: content }, outputFailures: { [outputPath]: 1 }, outputDelayMs: 700 })
-  const trace = page.locator(`.run-trace[data-run-id="${runId}"]`)
-  expect(fixture.outputReads).toEqual([])
-  const child = trace.locator('[data-step-key="outcome/report-child"]')
-  const toggle = child.locator('.ui-thought-chain-node-header')
-  await expect(toggle).toContainText('Child session result')
-  await toggle.click()
-  await expect(child.locator('.trace-output-loading')).toBeVisible()
-  await expect(child.locator('.trace-output-load-error')).toBeVisible()
-  const retry = child.getByRole('button', { name: 'Retry', exact: true })
-  await expect(retry).toBeVisible()
-  await expect(child.getByRole('button', { name: /Read output|Read next page|Read from start|Refresh output/ })).toHaveCount(0)
+  const report = page.locator('.message-row.assistant[data-step-key="report/report-child"]')
+  await expect(report.locator('.report-loading')).toBeVisible()
+  await expect(report.getByRole('alert')).toBeVisible()
+  const retry = report.getByRole('button', { name: 'Retry', exact: true })
   expect(fixture.outputReads).toEqual([outputPath + '&full=1'])
   await retry.click()
-  await expect(child.locator('.trace-report-body')).toContainText('Recovered child report ending — 完整输出 ✅.')
-  await expect(child.locator('.trace-output-load-error')).toHaveCount(0)
+  await expect(report.locator('.markdown')).toContainText('Recovered child report ending — 完整输出 ✅.')
+  await expect(report.getByRole('alert')).toHaveCount(0)
   await expect(retry).toHaveCount(0)
   expect(fixture.outputReads).toEqual([outputPath + '&full=1', outputPath + '&full=1'])
-  await toggle.click()
-  await toggle.click()
-  await expect(child.locator('.trace-report-body')).toContainText('Recovered child report ending — 完整输出 ✅.')
-  expect(fixture.outputReads).toHaveLength(2)
   expect(fixture.unexpected).toEqual([])
   await page.screenshot({ path: testInfo.outputPath('full-report-retry.png'), animations: 'disabled' })
 })

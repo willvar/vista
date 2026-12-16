@@ -302,11 +302,39 @@ func TestWorkerRestartAndMessageRollbackDiscardPendingWakeups(t *testing.T) {
 	if _, _, err := s.RecordRuntimeEvent(ctx, "session", notice("pending")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.InterruptRunning(ctx, "session", "Worker exited"); err != nil {
+	task := workerproto.AgentTask{ID: "main/child", ParentID: "main", Join: "required", Status: "started"}
+	if _, err := s.RecordAgentTask(ctx, "session", workerproto.Result{RunID: "source", Kind: "agent_task", TaskID: task.ID, ParentTaskID: task.ParentID, Depth: 1, Task: &task}); err != nil {
+		t.Fatal(err)
+	}
+	const reason = "Worker exited unexpectedly"
+	if _, err := s.InterruptRunning(ctx, "session", reason); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecoverExecutions(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if pending, err := s.HasPendingRuntimeEvents(ctx, "session"); err != nil || pending {
 		t.Fatal("restart resumed interrupted operation")
+	}
+	events, err := s.EventsAfter(ctx, "session", 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var childInterrupted, workerLost bool
+	for _, event := range events {
+		switch event.Kind {
+		case "agent_task":
+			var progress workerproto.Result
+			if json.Unmarshal(event.Data, &progress) == nil && progress.Task != nil && progress.Task.ID == task.ID {
+				childInterrupted = progress.Task.Status == "interrupted"
+			}
+		case "run_finished":
+			var run struct{ Status, Reason string }
+			workerLost = json.Unmarshal(event.Data, &run) == nil && run.Status == "interrupted" && run.Reason == reason
+		}
+	}
+	if !childInterrupted || !workerLost {
+		t.Fatalf("Worker loss did not leave a distinct terminal trace: child interrupted=%v, Worker lost=%v", childInterrupted, workerLost)
 	}
 }
 

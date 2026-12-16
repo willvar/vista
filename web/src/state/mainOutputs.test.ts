@@ -3,7 +3,7 @@ import test from 'node:test'
 import type { MainOutput, Message, StreamEvent } from '@vista/client'
 import { createConversationState, pruneConversationWindow, reduceConversationEvent, replyTraceSegments } from '@vista/client'
 import { conversationItems, hydrateMainOutput, mainOutputText, mergeMainOutputs, reduceMainOutputEvent } from '@vista/client'
-import { buildRunTrace } from './runTrace.ts'
+import { buildRunTrace, projectTraceActivity } from './runTrace.ts'
 import { conversationTimeline } from './conversationTimeline.ts'
 
 const event = (sequence: number, kind: string, data: object): StreamEvent => ({ sequence, kind, createdAt: '2026-10-08T00:00:00Z', data: { runId: 'run', taskId: 'main', ...data } })
@@ -36,7 +36,7 @@ test('text around reasoning stays in chronological spans before and after the fi
   assert.equal(state.messages.at(-1)!.content, 'Opening🙂Final answer.')
 })
 
-test('repeated text, reasoning and child alternations match restored spans without changing the canonical reply', () => {
+test('visible reasoning splits restored spans but unpublished task prose does not without changing the canonical reply', () => {
   const events = [
     event(2, 'model_delta', { turn: 1, offset: 0, content: '开场🙂' }),
     event(3, 'model_reasoning_delta', { turn: 1, content: 'Reason one' }),
@@ -54,11 +54,11 @@ test('repeated text, reasoning and child alternations match restored spans witho
     offset: span.offset, endOffset: span.endOffset, bytes: record.bytes, complete: true })))
   let restored = mergeMainOutputs([], index)
   restored = restored.map(record => hydrateMainOutput(record, { content: full, offset: 0, nextOffset: Buffer.byteLength(full), availableBytes: Buffer.byteLength(full), lastSequence: 8 }))
-  const nodes = buildRunTrace(events, { runId: 'run', active: false }).nodes
+  const nodes = projectTraceActivity(buildRunTrace(events, { runId: 'run', active: false }), 'run')
   const chronological = (outputs: typeof live) => conversationTimeline(conversationItems([reply], outputs), {
     run: nodes.map(node => ({ key: node.key, sequence: node.sequence, lastSequence: node.lastSequence, estimate: 80 })),
   }, 0).map(row => row.message?.content ?? nodes.find(node => node.key === row.step)!.body)
-  assert.deepEqual(chronological(live), ['开场🙂', 'Reason one', 'Middle', 'Child output', '结尾', 'Reason two', 'Done'])
+  assert.deepEqual(chronological(live), ['开场🙂', 'Reason one', 'Middle结尾', 'Reason two', 'Done'])
   assert.deepEqual(chronological(restored), chronological(live))
   assert.deepEqual(conversationItems([reply], restored).map(row => row.displayKey), conversationItems([reply], live).map(row => row.displayKey))
   assert.equal(mainOutputText(restored[0]!), full)

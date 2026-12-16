@@ -528,3 +528,19 @@ test('opening-only run events restore text spans without replaying its old event
   assert.deepEqual(restored.processEvents, [])
   assert.deepEqual(restored.mainOutputs[0]?.spans.map(x => [x.sequence, x.offset, x.endOffset]), [[2, 0, 4], [4, 4, 8]])
 })
+
+test('a completed task report does not cut the main text stream into two spans', () => {
+  const runId = 'run', taskId = 'main/check'
+  const state = [
+    event(1, 'message', message('input', 1, runId)),
+    event(2, 'model_delta', { runId, turn: 1, content: 'The interface ' }),
+    event(3, 'model_delta', { runId, taskId, depth: 1, turn: 2, content: 'Test result.' }),
+    event(4, 'agent_task', { runId, taskId, task: { id: taskId, title: 'Check', status: 'succeeded', report: { runId, turn: 2, bytes: 12 } } }),
+    event(5, 'model_delta', { runId, turn: 1, content: 'returned an empty list.' }),
+  ].reduce(reduceConversationEvent, createConversationState(session))
+  const [output] = state.mainOutputs
+  assert.equal(state.mainOutputs.length, 1)
+  assert.deepEqual(output?.spans.map(span => [span.sequence, span.lastSequence]), [[2, 5]])
+  assert.equal(state.processEvents.some(item => item.kind === 'agent_task' && item.sequence === 4), true)
+  assert.deepEqual(state.messages.map(item => item.role), ['user'])
+})

@@ -312,10 +312,11 @@ type OutputRef struct {
 }
 
 type AgentTask struct {
-	ID       string     `json:"id"`
-	ParentID string     `json:"parentId,omitempty"`
-	Join     string     `json:"join,omitempty"`
-	Title    string     `json:"title"`
-	Status   string     `json:"status"`
-	Report   *OutputRef `json:"report,omitempty"`
+	ID            string     `json:"id"`
+	ParentID      string     `json:"parentId,omitempty"`
+	Join          string     `json:"join,omitempty"`
+	Title         string     `json:"title"`
+	Status        string     `json:"status"`
+	Report        *OutputRef `json:"report,omitempty"`
+	InterruptedBy string     `json:"interruptedBy,omitempty"`
 }

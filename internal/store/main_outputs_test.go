@@ -240,7 +240,6 @@ func TestMainOutputsSplitOnlyAtVisibleContent(t *testing.T) {
 		data map[string]any
 	}{
 		{"model_reasoning_delta", map[string]any{"runId": "run", "turn": 1, "content": "Reasoning"}},
-		{"model_delta", map[string]any{"runId": "run", "taskId": "child", "depth": 1, "turn": 2, "content": "Child output"}},
 		{"model_reasoning_delta", map[string]any{"runId": "earlier-run", "taskId": "child", "turn": 2, "content": "Detached reasoning"}},
 		{"tool", map[string]any{"runId": "run", "tool": map[string]any{"name": "shell"}}},
 		{"source", map[string]any{"runId": "run", "content": "https://example.com"}},
@@ -267,6 +266,17 @@ func TestMainOutputsSplitOnlyAtVisibleContent(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
+			}
+			// Unpublished task prose and completion cannot cut a main reply.
+			if _, err := s.AppendRunEvent(ctx, "session", "run", "model_delta", map[string]any{
+				"runId": "run", "taskId": "child", "depth": 1, "turn": 2, "content": "Task report text",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.AppendRunEvent(ctx, "session", "run", "agent_task", workerproto.Result{
+				RunID: "run", TaskID: "child", Task: &workerproto.AgentTask{ID: "child", Status: "succeeded"},
+			}); err != nil {
+				t.Fatal(err)
 			}
 			continued, err := s.AppendModelDelta(ctx, "session", "run", 1, 0, " boundary", "main")
 			if err != nil {

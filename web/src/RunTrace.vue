@@ -63,7 +63,8 @@ watch([received, () => props.paused], () => {
 const agents = computed(() => buildTraceAgentHierarchy(trace.value.tasks))
 const agentsById = computed(() => new Map(agents.value.map(agent => [agent.task.id, agent])))
 function safeStatus(status?: string): string { return status ? statusLabel(status) : t('traceStatusUnreported') }
-function executionStatus(status?: string): string {
+function executionStatus(status?: string, interruptedBy?: string): string {
+  if (status === 'interrupted' && interruptedBy === 'service_restart') return t('traceRestartInterrupted')
   if (status === 'succeeded') return t('traceCompleted')
   if (status === 'failed') return t('traceExecutionError')
   if (status === 'canceled' || status === 'cancelled') return t('statusInterrupted')
@@ -79,25 +80,18 @@ function nodeTitle(node: RunTraceNode): string {
   if (node.kind === 'retry') return t('modelRequestRecovery')
   return ''
 }
-function agentLabel(agent?: TraceAgentHierarchyEntry): string {
-  return !agent || agent.task.id === 'main' ? t('traceMainAgent') : t('traceSubagent', { number: agent.number })
-}
-function delegatorLabel(agent: TraceAgentHierarchyEntry): string {
-  const parent = agent.parentId && agentsById.value.get(agent.parentId)
-  if (agent.task.parentId === 'main') return t('traceAgentDelegatedBy', { agent: t('traceMainAgent') })
-  return parent ? t('traceAgentDelegatedBy', { agent: agentLabel(parent) }) : t('traceAgentOriginUnknown')
-}
+function stopLabel(task: RunTraceTask): string { return [t('stopAgent'), task.title].filter(Boolean).join(' · ') }
 const items = computed<Node[]>(() => projectTraceActivity(trace.value, props.runId).map(node => {
   const owner = agentsById.value.get(node.taskId)
   const child = node.delegatedTaskId ? agentsById.value.get(node.delegatedTaskId) : undefined
   return {
     ...node,
-    ownerLabel: node.taskId === 'main' ? undefined : agentLabel(owner),
-    title: child ? t('traceDelegateTarget', { agent: agentLabel(child) }) : node.kind === 'outcome' ? executionStatus(node.eventData.status) : nodeTitle(node),
+    taskLabel: node.kind === 'outcome' ? compactTraceText(owner?.task.title || '', 90) : undefined,
+    title: child ? t('traceOpDelegate') : node.kind === 'outcome' ? executionStatus(node.eventData.status, owner?.task.interruptedBy) : nodeTitle(node),
     assignment: child && {
       purpose: child.task.title,
       preview: compactTraceText(child.task.title, 90),
-      meta: [delegatorLabel(child), historicalModelLabel({ key: child.task.modelKey, provider: child.task.modelProvider, id: child.task.modelId })].filter(Boolean).join(' · '),
+      meta: historicalModelLabel({ key: child.task.modelKey, provider: child.task.modelProvider, id: child.task.modelId }),
     },
     description: [node.input?.directory,
       node.kind !== 'outcome' && !node.turn && node.eventData.status ? statusLabel(node.eventData.status) : '',
@@ -109,7 +103,7 @@ const stopTargets = computed(() => {
   const latest = new Map<string, string>()
   const assignments = new Map<string, string>()
   for (const item of items.value) {
-    if (item.kind !== 'outcome') latest.set(item.taskId, item.key)
+    if (item.kind !== 'outcome' && item.kind !== 'report') latest.set(item.taskId, item.key)
     if (item.delegatedTaskId) assignments.set(item.delegatedTaskId, item.key)
   }
   const targets: Record<string, TraceAgentHierarchyEntry[]> = {}
@@ -189,7 +183,7 @@ watch(() => [props.sessionId, props.runId, props.after], () => {
         <template v-for="agent in stopTargets[node.key]" :key="agent.task.id">
           <small v-if="agent.task.background" class="trace-background-status">{{ t('traceAgentBackground') }}</small>
           <Button variant="text" class="trace-stop-agent" :data-stop-task="agent.task.id"
-            :title="`${t('stopAgent')} · ${agentLabel(agent)}`" :aria-label="`${t('stopAgent')} · ${agentLabel(agent)}`" :loading="stoppingTasks[agent.task.id]" @click="stopTask(agent.task)">{{ t('stopAgent') }}<template v-if="(stopTargets[node.key]?.length || 0) > 1"> {{ agent.number }}</template></Button>
+            :title="stopLabel(agent.task)" :aria-label="stopLabel(agent.task)" :loading="stoppingTasks[agent.task.id]" @click="stopTask(agent.task)">{{ (stopTargets[node.key]?.length || 0) > 1 ? stopLabel(agent.task) : t('stopAgent') }}</Button>
         </template>
       </template>
       <template #errors="{ node }">

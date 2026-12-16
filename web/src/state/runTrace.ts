@@ -9,11 +9,11 @@ type TraceMessageSearchOutput = { matches: TraceMessageSearchHit[]; hasMore: boo
 export type TraceInstructionOutput = { path: string; bytes?: number }[]
 export type TraceFileDiff = { path: string; created: boolean; deleted?: boolean; unified: string; omitted?: 'too_large' | 'unavailable' }
 export type RunTraceNode = {
-  key: string; sequence: number; lastSequence: number; kind: 'tool' | 'reasoning' | 'text' | 'source' | 'retry' | 'assignment' | 'outcome'
+  key: string; sequence: number; lastSequence: number; kind: 'tool' | 'reasoning' | 'text' | 'source' | 'retry' | 'assignment' | 'outcome' | 'report'
   taskId: string; parentTaskId?: string; title: string; summary?: string; body: string; status?: TraceStatus
   turn?: number; modelId?: string; reasoningEffort?: string; truncated?: boolean
   callId?: string; toolName?: string; outputRef?: ToolOutputRef; artifactIds: string[]; jobIds: string[]; eventData: any
-  delegatedTaskId?: string; report?: AgentTaskView['report']; reportComplete?: boolean
+  delegatedTaskId?: string; report?: AgentTaskView['report']; reportComplete?: boolean; createdAt?: string
   rawBody?: string; markdown?: boolean
   stagedFile?: { name: string; mediaType: string; bytes?: number }
   retryReasons?: { attempt: number; reason: string }[]
@@ -21,7 +21,7 @@ export type RunTraceNode = {
   error?: string; resultSummaryKey?: string; resultSummaryParams?: Record<string, string | number>
   search?: TraceSearchOutput; messageSearch?: TraceMessageSearchOutput; instructions?: TraceInstructionOutput; diff?: TraceFileDiff; diffs?: TraceFileDiff[]
 }
-export type RunTraceTask = AgentTaskView & { sequence: number; lastSequence: number; assignmentSequence?: number; outcomeSequence?: number; background?: boolean; modelId?: string; modelKey?: string; modelProvider?: string; reasoningEffort?: string; failureReason?: string; nodes: RunTraceNode[] }
+export type RunTraceTask = AgentTaskView & { sequence: number; lastSequence: number; assignmentSequence?: number; outcomeSequence?: number; outcomeAt?: string; background?: boolean; modelId?: string; modelKey?: string; modelProvider?: string; reasoningEffort?: string; failureReason?: string; nodes: RunTraceNode[] }
 export type TraceAgentHierarchyEntry = { task: RunTraceTask; number: number; depth: number; parentId?: string }
 
 export function buildTraceAgentHierarchy(tasks: readonly RunTraceTask[]): TraceAgentHierarchyEntry[] {
@@ -257,7 +257,10 @@ export function buildRunTrace(events: readonly StreamEvent[], options: RunTraceR
       const current = task(data.task.id, event)
       Object.assign(current, data.task)
       if (data.task.status === 'started') current.assignmentSequence ??= event.sequence
-      else if (traceStatus(data.task.status) !== 'loading' && data.task.status) current.outcomeSequence ??= event.sequence
+      else if (traceStatus(data.task.status) !== 'loading' && data.task.status && current.outcomeSequence === undefined) {
+        current.outcomeSequence = event.sequence
+        current.outcomeAt = event.createdAt
+      }
       current.lastSequence = event.sequence
     } else if (event.kind === 'runtime_event') {
       const failure = agentFailureReason(event)
@@ -403,11 +406,11 @@ export function projectTraceActivity(trace: ReturnType<typeof buildRunTrace>, ru
   }
   const assignments = new Set(trace.nodes.map(node => node.delegatedTaskId))
   const rows = trace.nodes.filter(node => {
+    if (node.kind !== 'text' || node.taskId === 'main') return true
+    // Only the saved report is a reply. Keep the fragments for its body,
+    // without showing draft prose again as execution rows.
     const report = reports.get(node.taskId)
-    // While streaming, show text directly. After completion the final turn
-    // belongs to the saved outcome; earlier turns and tool rows stay in order.
-    if (node.kind !== 'text' || !report || report.turn !== node.turn) return true
-    report.parts.push(node.body)
+    if (report && report.turn === node.turn) report.parts.push(node.body)
     return false
   })
   const encoder = new TextEncoder()
@@ -418,13 +421,16 @@ export function projectTraceActivity(trace: ReturnType<typeof buildRunTrace>, ru
         taskId: task.parentId || 'main', delegatedTaskId: task.id, title: '', body: '', status: 'success', artifactIds: [], jobIds: [], eventData: {} })
     }
     if (task.outcomeSequence) {
-      const body = reports.get(task.id)?.parts.join('') || ''
-      const report = task.report
-      // Buffer only the presentation fragments already available in this range.
-      // A partial history never stands in for the complete stored report.
-      rows.push({ key: `outcome/${task.id}`, sequence: task.outcomeSequence, lastSequence: task.lastSequence, kind: 'outcome', taskId: task.id,
-        title: '', body, report, reportComplete: !!report && !!body && encoder.encode(body).length === report.bytes,
+      const position = { sequence: task.outcomeSequence, lastSequence: task.lastSequence, taskId: task.id }
+      rows.push({ ...position, key: `outcome/${task.id}`, kind: 'outcome', title: '', body: '',
         error: task.failureReason, status: traceStatus(task.status), artifactIds: [], jobIds: [], eventData: { status: task.status } })
+      const report = task.report
+      if (report && report.bytes > 0) {
+        const body = reports.get(task.id)?.parts.join('') || ''
+        // Partial history never stands in for the complete saved report.
+        rows.push({ ...position, key: `report/${task.id}`, kind: 'report', title: '', body, report, createdAt: task.outcomeAt,
+          reportComplete: encoder.encode(body).length === report.bytes, artifactIds: [], jobIds: [], eventData: {} })
+      }
     }
   }
   return rows.sort((a, b) => a.sequence - b.sequence)

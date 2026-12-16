@@ -194,7 +194,7 @@ export const regionalOverrides = {
     "questionCustomOption": "Introduza sua própria resposta",
     "questionCustomPlaceholder": "Introduza sua resposta",
     "questionComposerHint": "Também pode responder na caixa de mensagens abaixo.",
-    "traceAgentsRunning": "A aguardar resultados de {count} sessões filhas",
+    "traceAgentsRunning": "A aguardar resultados de {count} tarefas",
     "traceOpRead": "Ler ficheiro",
     "traceOpWrite": "Escrever ficheiro",
     "traceOpList": "Explorar ficheiros",

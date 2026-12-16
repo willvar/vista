@@ -26,7 +26,7 @@ type MainOutput struct {
 // MainOutputs returns the latest 100 text spans in chronological order.
 // Before is an exclusive first-event sequence, matching existing event pages.
 // Full bodies remain in model-output. Reasoning belongs to the execution trace.
-// Retry status does not split a text span, matching the live client reducer.
+// Retry status and unpublished child text do not split a span, matching the live client reducer.
 func (s *Store) MainOutputs(ctx context.Context, sessionID, runID string, before int64) ([]MainOutput, error) {
 	if before < 0 {
 		return nil, ErrRunEventRange
@@ -51,7 +51,9 @@ func (s *Store) MainOutputs(ctx context.Context, sessionID, runID string, before
  AND sequence BETWEEN (SELECT MIN(event_sequence) FROM run_chunks) AND (SELECT MAX(event_sequence) FROM run_chunks)
  AND (
    (kind IN ('model_delta','model_reasoning_delta') AND json_extract(data,'$.turn')>0
-    AND COALESCE(json_extract(data,'$.purpose'),'')='' AND LENGTH(json_extract(data,'$.content'))>0)
+    AND COALESCE(json_extract(data,'$.purpose'),'')='' AND LENGTH(json_extract(data,'$.content'))>0
+    AND (kind='model_reasoning_delta' OR (COALESCE(json_extract(data,'$.depth'),0)=0
+     AND COALESCE(NULLIF(json_extract(data,'$.taskId'),''),'main')='main')))
    OR (kind='tool' AND json_type(data,'$.tool')='object')
    OR (kind='source' AND (json_extract(data,'$.content') LIKE 'http://%' OR json_extract(data,'$.content') LIKE 'https://%'))
    OR kind='message'
