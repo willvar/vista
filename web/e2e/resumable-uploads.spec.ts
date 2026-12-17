@@ -92,7 +92,7 @@ async function configureStorage(page: Page, origin: string) {
   await expect(panel.getByRole('button', { name: 'Save changes' })).toBeDisabled()
   await panel.getByRole('textbox').fill('3')
   await panel.getByRole('button', { name: 'Save changes' }).click()
-  await expect(panel).toContainText('Capacity updated')
+  await expect(page.locator('.ui-result-toast:visible')).toHaveText('Capacity updated.')
   await expect(panel.getByText('Resource capacity limit: 3 MiB', { exact: true })).toBeVisible()
   await expect(firstLimit).toHaveCount(0)
   await expect(usage).toHaveText(['3 MiB', '0 B', '0 B'])

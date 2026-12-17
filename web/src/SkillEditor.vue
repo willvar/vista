@@ -5,12 +5,12 @@ import { Alert, Button, Modal, TextArea, Tree } from './ui'
 import { IconArrowLeft } from '@tabler/icons-vue'
 import type { TreeNode } from './ui/types'
 import { consumeMobileBack } from './ui/mobileBack'
+import { notifyResult } from './ui/resultToast'
 import { layerTokens, useLeaveConfirmation, useRouteLayer } from './composables/routeLayers'
 import { useWorkspace } from './composables/useWorkspace'
 import { VistaAPIError } from '@vista/client'
 
 const props = defineProps<{ skill: { id: string; source: 'system' | 'user' }; revision?: string }>()
-const emit = defineEmits<{ saved: [] }>()
 const editor = useRouteLayer('skill', to => to.name === 'settings-skills')
 const fileLayer = useRouteLayer('skill-file', to => to.name === 'settings-skills' && layerTokens(to).includes('skill:' + props.skill.id))
 const { pending: discardOpen, ask: askDiscard, finish: finishDiscard } = useLeaveConfirmation()
@@ -96,7 +96,7 @@ async function save() {
     const result = await client.request<{ sha256: string }>(filePath(file.path), { method: 'PUT', body: JSON.stringify({ content, sha256: file.sha256 }), signal: current.signal })
     if (current.signal.aborted) return
     file.original = content; file.sha256 = result.sha256; file.bytes = new TextEncoder().encode(content).length
-    emit('saved')
+    notifyResult(t('skillsSaved'), 'success')
   } catch (cause) {
     if (!current.signal.aborted) { error.value = String(cause); conflict.value = cause instanceof VistaAPIError && cause.status === 409 }
   } finally { if (!current.signal.aborted) saving.value = false }

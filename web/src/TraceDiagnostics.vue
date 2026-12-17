@@ -8,6 +8,7 @@ import type { TraceAgentHierarchyEntry } from './state/runTrace'
 import { mergeDiagnosticSummaries } from './client/modelDiagnostics'
 import { useWorkspace } from './composables/useWorkspace'
 import { formatDateTime } from './ui/datetime'
+import { notifyResult } from './ui/resultToast'
 
 const props = defineProps<{ sessionId: string; runId: string; agents: TraceAgentHierarchyEntry[]; events: StreamEvent[] }>()
 const { t, locale } = useI18n()
@@ -88,8 +89,13 @@ function pretty(value: unknown) { return JSON.stringify(value, null, 2) }
 function requestBody(content: string) { try { return pretty(JSON.parse(content)) } catch { return content } }
 function headers(values: Record<string, string[]> = {}) { return Object.entries(values).map(([name, values]) => `${name}: ${values.join(', ')}`).join('\n') }
 async function copy() {
-  try { await navigator.clipboard.writeText(pretty(record.value)) }
-  catch (cause) { error.value = String(cause) }
+  const revision = recordGeneration
+  try {
+    await navigator.clipboard.writeText(pretty(record.value))
+    if (open.value && revision === recordGeneration) notifyResult(t('copiedReply'))
+  } catch (cause) {
+    if (open.value && revision === recordGeneration) { error.value = String(cause); notifyResult(t('resultCopyFailed'), 'error') }
+  }
 }
 watch([open, tab, () => props.sessionId, () => props.runId], () => {
   unsubscribe?.(); unsubscribe = undefined

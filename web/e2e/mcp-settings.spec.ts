@@ -117,14 +117,18 @@ async function addRemote(page: Page, auth?: 'token' | 'oauth') {
 
 test('MCP services save, edit, toggle, reload and delete without exposing saved tokens', async ({ page, mockOrigin }) => {
   const fixture = await mockMCP(page, mockOrigin)
+  const toast = page.locator('.ui-result-toast:visible')
   const row = await addRemote(page, 'token')
+  await expect(toast).toHaveText('Saved. Changes apply to the next run.')
   await expect(row).toContainText('Not checked')
-  await expect(page.locator('.mcp-settings')).toContainText('Saved. Changes apply to the next run.')
+  await expect(page.locator('.mcp-settings')).not.toContainText('Saved. Changes apply to the next run.')
   await row.getByRole('switch', { name: 'Enable remote' }).click()
   await expect(row.getByRole('switch')).not.toBeChecked()
   await page.reload()
   await expect(row).toContainText('Disabled')
+  expect(await toast.count()).toBe(0)
   await row.getByRole('switch').click()
+  await expect(toast).toHaveText('Saved. Changes apply to the next run.')
   await expect(row.getByRole('switch')).toBeChecked()
   await row.getByRole('button', { name: 'Edit remote', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Edit MCP server', exact: true })
@@ -270,6 +274,8 @@ test('connection checks show tools, schemas, errors and retries, and canceled re
 test('OAuth submits pasted callbacks, cancels active and late starts, and reports completion', async ({ page, mockOrigin }) => {
   const fixture = await mockMCP(page, mockOrigin)
   const row = await addRemote(page, 'oauth')
+  const toast = page.locator('.ui-result-toast:visible')
+  await expect(toast).toBeHidden() // Clear the receipt from creating the server, not authorizing it.
   await expect(row).toContainText('Authorization required')
   await row.getByRole('button', { name: 'Authorize', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Authorize remote', exact: true })
@@ -303,6 +309,7 @@ test('OAuth submits pasted callbacks, cancels active and late starts, and report
     maxServers: 4, defaultDirectory: '/home/user/project', logins: [{ id: 'login-3', status: 'connected' }],
   } as MCPState })
   await expect(dialog.getByRole('status')).toHaveText('Authorized. Ready for the next run.')
+  expect(await toast.count()).toBe(0)
   expect(completionReads).toEqual([])
   await dialog.locator('.mcp-form-actions').getByRole('button', { name: 'Close', exact: true }).click()
   await expect(row.getByRole('button', { name: 'Reauthorize', exact: true })).toBeVisible()
@@ -339,6 +346,7 @@ test('read and save failures are visible and preserve edits for retry', async ({
   fixture.failSave = true
   await dialog.getByRole('button', { name: 'Save changes', exact: true }).click()
   await expect(dialog.getByRole('alert')).toContainText('Could not save MCP settings')
+  expect(await page.locator('.ui-result-toast:visible').count()).toBe(0)
   await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue('retry')
   fixture.failSave = false
   await dialog.getByRole('button', { name: 'Save changes', exact: true }).click()
@@ -349,6 +357,15 @@ test('read and save failures are visible and preserve edits for retry', async ({
   fixture.failRead = false
   await page.locator('.mcp-settings').getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(page.locator('[data-mcp="retry"]')).toBeVisible()
+  const toggle = page.getByRole('switch', { name: 'Enable retry', exact: true })
+  await expect(toggle).toBeChecked()
+  fixture.failSave = true
+  await toggle.click()
+  await expect(page.locator('.ui-result-toast:visible')).toHaveText('Could not save the change.')
+  await expect(page.locator('.mcp-settings').getByRole('alert')).toContainText('Could not save MCP settings')
+  await expect(toggle).toBeChecked()
+  expect(fixture.servers[0]!.disabled).toBe(false)
+
   expect(fixture.unexpected).toEqual([])
 })
 

@@ -10,6 +10,7 @@ import ScheduleDateTimeInput from './ScheduleDateTimeInput.vue'
 import { scheduleClock, scheduleDateTime } from './state/scheduleTiming'
 import { hostCapabilities } from './state/hostCapabilities'
 import { consumeMobileBack } from './ui/mobileBack'
+import { notifyResult } from './ui/resultToast'
 import { useWorkspace } from './composables/useWorkspace'
 import { useStateQuery } from './composables/useStateQuery'
 import { useRouteLayer } from './composables/routeLayers'
@@ -151,11 +152,13 @@ async function save() {
   close()
 }
 async function act(item: ScheduleSummary, action: 'pause' | 'resume' | 'run-now' | 'stop') {
+  if (busy.value) return
   busy.value = true; actionError.value = ''
   try {
     await client.request(`/schedules/${item.id}/${action}`, {
       method: 'POST', body: JSON.stringify(action === 'run-now' ? { requestId: Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('') } : action === 'stop' ? { occurrenceId: item.latest?.id } : { revision: item.revision }), signal: lifetime.signal,
     })
+    if (!lifetime.signal.aborted) notifyResult(t({ pause: 'schedulePaused', resume: 'resultSaved', 'run-now': 'scheduleQueued', stop: 'scheduleStopped' }[action]))
   } catch (cause) { if (!lifetime.signal.aborted) actionError.value = problem(cause) }
   finally { busy.value = false }
 }

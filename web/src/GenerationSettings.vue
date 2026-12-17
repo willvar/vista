@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Button as VButton, Modal as VModal, Alert as VAlert, Select as VSelect } from './ui'
 import type { VistaClient, createWorkspaceSync, GenerationKind, GenerationOption, ModelSettings } from '@vista/client'
 import { displayModelName, modelPickerOptions } from './composables/usePresentation'
+import { notifyResult } from './ui/resultToast'
 
 const props = defineProps<{ settings: ModelSettings; client: VistaClient; stateSync: ReturnType<typeof createWorkspaceSync>; disabled?: boolean }>()
 const emit = defineEmits<{ saved: [ModelSettings]; 'workflow-open': [boolean] }>()
@@ -53,7 +54,8 @@ const stop = props.stateSync.subscribe(['models', 'catalog'], async (topics, sig
     throw cause
   }
 })
-onScopeDispose(() => { stop(); emit('workflow-open', false) })
+let disposed = false
+onScopeDispose(() => { disposed = true; stop(); emit('workflow-open', false) })
 
 function closeWorkflow() { workflowChoice.value = undefined; emit('workflow-open', false) }
 function editWorkflow(choice: GenerationOption) {
@@ -88,8 +90,10 @@ async function persist(kind: GenerationKind, choice?: GenerationOption) {
     const result = await props.client.request<ModelSettings>('/model-config', {
       method: 'PATCH', body: JSON.stringify({ generation, revision: choice?.workflow ? revision.value : props.settings.settingsRevision }),
     })
+    if (disposed) return
     closeWorkflow()
     emit('saved', result)
+    notifyResult(t('resultSaved'))
   } catch (error) { saveError.value = error instanceof Error ? error.message : String(error) }
   finally { busy.value = false }
 }

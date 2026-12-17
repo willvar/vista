@@ -75,6 +75,9 @@ Vista 返回未压缩的资源，部署时可在反向代理层配置响应压�
 | 欢迎页／会话共用输入 | `src/ConversationSender.vue` |
 | 上下文估算／压缩 | `src/ContextCompaction.vue`、`ConversationExecution.vue` |
 | 路由及弹框布局 | `src/pages/`、`src/WorkspaceModal.vue`、`src/App.vue` |
+| 操作回执 | `src/ui/resultToast.ts`、`src/ui/ResultToaster.vue` |
+
+`notifyResult` 通过应用级 Toaster 在顶部居中显示短提示。无需点保存按钮就生效的选择（包括浏览器偏好和服务端已确认的设置），操作成功后用它反馈。由发起操作的一侧触发，不在初始化、重连、其他客户端更新或草稿变化时弹出。新回执替换旧回执，不抢焦点、不占返回步骤。需修改的错误、重试、确认、进度和可回看的结果留在原位，不重复弹出。
 
 设置和管理器通过命名路由视图覆盖会话，打开时 SSE 继续工作。手机设置先显示分类目录，再进入分类页；返回按此层级逐级退出，桌面保留设置侧栏。
 

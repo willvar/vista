@@ -209,7 +209,7 @@ for (const kind of ['local', 's3'] as const) {
     const amount = kind === 'local' ? 11 : 0
     await input.fill(String(amount))
     await save.click()
-    await expect(panel).toContainText('Capacity updated')
+    await expect(page.locator('.ui-result-toast:visible')).toHaveText('Capacity updated.')
     await expect(panel.getByText(`Resource capacity limit: ${kind === 'local' ? '11 MiB' : 'No limit'}`, { exact: true })).toBeVisible()
     if (kind === 's3') {
       await expect(panel.getByText('Actual storage still depends on the storage service and local staging space.', { exact: true })).toBeVisible()

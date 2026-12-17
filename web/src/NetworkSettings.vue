@@ -11,6 +11,7 @@ import { useWorkspace } from './composables/useWorkspace'
 import { VistaAPIError } from '@vista/client'
 import type { NetworkCheck, NetworkReference, ProxyProfile } from '@vista/client'
 import { networkInput } from './client/network'
+import { notifyResult } from './ui/resultToast'
 const { t } = useI18n({ useScope: 'global' })
 const workspace = useWorkspace(), router = useRouter(), route = useRoute(), state = useNetworkConfig(workspace)
 const emit = defineEmits<{ 'modal-open': [open: boolean] }>()
@@ -73,7 +74,11 @@ async function reload() {
 async function removeProfile() {
   const current = state.value.value, profile = deleteTarget.value; if (!current || !profile || saving.value) return
   saving.value = true; deleteError.value = ''; references.value = []
-  try { await state.save({ ...current.config, profiles: current.config.profiles.filter(value => value.id !== profile.id) }, current.revision); deleteTarget.value = undefined }
+  try {
+    await state.save({ ...current.config, profiles: current.config.profiles.filter(value => value.id !== profile.id) }, current.revision)
+    deleteTarget.value = undefined
+    if (workspace.scopeActive() && route.name === 'settings-network') notifyResult(t('resultSaved'))
+  }
   catch (cause) {
     if (cause instanceof VistaAPIError && cause.code === 'proxy_in_use' && Array.isArray(cause.details?.references)) references.value = cause.details.references as NetworkReference[]
     else deleteError.value = cause instanceof Error ? cause.message : String(cause)

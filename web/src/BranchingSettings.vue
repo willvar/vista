@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Alert } from './ui'
+import { notifyResult } from './ui/resultToast'
 import { useWorkspace } from './composables/useWorkspace'
 
 const { t } = useI18n({ useScope: 'global' })
@@ -9,6 +10,8 @@ const { client, serverStatus, scopeActive } = useWorkspace()
 const branching = computed(() => serverStatus.value?.branching)
 const saving = ref(false)
 const error = ref('')
+let disposed = false
+onScopeDispose(() => { disposed = true })
 const choices = [
   { id: 'off', enabled: false, label: 'branchingOff', hint: 'branchingOffHint' },
   { id: 'on', enabled: true, label: 'branchingOn', hint: 'branchingOnHint' },
@@ -23,6 +26,7 @@ async function setBranching(enabled: boolean) {
     const saved = await client.request<{ branching: boolean }>('/preferences', { method: 'PATCH', body: JSON.stringify({ branching: enabled }) })
     // A newer shared snapshot wins over this response.
     if (scopeActive() && observed && serverStatus.value === observed) serverStatus.value = { ...observed, branching: saved.branching }
+    if (!disposed && scopeActive()) notifyResult(t('resultSaved'))
   } catch (failure) {
     if (scopeActive()) error.value = String(failure)
   } finally { saving.value = false }

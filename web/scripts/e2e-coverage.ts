@@ -47,7 +47,7 @@ const groups: Record<string, string[]> = {
   mcp: ['mobile-host-settings', 'mcp-settings', 'extension-import', 'settings-batch'],
   search: ['search-settings'],
   network: ['mobile-host-settings', 'network-settings', 'provider-setup', 'codex-login', 'search-settings', 'mcp-settings', 'settings-navigation', 'state-sync', 'modal-header'],
-  controls: ['controls'],
+  controls: ['controls', 'result-toast'],
   about: ['mobile-host-settings', 'about-advanced', 'settings-navigation', 'capacity-settings', 'environment-check', 'model-catalog', 'reset-settings', 'resource-destination', 'resource-storage', 'user-agent', 'ui-contracts', 'onboarding', 'execution-flow'],
   statistics: ['statistics'],
   replyUsage: ['usage', 'appearance'],
@@ -61,7 +61,8 @@ const groups: Record<string, string[]> = {
 }
 const consumers: [RegExp, string[]][] = [
   [/^web\/src\/(?:composables\/useInteractionPreferences\.ts|pages\/SettingsPage\.vue)|^internal\/store\/model_selection(?:_reset)?\.go$/, ['models', 'conversation']],
-  [/^web\/src\/AppProvider\.vue$/, ['controls']],
+  [/^web\/src\/(?:AppProvider\.vue|ui\/(?:ResultToaster\.vue|resultToast\.ts))$/, ['controls', 'personalization', 'models', 'skills', 'mcp', 'search', 'sessions', 'schedules', 'replyUsage']],
+  [/^web\/src\/ui\/CopyAction\.vue$/, ['controls', 'conversation', 'models', 'mcp']],
   [/^web\/src\/composables\/attachmentUploads\.ts$|^sdk\/src\/(?:uploads|messageBody)\.ts$|^internal\/(?:server|store)\/(?:uploads?|resource_transfers|message_text|long_message).*\.go$/, ['conversation', 'sidebar']],
   [/^web\/src\/ResourceStorage(?:Settings|Destination)\.vue$|^internal\/(?:server|store|resources)\/.*(?:capacity|reservation).*\.go$|^internal\/(?:resources\/(?:pool|quota)|server\/resource_storage_config).*\.go$/, ['about', 'conversation']],
   [/^web\/src\/(?:DesktopTitlebar\.vue|ui\/appearance\.ts)$/, ['desktopCaption']],

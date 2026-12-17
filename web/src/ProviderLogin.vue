@@ -6,6 +6,7 @@ import { IconCopy } from '@tabler/icons-vue'
 import { VistaAPIError } from '@vista/client'
 import type { VistaClient, CopilotAuthOptions, LoginUpdate } from '@vista/client'
 import { useWorkspace } from './composables/useWorkspace'
+import { notifyResult } from './ui/resultToast'
 
 type Login = { id: string; verificationUrl: string; userCode: string; status: 'pending' | 'connected' | 'failed' | 'expired' | 'canceled'; error?: string }
 const props = defineProps<{ kind: 'codex' | 'copilot'; client: VistaClient; name: string; connectionKey?: string; proxyId?: string; revision?: string; copilotAuth?: CopilotAuthOptions }>()
@@ -16,7 +17,6 @@ const { t } = useI18n({ useScope: 'global' })
 const login = ref<Login | null>(null)
 const starting = ref(false)
 const error = ref('')
-const copied = ref(false)
 let generation = 0
 let readRevision = 0
 let disposed = false
@@ -62,7 +62,6 @@ async function start() {
   starting.value = true
   emit('busy', true)
   error.value = ''
-  copied.value = false
   try {
     const result = await props.client.request<Login>(`/provider-auth/${props.kind}`, { method: 'POST', body: JSON.stringify({ name: props.name.trim(), key: props.connectionKey || '', proxyId: props.proxyId || '', revision: props.revision || '',
       copilotAuth: props.kind === 'copilot' ? { enterpriseUrl: props.copilotAuth?.enterpriseUrl?.trim() || '', clientId: props.copilotAuth?.clientId?.trim() || '' } : undefined,
@@ -95,8 +94,15 @@ async function cancel() {
 }
 
 async function copyCode() {
-  try { await navigator.clipboard.writeText(login.value!.userCode); copied.value = true }
-  catch { error.value = t('providerCopyManually') }
+  const pending = login.value
+  if (!pending || pending.status !== 'pending') return
+  const active = () => !disposed && login.value?.id === pending.id && login.value.status === 'pending'
+  try {
+    await navigator.clipboard.writeText(pending.userCode)
+    if (active()) notifyResult(t('providerCodeCopied'))
+  } catch {
+    if (active()) { error.value = t('providerCopyManually'); notifyResult(t('resultCopyFailed'), 'error') }
+  }
 }
 
 const unsubscribe = stateSync.subscribe(['provider-login'], async (_, signal, snapshots) => {
@@ -123,7 +129,7 @@ onBeforeUnmount(() => {
     <p class="provider-help">{{ t(`${kind}LoginHint`) }}</p>
     <v-alert v-if="error" type="error" role="alert" :message="error" />
     <template v-if="login?.status === 'pending'">
-      <div class="provider-device-code"><code>{{ login.userCode }}</code><v-button class="icon-button" variant="text" :aria-label="t(copied ? 'providerCodeCopied' : 'providerCopyCode')" @click="copyCode"><IconCopy /></v-button></div>
+      <div class="provider-device-code"><code>{{ login.userCode }}</code><v-button class="icon-button" variant="text" :aria-label="t('providerCopyCode')" @click="copyCode"><IconCopy /></v-button></div>
       <p class="provider-help">{{ t(`${kind}DeviceHint`) }}</p>
       <div class="actions"><v-button variant="primary" :href="login.verificationUrl" target="_blank" rel="noopener noreferrer">{{ t(`${kind}OpenLogin`) }}</v-button><v-button @click="cancel">{{ t('providerCancelLogin') }}</v-button></div>
       <div class="provider-login-wait" role="status"><v-spin /><span>{{ t('providerWaiting') }}</span></div>

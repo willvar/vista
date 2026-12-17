@@ -14,6 +14,7 @@ import { quoteStoragePrefix } from '../state/quotedReply'
 import { trackActivity } from '../client/activity'
 import { vistaActivity } from '../state/vistaActivity'
 import { visibleModels } from '../state/modelVisibility'
+import { notifyResult } from '../ui/resultToast'
 
 function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, compactHeight: Readonly<Ref<boolean>>) {
   const route = useRoute()
@@ -56,9 +57,13 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
     const saved = localStorage.getItem(sidebarSortKey)
     if (saved === 'created-asc' || saved === 'updated-desc' || saved === 'updated-asc' || saved === 'title-asc') sidebarSort.value = saved
   } catch { /* Use the default if browser storage is unavailable. */ }
-  watch(sidebarSort, value => {
-    try { localStorage.setItem(sidebarSortKey, value) } catch { /* Keep the choice for this page. */ }
-  }, { flush: 'sync' })
+  function chooseSidebarSort(value: SessionSort) {
+    if (!scopeActive() || value === sidebarSort.value) return
+    sidebarSort.value = value
+    try { localStorage.setItem(sidebarSortKey, value) }
+    catch { notifyResult(t('resultNotPersisted'), 'info'); return }
+    notifyResult(t('resultSaved'))
+  }
   const sidebar = useSidebarSessions(client, computed(() => ({
     open: true, sort: sidebarSort.value, untitledLabel: sidebarSort.value === 'title-asc' ? t('untitledSession') : undefined,
   })))
@@ -273,6 +278,7 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
     error.value = ''
     try {
       await client.request(`/sessions/${item.id}`, { method: 'PATCH', body: JSON.stringify({ title }) })
+      if (scopeActive()) notifyResult(t('resultSaved'))
       return true
     } catch (cause) { error.value = String(cause); return false }
   }
@@ -314,6 +320,7 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
         await client.request(`/sessions/${item.id}/${kind}`, { method: 'POST' })
         if (scopeActive() && kind === 'open' && sessionManagerOpen.value) await router.push(pathInWorkspace(`/sessions/${item.id}`))
       }
+      if (scopeActive() && kind !== 'retry') notifyResult(t('done'))
     } catch (cause) { error.value = sessionGroupError(cause) }
     finally { busy.value = false }
   }
@@ -391,7 +398,7 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
   function workerAvailable(id: string) { return !!serverStatus.value?.workerMetrics?.some(item => item.sessionId === id) }
   function mib(bytes: number) { return (bytes / 1048576).toFixed(1) }
   return {
-    compactHeight, client, stateSync, stateConnection, reconnectWorkspace, router, route, error, busy, debugMode, sidebar, sidebarSort, openSessions, openTotal, closedSessions, totalSessions, attentionCount, modelCatalog, serverStatus, mobileSessionsOpen, drawerEntryOpen,
+    compactHeight, client, stateSync, stateConnection, reconnectWorkspace, router, route, error, busy, debugMode, sidebar, sidebarSort, chooseSidebarSort, openSessions, openTotal, closedSessions, totalSessions, attentionCount, modelCatalog, serverStatus, mobileSessionsOpen, drawerEntryOpen,
     sessionsReady, modelsReady, workspaceId, pathInWorkspace, scopeActive, leaveMissingWorkspace, workspacePath, openMobileSessions, closeMobileSessions, navigateFromSidebar,
     changeSessionGroup, sessionGroupError, leaveChangedSessions,
     settingsOpen, sessionManagerOpen, needsProvider, senderDisabled, conversation, selected, modalQuery, backToWorkspace, openSessionManager,

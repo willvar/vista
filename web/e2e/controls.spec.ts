@@ -501,10 +501,11 @@ test('message controls retain draft, keyboard, collapse and copy semantics', asy
   const copy = page.getByRole('button', { name: 'Copy reply', exact: true })
   await copy.click()
   expect(await page.evaluate(() => sessionStorage.getItem('copied'))).toBe('Complete copied message')
-  await expect(copy).toContainText('Copied')
+  await expect(page.locator('.ui-result-toast[data-state="open"]')).toHaveText('Copied')
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('Clipboard refused') } } }))
   await copy.click()
   await expect(copy).toContainText('Clipboard refused')
+  await expect(page.locator('.ui-result-toast[data-state="open"]')).toHaveText('Could not copy.')
 })
 
 test('status, empty and loading controls keep readable content and reduced motion', { tag: '@responsive' }, async ({ page }) => {

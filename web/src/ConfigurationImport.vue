@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Empty as VEmpty, Alert as VAlert, Button as VButton, Checkbox as VCheckbox, Collapsible as VCollapsible, Input as VInput, Select as VSelect, Spin as VSpin } from './ui'
 import BatchOperationModal from './BatchOperationModal.vue'
 import { IconRefresh } from '@tabler/icons-vue'
 import { useRouteLayer } from './composables/routeLayers'
 import { useWorkspace } from './composables/useWorkspace'
+import { notifyResult } from './ui/resultToast'
 
 type ImportConnection = { id: string; name: string; providerId?: string; baseUrl?: string; reason?: string; description?: string; location?: string; warning?: string; disabled?: boolean; fileCount?: number; credentialSource?: string; credentialGroup?: string }
 type Preview = { configPaths: string[]; credentialPaths?: string[]; directory?: string; fingerprint: string; connections: ImportConnection[]; plugins?: string[]; entries?: ImportConnection[] }
@@ -14,7 +15,7 @@ const titleKey = computed(() => props.kind === 'providers' ? 'providerImport' : 
 const endpoint = computed(() => props.kind === 'providers' ? '/provider-import' : '/extension-import')
 const { t } = useI18n({ useScope: 'global' })
 const { client } = useWorkspace()
-const emit = defineEmits<{ 'modal-open': [open: boolean]; imported: [count: number] }>()
+const emit = defineEmits<{ 'modal-open': [open: boolean] }>()
 const layer = useRouteLayer('import', to => to.name === ({ providers: 'settings', mcp: 'settings-mcp', skills: 'settings-skills' })[props.kind])
 const open = computed(() => layer.current.value !== undefined)
 const source = ref('opencode')
@@ -25,7 +26,7 @@ const preview = ref<Preview>()
 const selected = ref<string[]>([])
 const reading = ref(false)
 const importing = ref(false)
-const phase = ref<'confirm' | 'running'>('confirm')
+const phase = ref<'confirm' | 'running' | 'complete'>('confirm')
 const error = ref('')
 const busy = computed(() => reading.value || importing.value)
 let request: AbortController | undefined
@@ -79,9 +80,13 @@ async function confirm() {
         fingerprint: preview.value.fingerprint, ids: selected.value }),
     })
     if (controller.signal.aborted) return
-    emit('imported', result.imported)
     importing.value = false
+    phase.value = 'complete'
+    // The mobile Back handler must see the unlocked dialog before traversing.
+    await nextTick()
+    if (controller.signal.aborted) return
     close()
+    if (result.imported > 0) notifyResult(t(props.kind === 'providers' ? 'providerImportSuccess' : 'resultImported', { count: result.imported }))
   } catch (failure) {
     if (!controller.signal.aborted) { error.value = failure instanceof Error ? failure.message : String(failure); phase.value = 'confirm' }
   }

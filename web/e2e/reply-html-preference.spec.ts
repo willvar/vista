@@ -66,6 +66,7 @@ test('HTML reply preference pushes without a GET, and a reconnect recovers it wi
   const behindEditor = page.locator('button[aria-labelledby="html-replies-html"]')
   await vista.api('/agent-settings', changeReplyPreference(true))
   await expect(behindEditor).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.ui-result-toast[data-state="open"]')).toHaveCount(0)
   await expect(editor).toHaveValue('Unsaved instructions stay here.')
   expect(reads).toHaveLength(1)
 
@@ -94,6 +95,7 @@ test('HTML reply preference pushes without a GET, and a reconnect recovers it wi
     await failed
     expect((await (await recovered).json()).htmlReplies).toBe(false)
     await expect(behindEditor).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('.ui-result-toast[data-state="open"]')).toHaveCount(0)
     await expect(editor).toHaveValue('Unsaved instructions stay here.')
     expect(reads).toHaveLength(3)
   } finally { releaseReconnect() }
@@ -106,28 +108,39 @@ test('HTML reply preference pushes without a GET, and a reconnect recovers it wi
   await expect(formats(page)).toHaveCount(0)
 })
 
-test('a delayed HTML reply save cannot overwrite a newer pushed preference', async ({ page, vista }) => {
-  const subscribed = waitForInterest(page, true)
-  await page.goto(`${vista.origin}/settings/personalization`)
-  await subscribed
-  const control = card(page, 'HTML')
-  await expect(control).toBeEnabled()
-  let release!: () => void
-  const held = new Promise<void>(resolve => { release = resolve })
-  await page.route('**/api/agent-settings', async route => {
-    if (route.request().method() !== 'PUT') return route.continue()
-    const response = await route.fetch()
-    await held
-    await route.fulfill({ response })
-  })
-  try {
-    await control.click()
-    await expect(control).toBeDisabled()
-    await expect(control).toHaveAttribute('aria-pressed', 'true')
-    await vista.api('/agent-settings', changeReplyPreference(false))
-    await expect(control).toHaveAttribute('aria-pressed', 'false')
-    release()
+for (const sameValue of [false, true]) {
+  test(sameValue ? 'a delayed HTML reply receipt survives a newer matching preference'
+    : 'a delayed HTML reply save cannot overwrite a newer pushed preference', async ({ page, vista }) => {
+    const subscribed = waitForInterest(page, true)
+    await page.goto(`${vista.origin}/settings/personalization`)
+    await subscribed
+    const control = card(page, 'HTML')
     await expect(control).toBeEnabled()
-    await expect(control).toHaveAttribute('aria-pressed', 'false')
-  } finally { release() }
-})
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    await page.route('**/api/agent-settings', async route => {
+      if (route.request().method() !== 'PUT') return route.continue()
+      const response = await route.fetch()
+      await held
+      await route.fulfill({ response })
+    })
+    try {
+      await control.click()
+      await expect(control).toBeDisabled()
+      await expect(control).toHaveAttribute('aria-pressed', 'true')
+      await vista.api('/agent-settings', changeReplyPreference(false))
+      await expect(control).toHaveAttribute('aria-pressed', 'false')
+      if (sameValue) {
+        await vista.api('/agent-settings', changeReplyPreference(true))
+        await expect(control).toHaveAttribute('aria-pressed', 'true')
+      }
+      const toast = page.locator('.ui-result-toast[data-state="open"]')
+      await expect(toast).toHaveCount(0)
+      release()
+      await expect(control).toBeEnabled()
+      await expect(control).toHaveAttribute('aria-pressed', String(sameValue))
+      if (sameValue) await expect(toast).toHaveText('Saved. Settings apply to the next run.')
+      else await expect(toast).toHaveCount(0)
+    } finally { release() }
+  })
+}

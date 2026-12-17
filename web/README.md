@@ -75,6 +75,9 @@ Lazy-load failures preserve the active view and editors, with an explicit reload
 | Shared welcome/conversation input | `src/ConversationSender.vue` |
 | Context estimate / compaction | `src/ContextCompaction.vue`, `ConversationExecution.vue` |
 | Routes and modal layout | `src/pages/`, `src/WorkspaceModal.vue`, `src/App.vue` |
+| Operation results | `src/ui/resultToast.ts`, `src/ui/ResultToaster.vue` |
+
+`notifyResult` shows a passive, top-centered receipt in the app-level Toaster. Discrete choices that take effect without a Save button use this feedback after the action succeeds, including browser preferences and acknowledged server changes. Emit from the originating action, not a state watcher for hydration, reconnect, remote updates or draft edits. A newer receipt replaces the previous one; Toast does not take focus or add a navigation layer. Keep corrections, retries, confirmation, progress and durable results in context rather than mirroring them as notifications.
 
 Settings and the manager overlay the conversation through named route views; opening them keeps SSE active. Mobile settings uses a category page, then the selected settings page; Back returns through that hierarchy. Desktop retains the settings sidebar.
 

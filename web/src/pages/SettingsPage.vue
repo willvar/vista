@@ -33,8 +33,9 @@ import { IconChartBar, IconReload } from '@tabler/icons-vue'
 import { useWorkspace } from '../composables/useWorkspace'
 import { useProviderSettings } from '../composables/useProviderSettings'
 import { displayModelName } from '../composables/usePresentation'
-import { useAppearance } from '../ui/appearance'
-import { replyUsageFields, setReplyUsage, showsReplyUsage } from '../ui/replyUsagePreferences'
+import { useAppearance, type Appearance } from '../ui/appearance'
+import { notifyResult } from '../ui/resultToast'
+import { replyUsageFields, setReplyUsage, showsReplyUsage, type ReplyUsageField } from '../ui/replyUsagePreferences'
 import { readClientRuntime } from '../state/clientRuntime'
 import { hostCapabilities } from '../state/hostCapabilities'
 
@@ -52,11 +53,22 @@ const clientRuntimeLabel = computed(() => clientRuntime.value
   ? [t(runtimeLabelKeys[clientRuntime.value.kind]), ...clientRuntime.value.details].join(' · ')
   : t('runtimeBrowser'))
 const runtimeEvents = ['wails:runtime-config-ready', 'vista:android-runtime-ready']
-function updateClientRuntime() { clientRuntime.value = readClientRuntime() }
+let pendingDesktopLogin: boolean | undefined
+function updateClientRuntime(event?: Event) {
+  clientRuntime.value = readClientRuntime()
+  if (pendingDesktopLogin === undefined || event?.type !== 'wails:runtime-config-ready') return
+  const login = clientRuntime.value?.login
+  if (login?.failed) pendingDesktopLogin = undefined
+  else if (login?.available && login.enabled === pendingDesktopLogin) {
+    pendingDesktopLogin = undefined
+    if (route.name === 'settings-general') notifyResult(t('resultSaved'))
+  }
+}
 function toggleDesktopLogin(checked: boolean) {
   const login = clientRuntime.value?.login
   if (!login?.available || checked === login.enabled) return
   const action = checked ? 'enable' : 'disable'
+  pendingDesktopLogin = checked
   window.location.assign(`/__vista_desktop_login/${login.token}/${action}`)
 }
 onMounted(() => {
@@ -65,6 +77,16 @@ onMounted(() => {
 })
 onUnmounted(() => { for (const event of runtimeEvents) window.removeEventListener(event, updateClientRuntime) })
 const { appearance, setAppearance } = useAppearance()
+function reportLocalSetting(saved: boolean) {
+  notifyResult(t(saved ? 'resultSaved' : 'resultNotPersisted'), saved ? 'success' : 'info')
+}
+function chooseAppearance(mode: Appearance) {
+  const saved = setAppearance(mode)
+  if (saved !== undefined) reportLocalSetting(saved)
+}
+function chooseReplyUsage(field: ReplyUsageField, visible: boolean) {
+  if (showsReplyUsage(field) !== visible) reportLocalSetting(setReplyUsage(field, visible))
+}
 const appearances = [{ value: 'light', icon: IconSun }, { value: 'dark', icon: IconMoon }, { value: 'system', icon: IconDeviceDesktop }] as const
 const replyFormats = [
   { id: 'markdown', label: 'Markdown', hint: 'htmlRepliesMarkdownHint', htmlReplies: false },
@@ -155,7 +177,6 @@ const restartModalOpen = ref(false)
 const statisticsModalOpen = ref(false)
 const providerImportOpen = ref(false)
 const providerImport = ref<InstanceType<typeof ConfigurationImport>>()
-const importedCount = ref(0)
 const instructionsLayer = useRouteLayer('instructions', to => to.name === 'settings-personalization')
 const instructionsEditorOpen = computed(() => instructionsLayer.current.value !== undefined)
 const instructionsReloadOpen = ref(false)
@@ -177,7 +198,7 @@ const {
   maxDelegationDepth,
   agentSettingsDraft, agentSettingsSchema,
   agentSettingsResetKeys, canSaveAgentField,
-  agentSettingsBusy, agentSettingsLoading, agentSettingsError, agentSettingsSaved, agentInstructionsConflict,
+  agentSettingsBusy, agentSettingsLoading, agentSettingsError, agentInstructionsConflict,
   replyPreference, replyPreferenceError, loadAgentSettings, saveAgentSettings, modelDraft, modelFormOpen, chosenModels,
   providerDraftVersion, providerConflict, manualModelIDs, canReuseHeader, editingProvider, providerOptions, canSaveProvider,
   providerChoice, providerChoiceSchema, providerChoiceUISchema,
@@ -288,12 +309,8 @@ const delegationDocument = computed<Record<string, unknown>>({ get: () => ({ del
 const titlesDocument = computed<Record<string, unknown>>({ get: () => ({ automaticTitles: agentSettingsDraft.value.automaticTitles }), set: value => { agentSettingsDraft.value = { ...agentSettingsDraft.value, automaticTitles: value.automaticTitles }; void saveAgentSettings('automaticTitles') } })
 
 type HeaderAction = { label: string; run: () => unknown; disabled: boolean; loading: boolean }
-const sectionActions = ref<{ headerAction?: HeaderAction; imported?: () => unknown } | null>(null)
+const sectionActions = ref<{ headerAction?: HeaderAction } | null>(null)
 const importTitleKey = computed(() => importKind.value === 'providers' ? 'providerImport' : importKind.value === 'mcp' ? 'mcpImport' : 'skillsImport')
-function onImported(count: number) {
-  importedCount.value = count
-  if (importKind.value !== 'providers') void sectionActions.value?.imported?.()
-}
 const headerAction = computed<HeaderAction | undefined>(() => route.name === 'settings'
   ? { label: 'connectProvider', run: () => providerLayer.open(), disabled: settingsBusy.value, loading: false }
   : ['settings-mcp', 'settings-network', 'settings-schedules', 'settings-storage', 'settings-about', 'settings-statistics'].includes(String(route.name)) ? sectionActions.value?.headerAction : undefined)
@@ -309,7 +326,7 @@ instructionsLayer.onLeave(() => !agentSettingsBusy.value)
 delegationLayer.onLeave(() => !agentSettingsBusy.value)
 
 watch([() => route.name, () => route.query.session], () => {
-  importedCount.value = 0
+  if (route.name !== 'settings-general') pendingDesktopLogin = undefined
   if (route.name === 'settings-personalization' || route.name === 'settings-general') void loadAgentSettings()
   else if (route.name === 'settings') void loadModelSettings()
 }, { immediate: true })
@@ -322,7 +339,7 @@ watch([() => route.name, () => route.query.session], () => {
         <template #header-actions>
             <v-button v-if="route.name === 'settings-about'" variant="text" class="icon-button" :aria-label="t('advancedSettings')" :title="t('advancedSettings')" @click="advancedLayer.open()"><template #icon><IconAdjustments aria-hidden="true" /></template></v-button>
             <EnvironmentCheckSettings v-if="route.name === 'settings-about'" :client="workspace.client" @modal-open="environmentCheckOpen = $event" />
-            <v-button v-if="importKind" variant="text" class="icon-button" :aria-label="t(importTitleKey)" :title="t(importTitleKey)" :disabled="importKind === 'providers' ? settingsBusy : headerAction?.disabled" @click="importedCount = 0; providerImport?.show()"><template #icon><IconFileImport aria-hidden="true" /></template></v-button>
+            <v-button v-if="importKind" variant="text" class="icon-button" :aria-label="t(importTitleKey)" :title="t(importTitleKey)" :disabled="importKind === 'providers' ? settingsBusy : headerAction?.disabled" @click="providerImport?.show()"><template #icon><IconFileImport aria-hidden="true" /></template></v-button>
             <v-button v-if="headerAction" variant="text" class="icon-button" :aria-label="t(headerAction.label)" :title="t(headerAction.label)" :disabled="headerAction.disabled" :loading="headerAction.loading" @click="headerAction.run()">
               <template #icon><IconPlus v-if="route.name === 'settings' || route.name === 'settings-mcp' || route.name === 'settings-network' || route.name === 'settings-schedules' || route.name === 'settings-storage'" aria-hidden="true" /><IconReload v-else-if="route.name === 'settings-statistics'" aria-hidden="true" /><IconRefresh v-else aria-hidden="true" /></template>
             </v-button>
@@ -341,11 +358,11 @@ watch([() => route.name, () => route.query.session], () => {
         <div v-else-if="route.name === 'settings-mcp'" class="settings-content">
           <v-alert type="info" show-icon :message="t('mcpIOSUnavailable')" />
         </div>
-        <SkillsSettings ref="sectionActions" v-if="route.name === 'settings-skills'" @modal-open="skillModalOpen = $event" />
+        <SkillsSettings v-if="route.name === 'settings-skills'" @modal-open="skillModalOpen = $event" />
         <ResourceStorageSettings ref="sectionActions" v-if="route.name === 'settings-storage'" @modal-open="storageModalOpen = $event" />
-        <ConfigurationImport v-if="importKind" :key="importKind" ref="providerImport" :kind="importKind" @modal-open="providerImportOpen = $event" @imported="onImported" />
+        <ConfigurationImport v-if="importKind" :key="importKind" ref="providerImport" :kind="importKind" @modal-open="providerImportOpen = $event" />
         <div v-if="route.name === 'settings-general'" class="settings-content appearance-settings-content">
-          <div class="general-setting appearance-setting"><label id="appearance-label">{{ t('colorMode') }}</label><div class="appearance-options settings-preview-options" role="group" aria-labelledby="appearance-label"><button v-for="mode in appearances" :key="mode.value" type="button" class="settings-preview-option" :class="{ selected: appearance === mode.value }" :aria-pressed="appearance === mode.value" @click="setAppearance(mode.value)"><span class="appearance-preview" :data-mode="mode.value"><i></i><span><b></b><b></b><b></b></span></span><span class="appearance-option-label"><component :is="mode.icon" aria-hidden="true" />{{ t(`appearance${mode.value[0]!.toUpperCase()}${mode.value.slice(1)}`) }}</span></button></div></div>
+          <div class="general-setting appearance-setting"><label id="appearance-label">{{ t('colorMode') }}</label><div class="appearance-options settings-preview-options" role="group" aria-labelledby="appearance-label"><button v-for="mode in appearances" :key="mode.value" type="button" class="settings-preview-option" :class="{ selected: appearance === mode.value }" :aria-pressed="appearance === mode.value" @click="chooseAppearance(mode.value)"><span class="appearance-preview" :data-mode="mode.value"><i></i><span><b></b><b></b><b></b></span></span><span class="appearance-option-label"><component :is="mode.icon" aria-hidden="true" />{{ t(`appearance${mode.value[0]!.toUpperCase()}${mode.value.slice(1)}`) }}</span></button></div></div>
           <div class="locale-settings general-setting" :class="{ 'locale-settings-auto': regionOptions.length <= 1 }">
             <div class="language-setting"><label for="interface-language">{{ t('language') }}</label><v-select id="interface-language" v-model:value="languageChoice" :options="languageOptions" show-search option-filter-prop="searchText" :aria-label="t('language')" /></div>
             <div v-if="regionOptions.length > 1" class="region-setting"><label for="interface-region">{{ t('countryRegion') }}</label><v-select id="interface-region" v-model:value="languagePreference" :options="regionOptions" show-search option-filter-prop="searchText" :aria-label="t('countryRegion')" /></div>
@@ -354,7 +371,7 @@ watch([() => route.name, () => route.query.session], () => {
             <h3 id="reply-usage-heading">{{ t('replyUsageSummary') }}</h3>
             <p>{{ t('replyUsageHint') }}</p>
             <div class="reply-usage-options">
-              <v-checkbox v-for="(label, field) in replyUsageFields" :key="field" :checked="showsReplyUsage(field)" @update:checked="setReplyUsage(field, $event)">{{ t(label) }}</v-checkbox>
+              <v-checkbox v-for="(label, field) in replyUsageFields" :key="field" :checked="showsReplyUsage(field)" @update:checked="chooseReplyUsage(field, $event)">{{ t(label) }}</v-checkbox>
             </div>
           </section>
           <section v-if="clientRuntime?.login" class="general-setting" aria-labelledby="desktop-startup">
@@ -373,7 +390,6 @@ watch([() => route.name, () => route.query.session], () => {
         </div>
         <div v-if="route.name === 'settings-personalization'" class="settings-content personalization-settings-content">
           <v-alert v-if="agentSettingsError" type="error" role="alert" :message="agentSettingsError" />
-          <v-alert v-if="agentSettingsSaved" type="success" role="status" :message="t('agentSettingsSaved')" />
           <section class="agent-instructions-form" aria-labelledby="global-instructions-heading">
             <div class="general-setting">
               <div class="agent-instructions-heading"><h3 id="global-instructions-heading">{{ t('globalInstructions') }}</h3><v-button :disabled="agentSettingsLoading || agentSettingsBusy" @click="instructionsLayer.open()"><IconMaximize aria-hidden="true" />{{ t('fullscreenEdit') }}</v-button></div>
@@ -457,7 +473,6 @@ watch([() => route.name, () => route.query.session], () => {
             <template #description><h3>{{ t('chooseProviderHint') }}</h3><p>{{ t('addProviderHint') }}</p></template>
           </v-empty>
           <v-alert v-if="settingsError && !modelFormOpen" type="error" role="alert" :message="settingsError" />
-          <v-alert v-if="importedCount" type="success" role="status" :message="t('providerImportSuccess', { count: importedCount })" />
           <GenerationSettings :settings="settings" :client="workspace.client" :state-sync="workspace.stateSync" :disabled="settingsBusy" @saved="acceptModelSettings" @workflow-open="generationWorkflowOpen = $event">
             <div class="generation-binding" data-generation-purpose="chat">
               <div class="chat-model-controls" :class="{ 'with-reasoning': defaultReasoningModel }">
@@ -570,7 +585,6 @@ watch([() => route.name, () => route.query.session], () => {
     @cancel="instructionsLayer.close()">
     <template #header-actions><v-button :disabled="agentSettingsBusy" @click="instructionsLayer.close()"><IconMinimize aria-hidden="true" />{{ t('exitFullscreenEdit') }}</v-button></template>
     <v-alert v-if="agentSettingsError" type="error" role="alert" :message="agentSettingsError" />
-    <v-alert v-if="agentSettingsSaved" type="success" role="status" :message="t('agentSettingsSaved')" />
     <ConfirmPopover v-if="agentInstructionsConflict" popover-class="instructions-reload-popover" :z-index="1300" :show="instructionsReloadOpen" :message="t('configEditorDiscard')" :confirm-text="t('configEditorReload')" :cancel-text="t('cancel')" @update:show="instructionsReloadOpen = $event" @confirm="instructionsReloadOpen = false; loadAgentSettings(true)">
             <template #trigger><v-button @click="instructionsReloadOpen = true">{{ t('configEditorReload') }}</v-button></template>
           </ConfirmPopover>
@@ -581,7 +595,6 @@ watch([() => route.name, () => route.query.session], () => {
   <v-modal history-back :open="delegationEditorOpen" :title="t('delegationDepth')" centered :z-index="1200" width="min(480px, calc(100vw - 2rem))" :footer="null" :close-disabled="agentSettingsBusy" :keyboard="!agentSettingsBusy" :mask-closable="!agentSettingsBusy" destroy-on-hidden @cancel="delegationLayer.close()">
     <form class="delegation-depth-form" :aria-label="t('delegationDepth')" @submit.prevent="agentFieldValidity.delegationDepth && saveAgentSettings('delegationDepth')">
       <v-alert v-if="agentSettingsError" type="error" role="alert" :message="agentSettingsError" />
-      <v-alert v-if="agentSettingsSaved" type="success" role="status" :message="t('agentSettingsSaved')" />
       <SchemaForm id="delegation-settings" v-model="delegationDocument" :schema="agentFieldSchemas.delegationDepth" :uischema="delegationUISchema" :disabled="agentSettingsLoading || agentSettingsBusy" :reset-key="agentSettingsResetKeys.delegationDepth" @validity="agentFieldValidity.delegationDepth = $event" />
       <div class="agent-instructions-footer"><v-button type="submit" variant="primary" :loading="agentSettingsBusy" :disabled="!agentFieldValidity.delegationDepth || !canSaveAgentField('delegationDepth')">{{ t('saveChanges') }}</v-button></div>
     </form>

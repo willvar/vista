@@ -72,6 +72,7 @@ async function applyLanguage(preference: LanguagePreference, persist: boolean) {
     try { localStorage.setItem(storageKey, preference) } catch { /* The selection still works for this page. */ }
     document.cookie = `${storageKey}=${encodeURIComponent(preference)}; Path=/; Max-Age=31536000; SameSite=Lax`
   }
+  const saved = persist && readLanguagePreference() === preference
   const language = effectiveLanguage(preference)
   const [fallback, messages] = await Promise.all([loadLocaleMessages('en'), loadLocaleMessages(language)])
   if (revision !== languageRevision) return
@@ -81,6 +82,7 @@ async function applyLanguage(preference: LanguagePreference, persist: boolean) {
   currentCatalog = languageInfo(language).catalog
   document.documentElement.lang = language
   syncDesktopPresentation()
+  return saved
 }
 
 export function initializeLanguage() { return applyLanguage(readLanguagePreference(), false) }

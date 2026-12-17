@@ -30,6 +30,6 @@ export function showsReplyUsage(field: ReplyUsageField) { return !hidden.value.h
 export function setReplyUsage(field: ReplyUsageField, visible: boolean) {
   if (visible) hidden.value.delete(field)
   else hidden.value.add(field)
-  try { localStorage.setItem(storageKey, JSON.stringify([...hidden.value])) }
-  catch { /* The selection still applies for this visit. */ }
+  try { localStorage.setItem(storageKey, JSON.stringify([...hidden.value])); return true }
+  catch { return false } // The selection still applies for this visit.
 }

@@ -165,7 +165,7 @@ test('message actions and usage retain their footer alignment and spacing', asyn
     await expect(userActions).toHaveCSS('opacity', '1') // Not merely in the DOM before the first tap.
     await expect(userActions.getByRole('button', { name: 'Edit message', exact: true })).toBeInViewport()
     await copy.tap()
-    await expect(copy).toContainText('Copied')
+    await expect(page.locator('.ui-result-toast[data-state="open"]')).toHaveText('Copied')
   } else {
     await page.mouse.move(1, 1)
     await expect(userActions).toHaveCSS('opacity', '0')

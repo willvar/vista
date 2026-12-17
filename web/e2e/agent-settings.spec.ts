@@ -95,6 +95,7 @@ test('automatic titles toggle persists at the bottom of General with an independ
   await toggle.click()
   await expect(toggle).not.toBeChecked()
   await expect.poll(() => fixture.puts).toEqual([{ automaticTitles: false }])
+  await expect(page.locator('.ui-result-toast[data-state="open"]')).toHaveText('Saved.')
   expect(fixture.saved.instructions).toBe('Keep responses concise.')
   expect(fixture.saved.delegationDepth).toBe(1)
   await noHorizontalOverflow(page)
@@ -167,6 +168,9 @@ test('Personalization saves delegation depth and instructions independently', as
     expect(fixture.puts.at(-1)).toEqual({ delegationDepth: value })
   }
   expect(fixture.saved.instructions).toBe('Keep responses concise.')
+  const receipt = page.locator('.ui-result-toast[data-state="open"]')
+  await expect(receipt).toHaveText('Saved. Settings apply to the next run.')
+  await expect(receipt).toHaveCount(1)
   await page.screenshot({ path: testInfo.outputPath('agent-depth-saved.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
@@ -313,10 +317,12 @@ test('desktop-only login startup uses the native setting without a server reques
   await launch.click()
   await expect.poll(() => commands).toBe(1)
   await expect(launch).not.toBeChecked()
+  await expect(page.locator('.ui-result-toast[data-state="open"]')).toHaveCount(0)
   await page.evaluate(() => {
     const w = window as Window & { _wails?: { flags: { vistaLoginEnabled: boolean } } }
     w._wails!.flags.vistaLoginEnabled = true
     window.dispatchEvent(new Event('wails:runtime-config-ready'))
   })
   await expect(launch).toBeChecked()
+  await expect(page.locator('.ui-result-toast[data-state="open"]')).toHaveText('Saved.')
 })

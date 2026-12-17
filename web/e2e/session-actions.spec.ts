@@ -330,6 +330,7 @@ test('header titles save on blur or Enter, preserve drafts across SSE and cancel
   await expect(input).toHaveValue('My title draft')
   await page.locator('.sender-card textarea').click()
   await expect(header.locator('h2')).toHaveText('My title draft')
+  await expect(page.locator('.ui-result-toast:visible')).toHaveText('Saved.')
   expect(edits).toEqual([{ title: 'My title draft' }])
   const enter = await begin()
   await enter.fill('Confirmed with Enter')

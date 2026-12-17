@@ -9,6 +9,7 @@ import ConfirmPopover from './ConfirmPopover.vue'
 import SchemaForm from './SchemaForm.vue'
 import type { FormIssue } from './schema/validation'
 import type { JsonSchema, ControlElement, VerticalLayout } from '@jsonforms/core'
+import { notifyResult } from './ui/resultToast'
 
 type SearchProvider = { name: string; source: 'settings' | 'environment' | 'none' }
 const names: Record<string, string> = { exa: 'Exa', firecrawl: 'Firecrawl', parallel: 'Parallel', tavily: 'Tavily', deepseek: 'DeepSeek', 'deepseek-fetch': 'DeepSeek' }
@@ -54,7 +55,6 @@ const canSaveKey = computed(() => {
 const loading = ref(true)
 const busy = ref('')
 const error = ref('')
-const updated = ref('')
 const editorValid = ref(false), editorDirty = ref(false), editorEpoch = ref(0)
 const controller = new AbortController()
 watch(editing, value => emit('modal-open', !!value), { flush: 'sync' })
@@ -133,7 +133,6 @@ const document = computed<Record<string, unknown>>({
     for (const key of ['searchPreviewBytes', 'fetchPreviewBytes'] as const) {
       previews[key].value = value[key] as number
     }
-    updated.value = ''
   },
 })
 const schema = computed<JsonSchema>(() => ({ type: 'object', additionalProperties: false, required: ['order', 'fetchOrder', 'searchPreviewBytes', 'fetchPreviewBytes'], properties: {
@@ -151,7 +150,7 @@ const preferencesUISchema = computed<VerticalLayout>(() => ({ type: 'VerticalLay
 const preferencesDirty = computed(() => orderDirty('order') || orderDirty('fetchOrder') || previewDirty('searchPreviewBytes') || previewDirty('fetchPreviewBytes'))
 async function savePreferences() {
   if (busy.value || loading.value || !editorValid.value || !preferencesDirty.value) return
-  busy.value = 'preferences'; error.value = ''; updated.value = ''
+  busy.value = 'preferences'; error.value = ''
   const next = document.value
   try {
     await client.request('/search-config', { method: 'PATCH', signal: controller.signal, body: JSON.stringify(next) })
@@ -159,7 +158,8 @@ async function savePreferences() {
       savedOrders.order = [...next.order as string[]]; savedOrders.fetchOrder = [...next.fetchOrder as string[]]
       previews.searchPreviewBytes.saved = next.searchPreviewBytes as number
       previews.fetchPreviewBytes.saved = next.fetchPreviewBytes as number
-      editorEpoch.value++; updated.value = 'preferences'
+      editorEpoch.value++
+      notifyResult(t('searchSettingsUpdated'), 'success')
     }
   } catch (cause) { if (!controller.signal.aborted) error.value = String(cause) }
   finally { busy.value = '' }
@@ -171,7 +171,6 @@ async function updateKey(remove = false) {
   busy.value = name
   keyError.value = ''
   removeKeyError.value = ''
-  updated.value = ''
   let saved = false
   const close = layer.captureClose()
   try {
@@ -181,10 +180,7 @@ async function updateKey(remove = false) {
     })
     keyDraft.value = ''
     await refresh()
-    if (!controller.signal.aborted) {
-      updated.value = name
-      saved = true
-    }
+    saved = !controller.signal.aborted
   } catch (cause) {
     if (!controller.signal.aborted) {
       if (remove) removeKeyError.value = String(cause)
@@ -192,7 +188,10 @@ async function updateKey(remove = false) {
     }
   }
   finally { busy.value = '' }
-  if (saved) close()
+  if (saved) {
+    notifyResult(t('searchSettingsUpdated'), 'success')
+    close()
+  }
 }
 </script>
 
@@ -260,14 +259,12 @@ async function updateKey(remove = false) {
         </template>
       </SchemaForm>
       <v-button type="submit" variant="primary" :loading="busy === 'preferences'" :disabled="!!busy || !editorValid || !preferencesDirty">{{ t('saveChanges') }}</v-button>
-      <p v-if="updated === 'preferences'" class="search-settings-updated" role="status">{{ t('searchSettingsUpdated') }}</p>
     </form>
     <section v-if="!loading && orders.order.length" class="search-credentials" :aria-label="t('apiKey')">
       <h2>{{ t('apiKey') }}</h2>
       <SchemaForm id="search-credential-choice" v-model="choiceDocument" :schema="choiceSchema" :uischema="choiceUISchema" :disabled="!!busy" />
       <p class="search-settings-hint">{{ keyStatus(keySource(credentialChoice), credentialChoice) }}</p>
       <v-button :disabled="!!busy" @click="editKey(credentialChoice)"><IconPencil aria-hidden="true" />{{ t('editSearchKey', { name: providerName(credentialChoice) }) }}</v-button>
-      <p v-if="updated && updated !== 'preferences'" class="search-settings-updated" role="status">{{ t('searchSettingsUpdated') }}</p>
     </section>
 
   </div>
@@ -294,8 +291,7 @@ async function updateKey(remove = false) {
 
 <style scoped>
 .search-settings-content { display: flex; flex-direction: column; gap: 1.25rem; }
-.search-settings-hint, .search-settings-updated { margin: 0; }
-.search-settings-hint, .search-settings-updated { color: var(--muted); }
+.search-settings-hint { margin: 0; color: var(--muted); }
 .web-capabilities { margin: 0; padding: 1rem; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--surface-subtle); }
 .web-capability-flow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(14px, .35fr) minmax(0, 1.4fr) minmax(14px, .35fr) minmax(0, 1fr); align-items: center; }
 .web-flow-actor { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: .65rem; padding: 1rem .35rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); text-align: center; }

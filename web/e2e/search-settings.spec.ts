@@ -3,6 +3,9 @@ import { openSettingsSection } from './settings-navigation'
 import { test, expect } from './frontend-fixture'
 import type { Page, Locator } from '@playwright/test'
 
+const resultToast = (page: Page) => page.locator('.ui-result-toast:visible')
+const updatedMessage = 'Updated. Changes apply to the next run.'
+
 // Credential/state checks do not need to replay each modal transition. The
 // figure contract below explicitly checks both motion preferences.
 test.use({ contextOptions: { reducedMotion: 'reduce' } })
@@ -137,9 +140,11 @@ test('DeepSeek search and fetch keys are configured and cleared independently', 
   fixture.failSave = true
   await removeSavedKey(page, clearSearch)
   await expect(confirmation.getByRole('alert')).toContainText('Could not save search settings')
+  expect(await resultToast(page).count()).toBe(0)
   expect(fixture.keys.deepseek).toBe('search-only-secret')
   fixture.failSave = false
   await confirmation.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(resultToast(page)).toHaveText(updatedMessage)
   await expect(clearSearch).toBeHidden()
   await status(false, 'Not configured')
   await status(true, 'Saved API key')
@@ -188,8 +193,10 @@ for (const setting of [
     await page.getByRole('button', { name: 'Retry', exact: true }).click()
     await expect(input).toHaveValue('777')
     await expect(otherInput).toHaveValue('2345')
+    // Do not mistake an identical receipt from the key save for this save's receipt.
+    await expect(resultToast(page)).toBeHidden()
     await save.click()
-    await expect(form.getByRole('status')).toHaveText('Updated. Changes apply to the next run.')
+    await expect(resultToast(page)).toHaveText(updatedMessage)
     expect(fixture[setting.key]).toBe(777)
     expect(fixture[setting.otherKey]).toBe(2345)
     await page.reload()
@@ -310,8 +317,9 @@ test('search priority preserves drafts on failure and key saves, then persists e
   await expect(keys).toBeHidden()
   expect(await rowOrder()).toEqual(labels)
   expect(fixture.order).toEqual(initial)
+  await expect(resultToast(page)).toBeHidden()
   await save.click()
-  await expect(form.getByRole('status')).toHaveText('Updated. Changes apply to the next run.')
+  await expect(resultToast(page)).toHaveText(updatedMessage)
   await expect(save).toBeDisabled()
   expect(fixture.order).toEqual(reordered)
   expect(fixture.keys.exa).toBe('order-key-secret')
@@ -341,10 +349,12 @@ test('key editor preserves failed saves, retries loading, and discards canceled 
   fixture.failSave = true
   await save.click()
   await expect(form.getByRole('alert')).toContainText('Could not save search settings')
+  expect(await resultToast(page).count()).toBe(0)
   await expect(input).toHaveValue('firecrawl-replacement-secret')
   await expect(form).toContainText('Anonymous access')
   fixture.failSave = false
   await save.click()
+  await expect(resultToast(page)).toHaveText(updatedMessage)
   await expect(form).toBeHidden()
   await expect(keyStatus(page)).toHaveText('Saved API key')
   await editKey(page, 'Firecrawl')
@@ -416,8 +426,9 @@ test('page reading and search order save together without leaking credentials', 
   await jina.getByRole('button', { name: 'Save changes', exact: true }).click()
   await expect(jina).toBeHidden()
   expect(await rowOrder()).toEqual(['DeepSeek', 'Jina Reader'])
+  await expect(resultToast(page)).toBeHidden()
   await save.click()
-  await expect(form.getByRole('status')).toHaveText('Updated. Changes apply to the next run.')
+  await expect(resultToast(page)).toHaveText(updatedMessage)
   expect(fixture.fetchOrder).toEqual(['deepseek', 'jina'])
   expect(fixture.order).toEqual(['firecrawl', 'parallel', 'exa', 'tavily', 'deepseek'])
   await expect(save).toBeDisabled()

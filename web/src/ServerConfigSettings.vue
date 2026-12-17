@@ -8,6 +8,7 @@ import SchemaForm from './SchemaForm.vue'
 import { VistaAPIError } from '@vista/client'
 import type { ServerConfig } from '@vista/client'
 import { useWorkspace } from './composables/useWorkspace'
+import { notifyResult } from './ui/resultToast'
 const props = defineProps<{ disabled?: boolean }>()
 const { t } = useI18n({ useScope: 'global' })
 const { client, stateSync, serverStatus } = useWorkspace()
@@ -15,7 +16,7 @@ const emit = defineEmits<{ 'modal-open': [open: boolean]; busy: [busy: boolean];
 const settings = ref<ServerConfig>()
 const draft = ref<Record<string, unknown>>({}), base = ref<Record<string, unknown>>()
 const baseRevision = ref('')
-const loading = ref(true), saving = ref(false), error = ref(''), saved = ref(false), discardOpen = ref(false), confirmOpen = ref(false)
+const loading = ref(true), saving = ref(false), error = ref(''), discardOpen = ref(false), confirmOpen = ref(false)
 watch(saving, value => emit('busy', value), { flush: 'sync' })
 onUnmounted(() => emit('busy', false))
 const editorValid = ref(false), editorDirty = ref(false), editorEpoch = ref(0)
@@ -47,7 +48,7 @@ async function readConfiguration(signal?: AbortSignal) {
 const unsubscribe = stateSync.subscribe(['server-config'], async (_, signal, point) => { if (phase.value !== 'editing') return; if (point.serverConfig) receive(point.serverConfig); else await readConfiguration(signal) })
 function clearProbe() { clearTimeout(probeTimer); clearTimeout(probeDeadline); probeTimer = undefined; probeDeadline = undefined; if (probeImage) { probeImage.onload = null; probeImage.onerror = null; probeImage = undefined } }
 onUnmounted(() => { unsubscribe(); lifetime.abort(); readGeneration++; probeGeneration++; clearProbe(); emit('modal-open', false) })
-function discard() { if (settings.value && !saving.value) { resetDraft(settings.value); saved.value = false; error.value = ''; discardOpen.value = false } }
+function discard() { if (settings.value && !saving.value) { resetDraft(settings.value); error.value = ''; discardOpen.value = false } }
 let resolveConfirmation: ((confirmed: boolean) => void) | undefined
 function confirmSave(): Promise<boolean> {
   if (!portChanges.value) return Promise.resolve(true)
@@ -86,7 +87,7 @@ async function save() {
   if (!dirty.value) return true
   if (!canSave.value) return false
   const switching = portChanges.value, port = Number(draft.value.port)
-  saving.value = true; error.value = ''; saved.value = false
+  saving.value = true; error.value = ''
   if (switching) {
     const target = new URL(window.location.origin)
     // HTTPS reverse proxies retain their public entry when the backend port changes.
@@ -103,7 +104,10 @@ async function save() {
       const target = new URL(value.address)
       if (!value.accepted || value.port !== port || target.protocol !== 'http:' || Number(target.port || '80') !== port) throw new Error(t('portChangeUnconfirmed'))
       probeTarget()
-    } else { receive(value, true); saved.value = !conflict.value }
+    } else {
+      receive(value, true)
+      if (!conflict.value) notifyResult(t('serverConfigSaved'), 'success')
+    }
     return true
   } catch (cause) {
     if (lifetime.signal.aborted) return false
@@ -127,12 +131,11 @@ defineExpose({ dirty, valid: computed(() => editorValid.value && !conflict.value
     <template v-else>
       <p v-if="loading && !settings" role="status">{{ t('serverConfigLoading') }}</p>
       <form v-if="settings" @submit.prevent="emit('submit')">
-        <SchemaForm id="server-config" v-model="draft" :schema="settings.schema" :uischema="uischema" :disabled="saving || loading || props.disabled" :reset-key="editorEpoch" @validity="editorValid = $event" @dirty="editorDirty = $event; $event && (saved = false)" />
+        <SchemaForm id="server-config" v-model="draft" :schema="settings.schema" :uischema="uischema" :disabled="saving || loading || props.disabled" :reset-key="editorEpoch" @validity="editorValid = $event" @dirty="editorDirty = $event" />
         <v-alert v-if="conflict" type="warning" role="alert" :message="t('configEditorChanged')" />
         <div v-if="dirty || conflict" class="server-config-actions">
           <ConfirmPopover :show="discardOpen" :message="t('configEditorDiscard')" :cancel-text="t('cancel')" :confirm-text="t('configEditorReload')" :busy="saving" popover-class="server-config-discard" @update:show="discardOpen = $event" @confirm="discard"><template #trigger><v-button type="button" :disabled="saving || props.disabled">{{ t('configEditorReload') }}</v-button></template></ConfirmPopover>
         </div>
-        <v-alert v-if="saved" type="success" role="status" :message="t('serverConfigSaved')" />
         <p class="server-config-startup">{{ t('serverConfigStartupHint') }}</p>
       </form>
     </template>

@@ -9,6 +9,7 @@ import SkillEditor from './SkillEditor.vue'
 import { useRouteLayer } from './composables/routeLayers'
 import { useWorkspace } from './composables/useWorkspace'
 import { useStateQuery } from './composables/useStateQuery'
+import { notifyResult } from './ui/resultToast'
 
 type Skill = { id: string; name: string; description: string; path: string; source: 'system' | 'user'; error?: string }
 const emit = defineEmits<{ 'modal-open': [open: boolean] }>()
@@ -21,7 +22,6 @@ const skills = computed(() => resource.data.value?.skills ?? [])
 const directory = computed(() => resource.data.value?.directory ?? '')
 const query = ref('')
 const busy = ref(false)
-const saved = ref(false)
 const visibleSkills = computed(() => skills.value.filter(skill => `${skill.name} ${skill.description} ${skill.id}`.toLowerCase().includes(query.value.trim().toLowerCase())))
 const hasUserSkills = computed(() => skills.value.some(skill => skill.source !== 'system'))
 const editor = useRouteLayer('skill', to => to.name === 'settings-skills')
@@ -41,12 +41,11 @@ async function remove(skill: Skill) {
   if (busy.value || skill.source === 'system') return
   busy.value = true
   deleteError.value = ''
-  saved.value = false
   try {
     await client.request(skillURL(skill.id), { method: 'DELETE', signal: lifetime.signal })
     if (lifetime.signal.aborted) return
     deleting.value = ''
-    saved.value = true
+    notifyResult(t('resultSaved'), 'success')
   } catch (cause) { if (!lifetime.signal.aborted) deleteError.value = String(cause) }
   finally { busy.value = false }
 }
@@ -55,7 +54,6 @@ onUnmounted(() => {
   lifetime.abort()
   emit('modal-open', false)
 })
-defineExpose({ imported: () => { saved.value = true } })
 </script>
 
 <template>
@@ -68,7 +66,6 @@ defineExpose({ imported: () => { saved.value = true } })
     <p v-if="loading" class="skills-hint" role="status">{{ t('skillsLoading') }}</p>
     <v-empty v-else-if="!hasUserSkills && !query && !error" class="vista-empty-state skills-empty" :description="t('skillsEmpty')" role="status" />
     <v-empty v-else-if="!visibleSkills.length && !error" class="vista-empty-state skills-empty" :description="t('skillsNoMatch')" role="status" />
-    <p v-if="saved" class="skills-saved" role="status">{{ t('skillsSaved') }}</p>
     <CollapsibleRoot v-for="skill in visibleSkills" :key="skill.id" as-child lazy-mount unmount-on-exit>
     <article class="skill-card" :data-skill="skill.id">
       <div class="skill-heading"><div class="skill-name"><IconMarkdown aria-hidden="true" /><CollapsibleTrigger class="skill-trigger" :disabled="!skill.description"><strong>{{ skill.name }}</strong><IconChevronRight v-if="skill.description" class="skill-chevron" aria-hidden="true" /></CollapsibleTrigger><span class="skill-badge">{{ t(skill.source === 'system' ? 'skillSystem' : 'skillUser') }}</span></div></div>
@@ -80,14 +77,13 @@ defineExpose({ imported: () => { saved.value = true } })
     </CollapsibleRoot>
   </div>
 
-  <SkillEditor v-if="editing" :key="editing.id"  :skill="editing" :revision="resource.data.value?.version" @saved="saved = true" />
+  <SkillEditor v-if="editing" :key="editing.id" :skill="editing" :revision="resource.data.value?.version" />
 </template>
 
 <style scoped>
 .skills-settings { display: flex; flex-direction: column; gap: 1rem; }
 .skills-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
 .skills-hint { color: var(--muted); font-size: var(--font-size-body); line-height: 1.6; margin: 0; }
-.skills-saved { color: var(--accent); margin: 0; font-size: var(--font-size-body); }
 .skill-card { min-width: 0; border: 1px solid var(--border); border-radius: 12px; padding: 1rem; }
 .skill-heading, .skill-name { display: flex; align-items: center; gap: .6rem; }
 .skill-heading { justify-content: space-between; }

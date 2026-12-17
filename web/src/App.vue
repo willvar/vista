@@ -36,7 +36,7 @@ watchEffect(cleanup => {
   observer.observe(element)
   cleanup(() => observer.disconnect())
 })
-const { route, conversation, error, busy, totalSessions, sidebar, sidebarSort, openTotal, openSessions, selected, serverStatus, mobileSessionsOpen, drawerEntryOpen, settingsOpen,
+const { route, conversation, error, busy, totalSessions, sidebar, sidebarSort, chooseSidebarSort, openTotal, openSessions, selected, serverStatus, mobileSessionsOpen, drawerEntryOpen, settingsOpen,
   sessionsReady, modelsReady, stateConnection, reconnectWorkspace, openSettings, closeSettings, openSessionManager, create, action, workerAvailable, displaySessionTitle,
   closeConfirmation, cancelSessionClose, confirmSessionClose, pathInWorkspace, workspacePath, closeMobileSessions, navigateFromSidebar } = provideWorkspace(props.workspaceId, desktop, compactHeight)
 const initialLoading = computed(() => !sessionsReady.value || !modelsReady.value || !serverStatus.value)
@@ -176,7 +176,7 @@ function isExecuting(item: Session) {
         <div class="sidebar-brand"><button class="brand-home" aria-label="Vista" :disabled="busy" @click="create"><VistaMark :animated="animateVistaMark" /><span>Vista</span></button><v-button variant="text" class="icon-button mobile-sessions-close icon-close" :aria-label="t('closeSessionDrawer')" @click="closeMobileSessions"><IconX /></v-button></div>
         <v-button variant="text" class="sidebar-new-conversation" :disabled="busy" @click="create"><IconPlus aria-hidden="true" /><span>{{ t('newConversation') }}</span></v-button>
         <div class="sidebar-section-label"><span>{{ t('recentConversations') }}</span><small>{{ openTotal || '' }}</small>
-          <SessionSortMenu v-model="sidebarSort" :disabled="busy || !!renamingSession || !openTotal" />
+          <SessionSortMenu :model-value="sidebarSort" @update:model-value="chooseSidebarSort" :disabled="busy || !!renamingSession || !openTotal" />
         </div>
         <v-empty v-if="!sidebarPending && !sidebarFailed && sidebarSnapshot && serverStatus && !openSessions.length" class="vista-empty-state vista-empty-state-compact sidebar-empty" :description="t(totalSessions ? 'noOpenSessions' : 'createSessionHint')" />
         <ul ref="sessionList"><li v-for="item in sidebarSessions" :key="item.id" :data-session-id="item.id" class="session-card" :class="{ selected: selectedRoot === item.id }" role="button" tabindex="0" :aria-label="t('activateSession', { title: displaySessionTitle(item) })" :aria-current="selectedRoot === item.id ? 'page' : undefined" @click="activateSession(item)" @keydown.enter.prevent="activateSession(item)" @keydown.space.prevent="activateSession(item)">

@@ -15,6 +15,7 @@ import ListPagination from '../ListPagination.vue'
 import { useWorkspace } from '../composables/useWorkspace'
 import { usePagedList } from '../composables/usePagedList'
 import { formatDateTime } from '../ui/datetime.ts'
+import { notifyResult } from '../ui/resultToast'
 import { sessionEntryId, sessionPagePath, type Session, type SessionPage, type SessionSort } from '@vista/client'
 
 const router = useRouter()
@@ -141,7 +142,10 @@ async function enterSession(item: Session) {
   enteringSessionID.value = item.id
   try {
     await client.request(`/sessions/${item.id}/open`, { method: 'POST' })
-    if (scopeActive()) await router.push(pathInWorkspace(`/sessions/${item.id}`))
+    if (scopeActive()) {
+      notifyResult(t('done'))
+      await router.push(pathInWorkspace(`/sessions/${item.id}`))
+    }
   } catch (cause) {
     entryError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -232,7 +236,10 @@ async function runBatch(request = batchRequest.value) {
       batchView.value = null
       busy.value = false
       if (batchFailures.value.length) batchPhase.value = 'complete'
-      else batchOpen.value = false
+      else {
+        batchOpen.value = false
+        if (scopeActive() && succeeded.size === targets.length) notifyResult(t('done'))
+      }
     }
   }
 }

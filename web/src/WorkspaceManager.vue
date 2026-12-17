@@ -8,6 +8,7 @@ import { Button as VButton, Input as VInput, Modal as VModal } from './ui'
 import { workspaceHome } from './client/workspaceScope'
 import { workspaceIcon, workspaceIconPage, workspaceIconPages, type WorkspaceIcon } from './ui/workspaceIcons'
 import { useWorkspace } from './composables/useWorkspace'
+import { notifyResult } from './ui/resultToast'
 
 const props = defineProps<{ open: boolean; mobilePageExit: import('./ui/mobilePageMotion').MobilePageExit; workspaces: WorkspaceEntry[]; currentId: string; loadFailed: boolean }>()
 const emit = defineEmits<{
@@ -132,7 +133,10 @@ async function submit(event?: SubmitEvent) {
       method: deleting ? 'DELETE' : creating ? 'POST' : 'PATCH', signal: lifetime.signal,
       body: JSON.stringify(changes),
     })
-    if (deleting) emit('remove', id)
+    if (deleting) {
+      if (props.open && !lifetime.signal.aborted) notifyResult(t('done'))
+      emit('remove', id)
+    }
     else if (result) { emit('save', result, creating); previousWorkspace = result.id }
   } catch (cause) {
     if (cause instanceof VistaAPIError && cause.code === 'workspace_cleanup_pending') {

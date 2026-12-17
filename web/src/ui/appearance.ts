@@ -31,9 +31,14 @@ watch(resolvedAppearance, value => {
 
 export function useAppearance() {
   function setAppearance(value: Appearance) {
+    const same = appearance.value === value
     appearance.value = value
-    try { localStorage.setItem(storageKey, value) }
-    catch { /* The selection still applies for this visit. */ }
+    try {
+      // A previous attempt may have changed the displayed theme without saving it.
+      if (same && preference(localStorage.getItem(storageKey)) === value) return
+      localStorage.setItem(storageKey, value)
+      return true
+    } catch { return false } // The selection still applies for this visit.
   }
   return { appearance, resolvedAppearance, setAppearance }
 }

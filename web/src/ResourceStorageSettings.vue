@@ -5,6 +5,7 @@ import { Alert as VAlert, Button as VButton, Input as VInput, Spin as VSpin } fr
 import { IconTrash } from '@tabler/icons-vue'
 import { useWorkspace } from './composables/useWorkspace'
 import { formatDateTime } from './ui/datetime.ts'
+import { notifyResult } from './ui/resultToast'
 import BatchOperationModal from './BatchOperationModal.vue'
 import ResourceStorageDestination from './ResourceStorageDestination.vue'
 import { VistaAPIError, type ResourceStorageRequest, type ResourceStorageStatus as Status } from '@vista/client'
@@ -107,9 +108,10 @@ async function resize() {
   feedback.value = ''
   try {
     const result = await client.request<Status>('/resource-storage', { method: 'POST', body: JSON.stringify(input), signal: controller.signal })
+    if (controller.signal.aborted) return
     acceptDestination(result, epoch)
     editing.value = undefined
-    feedback.value = 'storageResized'
+    notifyResult(t('storageResized'))
   } catch (failure) {
     const code = failure instanceof VistaAPIError && failure.status
     feedback.value = code === 507 ? 'storageFull' : code === 409 ? 'storageChanged' : 'storageResizeFailed'

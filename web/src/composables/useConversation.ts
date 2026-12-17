@@ -8,6 +8,7 @@ import { toolOperationLabelKey, compactTraceText, toolSummaryText } from '../sta
 import { useInteractionPreferences, type InteractionPreferences } from './useInteractionPreferences.ts'
 import { formatQuotedReply, quoteStoragePrefix, readQuotedReply, type QuotedReply, type QuotedText } from '../state/quotedReply.ts'
 import { reasoningChoiceLabel } from '../ui/reasoning.ts'
+import { notifyResult } from '../ui/resultToast.ts'
 import { configuredConversationModel, visibleModels } from '../state/modelVisibility.ts'
 import { failureAnalysisPrompt, type FailureContext } from '../state/failureAnalysis.ts'
 
@@ -111,7 +112,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     },
     set: (effort: string) => {
       const model = selectedModelInfo.value
-      if (!model || (effort && !model.reasoningOptions?.includes(effort))) return
+      if (!model || effort === selectedReasoning.value || (effort && !model.reasoningOptions?.includes(effort))) return
       localReasoning.value = { modelKey: model.key, effort }
       void saveSelection({ manualModelKey: model.key, manualReasoningEffort: effort })
     },
@@ -207,6 +208,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
           manualModelKey: updated.manualModelKey, manualReasoningEffort: updated.manualReasoningEffort, processingTier: updated.processingTier }
         selected.value = { ...selected.value!, ...choice }
         sessions.value = sessions.value.map(item => item.id === updated.id ? { ...item, ...choice } : item)
+        notifyResult(t('resultSaved'))
         if (!selected.value.executing) void refreshContextUsage()
       }
     } catch (failure) { report(scope, failure) }
@@ -236,6 +238,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       selected.value = { ...selected.value!, ...choice }
       sessions.value = sessions.value.map(item => item.id === updated.id ? { ...item, ...choice } : item)
       error.value = ''
+      notifyResult(t('resultSaved'))
       if (!selected.value.executing) void refreshContextUsage()
     } catch (failure) { report(scope, failure) }
     finally { endBusy(scope, owner) }
@@ -255,7 +258,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     }).catch(() => { /* No advertised tier is safer than a guess. */ })
   }, { immediate: true })
   function chooseProcessingTier(value: string) {
-    if (!selectedModelInfo.value || (value && !processingTiers.value.includes(value))) return
+    if (!selectedModelInfo.value || value === selectedProcessingTier.value || (value && !processingTiers.value.includes(value))) return
     selectedProcessingTier.value = value
     void saveSelection({ manualModelKey: selectedModel.value, processingTier: value })
   }

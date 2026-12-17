@@ -1,17 +1,22 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, ref, useId } from 'vue'
 import { IconCheck, IconCopy } from '@tabler/icons-vue'
 import { useI18n } from 'vue-i18n'
 import Tooltip from './Tooltip.vue'
+import { notifyResult } from './resultToast'
 const props = defineProps<{ text: string; label?: string; fullText?: () => Promise<string> }>()
 const { t } = useI18n()
 const copied = ref(false)
 const busy = ref(false)
 const failure = ref('')
+const failureId = useId()
 let timer: ReturnType<typeof setTimeout> | undefined
+let disposed = false
 async function copy() {
   if (busy.value) return
   busy.value = true
+  clearTimeout(timer)
+  copied.value = false
   failure.value = ''
   try {
     const text = props.fullText ? await props.fullText() : props.text
@@ -28,15 +33,17 @@ async function copy() {
       try { if (!document.execCommand('copy')) throw new Error(props.label || t('copyReply')) }
       finally { input.remove(); previous?.focus({ preventScroll: true }) }
     }
+    if (disposed) return
+    notifyResult(t('copiedReply'))
     copied.value = true
-    clearTimeout(timer)
     timer = setTimeout(() => { copied.value = false }, 2000)
-  } catch (error) { failure.value = String(error) }
-  finally { busy.value = false }
+  } catch (error) {
+    if (!disposed) { failure.value = String(error); notifyResult(t('resultCopyFailed'), 'error') }
+  } finally { busy.value = false }
 }
-onBeforeUnmount(() => clearTimeout(timer))
+onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
 </script>
 
 <template>
-  <Tooltip :title="failure || (copied ? t('copiedReply') : label || t('copyReply'))"><button type="button" class="reply-action reply-copy" :aria-label="label || t('copyReply')" :disabled="busy" :aria-busy="busy || undefined" @click="copy"><IconCheck v-if="copied" /><IconCopy v-else /><span class="visually-hidden" aria-live="polite">{{ failure || (copied ? t('copiedReply') : '') }}</span></button></Tooltip>
+  <Tooltip :title="failure || label || t('copyReply')"><button type="button" class="reply-action reply-copy" :aria-label="label || t('copyReply')" :aria-describedby="failure ? failureId : undefined" :disabled="busy" :aria-busy="busy || undefined" @click="copy"><IconCheck v-if="copied" aria-hidden="true" /><IconCopy v-else aria-hidden="true" /><span v-if="failure" :id="failureId" class="visually-hidden">{{ failure }}</span></button></Tooltip>
 </template>

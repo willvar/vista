@@ -33,6 +33,7 @@ test('branching defaults off and same-session edits can be recovered', { tag: '@
   await expect(on).toHaveAttribute('aria-pressed', 'true')
   await expect(off).toHaveAttribute('aria-pressed', 'false')
   expect(saves).toEqual([true])
+  await expect(page.locator('.ui-result-toast[data-state="open"]')).toHaveText('Saved.')
   await page.reload()
   await expect(on).toHaveAttribute('aria-pressed', 'true')
   await off.focus()

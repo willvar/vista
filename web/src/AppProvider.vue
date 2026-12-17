@@ -3,6 +3,7 @@ import { LocaleProvider } from '@ark-ui/vue/locale'
 import { useInteractionModality } from '@ark-ui/vue/interaction'
 import { onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ResultToaster from './ui/ResultToaster.vue'
 const { locale } = useI18n({ useScope: 'global' })
 const modality = useInteractionModality()
 watch(modality, value => {
@@ -39,5 +40,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <LocaleProvider :locale="locale"><slot /></LocaleProvider>
+  <LocaleProvider :locale="locale">
+    <slot />
+    <ResultToaster />
+  </LocaleProvider>
 </template>

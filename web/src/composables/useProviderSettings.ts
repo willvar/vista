@@ -4,6 +4,7 @@ import type { ControlElement, JsonSchema7, UISchemaElement } from '@jsonforms/co
 import { pageVersionAtLeast, VistaAPIError } from '@vista/client'
 import type { VistaClient, createWorkspaceSync, AgentSettings, AgentSettingsSnapshot, AgentSettingsUpdate, AgentSettingsUpdateResult, GenerationKind, ModelCatalog, ModelInfo, ModelSetting, ModelSettings, PromptCaching, ProviderSetup } from '@vista/client'
 import { languages } from '../i18n/languages.ts'
+import { notifyResult } from '../ui/resultToast'
 import { readLanguagePreference, setLanguagePreference, type LanguagePreference } from '../i18n'
 
 type ProviderImpact = {
@@ -18,12 +19,20 @@ type ProviderChangeError = 'providerImpactFailed' | 'providerChangeConflict' | '
 type SettingsDependencies = {
   client: VistaClient
   error: Ref<string>
+  scopeActive: () => boolean
   stateSync: ReturnType<typeof createWorkspaceSync>
   modelCatalog: Ref<ModelCatalog>
 }
 
-export function useProviderSettings({ client, error, stateSync, modelCatalog }: SettingsDependencies, personalizationActive: () => boolean) {
+export function useProviderSettings({ client, error, scopeActive, stateSync, modelCatalog }: SettingsDependencies, personalizationActive: () => boolean) {
   const { t, locale } = useI18n({ useScope: 'global' })
+  const lifetime = new AbortController()
+  let agentSettingsRevision = 0
+  onScopeDispose(() => { agentSettingsRevision++; lifetime.abort() })
+  const canReport = () => scopeActive() && !lifetime.signal.aborted
+  function reportSaved(key: 'resultSaved' | 'agentSettingsSaved' = 'resultSaved') {
+    if (canReport()) notifyResult(t(key))
+  }
   function api<T = unknown>(path: string, options?: RequestInit) { return client.request<T>(path, options) }
   const languagePreference = ref<LanguagePreference>(readLanguagePreference())
   const languageChoice = computed({
@@ -54,7 +63,12 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
   let languageRevision = 0
   watch(languagePreference, async preference => {
     const revision = ++languageRevision
-    try { await setLanguagePreference(preference) }
+    try {
+      const saved = await setLanguagePreference(preference)
+      if (saved !== undefined && canReport() && revision === languageRevision) {
+        notifyResult(t(saved ? 'resultSaved' : 'resultNotPersisted'), saved ? 'success' : 'info')
+      }
+    }
     catch (cause) {
       if (revision !== languageRevision) return
       window.dispatchEvent(new CustomEvent('vista:asset-error', { detail: cause }))
@@ -66,10 +80,13 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
   const visibilityBusy = ref(false)
   const showUnrecognizedModels = computed(() => !!modelCatalog.value.showUnrecognizedModels)
   async function setShowUnrecognizedModels(enabled: boolean) {
-    if (visibilityBusy.value) return
+    if (visibilityBusy.value || showUnrecognizedModels.value === enabled) return
     visibilityBusy.value = true
     settingsError.value = ''
-    try { await api('/preferences', { method: 'PATCH', body: JSON.stringify({ showUnrecognizedModels: enabled }) }) }
+    try {
+      await api('/preferences', { method: 'PATCH', body: JSON.stringify({ showUnrecognizedModels: enabled }) })
+      reportSaved()
+    }
     catch (cause) { settingsError.value = String(cause) }
     finally { visibilityBusy.value = false }
   }
@@ -89,7 +106,6 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
   const agentSettingsBusy = ref(false)
   const agentSettingsLoading = ref(false)
   const agentSettingsError = ref('')
-  const agentSettingsSaved = ref(false)
   const agentSettingsResetKey = ref(0)
   type AgentField = 'instructions' | 'delegationDepth' | 'automaticTitles'
   const agentSettingsResetKeys = reactive<Record<AgentField, number>>({ instructions: 0, delegationDepth: 0, automaticTitles: 0 })
@@ -113,13 +129,9 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
       automaticTitles: { type: 'boolean', title: t('automaticTitles'), description: t('automaticTitlesHint') },
     },
   }))
-  watch([agentInstructions, delegationDepth, automaticTitles], () => { agentSettingsSaved.value = false }, { flush: 'sync' })
-  let agentSettingsRevision = 0
-  const agentSettingsLifetime = new AbortController()
-  onScopeDispose(() => { agentSettingsRevision++; agentSettingsLifetime.abort() })
   let agentSettingsRead: Promise<AgentSettings> | undefined
   function readAgentSettings() {
-    const signal = AbortSignal.any([agentSettingsLifetime.signal, AbortSignal.timeout(10_000)])
+    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)])
     return agentSettingsRead ??= api<AgentSettings>('/agent-settings', { signal }).finally(() => { agentSettingsRead = undefined })
   }
   function acceptReplyPreference({ htmlReplies, version }: Partial<AgentSettingsSnapshot>) {
@@ -154,7 +166,6 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
     const revision = ++agentSettingsRevision
     agentSettingsLoading.value = true
     agentSettingsError.value = ''
-    agentSettingsSaved.value = false
     try {
       const result = await readAgentSettings()
       if (revision !== agentSettingsRevision) return
@@ -192,21 +203,23 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
     const replyEpoch = replyPreference.value?.version.split(':')[0]
     agentSettingsBusy.value = true
     agentSettingsError.value = ''
-    agentSettingsSaved.value = false
     try {
       const saved = await api<AgentSettingsUpdateResult>('/agent-settings', { method: 'PUT', body: JSON.stringify(input) })
       if (revision !== agentSettingsRevision) return
       if (input.instructions !== undefined) { savedAgentInstructions.value = input.instructions; agentInstructionsSHA256.value = saved!.instructionsSha256! }
       if (input.delegationDepth !== undefined) savedDelegationDepth.value = input.delegationDepth
       if (input.automaticTitles !== undefined) savedAutomaticTitles.value = input.automaticTitles
+      let current = true
       if (input.htmlReplies !== undefined) {
         if (typeof saved?.htmlReplies !== 'boolean' || typeof saved.version !== 'string') throw new Error('Invalid agent settings acknowledgement')
-        const currentEpoch = replyPreference.value?.version.split(':')[0]
-        if (currentEpoch === replyEpoch || currentEpoch === saved.version.split(':')[0]) acceptReplyPreference(saved)
+        const currentEpoch = replyPreference.value?.version.split(':')[0], savedEpoch = saved.version.split(':')[0]
+        if (currentEpoch === replyEpoch || currentEpoch === savedEpoch) acceptReplyPreference(saved)
+        const applied = replyPreference.value
+        current = !!applied && applied.version.split(':')[0] === savedEpoch && applied.htmlReplies === input.htmlReplies && saved.htmlReplies === input.htmlReplies
       }
       agentSettingsResetKey.value++
       for (const key of ['instructions', 'delegationDepth', 'automaticTitles'] as const) if (input[key] !== undefined) agentSettingsResetKeys[key]++
-      agentSettingsSaved.value = true
+      if (current) reportSaved(field === 'automaticTitles' ? 'resultSaved' : 'agentSettingsSaved')
     } catch (e) { if (revision === agentSettingsRevision) {
       if (field === 'instructions' && e instanceof VistaAPIError && e.status === 409) { agentInstructionsConflict.value = true; agentSettingsError.value = t('configEditorChanged') }
       else agentSettingsError.value = String(e)
@@ -535,6 +548,7 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
     try {
       const saved = await api<ModelSettings>('/provider-config', { method: 'PATCH', body: JSON.stringify({ key, disabled: false, revision }) })
       acceptModelSettings(saved)
+      reportSaved()
     } catch (cause) { settingsError.value = cause instanceof Error ? cause.message : String(cause) }
     finally { changingProvider.value = ''; settingsBusy.value = false }
   }
@@ -621,7 +635,7 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
         const saved = await api<ModelSettings>('/provider-config', { method: 'PATCH', body: JSON.stringify({ ...input, disabled: true }) })
         if (stillOpen()) acceptModelSettings(saved)
       } else await api('/provider-config', { method: 'DELETE', body: JSON.stringify(input) })
-      if (stillOpen()) cancelProviderChange()
+      if (stillOpen()) { reportSaved(); cancelProviderChange() }
     } catch (cause) {
       if (!stillOpen()) return
       providerImpact.value = undefined
@@ -629,19 +643,22 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
     } finally { settingsBusy.value = false }
   }
   async function setDefaultModel(key: string) {
+    if (settingsBusy.value || key === (modelCatalog.value.conversationDefault ?? modelCatalog.value.default)) return
     settingsBusy.value = true
     settingsError.value = ''
     try {
       await api('/model-config', { method: 'PATCH', body: JSON.stringify({ key }) })
+      reportSaved()
     } catch (e) { settingsError.value = String(e) }
     finally { settingsBusy.value = false }
   }
   async function setDefaultReasoning(key: string, effort: string) {
-    if (settingsBusy.value) return
+    if (settingsBusy.value || modelCatalog.value.models.find(model => model.key === key)?.defaultReasoningEffort === effort) return
     settingsBusy.value = true
     settingsError.value = ''
     try {
       await api('/preferences', { method: 'PATCH', body: JSON.stringify({ reasoningByModelKey: { [key]: effort } }) })
+      reportSaved()
     } catch (e) { settingsError.value = String(e) }
     finally { settingsBusy.value = false }
   }
@@ -654,7 +671,7 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
     maxDelegationDepth,
     agentSettingsDraft, agentSettingsSchema, agentSettingsResetKey,
     agentSettingsResetKeys, canSaveAgentField,
-    agentSettingsBusy, agentSettingsLoading, agentSettingsError, agentSettingsSaved, agentInstructionsConflict,
+    agentSettingsBusy, agentSettingsLoading, agentSettingsError, agentInstructionsConflict,
     replyPreference, replyPreferenceError, loadAgentSettings, saveAgentSettings, modelDraft, modelFormOpen, chosenModels,
     acceptModelSettings,
     providerDraftVersion, providerConflict, manualModelIDs, canReuseHeader, editingProvider, providerOptions, canSaveProvider,

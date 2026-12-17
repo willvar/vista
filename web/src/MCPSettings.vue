@@ -13,6 +13,7 @@ import type { MCPCheck as Check, MCPServer, MCPConfig, LoginUpdate } from '@vist
 import { useLeaveConfirmation, useRouteLayer } from './composables/routeLayers'
 import { useWorkspace } from './composables/useWorkspace'
 import { formatDateTime } from './ui/datetime.ts'
+import { notifyResult } from './ui/resultToast'
 
 type Tool = { name: string; description: string; inputSchema: unknown }
 type Login = { id: string; name: string; status: string; authorizationUrl?: string; error?: string; expiresAt: string }
@@ -31,7 +32,6 @@ const defaultDirectory = ref('')
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
-const saved = ref(false)
 const deleting = ref('')
 const deleteError = ref('')
 const editorLayer = useRouteLayer('mcp-editor', to => to.name === 'settings-mcp')
@@ -228,7 +228,6 @@ async function save() {
   busy.value = true
   formError.value = ''
   error.value = ''
-  saved.value = false
   const value = draft.value
   const close = editorLayer.captureClose()
   const http = value.transport === 'http'
@@ -248,7 +247,7 @@ async function save() {
     await client.request('/mcp-config', { method: editing.value ? 'PUT' : 'POST', body: JSON.stringify(body), signal: lifetime.signal })
     if (lifetime.signal.aborted) return
     accepted = true
-    saved.value = true
+    notifyResult(t('mcpSaved'), 'success')
   } catch (cause) { if (!lifetime.signal.aborted) formError.value = String(cause); return }
   finally { busy.value = false }
   close()
@@ -257,26 +256,29 @@ async function toggle(server: MCPServer, enabled: boolean) {
   if (busy.value) return
   busy.value = true
   error.value = ''
-  saved.value = false
   try {
     await client.request('/mcp-config', { method: 'PATCH', body: JSON.stringify({ id: server.id, disabled: !enabled }), signal: lifetime.signal })
     if (lifetime.signal.aborted) return
     server.disabled = !enabled
-    saved.value = true
-  } catch (cause) { if (!lifetime.signal.aborted) error.value = String(cause) }
+    notifyResult(t('mcpSaved'), 'success')
+  } catch (cause) {
+    if (!lifetime.signal.aborted) {
+      error.value = String(cause)
+      notifyResult(t('resultChangeFailed'), 'error')
+    }
+  }
   finally { busy.value = false }
 }
 async function remove(server: MCPServer) {
   if (busy.value) return
   busy.value = true
   deleteError.value = ''
-  saved.value = false
   try {
     await client.request('/mcp-config', { method: 'DELETE', body: JSON.stringify({ id: server.id }), signal: lifetime.signal })
     if (lifetime.signal.aborted) return
     servers.value = servers.value.filter(item => item.id !== server.id)
     deleting.value = ''
-    saved.value = true
+    notifyResult(t('mcpSaved'), 'success')
   } catch (cause) { if (!lifetime.signal.aborted) deleteError.value = String(cause) }
   finally { busy.value = false }
 }
@@ -380,7 +382,6 @@ function acceptLogin(update: LoginUpdate & Partial<Login>) {
   loginReadRevision++
   login.value = { ...login.value, ...update }
   loginError.value = update.error || ''
-  if (update.status === 'connected') saved.value = true
   if (update.status !== 'starting' && update.status !== 'pending') {
     login.value.authorizationUrl = ''
     callbackURL.value = ''
@@ -457,7 +458,7 @@ onUnmounted(() => {
   closeLogin()
   emit('modal-open', false)
 })
-defineExpose({ imported: () => { saved.value = true }, headerAction: computed(() => ({ label: 'mcpAdd', run: () => edit(), disabled: loading.value || busy.value || servers.value.length >= maxServers.value, loading: false })) })
+defineExpose({ headerAction: computed(() => ({ label: 'mcpAdd', run: () => edit(), disabled: loading.value || busy.value || servers.value.length >= maxServers.value, loading: false })) })
 </script>
 
 <template>
@@ -469,7 +470,6 @@ defineExpose({ imported: () => { saved.value = true }, headerAction: computed(()
     <v-button v-if="error" :disabled="busy || loading" @click="load">{{ t('retry') }}</v-button>
     <p v-if="loading" role="status">{{ t('mcpLoading') }}</p>
     <v-empty v-else-if="!servers.length && !error" class="vista-empty-state mcp-empty" :description="t('mcpEmpty')" role="status" />
-    <p v-if="saved" class="mcp-saved" role="status">{{ t('mcpSaved') }}</p>
     <article v-for="server in servers" :key="server.id" class="mcp-server" :data-mcp="server.name" :data-mcp-id="server.id">
       <div class="mcp-server-heading"><div class="mcp-name"><strong>{{ server.name }}</strong><span class="mcp-badge">{{ server.transport === 'stdio' ? 'stdio' : 'HTTP' }}</span></div><v-switch :checked="!server.disabled" :disabled="busy" :aria-label="t('mcpEnable', { name: server.name })" @update:checked="toggle(server, !!$event)" /></div>
       <p class="mcp-address">{{ server.transport === 'http' ? server.endpoint : [server.command, ...(server.args || [])].join(' ') }}</p>
@@ -541,7 +541,6 @@ defineExpose({ imported: () => { saved.value = true }, headerAction: computed(()
 .mcp-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
 .mcp-toolbar a { white-space: nowrap; }
 .mcp-hint { color: var(--muted); font-size: var(--font-size-body); line-height: 1.6; margin: 0; }
-.mcp-saved { color: var(--accent); margin: 0; font-size: var(--font-size-body); }
 .mcp-server { min-width: 0; border: 1px solid var(--border); border-radius: 12px; padding: 1rem; }
 .mcp-server-heading, .mcp-name { display: flex; align-items: center; gap: .6rem; }
 .mcp-server-heading { justify-content: space-between; }
