@@ -198,6 +198,7 @@ const {
   showUnrecognizedModels, visibilityBusy, setShowUnrecognizedModels,
   providerChange, providerChangeOpen, providerImpact, providerChangeError,
   previewProviderChange, loadProviderImpact, cancelProviderChange, confirmProviderChange, settings, acceptModelSettings,
+  modelSettingsReady, modelSettingsLoadError,
   agentInstructions,
   maxDelegationDepth,
   agentSettingsDraft, agentSettingsSchema,
@@ -213,6 +214,10 @@ const {
   startProviderConnection, cancelModelForm, loadModelSettings, editProvider, providerGroups,
   saveProvider, clearCustomModels, setDefaultModel, setDefaultReasoning, enableProvider, changingProvider,
 } = useProviderSettings(workspace, () => route.name === 'settings-personalization')
+const hasModelConfiguration = computed(() => !!(settings.value.models.length || settings.value.default || settings.value.generation?.length))
+const modelSettingsProblem = computed(() => modelSettingsLoadError.value || (
+  !modelSettingsReady.value && stateConnection.value.phase === 'error' ? t('stateSyncFailed') : ''
+))
 const disablingProvider = computed(() => providerChange.value?.action === 'disable')
 const providerChangeTitle = computed(() => t(disablingProvider.value ? 'disableProviderConnection' : 'disconnectProvider'))
 const providerReplacementLabel = computed(() => {
@@ -473,11 +478,12 @@ watch([() => route.name, () => route.query.session], () => {
         </div>
         <div v-if="route.name === 'settings'" class="settings-content">
           <div v-if="settings.models.length" class="settings-toolbar"><p>{{ t('manageProvidersHint') }}</p></div>
-          <v-empty v-else class="vista-empty-state provider-empty-state">
+          <v-empty v-else-if="modelSettingsReady && !hasModelConfiguration && !modelSettingsProblem" class="vista-empty-state provider-empty-state">
             <template #description><h3>{{ t('chooseProviderHint') }}</h3><p>{{ t('addProviderHint') }}</p></template>
           </v-empty>
-          <v-alert v-if="settingsError && !modelFormOpen" type="error" role="alert" :message="settingsError" />
-          <GenerationSettings :settings="settings" :client="workspace.client" :state-sync="workspace.stateSync" :disabled="settingsBusy" @saved="acceptModelSettings" @workflow-open="generationWorkflowOpen = $event">
+          <p v-else-if="!modelSettingsReady && !modelSettingsProblem" role="status">{{ t('uiLoading') }}</p>
+          <v-alert v-if="!modelFormOpen && (settingsError || modelSettingsProblem)" type="error" role="alert" :message="settingsError || modelSettingsProblem" />
+          <GenerationSettings v-if="hasModelConfiguration" :settings="settings" :client="workspace.client" :state-sync="workspace.stateSync" :disabled="settingsBusy" @saved="acceptModelSettings" @workflow-open="generationWorkflowOpen = $event">
             <div class="generation-binding" data-generation-purpose="chat">
               <div class="chat-model-controls" :class="{ 'with-reasoning': defaultReasoningModel }">
                 <div class="default-model-setting">
@@ -609,7 +615,7 @@ watch([() => route.name, () => route.query.session], () => {
     :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }"
     @cancel="providerLayer.close">
     <form v-if="modelFormOpen" class="model-form" @submit.prevent="!loginBusy && saveProviderAndClose()">
-      <v-alert v-if="settingsError" type="error" role="alert" :message="settingsError" />
+      <v-alert v-if="settingsError || modelSettingsProblem" type="error" role="alert" :message="settingsError || modelSettingsProblem" />
       <template v-if="providerConflict"><v-alert type="warning" role="alert" :message="t('networkConflict')" /><v-button type="button" @click="reloadProviderDraft">{{ t('networkReload') }}</v-button></template>
       <div v-if="editingProvider" class="provider-kind-field"><span>{{ t('provider') }}</span><span class="provider-kind-value">{{ providerTypeLabel(modelDraft.kind, editingProvider.provider) }}</span></div>
       <SchemaForm v-else id="provider-choice" class="provider-kind-select" v-model="providerChoice" :schema="providerChoiceSchema" :uischema="providerChoiceUISchema" :disabled="settingsBusy" />

@@ -18,13 +18,12 @@ type ProviderChangeError = 'providerImpactFailed' | 'providerChangeConflict' | '
 
 type SettingsDependencies = {
   client: VistaClient
-  error: Ref<string>
   scopeActive: () => boolean
   stateSync: ReturnType<typeof createWorkspaceSync>
   modelCatalog: Ref<ModelCatalog>
 }
 
-export function useProviderSettings({ client, error, scopeActive, stateSync, modelCatalog }: SettingsDependencies, personalizationActive: () => boolean) {
+export function useProviderSettings({ client, scopeActive, stateSync, modelCatalog }: SettingsDependencies, personalizationActive: () => boolean) {
   const { t, locale } = useI18n({ useScope: 'global' })
   const lifetime = new AbortController()
   let agentSettingsRevision = 0
@@ -91,6 +90,8 @@ export function useProviderSettings({ client, error, scopeActive, stateSync, mod
     finally { visibilityBusy.value = false }
   }
   const settings = ref<ModelSettings>({ default: '', models: [] })
+  const modelSettingsReady = ref(false)
+  const modelSettingsLoadError = ref('')
   const agentInstructions = ref('')
   const agentInstructionsPath = ref('')
   const savedAgentInstructions = ref('')
@@ -491,6 +492,7 @@ export function useProviderSettings({ client, error, scopeActive, stateSync, mod
     if (epoch && epoch === previousEpoch && Number(revision) < Number(previousRevision)) return
     settingsRevision++
     settings.value = models
+    modelSettingsReady.value = true
   }
   async function readModelSettings(signal?: AbortSignal) {
     const revision = ++settingsRevision
@@ -518,8 +520,9 @@ export function useProviderSettings({ client, error, scopeActive, stateSync, mod
         ])
         if (signal.aborted) return
         if (catalog && !catalog.updating) catalogRevision = nextRevision
+        modelSettingsLoadError.value = ''
       } catch (cause) {
-        if (!signal.aborted) { settingsError.value = String(cause); error.value = String(cause) }
+        if (!signal.aborted) modelSettingsLoadError.value = String(cause)
         throw cause
       }
     })
@@ -670,7 +673,7 @@ export function useProviderSettings({ client, error, scopeActive, stateSync, mod
     languagePreference, languageChoice, languageOptions, regionOptions, settingsBusy, settingsError,
     showUnrecognizedModels, visibilityBusy, setShowUnrecognizedModels,
     providerChange, providerChangeOpen, providerImpact, providerChangeError,
-    previewProviderChange, loadProviderImpact, cancelProviderChange, confirmProviderChange, settings,
+    previewProviderChange, loadProviderImpact, cancelProviderChange, confirmProviderChange, settings, modelSettingsReady, modelSettingsLoadError,
     agentInstructions, agentInstructionsPath, savedAgentInstructions,
     maxDelegationDepth,
     agentSettingsDraft, agentSettingsSchema, agentSettingsResetKey,

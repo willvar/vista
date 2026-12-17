@@ -353,11 +353,66 @@ for (const stop of ['media', 'execution'] as const) {
 test.describe('without an existing provider', () => {
   test.use({ configuredProvider: false })
 
-  test('explains missing choices and selects a media-only model after connecting once', { tag: '@responsive' }, async ({ page, vista }) => {
+  test('model choices wait for a successful connection snapshot @responsive', async ({ page, vista }) => {
+    let reads = 0, rosterReads = 0
+    let failFirst!: () => void, finishRetry!: () => void
+    const first = new Promise<void>(resolve => { failFirst = resolve })
+    const retry = new Promise<void>(resolve => { finishRetry = resolve })
+    await page.route('**/api/model-config', async route => {
+      expect(route.request().method()).toBe('GET')
+      if (++reads === 1) {
+        await first
+        return route.fulfill({ status: 503, body: 'Model settings temporarily unavailable' })
+      }
+      await retry
+      return route.continue()
+    })
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/generation-models') rosterReads++
+    })
+    try {
+      await page.goto(`${vista.origin}/settings/models`)
+      const panel = page.locator('.settings-page .settings-content')
+      const empty = panel.locator('.provider-empty-state')
+      const loading = panel.getByRole('status').filter({ hasText: 'Loading…' })
+      const error = panel.getByRole('alert')
+      await expect.poll(() => reads).toBe(1)
+      await expect(loading).toBeVisible()
+      await expect(empty).toHaveCount(0)
+      await expect(panel.locator('.generation-settings')).toHaveCount(0)
+      failFirst()
+      await expect(error).toContainText('Model settings temporarily unavailable')
+      await expect(loading).toHaveCount(0)
+      await expect(empty).toHaveCount(0)
+      await expect(panel.locator('.generation-settings')).toHaveCount(0)
+      finishRetry()
+      await expect(empty).toBeVisible()
+      await expect(error).toHaveCount(0)
+      await expect(panel.locator('.generation-settings')).toHaveCount(0)
+      expect(rosterReads).toBe(0)
+    } finally { failFirst(); finishRetry() }
+  })
+
+  test('an unavailable saved purpose can still be managed without a connection', async ({ page, vista }) => {
+    const empty = await vista.api('/model-config')
+    expect(empty.models).toEqual([])
+    await page.route('**/api/model-config', route => route.fulfill({ json: {
+      ...empty, generation: [{ kind: 'image', connection: 'previous-connection', model: 'saved-image' }],
+    } }))
     await page.goto(`${vista.origin}/settings/models`)
     const image = page.locator('[data-generation-purpose="image"]')
-    await expect(image.getByText('Connect a compatible service first.')).toBeVisible()
-    await expect(image.getByRole('combobox')).toBeDisabled()
+    await expect(image.locator('.generation-legacy')).toContainText('saved-image')
+    await expect(image.locator('.generation-legacy button')).toBeEnabled()
+    await expect(page.locator('.provider-empty-state')).toHaveCount(0)
+  })
+
+  test('reveals model choices after connecting a media-only provider and hides them after removal @responsive', async ({ page, vista }) => {
+    await page.goto(`${vista.origin}/settings/models`)
+    const image = page.locator('[data-generation-purpose="image"]')
+    const empty = page.locator('.provider-empty-state')
+    const purposes = page.locator('.generation-settings')
+    await expect(empty).toBeVisible()
+    await expect(purposes).toHaveCount(0)
     await page.getByRole('button', { name: 'Connect provider', exact: true }).click()
     const editor = page.locator('.provider-connection-modal')
     await editor.getByRole('combobox', { name: 'Provider', exact: true }).click()
@@ -370,6 +425,8 @@ test.describe('without an existing provider', () => {
     expect(settings.default).toBe('')
     expect(settings.models).toHaveLength(1)
     expect((await vista.api('/models')).models).toEqual([])
+    await expect(empty).toHaveCount(0)
+    await expect(purposes.locator('[data-generation-purpose="chat"]').getByRole('combobox')).toBeDisabled()
     await expect(image.getByRole('combobox')).toBeEnabled()
     await image.getByRole('combobox').click()
     await page.locator('.ui-select-dropdown:visible').getByRole('option', { name: 'FLUX.2 Pro', exact: true }).click()
@@ -383,6 +440,15 @@ test.describe('without an existing provider', () => {
     await page.locator('.ui-select-dropdown:visible').getByRole('option', { name: fallbackID, exact: true }).click()
     await expect(image.locator('.ui-select-selection-item')).toHaveText(`DeepInfra · ${fallbackID}`)
     expect((await vista.api('/model-config')).generation).toMatchObject([{ kind: 'image', connection: settings.models[0].connectionId, model: fallbackID }])
+
+    // A deletion from another client still updates this view over shared state.
+    const key = settings.models[0].connectionKey
+    const impact = await vista.api(`/provider-config/impact?${new URLSearchParams({ key })}`)
+    await vista.api('/provider-config', { method: 'DELETE', body: JSON.stringify({
+      key, revision: impact.settingsRevision, expectedReplacement: impact.replacement?.key ?? '', expectedClearsDefault: impact.clearsDefault,
+    }) })
+    await expect(empty).toBeVisible()
+    await expect(purposes).toHaveCount(0)
   })
 })
 

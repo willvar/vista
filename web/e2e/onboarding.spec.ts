@@ -149,6 +149,7 @@ test.describe('first launch without a provider', () => {
     await expect(modal).toBeVisible()
     await expect(modal.locator('.provider-empty-state')).toContainText('Use the ＋ in the top right to add your first provider.')
     await expect(modal.getByRole('button', { name: 'Connect provider', exact: true })).toBeVisible()
+    await expect(modal.locator('.generation-settings')).toHaveCount(0)
     await page.screenshot({ path: testInfo.outputPath('model-connections-without-provider.png'), animations: 'disabled' })
     await openSettingsSection(page, 'about')
     const advanced = await openAboutAdvanced(page, 'Debug mode')

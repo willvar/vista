@@ -47,6 +47,7 @@ Workspaces have separate conversations, model connections, proxy preferences, sk
 ## Conversation behavior
 
 - First use connects a model provider in Settings. Built-in connections encapsulate provider setup; a custom connection explicitly selects its API format and authentication. Model availability depends on the connected service and account.
+- If there are no service connections or saved model choices, Service connections shows how to add a provider instead of showing disabled model pickers. Connecting a service reveals Models by use, including for media-only or local classification services. Already saved choices stay visible even when unavailable.
 - Connected providers are listed A–Z by the name on each card, using the same case-insensitive Pinyin order as conversation titles. Renaming a connection updates its position without changing the default model.
 - The first sent message creates a conversation and Worker. Open conversations have resident Workers, subject to admission and health checks. Navigating away or closing the browser leaves work running. Closing a conversation from the sidebar or Manage sessions closes all its branches, stops their managed work, and keeps their history. Confirmed deletion removes the entire conversation, including all branches and their history.
 - On touch-first devices, Enter inserts a new line; tap Send or use Ctrl/Cmd + Enter with a keyboard to send. Message actions such as Copy are always visible on touch-first devices. On desktop, Enter sends and Shift + Enter inserts a new line.
