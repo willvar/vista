@@ -14,9 +14,10 @@ const saving = ref(false)
 async function toggle() {
   if (busy.value || saving.value) return
   saving.value = true
+  const pinned = !props.session.pinned
   try {
-    await client.request(`/sessions/${props.session.id}`, { method: 'PATCH', body: JSON.stringify({ pinned: !props.session.pinned }) })
-    if (scopeActive()) notifyResult(t('resultSaved'))
+    await client.request(`/sessions/${props.session.id}`, { method: 'PATCH', body: JSON.stringify({ pinned }) })
+    if (scopeActive()) notifyResult(t(pinned ? 'resultPinned' : 'resultUnpinned'))
   } catch (cause) { error.value = String(cause) }
   finally { saving.value = false }
 }

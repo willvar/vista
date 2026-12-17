@@ -45,7 +45,7 @@ async function remove(skill: Skill) {
     await client.request(skillURL(skill.id), { method: 'DELETE', signal: lifetime.signal })
     if (lifetime.signal.aborted) return
     deleting.value = ''
-    notifyResult(t('resultSaved'), 'success')
+    notifyResult(t('resultSkillDeleted'), 'success')
   } catch (cause) { if (!lifetime.signal.aborted) deleteError.value = String(cause) }
   finally { busy.value = false }
 }

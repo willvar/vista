@@ -165,7 +165,7 @@ test('sidebar restores the saved order on the first page request after reload an
   await sort.click()
   await page.getByRole('menuitemradio', { name: 'Title: A–Z', exact: true }).click()
   await expect(rows.first()).toHaveAttribute('data-session-id', oldest!.id)
-  await expect(page.locator('.ui-result-toast:visible')).toHaveText('Saved.')
+  await expect(page.locator('.ui-result-toast:visible')).toHaveText('Conversation order updated')
   const firstRead = page.waitForRequest(request => {
     const url = new URL(request.url())
     return request.method() === 'GET' && url.pathname === '/api/sessions' && url.searchParams.get('page') === '1'

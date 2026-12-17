@@ -26,7 +26,7 @@ async function setBranching(enabled: boolean) {
     const saved = await client.request<{ branching: boolean }>('/preferences', { method: 'PATCH', body: JSON.stringify({ branching: enabled }) })
     // A newer shared snapshot wins over this response.
     if (scopeActive() && observed && serverStatus.value === observed) serverStatus.value = { ...observed, branching: saved.branching }
-    if (!disposed && scopeActive()) notifyResult(t('resultSaved'))
+    if (!disposed && scopeActive()) notifyResult(t(saved.branching ? 'resultEnabled' : 'resultDisabled', { item: t('branching') }))
   } catch (failure) {
     if (scopeActive()) error.value = String(failure)
   } finally { saving.value = false }

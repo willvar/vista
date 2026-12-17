@@ -93,7 +93,7 @@ async function persist(kind: GenerationKind, choice?: GenerationOption) {
     if (disposed) return
     closeWorkflow()
     emit('saved', result)
-    notifyResult(t('resultSaved'))
+    notifyResult(t(choice ? 'resultGenerationUpdated' : 'resultGenerationCleared', { purpose: t(labels[kind]) }))
   } catch (error) { saveError.value = error instanceof Error ? error.message : String(error) }
   finally { busy.value = false }
 }

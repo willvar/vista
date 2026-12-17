@@ -158,7 +158,7 @@ async function act(item: ScheduleSummary, action: 'pause' | 'resume' | 'run-now'
     await client.request(`/schedules/${item.id}/${action}`, {
       method: 'POST', body: JSON.stringify(action === 'run-now' ? { requestId: Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('') } : action === 'stop' ? { occurrenceId: item.latest?.id } : { revision: item.revision }), signal: lifetime.signal,
     })
-    if (!lifetime.signal.aborted) notifyResult(t({ pause: 'schedulePaused', resume: 'resultSaved', 'run-now': 'scheduleQueued', stop: 'scheduleStopped' }[action]))
+    if (!lifetime.signal.aborted) notifyResult(t({ pause: 'schedulePaused', resume: 'resultScheduleResumed', 'run-now': 'resultScheduleRunQueued', stop: 'resultScheduleRunCanceled' }[action]))
   } catch (cause) { if (!lifetime.signal.aborted) actionError.value = problem(cause) }
   finally { busy.value = false }
 }

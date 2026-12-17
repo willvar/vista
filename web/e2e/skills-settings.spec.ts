@@ -123,7 +123,7 @@ test('local skills update automatically and can be edited, searched and deleted 
   const updated = review.replace('Code review', 'Review carefully') + 'Verify changes before answering.\n'
   await editor.getByLabel('SKILL.md', { exact: true }).fill(updated)
   await editor.getByRole('button', { name: 'Save changes', exact: true }).click()
-  await expect(page.locator('.ui-result-toast:visible')).toHaveText('Saved. Available on the next skill discovery; content already loaded into a session is kept.')
+  await expect(page.locator('.ui-result-toast:visible')).toHaveText('Skill saved. Available on the next skill discovery; already-loaded content is kept')
   await expect(card).toContainText('Review carefully')
   await closeEditor(editor)
   await page.getByRole('textbox', { name: 'Search skills', exact: true }).fill('not present')
@@ -154,7 +154,7 @@ test('local skills update automatically and can be edited, searched and deleted 
   const confirmation = page.getByRole('alertdialog')
   await expect(confirmation).toContainText('scripts and supporting files')
   await page.locator('.skill-delete-popover').getByRole('button', { name: 'Delete', exact: true }).click()
-  await expect(page.locator('.ui-result-toast:visible')).toHaveText('Saved.')
+  await expect(page.locator('.ui-result-toast:visible')).toHaveText('Skill deleted')
   await expect(card).toHaveCount(0)
   await expect(page.locator('.skills-empty')).toContainText('No user skills yet')
   await page.reload()

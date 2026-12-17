@@ -143,7 +143,7 @@ async function enterSession(item: Session) {
   try {
     await client.request(`/sessions/${item.id}/open`, { method: 'POST' })
     if (scopeActive()) {
-      notifyResult(t('done'))
+      notifyResult(t('resultSessionReopened'))
       await router.push(pathInWorkspace(`/sessions/${item.id}`))
     }
   } catch (cause) {
@@ -238,7 +238,13 @@ async function runBatch(request = batchRequest.value) {
       if (batchFailures.value.length) batchPhase.value = 'complete'
       else {
         batchOpen.value = false
-        if (scopeActive() && succeeded.size === targets.length) notifyResult(t('done'))
+        if (scopeActive() && succeeded.size === targets.length) {
+          const count = succeeded.size
+          const receipt = count === 1
+            ? { open: 'resultSessionReopened', close: 'resultSessionClosed', delete: 'resultSessionDeleted' }[kind]
+            : { open: 'resultSessionsReopened', close: 'resultSessionsClosed', delete: 'resultSessionsDeleted' }[kind]
+          notifyResult(count === 1 ? t(receipt) : t(receipt, { count }))
+        }
       }
     }
   }

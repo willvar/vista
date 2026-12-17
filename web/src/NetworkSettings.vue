@@ -77,7 +77,7 @@ async function removeProfile() {
   try {
     await state.save({ ...current.config, profiles: current.config.profiles.filter(value => value.id !== profile.id) }, current.revision)
     deleteTarget.value = undefined
-    if (workspace.scopeActive() && route.name === 'settings-network') notifyResult(t('resultSaved'))
+    if (workspace.scopeActive() && route.name === 'settings-network') notifyResult(t('resultProxyDeleted'))
   }
   catch (cause) {
     if (cause instanceof VistaAPIError && cause.code === 'proxy_in_use' && Array.isArray(cause.details?.references)) references.value = cause.details.references as NetworkReference[]

@@ -189,7 +189,7 @@ async function updateKey(remove = false) {
   }
   finally { busy.value = '' }
   if (saved) {
-    notifyResult(t('searchSettingsUpdated'), 'success')
+    notifyResult(t(remove ? 'resultSearchKeyRemoved' : 'resultSearchKeySaved'), 'success')
     close()
   }
 }

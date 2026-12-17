@@ -139,7 +139,7 @@ for (const sameValue of [false, true]) {
       release()
       await expect(control).toBeEnabled()
       await expect(control).toHaveAttribute('aria-pressed', String(sameValue))
-      if (sameValue) await expect(toast).toHaveText('Saved. Settings apply to the next run.')
+      if (sameValue) await expect(toast).toHaveText('Reply format set to HTML for new runs')
       else await expect(toast).toHaveCount(0)
     } finally { release() }
   })

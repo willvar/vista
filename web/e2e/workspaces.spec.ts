@@ -423,7 +423,7 @@ test('Deleting a workspace requires confirmation and its open tab recovers to th
   expect(await vista.api(`/workspaces/${entry.id}`)).toMatchObject({ name: 'Disposable workspace' })
   await remove.click()
   await confirmation.getByRole('button', { name: 'Delete', exact: true }).click()
-  await expect(page.locator('.ui-result-toast:visible')).toHaveText('Done')
+  await expect(page.locator('.ui-result-toast:visible')).toHaveText('Workspace deleted')
   await expect(manager.getByRole('button', { name: 'New workspace', exact: true })).toBeVisible()
   await expect(manager.getByRole('link', { name: 'Disposable workspace', exact: true })).toHaveCount(0)
   await expect(other).toHaveURL(origin + '/')

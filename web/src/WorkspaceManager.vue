@@ -134,7 +134,7 @@ async function submit(event?: SubmitEvent) {
       body: JSON.stringify(changes),
     })
     if (deleting) {
-      if (props.open && !lifetime.signal.aborted) notifyResult(t('done'))
+      if (props.open && !lifetime.signal.aborted) notifyResult(t('resultWorkspaceDeleted'))
       emit('remove', id)
     }
     else if (result) { emit('save', result, creating); previousWorkspace = result.id }

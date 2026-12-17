@@ -33,7 +33,7 @@ test('a direct setting reports one confirmed result above the page without takin
     await expect(toast).toHaveCount(0)
     release()
     const receipt = host.getByRole('status')
-    await expect(receipt).toHaveText('Saved. Settings apply to the next run.')
+    await expect(receipt).toHaveText('Reply format set to HTML for new runs')
     await expect(toast).toHaveCount(1)
     await expect(receipt).toHaveAttribute('tabindex', '-1')
     await expect(format).toHaveAttribute('aria-pressed', 'true')
@@ -99,7 +99,7 @@ test('a user can retry the same theme after the browser cannot save it', async (
   await expect(toast).toHaveText('Applied for this visit only. The setting could not be saved.')
   expect(await page.evaluate(() => localStorage.getItem('vista-appearance'))).toBeNull()
   await dark.click()
-  await expect(toast).toHaveText('Saved.')
+  await expect(toast).toHaveText('Switched to dark mode')
   expect(await page.evaluate(() => localStorage.getItem('vista-appearance'))).toBe('dark')
   await page.reload()
   await expect(dark).toHaveAttribute('aria-pressed', 'true')
@@ -122,7 +122,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     if (hasTouch) await dark.tap()
     else await dark.click()
     const toast = page.locator(activeToast)
-    await expect(toast).toHaveText('Saved.')
+    await expect(toast).toHaveText('Switched to dark mode')
     if (reducedMotion === 'no-preference') {
       await expect(toast).toHaveAttribute('data-tested-opacity', '180')
       await expect(toast).toHaveAttribute('data-tested-transform', '180')
@@ -137,3 +137,32 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await expect(toast).toHaveCSS('opacity', '1')
   })
 }
+
+test.describe('Simplified Chinese receipts', () => {
+  test.use({ locale: 'zh-CN' })
+  test('a quick setting shows exactly which choice took effect @responsive', async ({ page, vista, hasTouch }) => {
+    await page.goto(vista.origin + '/settings/general')
+    const appearance = page.locator('.appearance-options')
+    const toast = page.locator(activeToast)
+    for (const [name, receipt] of [
+      ['深色', '已切换到深色模式'],
+      ['浅色', '已切换到浅色模式'],
+      ['跟随系统', '外观现已跟随系统'],
+    ] as const) {
+      const option = appearance.getByRole('button', { name, exact: true })
+      if (hasTouch) await option.tap()
+      else await option.click()
+      await expect(option).toHaveAttribute('aria-pressed', 'true')
+      await expect(toast).toHaveText(receipt)
+    }
+    await page.goto(vista.origin + personalization)
+    const branches = page.getByRole('group', { name: '分支', exact: true })
+    for (const [name, receipt] of [['开启', '已开启分支'], ['关闭', '已关闭分支']] as const) {
+      const option = branches.getByRole('button', { name, exact: true })
+      if (hasTouch) await option.tap()
+      else await option.click()
+      await expect(option).toHaveAttribute('aria-pressed', 'true')
+      await expect(toast).toHaveText(receipt)
+    }
+  })
+})

@@ -113,6 +113,10 @@ for (const kind of ['open', 'close', 'delete'] as const) {
         releases[i]!()
       }
       await expect(dialog).toBeHidden()
+      const toast = page.locator('.ui-result-toast:visible')
+      await expect(toast).toHaveText({ open: 'Conversations reopened: 3', close: 'Conversations closed: 3', delete: 'Conversations deleted: 3' }[kind])
+      await expect(toast).toHaveCount(1)
+
       expect(await page.evaluate(() => (window as unknown as { batchClosingAlerts: string[] }).batchClosingAlerts), 'Successful batches must not flash an error during the closing animation').toEqual([])
       expect(await page.evaluate(() => (window as unknown as { batchClosingButtons: string[] }).batchClosingButtons), 'Successful batches retain the progress view throughout closing').toEqual([])
       expect(await page.evaluate(() => (window as unknown as { batchProgressRatios: number[] }).batchProgressRatios.some(ratio => ratio > .02 && ratio < .31 || ratio > .36 && ratio < .64 || ratio > .69 && ratio < .98)), 'Rendered fill must pass through intermediate widths instead of jumping between counts').toBe(true)

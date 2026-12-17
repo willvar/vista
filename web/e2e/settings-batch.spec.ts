@@ -83,7 +83,7 @@ for (const kind of ['providers', 'mcp', 'skills'] as const) {
       release()
       await expect(modal.locator('[role="dialog"]')).toBeHidden()
       await expect(page).toHaveURL(parentURL)
-      await expect(receipt).toHaveText(kind === 'providers' ? 'Imported 2 connections.' : 'Items imported: 2.')
+      await expect(receipt).toHaveText(kind === 'providers' ? 'Connections imported: 2' : 'Items imported: 2.')
       await openImport.click({ trial: true })
       expect(imports).toBe(1)
       expect(streams, 'Import retains the shared state stream').toBe(0)

@@ -208,7 +208,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
           manualModelKey: updated.manualModelKey, manualReasoningEffort: updated.manualReasoningEffort, processingTier: updated.processingTier }
         selected.value = { ...selected.value!, ...choice }
         sessions.value = sessions.value.map(item => item.id === updated.id ? { ...item, ...choice } : item)
-        notifyResult(t('resultSaved'))
+        notifyResult(t('resultUpdated', { item: t(patch.processingTier !== undefined ? 'processingTierLabel' : 'reasoningEffort') }))
         if (!selected.value.executing) void refreshContextUsage()
       }
     } catch (failure) { report(scope, failure) }
@@ -238,7 +238,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       selected.value = { ...selected.value!, ...choice }
       sessions.value = sessions.value.map(item => item.id === updated.id ? { ...item, ...choice } : item)
       error.value = ''
-      notifyResult(t('resultSaved'))
+      notifyResult(t(updated.modelOverrideKey ? 'resultSessionModelChanged' : 'resultSessionDefaultModel'))
       if (!selected.value.executing) void refreshContextUsage()
     } catch (failure) { report(scope, failure) }
     finally { endBusy(scope, owner) }

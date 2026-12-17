@@ -30,8 +30,8 @@ export function useProviderSettings({ client, error, scopeActive, stateSync, mod
   let agentSettingsRevision = 0
   onScopeDispose(() => { agentSettingsRevision++; lifetime.abort() })
   const canReport = () => scopeActive() && !lifetime.signal.aborted
-  function reportSaved(key: 'resultSaved' | 'agentSettingsSaved' = 'resultSaved') {
-    if (canReport()) notifyResult(t(key))
+  function reportSaved(message: string) {
+    if (canReport()) notifyResult(message)
   }
   function api<T = unknown>(path: string, options?: RequestInit) { return client.request<T>(path, options) }
   const languagePreference = ref<LanguagePreference>(readLanguagePreference())
@@ -66,7 +66,7 @@ export function useProviderSettings({ client, error, scopeActive, stateSync, mod
     try {
       const saved = await setLanguagePreference(preference)
       if (saved !== undefined && canReport() && revision === languageRevision) {
-        notifyResult(t(saved ? 'resultSaved' : 'resultNotPersisted'), saved ? 'success' : 'info')
+        notifyResult(t(saved ? 'resultLanguageUpdated' : 'resultNotPersisted'), saved ? 'success' : 'info')
       }
     }
     catch (cause) {
@@ -85,7 +85,7 @@ export function useProviderSettings({ client, error, scopeActive, stateSync, mod
     settingsError.value = ''
     try {
       await api('/preferences', { method: 'PATCH', body: JSON.stringify({ showUnrecognizedModels: enabled }) })
-      reportSaved()
+      reportSaved(t(enabled ? 'resultShowing' : 'resultHidden', { item: t('resultUnrecognizedModels') }))
     }
     catch (cause) { settingsError.value = String(cause) }
     finally { visibilityBusy.value = false }
@@ -219,7 +219,11 @@ export function useProviderSettings({ client, error, scopeActive, stateSync, mod
       }
       agentSettingsResetKey.value++
       for (const key of ['instructions', 'delegationDepth', 'automaticTitles'] as const) if (input[key] !== undefined) agentSettingsResetKeys[key]++
-      if (current) reportSaved(field === 'automaticTitles' ? 'resultSaved' : 'agentSettingsSaved')
+      if (current) {
+        if (input.htmlReplies !== undefined) reportSaved(t('resultReplyFormat', { format: input.htmlReplies ? 'HTML' : 'Markdown' }))
+        else if (input.automaticTitles !== undefined) reportSaved(t(input.automaticTitles ? 'resultEnabled' : 'resultDisabled', { item: t('automaticTitles') }))
+        else reportSaved(t('resultSavedNextRun', { item: t(field === 'instructions' ? 'globalInstructions' : 'delegationDepth') }))
+      }
     } catch (e) { if (revision === agentSettingsRevision) {
       if (field === 'instructions' && e instanceof VistaAPIError && e.status === 409) { agentInstructionsConflict.value = true; agentSettingsError.value = t('configEditorChanged') }
       else agentSettingsError.value = String(e)
@@ -548,7 +552,7 @@ export function useProviderSettings({ client, error, scopeActive, stateSync, mod
     try {
       const saved = await api<ModelSettings>('/provider-config', { method: 'PATCH', body: JSON.stringify({ key, disabled: false, revision }) })
       acceptModelSettings(saved)
-      reportSaved()
+      reportSaved(t('resultConnectionEnabled'))
     } catch (cause) { settingsError.value = cause instanceof Error ? cause.message : String(cause) }
     finally { changingProvider.value = ''; settingsBusy.value = false }
   }
@@ -635,7 +639,7 @@ export function useProviderSettings({ client, error, scopeActive, stateSync, mod
         const saved = await api<ModelSettings>('/provider-config', { method: 'PATCH', body: JSON.stringify({ ...input, disabled: true }) })
         if (stillOpen()) acceptModelSettings(saved)
       } else await api('/provider-config', { method: 'DELETE', body: JSON.stringify(input) })
-      if (stillOpen()) { reportSaved(); cancelProviderChange() }
+      if (stillOpen()) { reportSaved(t(target.action === 'disable' ? 'resultConnectionDisabled' : 'resultConnectionRemoved')); cancelProviderChange() }
     } catch (cause) {
       if (!stillOpen()) return
       providerImpact.value = undefined
@@ -648,7 +652,7 @@ export function useProviderSettings({ client, error, scopeActive, stateSync, mod
     settingsError.value = ''
     try {
       await api('/model-config', { method: 'PATCH', body: JSON.stringify({ key }) })
-      reportSaved()
+      reportSaved(t('resultDefaultModelUpdated'))
     } catch (e) { settingsError.value = String(e) }
     finally { settingsBusy.value = false }
   }
@@ -658,7 +662,7 @@ export function useProviderSettings({ client, error, scopeActive, stateSync, mod
     settingsError.value = ''
     try {
       await api('/preferences', { method: 'PATCH', body: JSON.stringify({ reasoningByModelKey: { [key]: effort } }) })
-      reportSaved()
+      reportSaved(t('resultUpdated', { item: t('defaultReasoningEffort') }))
     } catch (e) { settingsError.value = String(e) }
     finally { settingsBusy.value = false }
   }

@@ -61,7 +61,7 @@ function updateClientRuntime(event?: Event) {
   if (login?.failed) pendingDesktopLogin = undefined
   else if (login?.available && login.enabled === pendingDesktopLogin) {
     pendingDesktopLogin = undefined
-    if (route.name === 'settings-general') notifyResult(t('resultSaved'))
+    if (route.name === 'settings-general') notifyResult(t(login.enabled ? 'resultEnabled' : 'resultDisabled', { item: t('desktopLaunchAtLogin') }))
   }
 }
 function toggleDesktopLogin(checked: boolean) {
@@ -77,15 +77,19 @@ onMounted(() => {
 })
 onUnmounted(() => { for (const event of runtimeEvents) window.removeEventListener(event, updateClientRuntime) })
 const { appearance, setAppearance } = useAppearance()
-function reportLocalSetting(saved: boolean) {
-  notifyResult(t(saved ? 'resultSaved' : 'resultNotPersisted'), saved ? 'success' : 'info')
+function reportLocalSetting(saved: boolean, message: string) {
+  notifyResult(saved ? message : t('resultNotPersisted'), saved ? 'success' : 'info')
 }
+const appearanceReceipts = { light: 'resultLightMode', dark: 'resultDarkMode', system: 'resultSystemMode' } as const
 function chooseAppearance(mode: Appearance) {
   const saved = setAppearance(mode)
-  if (saved !== undefined) reportLocalSetting(saved)
+  if (saved !== undefined) reportLocalSetting(saved, t(appearanceReceipts[mode]))
 }
 function chooseReplyUsage(field: ReplyUsageField, visible: boolean) {
-  if (showsReplyUsage(field) !== visible) reportLocalSetting(setReplyUsage(field, visible))
+  if (showsReplyUsage(field) !== visible) {
+    const saved = setReplyUsage(field, visible)
+    reportLocalSetting(saved, t(visible ? 'resultShowing' : 'resultHidden', { item: t(replyUsageFields[field]) }))
+  }
 }
 const appearances = [{ value: 'light', icon: IconSun }, { value: 'dark', icon: IconMoon }, { value: 'system', icon: IconDeviceDesktop }] as const
 const replyFormats = [

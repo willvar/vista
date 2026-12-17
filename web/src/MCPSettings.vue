@@ -260,7 +260,7 @@ async function toggle(server: MCPServer, enabled: boolean) {
     await client.request('/mcp-config', { method: 'PATCH', body: JSON.stringify({ id: server.id, disabled: !enabled }), signal: lifetime.signal })
     if (lifetime.signal.aborted) return
     server.disabled = !enabled
-    notifyResult(t('mcpSaved'), 'success')
+    notifyResult(t(enabled ? 'resultMcpEnabled' : 'resultMcpDisabled'), 'success')
   } catch (cause) {
     if (!lifetime.signal.aborted) {
       error.value = String(cause)
@@ -278,7 +278,7 @@ async function remove(server: MCPServer) {
     if (lifetime.signal.aborted) return
     servers.value = servers.value.filter(item => item.id !== server.id)
     deleting.value = ''
-    notifyResult(t('mcpSaved'), 'success')
+    notifyResult(t('resultMcpDeleted'), 'success')
   } catch (cause) { if (!lifetime.signal.aborted) deleteError.value = String(cause) }
   finally { busy.value = false }
 }

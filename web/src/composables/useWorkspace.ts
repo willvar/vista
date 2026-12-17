@@ -62,7 +62,7 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
     sidebarSort.value = value
     try { localStorage.setItem(sidebarSortKey, value) }
     catch { notifyResult(t('resultNotPersisted'), 'info'); return }
-    notifyResult(t('resultSaved'))
+    notifyResult(t('resultSortUpdated'))
   }
   const sidebar = useSidebarSessions(client, computed(() => ({
     open: true, sort: sidebarSort.value, untitledLabel: sidebarSort.value === 'title-asc' ? t('untitledSession') : undefined,
@@ -278,7 +278,7 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
     error.value = ''
     try {
       await client.request(`/sessions/${item.id}`, { method: 'PATCH', body: JSON.stringify({ title }) })
-      if (scopeActive()) notifyResult(t('resultSaved'))
+      if (scopeActive()) notifyResult(t('resultUpdated', { item: t('sessionTitle') }))
       return true
     } catch (cause) { error.value = String(cause); return false }
   }
@@ -320,7 +320,7 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
         await client.request(`/sessions/${item.id}/${kind}`, { method: 'POST' })
         if (scopeActive() && kind === 'open' && sessionManagerOpen.value) await router.push(pathInWorkspace(`/sessions/${item.id}`))
       }
-      if (scopeActive() && kind !== 'retry') notifyResult(t('done'))
+      if (scopeActive() && kind !== 'retry') notifyResult(t({ open: 'resultSessionReopened', close: 'resultSessionClosed', delete: 'resultSessionDeleted' }[kind]))
     } catch (cause) { error.value = sessionGroupError(cause) }
     finally { busy.value = false }
   }
