@@ -345,7 +345,7 @@ watch([() => route.name, () => route.query.session], () => {
         <ResourceStorageSettings ref="sectionActions" v-if="route.name === 'settings-storage'" @modal-open="storageModalOpen = $event" />
         <ConfigurationImport v-if="importKind" :key="importKind" ref="providerImport" :kind="importKind" @modal-open="providerImportOpen = $event" @imported="onImported" />
         <div v-if="route.name === 'settings-general'" class="settings-content appearance-settings-content">
-          <div class="general-setting appearance-setting"><label id="appearance-label">{{ t('colorMode') }}</label><div class="appearance-options" role="group" aria-labelledby="appearance-label"><button v-for="mode in appearances" :key="mode.value" type="button" class="appearance-option" :class="{ selected: appearance === mode.value }" :aria-pressed="appearance === mode.value" @click="setAppearance(mode.value)"><span class="appearance-preview" :data-mode="mode.value"><i></i><span><b></b><b></b><b></b></span></span><span class="appearance-option-label"><component :is="mode.icon" aria-hidden="true" />{{ t(`appearance${mode.value[0]!.toUpperCase()}${mode.value.slice(1)}`) }}</span></button></div></div>
+          <div class="general-setting appearance-setting"><label id="appearance-label">{{ t('colorMode') }}</label><div class="appearance-options settings-preview-options" role="group" aria-labelledby="appearance-label"><button v-for="mode in appearances" :key="mode.value" type="button" class="settings-preview-option" :class="{ selected: appearance === mode.value }" :aria-pressed="appearance === mode.value" @click="setAppearance(mode.value)"><span class="appearance-preview" :data-mode="mode.value"><i></i><span><b></b><b></b><b></b></span></span><span class="appearance-option-label"><component :is="mode.icon" aria-hidden="true" />{{ t(`appearance${mode.value[0]!.toUpperCase()}${mode.value.slice(1)}`) }}</span></button></div></div>
           <div class="locale-settings general-setting" :class="{ 'locale-settings-auto': regionOptions.length <= 1 }">
             <div class="language-setting"><label for="interface-language">{{ t('language') }}</label><v-select id="interface-language" v-model:value="languageChoice" :options="languageOptions" show-search option-filter-prop="searchText" :aria-label="t('language')" /></div>
             <div v-if="regionOptions.length > 1" class="region-setting"><label for="interface-region">{{ t('countryRegion') }}</label><v-select id="interface-region" v-model:value="languagePreference" :options="regionOptions" show-search option-filter-prop="searchText" :aria-label="t('countryRegion')" /></div>
@@ -436,16 +436,16 @@ watch([() => route.name, () => route.query.session], () => {
           <section class="general-setting" aria-labelledby="html-replies-heading">
             <v-alert v-if="replyPreferenceError" type="error" role="alert" :message="replyPreferenceError" />
             <h3 id="html-replies-heading">{{ t('htmlReplies') }}</h3>
-            <div class="reply-format-options" role="group" aria-labelledby="html-replies-heading">
-              <button v-for="format in replyFormats" :key="format.id" type="button" class="reply-format-option"
+            <div class="settings-preview-options" role="group" aria-labelledby="html-replies-heading">
+              <button v-for="format in replyFormats" :key="format.id" type="button" class="settings-preview-option"
                 :class="{ selected: replyPreference?.htmlReplies === format.htmlReplies }"
                 :aria-pressed="replyPreference?.htmlReplies === format.htmlReplies" :aria-labelledby="`html-replies-${format.id}`"
                 :aria-describedby="`html-replies-${format.id}-hint html-replies-scope`"
                 :disabled="!replyPreference || agentSettingsLoading" :aria-disabled="agentSettingsBusy || undefined"
                 @click="saveAgentSettings('htmlReplies', format.htmlReplies)">
                 <span class="reply-format-preview" :data-format="format.id" aria-hidden="true"><i></i><b></b><b></b></span>
-                <span :id="`html-replies-${format.id}`" class="reply-format-label">{{ format.label }}</span>
-                <span :id="`html-replies-${format.id}-hint`" class="reply-format-hint">{{ t(format.hint) }}</span>
+                <span :id="`html-replies-${format.id}`" class="settings-preview-label">{{ format.label }}</span>
+                <span :id="`html-replies-${format.id}-hint`" class="settings-preview-hint">{{ t(format.hint) }}</span>
               </button>
             </div>
             <p id="html-replies-scope">{{ t('htmlRepliesScope') }}</p>
@@ -709,10 +709,6 @@ watch([() => route.name, () => route.query.session], () => {
 
 <style scoped>
 .desktop-login-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.reply-format-option{text-align:start}
-.reply-format-option:is(:disabled,[aria-disabled="true"]){cursor:default}
-.reply-format-label{font-weight:550;color:var(--text);padding-inline:4px}
-.reply-format-hint{color:var(--muted);padding:0 4px 6px;overflow-wrap:anywhere}
 .reply-format-preview{
   display:grid;
   grid-template-rows:6px repeat(2,minmax(0,1fr));

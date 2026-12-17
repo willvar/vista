@@ -3,7 +3,7 @@
 [简体中文](./message-revert.zh-CN.md)
 
 Editing opens a temporary composer without changing history.
-**Settings → Personalization → Branching** is off by default and follows the workspace across devices.
+In **Settings → Personalization → Branching**, choose the **Off** or **On** preview card. Branching is off by default and follows the workspace across devices.
 With Branching off, resending an edit or confirming a withdrawal retains the conversation address and saves the displaced history as a restorable version, not an active branch.
 The WebUI has no standalone history-restore action. Branch arrows appear only with sent messages.
 Confirming in-place withdrawal of the latest user message stops its active reply before returning the draft.

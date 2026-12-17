@@ -1952,15 +1952,15 @@ button.settings-directory-row:focus-visible { outline: var(--focus-outline, 2px 
 .personalization-settings-content>.agent-instructions-form {
   margin-top: 0;
 }
-.appearance-options, .reply-format-options {
+.settings-preview-options {
   display: grid;
-  grid-template-columns: repeat(var(--preview-columns,3),minmax(0,1fr));
+  grid-template-columns: repeat(var(--preview-columns,2),minmax(0,1fr));
   gap: 10px;
 }
-.reply-format-options {
-  --preview-columns: 2;
+.appearance-options {
+  --preview-columns: 3;
 }
-.appearance-option, .reply-format-option {
+.settings-preview-option {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1973,13 +1973,28 @@ button.settings-directory-row:focus-visible { outline: var(--focus-outline, 2px 
   cursor: pointer;
   font: inherit;
 }
-:is(.appearance-option,.reply-format-option).selected {
+.settings-preview-option.selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
   color: var(--text);
 }
-.appearance-option:hover, .reply-format-option:not(:disabled):not([aria-disabled="true"]):hover {
+.settings-preview-option:not(:disabled):not([aria-disabled="true"]):hover {
   background: var(--hover);
+}
+.settings-preview-option:is(:disabled,[aria-disabled="true"]) {
+  cursor: default;
+}
+.settings-preview-label {
+  color: var(--text);
+  font-weight: 550;
+  padding-inline: 4px;
+  text-align: start;
+}
+.settings-preview-hint {
+  color: var(--muted);
+  padding: 0 4px 6px;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 .appearance-option-label {
   display: flex;
@@ -2424,7 +2439,7 @@ button.settings-directory-row:focus-visible { outline: var(--focus-outline, 2px 
   .sender-card .ui-sender-footer {
     padding: 0 8px 8px;
   }
-  .appearance-options, .reply-format-options {
+  .settings-preview-options {
     gap: 8px;
   }
   .appearance-preview {

@@ -1,26 +1,46 @@
+import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures'
 import { scrollToMessage, scrollToConversationEntry } from './conversation-scroll'
 
 test.use({ replyWithPrompt: true })
 
-test('branching defaults off and same-session edits can be recovered', { tag: '@responsive' }, async ({ page, vista, isMobile }) => {
+const branchChoices = (page: Page) => page.getByRole('group', { name: 'Branching', exact: true })
+
+test('branching defaults off and same-session edits can be recovered', { tag: '@responsive' }, async ({ page, vista, isMobile, hasTouch }) => {
   test.setTimeout(65_000)
   await page.goto(`${vista.origin}/settings/personalization`)
-  await expect(page.locator('.personalization-settings-content > :last-child')).toHaveAccessibleName('Branching')
-  const toggle = page.getByRole('switch', { name: 'Branching', exact: true })
-  await expect(toggle).not.toBeChecked()
-  const figure = page.locator('.branching-figure')
-  await expect(figure).toBeVisible()
-  await expect(figure).toContainText('The earlier version is saved.')
-  await expect(figure).toContainText('Create a separate branch.')
-  await expect(figure.locator('figcaption')).toHaveText('You can still switch between existing branches when branching is off.')
-  expect(await figure.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
-  await toggle.click()
-  await expect(toggle).toBeChecked()
+  const section = page.locator('.personalization-settings-content > .branching-setting')
+  await expect(section).toHaveAccessibleName('Branching')
+  const choices = branchChoices(page)
+  const off = choices.getByRole('button', { name: 'Off', exact: true })
+  const on = choices.getByRole('button', { name: 'On', exact: true })
+  await expect(off).toBeEnabled()
+  await expect(off).toHaveAttribute('aria-pressed', 'true')
+  await expect(on).toHaveAttribute('aria-pressed', 'false')
+  await expect(choices.locator('svg')).toHaveCount(2)
+  await expect(off).toHaveAccessibleDescription(/The earlier version is saved.*existing branches when branching is off/)
+  await expect(on).toHaveAccessibleDescription(/Create a separate branch.*existing branches when branching is off/)
+  expect(await choices.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+  const saves: boolean[] = []
+  page.on('request', request => {
+    if (request.method() !== 'PATCH' || !request.url().endsWith('/api/preferences')) return
+    const value = request.postDataJSON()?.branching
+    if (typeof value === 'boolean') saves.push(value)
+  })
+  await off.click()
+  if (hasTouch) await on.tap()
+  else await on.click()
+  await expect(on).toHaveAttribute('aria-pressed', 'true')
+  await expect(off).toHaveAttribute('aria-pressed', 'false')
+  expect(saves).toEqual([true])
   await page.reload()
-  await expect(toggle).toBeChecked()
-  await toggle.click()
-  await expect(toggle).not.toBeChecked()
+  await expect(on).toHaveAttribute('aria-pressed', 'true')
+  await off.focus()
+  await off.press('Space')
+  await expect(off).toHaveAttribute('aria-pressed', 'true')
+  await expect(on).toHaveAttribute('aria-pressed', 'false')
+  await expect(off).toBeFocused()
+  expect(saves).toEqual([true, false])
   expect((await vista.api('/preferences')).branching).toBe(false)
 
   const post = (path: string, body: object) => vista.api(path, { method: 'POST', body: JSON.stringify(body) })
@@ -136,10 +156,11 @@ test('a change in another tab cannot turn a confirmed withdrawal into a fork', a
   const settings = await page.context().newPage()
   try {
     await settings.goto(`${vista.origin}/settings/personalization`)
-    const toggle = settings.getByRole('switch', { name: 'Branching', exact: true })
-    await expect(toggle).not.toBeChecked()
-    await toggle.click()
-    await expect(toggle).toBeChecked()
+    const choices = branchChoices(settings)
+    const on = choices.getByRole('button', { name: 'On', exact: true })
+    await expect(choices.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await on.click()
+    await expect(on).toHaveAttribute('aria-pressed', 'true')
     const response = page.waitForResponse(reply => reply.url().endsWith('/revert') && reply.request().method() === 'POST')
     await confirmation.getByRole('button', { name: 'Withdraw message', exact: true }).click()
     expect((await response).status()).toBe(409)

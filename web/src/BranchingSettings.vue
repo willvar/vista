@@ -1,17 +1,21 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Alert, Switch } from './ui'
+import { Alert } from './ui'
 import { useWorkspace } from './composables/useWorkspace'
 
 const { t } = useI18n({ useScope: 'global' })
 const { client, serverStatus, scopeActive } = useWorkspace()
-const branching = computed(() => serverStatus.value?.branching === true)
+const branching = computed(() => serverStatus.value?.branching)
 const saving = ref(false)
 const error = ref('')
+const choices = [
+  { id: 'off', enabled: false, label: 'branchingOff', hint: 'branchingOffHint' },
+  { id: 'on', enabled: true, label: 'branchingOn', hint: 'branchingOnHint' },
+] as const
 
 async function setBranching(enabled: boolean) {
-  if (saving.value || !scopeActive()) return
+  if (saving.value || !scopeActive() || branching.value === undefined || branching.value === enabled) return
   saving.value = true
   error.value = ''
   const observed = serverStatus.value
@@ -27,42 +31,43 @@ async function setBranching(enabled: boolean) {
 
 <template>
   <section class="general-setting branching-setting" aria-labelledby="branching-heading">
-    <div class="agent-instructions-heading">
-      <h3 id="branching-heading">{{ t('branching') }}</h3>
-      <Switch :checked="branching" :disabled="saving || serverStatus?.branching === undefined" aria-labelledby="branching-heading" @update:checked="setBranching" />
-    </div>
+    <h3 id="branching-heading">{{ t('branching') }}</h3>
     <Alert v-if="error" type="error" :message="error" />
-    <p>{{ t('branchingIntro') }}</p>
-    <figure class="personalization-figure branching-figure" aria-labelledby="branching-heading">
-      <div class="branching-examples">
-        <div class="branching-case" :data-selected="!branching">
-          <strong>{{ t('branchingOff') }}</strong>
-          <svg viewBox="0 0 160 55" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M15 18H145" /><path class="saved-path" d="M55 18 L86 40 H145" />
-            <circle cx="15" cy="18" r="4"/><circle cx="55" cy="18" r="4"/><circle cx="103" cy="18" r="4"/><circle cx="145" cy="18" r="4"/>
+    <p id="branching-intro">{{ t('branchingIntro') }}</p>
+    <div class="settings-preview-options" role="group" aria-labelledby="branching-heading" aria-describedby="branching-intro">
+      <button v-for="choice in choices" :key="choice.id" type="button" class="settings-preview-option"
+        :class="{ selected: branching === choice.enabled }" :aria-pressed="branching === choice.enabled"
+        :aria-labelledby="`branching-${choice.id}-label`" :aria-describedby="`branching-${choice.id}-hint branching-existing-hint`"
+        :disabled="branching === undefined" :aria-disabled="saving || undefined" @click="setBranching(choice.enabled)">
+        <span class="branching-preview" aria-hidden="true">
+          <svg viewBox="0 0 160 55" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M15 18H145"/><path :class="{ 'saved-path': !choice.enabled }" d="M55 18L86 40H145"/>
+            <circle cx="15" cy="18" r="4"/><circle cx="55" cy="18" r="4"/><circle cx="145" cy="18" r="4"/>
+            <circle v-if="choice.enabled" cx="145" cy="40" r="4"/><circle v-else cx="103" cy="18" r="4"/>
           </svg>
-          <p>{{ t('branchingOffHint') }}</p>
-        </div>
-        <div class="branching-case" :data-selected="branching">
-          <strong>{{ t('branchingOn') }}</strong>
-          <svg viewBox="0 0 160 55" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M15 18H145 M55 18L86 40H145"/>
-            <circle cx="15" cy="18" r="4"/><circle cx="55" cy="18" r="4"/><circle cx="145" cy="18" r="4"/><circle cx="145" cy="40" r="4"/>
-          </svg>
-          <p>{{ t('branchingOnHint') }}</p>
-        </div>
-      </div>
-      <figcaption>{{ t('branchingExistingHint') }}</figcaption>
-    </figure>
+        </span>
+        <span :id="`branching-${choice.id}-label`" class="settings-preview-label">{{ t(choice.label) }}</span>
+        <span :id="`branching-${choice.id}-hint`" class="settings-preview-hint">{{ t(choice.hint) }}</span>
+      </button>
+    </div>
+    <p id="branching-existing-hint">{{ t('branchingExistingHint') }}</p>
   </section>
 </template>
 
 <style scoped>
-.branching-examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 10px; }
-.branching-case { min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
-.branching-case[data-selected='true'] { border-color: var(--accent); }
-.branching-case svg { display: block; max-width: 100%; width: 160px; height: 55px; margin: 4px auto; color: var(--accent); }
-.branching-case circle { fill: var(--surface); }
+.branching-preview {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  height: 68px;
+  padding-inline: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--accent);
+}
+.branching-preview svg { display: block; max-width: 100%; width: 160px; height: 55px; }
+.branching-preview circle { fill: var(--surface); }
 .saved-path { stroke-dasharray: 4 4; }
-.branching-figure figcaption { margin-top: 10px; color: var(--text-secondary); }
 </style>
