@@ -300,7 +300,8 @@ export default {
   "memoryUsage": "Memoria residente: {used} / {limit} MiB",
 
   "htmlReplies": "Formato enriquecido de respuestas",
-  "htmlRepliesHint": "Al activar esta opción, Vista pide al modelo que use HTML para las próximas respuestas normales, con gráficos y diseños que pueden adaptarse al ancho disponible de la respuesta. Al desactivarla, Markdown sigue admitiendo imágenes, tablas y fórmulas matemáticas.",
+  "htmlRepliesMarkdownHint": "El modelo organiza títulos, párrafos y tablas con los estilos de Vista.",
+  "htmlRepliesHint": "El modelo también puede personalizar la distribución y el aspecto de la respuesta y añadir elementos interactivos cuando haga falta.",
   "htmlRepliesScope": "Las respuestas anteriores y las tareas en curso no cambian. Puedes seguir haciendo y respondiendo preguntas como antes.",
   "automaticTitles": "Generar títulos de conversación",
   "automaticTitlesHint": "Generar un título requiere una solicitud adicional al modelo. Si se desactiva, las nuevas conversaciones usan el nombre predeterminado con su fecha y hora de creación.",

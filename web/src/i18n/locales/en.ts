@@ -297,7 +297,8 @@ export default {
   "memoryUsage": "Resident memory: {used} / {limit} MiB",
 
   "htmlReplies": "Rich reply formatting",
-  "htmlRepliesHint": "When on, Vista asks the model to use HTML for future ordinary replies, with interactive charts and layouts that can adapt to the available reply width. When off, Markdown still supports images, tables, and math formulas.",
+  "htmlRepliesMarkdownHint": "The model organizes headings, paragraphs, and tables using Vista’s styles.",
+  "htmlRepliesHint": "The model can also customize the layout and appearance of replies and add interaction when needed.",
   "htmlRepliesScope": "Past replies and runs in progress are unaffected. Asking and answering questions works as before.",
   "automaticTitles": "Generate conversation titles",
   "automaticTitlesHint": "Generating a title makes an extra model request. When disabled, new conversations use the default name with their creation time.",

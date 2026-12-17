@@ -300,7 +300,8 @@ export default {
   "memoryUsage": "Residenter Speicher: {used} / {limit} MiB",
 
   "htmlReplies": "Reichhaltige Antwortformatierung",
-  "htmlRepliesHint": "Wenn aktiviert, bittet Vista das Modell, künftige normale Antworten in HTML zu verfassen. So sind Diagramme und Layouts möglich, die sich an die verfügbare Breite der Antwort anpassen. Wenn deaktiviert, unterstützt Markdown weiterhin Bilder, Tabellen und mathematische Formeln.",
+  "htmlRepliesMarkdownHint": "Das Modell gliedert Inhalte mit Überschriften, Absätzen und Tabellen und verwendet die Stile von Vista.",
+  "htmlRepliesHint": "Das Modell kann Layout und Aussehen der Antwort selbst gestalten und bei Bedarf interaktive Elemente hinzufügen.",
   "htmlRepliesScope": "Bisherige Antworten und laufende Aufgaben bleiben unverändert. Das Stellen und Beantworten von Fragen funktioniert wie bisher.",
   "automaticTitles": "Unterhaltungstitel generieren",
   "automaticTitlesHint": "Ein Titel erfordert eine zusätzliche Modellanfrage. Wenn deaktiviert, erhalten neue Unterhaltungen den Standardnamen mit ihrer Erstellungszeit.",

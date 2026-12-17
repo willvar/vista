@@ -300,7 +300,8 @@ export default {
   "memoryUsage": "实际驻留内存：{used} / {limit} MiB",
 
   "htmlReplies": "丰富回复排版",
-  "htmlRepliesHint": "开启后，Vista 会请模型用 HTML 编排后续回复，可在会话中展示交互图表和随回复区宽度调整的布局。关闭后使用 Markdown，仍支持图片、表格和公式。",
+  "htmlRepliesMarkdownHint": "模型组织标题、段落、表格等内容，使用 Vista 提供的样式。",
+  "htmlRepliesHint": "模型还能为回复自定义布局和外观，按需加入交互。",
   "htmlRepliesScope": "历史回复和正在执行的任务不受影响，提问和回答问题的方式也不变。",
   "automaticTitles": "自动生成会话标题",
   "automaticTitlesHint": "生成标题会额外请求一次模型。关闭后，新会话使用默认名称，并附上创建时间。",

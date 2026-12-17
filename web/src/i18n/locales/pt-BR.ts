@@ -300,7 +300,8 @@ export default {
   "memoryUsage": "Memória residente: {used} / {limit} MiB",
 
   "htmlReplies": "Formatação avançada das respostas",
-  "htmlRepliesHint": "Quando ativada, esta opção faz o Vista pedir ao modelo que escreva as próximas respostas comuns em HTML, com gráficos e layouts que podem se ajustar à largura disponível da resposta. Quando desativada, o Markdown continua permitindo imagens, tabelas e fórmulas matemáticas.",
+  "htmlRepliesMarkdownHint": "O modelo organiza títulos, parágrafos e tabelas com os estilos do Vista.",
+  "htmlRepliesHint": "O modelo também pode personalizar o layout e a aparência da resposta e incluir recursos interativos conforme necessário.",
   "htmlRepliesScope": "As respostas anteriores e as tarefas em andamento não mudam. Você continua fazendo e respondendo perguntas como antes.",
   "automaticTitles": "Gerar títulos de conversas",
   "automaticTitlesHint": "Gerar um título faz uma solicitação extra ao modelo. Quando desativado, novas conversas usam o nome padrão com a data e hora de criação.",

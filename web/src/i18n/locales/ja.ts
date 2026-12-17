@@ -300,7 +300,8 @@ export default {
   "memoryUsage": "常駐メモリ: {used} / {limit} MiB",
 
   "htmlReplies": "返信のリッチな書式設定",
-  "htmlRepliesHint": "オンにすると、今後の通常の返信をHTML で書くよう Vista がモデルに指示します。グラフを追加したり、返信欄の幅に合わせてレイアウトを調整したりできます。オフの場合は Markdown を使い、引き続き画像、表、数式を表示できます。",
+  "htmlRepliesMarkdownHint": "モデルが見出し、段落、表などを組み立て、Vista のスタイルで表示します。",
+  "htmlRepliesHint": "モデルは返信の配置や見た目も調整し、必要に応じて操作できる要素を追加できます。",
   "htmlRepliesScope": "過去の返信や実行中のタスクには影響しません。質問やその回答の方法も変わりません。",
   "automaticTitles": "会話タイトルを自動生成",
   "automaticTitlesHint": "タイトルの生成にはモデルへの追加リクエストが必要です。無効にすると、新しい会話は既定の名前に作成日時を付けて表示されます。",

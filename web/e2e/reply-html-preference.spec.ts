@@ -4,7 +4,8 @@ import { openSettingsSection } from './settings-navigation'
 
 const isSettings = (response: Response, method: string) =>
   new URL(response.url()).pathname === '/api/agent-settings' && response.request().method() === method
-const toggle = (page: Page) => page.getByRole('switch', { name: 'Rich reply formatting', exact: true })
+const formats = (page: Page) => page.getByRole('group', { name: 'Rich reply formatting', exact: true })
+const card = (page: Page, label: 'Markdown' | 'HTML') => formats(page).getByRole('button', { name: label, exact: true })
 const changeReplyPreference = (htmlReplies: boolean) => ({ method: 'PUT', body: JSON.stringify({ htmlReplies }) })
 
 function waitForInterest(page: Page, active: boolean) {
@@ -13,23 +14,37 @@ function waitForInterest(page: Page, active: boolean) {
     && response.request().postDataJSON().topics.includes('agent-settings') === active)
 }
 
-test('HTML replies default off, explain both formats, and save independently @responsive', async ({ page, vista }) => {
+test('reply format preview cards explain both modes and save independently @responsive', async ({ page, hasTouch, vista }) => {
   await page.goto(`${vista.origin}/settings/personalization`)
-  const control = toggle(page)
-  await expect(control).toBeEnabled()
-  await expect(control).not.toBeChecked()
+  const markdown = card(page, 'Markdown'), html = card(page, 'HTML')
+  await expect(markdown).toBeEnabled()
+  await expect(html).toBeEnabled()
+  await expect(markdown).toHaveAttribute('aria-pressed', 'true')
+  await expect(html).toHaveAttribute('aria-pressed', 'false')
+  await expect(formats(page).getByRole('button')).toHaveCount(2)
+  await expect(formats(page).locator('.reply-format-preview')).toHaveCount(2)
   await expect(page.locator('.personalization-settings-content > section').last()).toHaveAttribute('aria-labelledby', 'html-replies-heading')
-  await expect(control).toHaveAccessibleDescription(/HTML.*interactive charts and layouts.*Markdown.*images, tables, and math formulas.*Past replies and runs in progress.*Asking and answering questions/)
+  await expect(markdown).toHaveAccessibleDescription(/headings, paragraphs, and tables using Vista.*Past replies and runs in progress/)
+  await expect(html).toHaveAccessibleDescription(/customize the layout and appearance.*interaction when needed.*Past replies and runs in progress/)
   for (const enabled of [true, false]) {
+    const selected = enabled ? html : markdown
+    const other = enabled ? markdown : html
     const saved = page.waitForResponse(response => isSettings(response, 'PUT'))
-    await control.click()
+    if (!enabled) {
+      await selected.focus()
+      await selected.press('Space')
+    } else if (hasTouch) await selected.tap()
+    else await selected.click()
     const response = await saved
     expect(response.request().postDataJSON()).toEqual({ htmlReplies: enabled })
     expect(response.ok()).toBe(true)
-    await expect(control).toBeChecked({ checked: enabled })
+    await expect(selected).toHaveAttribute('aria-pressed', 'true')
+    await expect(other).toHaveAttribute('aria-pressed', 'false')
+    if (!enabled) await expect(selected).toBeFocused()
     await page.reload()
-    await expect(control).toBeEnabled()
-    await expect(control).toBeChecked({ checked: enabled })
+    await expect(selected).toBeEnabled()
+    await expect(selected).toHaveAttribute('aria-pressed', 'true')
+    await expect(other).toHaveAttribute('aria-pressed', 'false')
   }
 })
 
@@ -42,15 +57,15 @@ test('HTML reply preference pushes without a GET, and a reconnect recovers it wi
   const subscribed = waitForInterest(page, true)
   await page.goto(`${vista.origin}/settings/personalization`)
   await subscribed
-  await expect(toggle(page)).toBeEnabled()
+  await expect(card(page, 'HTML')).toBeEnabled()
   expect(reads).toHaveLength(1)
 
   await page.getByRole('button', { name: 'Full-screen editor', exact: true }).click()
   const editor = page.getByRole('textbox', { name: 'Global instructions', exact: true })
   await editor.fill('Unsaved instructions stay here.')
-  const behindEditor = page.locator('input[aria-labelledby="html-replies-heading"]')
+  const behindEditor = page.locator('button[aria-labelledby="html-replies-html"]')
   await vista.api('/agent-settings', changeReplyPreference(true))
-  await expect(behindEditor).toBeChecked()
+  await expect(behindEditor).toHaveAttribute('aria-pressed', 'true')
   await expect(editor).toHaveValue('Unsaved instructions stay here.')
   expect(reads).toHaveLength(1)
 
@@ -78,7 +93,7 @@ test('HTML reply preference pushes without a GET, and a reconnect recovers it wi
     releaseReconnect()
     await failed
     expect((await (await recovered).json()).htmlReplies).toBe(false)
-    await expect(behindEditor).not.toBeChecked()
+    await expect(behindEditor).toHaveAttribute('aria-pressed', 'false')
     await expect(editor).toHaveValue('Unsaved instructions stay here.')
     expect(reads).toHaveLength(3)
   } finally { releaseReconnect() }
@@ -88,14 +103,14 @@ test('HTML reply preference pushes without a GET, and a reconnect recovers it wi
   const released = waitForInterest(page, false)
   await openSettingsSection(page, 'general')
   await released
-  await expect(toggle(page)).toHaveCount(0)
+  await expect(formats(page)).toHaveCount(0)
 })
 
 test('a delayed HTML reply save cannot overwrite a newer pushed preference', async ({ page, vista }) => {
   const subscribed = waitForInterest(page, true)
   await page.goto(`${vista.origin}/settings/personalization`)
   await subscribed
-  const control = toggle(page)
+  const control = card(page, 'HTML')
   await expect(control).toBeEnabled()
   let release!: () => void
   const held = new Promise<void>(resolve => { release = resolve })
@@ -108,11 +123,11 @@ test('a delayed HTML reply save cannot overwrite a newer pushed preference', asy
   try {
     await control.click()
     await expect(control).toBeDisabled()
-    await expect(control).toBeChecked()
+    await expect(control).toHaveAttribute('aria-pressed', 'true')
     await vista.api('/agent-settings', changeReplyPreference(false))
-    await expect(control).not.toBeChecked()
+    await expect(control).toHaveAttribute('aria-pressed', 'false')
     release()
     await expect(control).toBeEnabled()
-    await expect(control).not.toBeChecked()
+    await expect(control).toHaveAttribute('aria-pressed', 'false')
   } finally { release() }
 })

@@ -123,7 +123,7 @@ export default { ...base, ...{
   "traceOpUpdateBackgroundTimeout": "調整後台進程期限",
   "traceProcessDeadlineUpdated": "後台進程期限已調整",
   "memoryUsage": "實際駐留內存：{used} / {limit} MiB",
-  "htmlRepliesHint": "開啓後，Vista 會請模型用 HTML 編排後續回覆，可在會話中展示交互圖表和隨回覆區寬度調整的佈局。關閉後使用 Markdown，仍支持圖片、表格和公式。",
+  "htmlRepliesHint": "模型還能為回覆自定義佈局和外觀，按需加入交互。",
   "automaticTitlesHint": "生成標題會額外請求一次模型。關閉後，新會話使用默認名稱，並附上創建時間。",
   "loadingSessions": "正在加載會話…",
   "deletePendingConfirm": "刪除這條待發送消息？{content}",

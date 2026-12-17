@@ -1952,12 +1952,15 @@ button.settings-directory-row:focus-visible { outline: var(--focus-outline, 2px 
 .personalization-settings-content>.agent-instructions-form {
   margin-top: 0;
 }
-.appearance-options {
+.appearance-options, .reply-format-options {
   display: grid;
-  grid-template-columns: repeat(3,minmax(0,1fr));
+  grid-template-columns: repeat(var(--preview-columns,3),minmax(0,1fr));
   gap: 10px;
 }
-.appearance-option {
+.reply-format-options {
+  --preview-columns: 2;
+}
+.appearance-option, .reply-format-option {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1970,12 +1973,12 @@ button.settings-directory-row:focus-visible { outline: var(--focus-outline, 2px 
   cursor: pointer;
   font: inherit;
 }
-.appearance-option.selected {
+:is(.appearance-option,.reply-format-option).selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
   color: var(--text);
 }
-.appearance-option:hover {
+.appearance-option:hover, .reply-format-option:not(:disabled):not([aria-disabled="true"]):hover {
   background: var(--hover);
 }
 .appearance-option-label {
@@ -2421,7 +2424,7 @@ button.settings-directory-row:focus-visible { outline: var(--focus-outline, 2px 
   .sender-card .ui-sender-footer {
     padding: 0 8px 8px;
   }
-  .appearance-options {
+  .appearance-options, .reply-format-options {
     gap: 8px;
   }
   .appearance-preview {

@@ -66,6 +66,10 @@ onMounted(() => {
 onUnmounted(() => { for (const event of runtimeEvents) window.removeEventListener(event, updateClientRuntime) })
 const { appearance, setAppearance } = useAppearance()
 const appearances = [{ value: 'light', icon: IconSun }, { value: 'dark', icon: IconMoon }, { value: 'system', icon: IconDeviceDesktop }] as const
+const replyFormats = [
+  { id: 'markdown', label: 'Markdown', hint: 'htmlRepliesMarkdownHint', htmlReplies: false },
+  { id: 'html', label: 'HTML', hint: 'htmlRepliesHint', htmlReplies: true },
+] as const
 const delegationExamples = ['delegationDepthSolo', 'delegationDepthMain', 'delegationDepthNested'] as const
 const delegationNodes = [
   { x: 50, y: 14, level: 0 },
@@ -431,13 +435,19 @@ watch([() => route.name, () => route.query.session], () => {
           <BranchingSettings />
           <section class="general-setting" aria-labelledby="html-replies-heading">
             <v-alert v-if="replyPreferenceError" type="error" role="alert" :message="replyPreferenceError" />
-            <div class="agent-instructions-heading">
-              <h3 id="html-replies-heading">{{ t('htmlReplies') }}</h3>
-              <v-switch :checked="replyPreference?.htmlReplies" :disabled="!replyPreference || agentSettingsLoading || agentSettingsBusy"
-                aria-labelledby="html-replies-heading" aria-describedby="html-replies-hint html-replies-scope"
-                @update:checked="saveAgentSettings('htmlReplies', $event)" />
+            <h3 id="html-replies-heading">{{ t('htmlReplies') }}</h3>
+            <div class="reply-format-options" role="group" aria-labelledby="html-replies-heading">
+              <button v-for="format in replyFormats" :key="format.id" type="button" class="reply-format-option"
+                :class="{ selected: replyPreference?.htmlReplies === format.htmlReplies }"
+                :aria-pressed="replyPreference?.htmlReplies === format.htmlReplies" :aria-labelledby="`html-replies-${format.id}`"
+                :aria-describedby="`html-replies-${format.id}-hint html-replies-scope`"
+                :disabled="!replyPreference || agentSettingsLoading" :aria-disabled="agentSettingsBusy || undefined"
+                @click="saveAgentSettings('htmlReplies', format.htmlReplies)">
+                <span class="reply-format-preview" :data-format="format.id" aria-hidden="true"><i></i><b></b><b></b></span>
+                <span :id="`html-replies-${format.id}`" class="reply-format-label">{{ format.label }}</span>
+                <span :id="`html-replies-${format.id}-hint`" class="reply-format-hint">{{ t(format.hint) }}</span>
+              </button>
             </div>
-            <p id="html-replies-hint">{{ t('htmlRepliesHint') }}</p>
             <p id="html-replies-scope">{{ t('htmlRepliesScope') }}</p>
           </section>
         </div>
@@ -699,4 +709,35 @@ watch([() => route.name, () => route.query.session], () => {
 
 <style scoped>
 .desktop-login-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.reply-format-option{text-align:start}
+.reply-format-option:is(:disabled,[aria-disabled="true"]){cursor:default}
+.reply-format-label{font-weight:550;color:var(--text);padding-inline:4px}
+.reply-format-hint{color:var(--muted);padding:0 4px 6px;overflow-wrap:anywhere}
+.reply-format-preview{
+  display:grid;
+  grid-template-rows:6px repeat(2,minmax(0,1fr));
+  gap:6px;
+  box-sizing:border-box;
+  width:100%;
+  height:68px;
+  padding:10px 12px;
+  border:1px solid var(--border-subtle);
+  border-radius:6px;
+  background:var(--surface);
+}
+.reply-format-preview>i,.reply-format-preview>b{border-radius:3px;background:var(--border)}
+.reply-format-preview>i{width:36%;background:var(--muted)}
+.reply-format-preview[data-format="html"]{
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-template-rows:6px minmax(0,1fr) 8px;
+}
+.reply-format-preview[data-format="html"]>i{grid-column:1/-1}
+.reply-format-preview[data-format="html"]>b{background:color-mix(in srgb,var(--accent) 18%,var(--surface))}
+.reply-format-preview[data-format="html"]::after{
+  content:"";
+  grid-column:1/-1;
+  width:28%;
+  border:1px dashed var(--accent);
+  border-radius:3px;
+}
 </style>

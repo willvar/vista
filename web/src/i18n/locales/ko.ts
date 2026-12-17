@@ -300,7 +300,8 @@ export default {
   "memoryUsage": "상주 메모리: {used} / {limit} MiB",
 
   "htmlReplies": "풍부한 답변 서식",
-  "htmlRepliesHint": "켜면 Vista가 모델에 이후의 일반 답변을 HTML로 작성하도록 요청합니다. 차트를 넣고 답변 영역의 너비에 맞춰 레이아웃을 조정할 수 있습니다. 끄면 Markdown을 사용하며 이미지, 표, 수식은 계속 지원됩니다.",
+  "htmlRepliesMarkdownHint": "모델이 제목, 문단, 표 등을 구성하고 Vista의 스타일로 표시합니다.",
+  "htmlRepliesHint": "모델이 답변의 배치와 모양도 직접 정하고 필요에 따라 상호작용 요소를 추가할 수 있습니다.",
   "htmlRepliesScope": "이전 답변과 진행 중인 작업은 바뀌지 않습니다. 질문하고 답하는 방식도 그대로입니다.",
   "automaticTitles": "대화 제목 자동 생성",
   "automaticTitlesHint": "제목을 생성하면 모델에 추가로 요청합니다. 끄면 새 대화의 기본 이름에 생성 날짜와 시간을 붙입니다.",
