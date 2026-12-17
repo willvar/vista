@@ -38,17 +38,17 @@ test('a direct setting reports one confirmed result above the page without takin
     await expect(receipt).toHaveAttribute('tabindex', '-1')
     await expect(format).toHaveAttribute('aria-pressed', 'true')
     if (!hasTouch) await expect(format).toBeFocused()
+    await expect.poll(() => receipt.evaluate(node => node.getBoundingClientRect().top)).toBeGreaterThanOrEqual(inset + 12)
     const bounds = await receipt.evaluate(node => {
       const area = node.getBoundingClientRect()
       const x = area.x + area.width / 2, y = area.y + area.height / 2
       return {
-        centerError: Math.abs(x - document.documentElement.clientWidth / 2), top: area.top,
+        centerError: Math.abs(x - document.documentElement.clientWidth / 2),
         fits: area.left >= 0 && area.right <= document.documentElement.clientWidth,
         intercepts: !!document.elementFromPoint(x, y)?.closest('.ui-result-toaster'),
       }
     })
     expect(bounds.centerError).toBeLessThanOrEqual(1)
-    expect(bounds.top).toBeGreaterThanOrEqual(inset + 12)
     expect(bounds.fits).toBe(true)
     expect(bounds.intercepts).toBe(false)
     // Success receipts auto-dismiss at four seconds; advance the clock, not network readiness.
@@ -105,3 +105,35 @@ test('a user can retry the same theme after the browser cannot save it', async (
   await expect(dark).toHaveAttribute('aria-pressed', 'true')
   await expect(toast).toHaveCount(0)
 })
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`toast entry respects motion preference ${reducedMotion} @responsive`, async ({ page, vista, hasTouch }) => {
+    await page.emulateMedia({ reducedMotion })
+    await page.goto(vista.origin + '/settings/general')
+    const dark = page.locator('.appearance-options').getByRole('button', { name: 'Dark', exact: true })
+    await expect(dark).toBeEnabled()
+    await page.evaluate(selector => {
+      document.addEventListener('transitionend', event => {
+        if (event.target instanceof HTMLElement && event.target.matches(selector)) {
+          event.target.setAttribute(`data-tested-${event.propertyName}`, String(Math.round(event.elapsedTime * 1000)))
+        }
+      })
+    }, activeToast)
+    if (hasTouch) await dark.tap()
+    else await dark.click()
+    const toast = page.locator(activeToast)
+    await expect(toast).toHaveText('Saved.')
+    if (reducedMotion === 'no-preference') {
+      await expect(toast).toHaveAttribute('data-tested-opacity', '180')
+      await expect(toast).toHaveAttribute('data-tested-transform', '180')
+    } else {
+      // The app sets a global 1ms duration for cleanup events in this mode.
+      // The Toast itself must not move or run an entry transition.
+      await expect(toast).toHaveAttribute('data-mounted', '')
+      await expect(toast).toHaveCSS('transform', 'none')
+      await expect(toast).not.toHaveAttribute('data-tested-opacity', /./)
+      await expect(toast).not.toHaveAttribute('data-tested-transform', /./)
+    }
+    await expect(toast).toHaveCSS('opacity', '1')
+  })
+}

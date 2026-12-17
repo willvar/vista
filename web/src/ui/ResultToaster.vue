@@ -42,6 +42,20 @@ onBeforeUnmount(() => resultToaster.remove())
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .ui-result-toast[data-state='open'] {
+    opacity: var(--opacity, 1);
+    /* Keep the entry offset inside the top margin, below any native caption. */
+    transform: translateY(clamp(-8px, var(--y, 0px), 0px));
+    transition: opacity .18s ease-out, transform .18s ease-out;
+  }
+  @starting-style {
+    .ui-result-toast[data-state='open'] {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+  }
+}
 .ui-result-toast[data-state='closed'] { visibility: hidden; }
 .ui-result-toast > svg { flex: none; width: 18px; height: 18px; color: var(--accent); }
 .ui-result-toast[data-type='success'] > svg { color: var(--success); }
