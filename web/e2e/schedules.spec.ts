@@ -232,6 +232,117 @@ test('native restart activates due work in a named workspace without a client op
 const post = (body: object) => ({ method: 'POST', body: JSON.stringify(body) })
 const periodic = { kind: 'interval', minutes: 60, timezone: 'UTC' }
 
+const modelGuidance = 'Connect or enable a conversation model in Service connections to run scheduled tasks.'
+
+test.describe('scheduled task model availability', () => {
+  test.use({ configuredProvider: false })
+
+  test('new tasks need an available model and keep the form when one is connected', { tag: '@responsive' }, async ({ page, vista }) => {
+    expect((await vista.api('/models')).models).toEqual([])
+    await page.goto(vista.origin + '/settings/schedules')
+    await page.locator('.settings-page .workspace-modal-header .ui-modal-header-actions')
+      .getByRole('button', { name: 'New scheduled task', exact: true }).click()
+    const editor = page.getByRole('dialog', { name: 'New scheduled task', exact: true })
+    const picker = editor.getByRole('combobox', { name: 'Model', exact: true })
+    const save = editor.getByRole('button', { name: 'Save and enable', exact: true })
+    await editor.getByLabel('Task name').fill('Plan after connecting')
+    await editor.getByLabel('Message to send').fill('Check the plan.')
+    await expect(editor.locator('.schedule-preview')).toContainText('Next run:')
+    await expect(save).toBeDisabled()
+    await expect(editor.getByText(modelGuidance, { exact: true })).toBeVisible()
+    await expect(picker).toHaveCount(0)
+    expect((await vista.api('/schedules')).items).toEqual([])
+
+    await vista.api('/provider-config', post({
+      name: 'Task model', provider: 'openai-chat', providerId: 'custom', baseUrl: vista.modelEndpoint,
+      credentialMode: 'bearer', apiKey: 'test-key', ids: [vista.modelId],
+    }))
+    await expect(picker).toBeEnabled()
+    await expect(editor.getByText(modelGuidance, { exact: true })).toHaveCount(0)
+    await expect(editor.getByLabel('Task name')).toHaveValue('Plan after connecting')
+    await expect(editor.getByLabel('Message to send')).toHaveValue('Check the plan.')
+    await picker.click()
+    const modelOptions = page.locator('.ui-select-dropdown:visible .ui-select-item-option').filter({ hasNotText: 'Use the default model at run time' })
+    await expect(modelOptions).toHaveCount(1)
+    await modelOptions.click()
+    await expect(save).toBeEnabled()
+    await save.click()
+    await expect(editor).toHaveCount(0)
+    const [saved] = (await vista.api('/schedules')).items
+    const [model] = (await vista.api('/models')).models
+    expect(saved).toMatchObject({ name: 'Plan after connecting', enabled: true, modelKey: model.key })
+  })
+
+  test('a task with an unavailable saved model can still be edited without changing the model', async ({ page, vista }) => {
+    const plan = await vista.api('/schedules', post({ name: 'Saved plan', prompt: 'Read the notes.', rule: periodic, modelKey: 'previous-model' }))
+    await page.goto(`${vista.origin}/settings/schedules?layer=schedule-editor:${plan.id}`)
+    const editor = page.getByRole('dialog', { name: 'Edit', exact: true })
+    await expect(editor.getByText(modelGuidance, { exact: true })).toBeVisible()
+    await expect(editor.getByText('Model: previous-model', { exact: true })).toBeVisible()
+    await expect(editor.getByRole('combobox', { name: 'Model', exact: true })).toHaveCount(0)
+    await editor.getByLabel('Task name').fill('Renamed plan')
+    await editor.getByRole('button', { name: 'Save changes', exact: true }).click()
+    await expect(editor).toHaveCount(0)
+    expect(await vista.api(`/schedules/${plan.id}`)).toMatchObject({ name: 'Renamed plan', modelKey: 'previous-model' })
+  })
+})
+
+test('run history shows an empty state only after a successful read', { tag: '@responsive' }, async ({ page, vista }) => {
+  const plan = await vista.api('/schedules', post({ name: 'History check', prompt: 'Read the notes.', rule: periodic }))
+  let reads = 0
+  let failFirst!: () => void
+  const first = new Promise<void>(resolve => { failFirst = resolve })
+  await page.route(`**/api/schedules/${plan.id}/history`, async route => {
+    if (++reads !== 1) return route.continue()
+    await first
+    return route.fulfill({ status: 503, body: 'Run history is temporarily unavailable' })
+  })
+  try {
+    await page.goto(vista.origin + '/settings/schedules')
+    const panel = page.locator('.schedules-content')
+    await panel.getByRole('button', { name: 'Run history', exact: true }).click()
+    const empty = panel.getByText('This task has not run yet.', { exact: true })
+    const alert = panel.getByRole('alert')
+    const address = page.url()
+    await expect.poll(() => reads).toBe(1)
+    await expect(panel.getByText('Loading…', { exact: true })).toBeVisible()
+    await expect(empty).toHaveCount(0)
+    failFirst()
+    await expect(alert).toContainText('Run history is temporarily unavailable')
+    await expect(empty).toHaveCount(0)
+    await panel.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(empty).toBeVisible()
+    await expect(alert).toHaveCount(0)
+    await expect(page).toHaveURL(address)
+    expect(reads).toBe(2)
+    expect(vista.modelRequests).toHaveLength(0)
+  } finally { failFirst() }
+})
+
+test('scheduled task list distinguishes a failed read from an empty snapshot', async ({ page, vista }) => {
+  let reads = 0
+  let available = false
+  await page.route('**/api/schedules', async route => {
+    if (route.request().method() !== 'GET') return route.continue()
+    reads++
+    if (available) return route.continue()
+    return route.fulfill({ status: 503, body: 'Scheduled tasks are temporarily unavailable' })
+  })
+  try {
+    await page.goto(vista.origin + '/settings/schedules')
+    const panel = page.locator('.schedules-content')
+    const empty = panel.getByText('No scheduled tasks yet.', { exact: true })
+    await expect(panel.getByRole('alert')).toContainText('Scheduled tasks are temporarily unavailable')
+    await expect(empty).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'New scheduled task', exact: true })).toBeEnabled()
+    available = true
+    await panel.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(empty).toBeVisible()
+    await expect(panel.getByRole('alert')).toHaveCount(0)
+    expect(reads).toBeGreaterThanOrEqual(2)
+  } finally { available = true }
+})
+
 test('a crashed scheduled Worker leaves its conversation open without replaying the trigger', async ({ vista }) => {
   const note = 'Hold this scheduled reply for the crash check.'
   const plan = await vista.api('/schedules', post({ name: 'Crash check', prompt: note, rule: periodic }))

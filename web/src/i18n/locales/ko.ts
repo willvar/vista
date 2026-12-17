@@ -620,6 +620,7 @@ export default {
   "scheduleWeekly": "매주",
   "scheduleMinutes": "간격(분)",
   "scheduleWeekday": "요일",
+  "scheduleNeedsModel": "예약 작업을 실행하려면 서비스 연결에서 대화 모델을 연결하거나 활성화하세요.",
   "scheduleDefaultModel": "실행 시 기본 모델 사용",
   "scheduleConflict": "작업이 변경되었거나 실행 중입니다. 현재 상태를 확인한 뒤 다시 시도하세요.",
   "scheduleInvalidTiming": "실행 일정을 확인하세요. 한 번만 실행하는 작업에는 미래 시간을 선택하세요.",

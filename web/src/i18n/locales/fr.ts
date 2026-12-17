@@ -620,6 +620,7 @@ export default {
   "scheduleWeekly": "Chaque semaine",
   "scheduleMinutes": "Intervalle en minutes",
   "scheduleWeekday": "Jour de la semaine",
+  "scheduleNeedsModel": "Connectez ou activez un modèle de conversation dans Connexions aux services pour exécuter les tâches planifiées.",
   "scheduleDefaultModel": "Utiliser le modèle par défaut au moment de l’exécution",
   "scheduleConflict": "La tâche a changé ou est déjà en cours. Vérifiez son état avant de réessayer.",
   "scheduleInvalidTiming": "Vérifiez la planification. Pour une tâche ponctuelle, choisissez une date et une heure à venir.",

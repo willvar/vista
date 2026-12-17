@@ -8,6 +8,7 @@ import { Alert, Button, Empty, InputNumber, Modal, Select } from './ui'
 import ScheduleClockInput from './ScheduleClockInput.vue'
 import ScheduleDateTimeInput from './ScheduleDateTimeInput.vue'
 import { scheduleClock, scheduleDateTime } from './state/scheduleTiming'
+import { configuredConversationModel, visibleModels } from './state/modelVisibility'
 import { hostCapabilities } from './state/hostCapabilities'
 import { consumeMobileBack } from './ui/mobileBack'
 import { notifyResult } from './ui/resultToast'
@@ -19,12 +20,12 @@ import { workspaceIdPattern, routeWorkspaceId } from './client/workspaceScope'
 
 const { t, locale } = useI18n({ useScope: 'global' })
 const mobileServiceHint = hostCapabilities.iosApp ? 'scheduleIOSHint' : hostCapabilities.androidApp ? 'scheduleAndroidHint' : undefined
-const { client, stateSync, modelCatalog, modelLabel, settingProviderName, workspaceId, pathInWorkspace, router } = useWorkspace()
+const { client, stateSync, stateConnection, modelsReady, modelCatalog, modelLabel, settingProviderName, workspaceId, pathInWorkspace, router } = useWorkspace()
 const inScope = (route: RouteLocationNormalized) => route.name === 'settings-schedules' && routeWorkspaceId(route.params) === workspaceId
 const editorLayer = useRouteLayer('schedule-editor', inScope)
 const historyLayer = useRouteLayer('schedule-history', inScope)
 const validId = new RegExp(`^${workspaceIdPattern}$`)
-const { data, loading, error } = useStateQuery<ScheduleSnapshot>(client, stateSync, '/schedules', ['schedules'], Infinity, point => point.schedules)
+const { data, loading, error, refresh } = useStateQuery<ScheduleSnapshot>(client, stateSync, '/schedules', ['schedules'], Infinity, point => point.schedules)
 const items = computed(() => data.value?.items ?? [])
 const actionError = ref('')
 const busy = ref(false)
@@ -46,12 +47,13 @@ const kindOptions = computed(() => [
 const days = computed(() => Array.from({ length: 7 }, (_, day) => ({
   value: day, label: new Intl.DateTimeFormat(locale.value, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2024, 0, 7 + day)),
 })))
-const models = computed(() => modelCatalog.value.models.filter(model => !model.disabled && model.kind !== 'embedding'
-  && (modelCatalog.value.showUnrecognizedModels || model.recognized !== false)))
+const models = computed(() => visibleModels(modelCatalog.value))
+const defaultModelKey = computed(() => configuredConversationModel(modelCatalog.value))
+const modelName = (key: string) => modelCatalog.value.models.find(model => model.key === key)?.modelName || key
 const modelOptions = computed(() => {
   const value = editor.value?.modelKey
-  const unavailable = value && !models.value.some(model => model.key === value) ? [{ value, label: modelCatalog.value.models.find(model => model.key === value)?.modelName || value }] : []
-  return [{ value: '', label: t('scheduleDefaultModel') }, ...unavailable,
+  const unavailable = value && !models.value.some(model => model.key === value) ? [{ value, label: modelName(value), disabled: true }] : []
+  return [{ value: '', label: t('scheduleDefaultModel'), disabled: !editor.value?.id && !defaultModelKey.value }, ...unavailable,
     ...modelPickerOptions(models.value, locale.value, settingProviderName, model => modelLabel(model))]
 })
 const runLabels: Record<ScheduleRun['state'], string> = {
@@ -92,7 +94,10 @@ const inputError = computed(() => {
   return ''
 })
 const editorStale = computed(() => !!editor.value?.id && items.value.some(item => item.id === editor.value?.id && item.revision !== editor.value?.revision))
-const canSave = computed(() => !saving.value && !editorStale.value && !!editor.value?.name.trim() && !!editor.value.prompt.trim() && preview.value !== undefined)
+const modelAvailable = computed(() => modelsReady.value && models.value.some(model => model.key === (editor.value?.modelKey || defaultModelKey.value)))
+// A new task is enabled immediately. Keep existing tasks editable if their model goes away.
+const canSave = computed(() => !saving.value && !editorStale.value && !!editor.value?.name.trim() && !!editor.value.prompt.trim() && preview.value !== undefined
+  && (!!editor.value.id || modelAvailable.value))
 watch(editorLayer.current, async (id, _, cleanup) => {
   if (id === undefined) return // Keep content stable during the closing animation.
   editor.value = undefined
@@ -166,7 +171,7 @@ async function act(item: ScheduleSummary, action: 'pause' | 'resume' | 'run-now'
 const historyId = historyLayer.current
 const historyItem = computed(() => items.value.find(item => item.id === historyId.value))
 const history = shallowRef<ScheduleRun[]>([])
-const before = ref(0), historyLoading = ref(false), historyError = ref('')
+const before = ref(0), historyReady = ref(false), historyLoading = ref(false), historyError = ref('')
 let historyOwner: AbortController | undefined
 onScopeDispose(() => historyOwner?.abort())
 function mergeLatest(rows: ScheduleRun[], latest?: ScheduleRun) {
@@ -187,6 +192,7 @@ async function readHistory(older = false) {
       const rows = older ? [...history.value, ...result.items.filter(run => !history.value.some(saved => saved.id === run.id))] : result.items
       history.value = mergeLatest(rows, historyItem.value?.latest)
       before.value = result.nextBefore
+      historyReady.value = true
     }
   } catch (cause) { if (!owner.signal.aborted) historyError.value = problem(cause) }
   finally { if (historyOwner === owner) historyLoading.value = false }
@@ -195,7 +201,7 @@ watch(historyId, id => {
   historyOwner?.abort()
   if (id === undefined) return
   if (!validId.test(id)) { historyLayer.drop(); return }
-  history.value = []; before.value = 0; actionError.value = ''
+  history.value = []; historyReady.value = false; before.value = 0; actionError.value = ''
   void readHistory()
 }, { immediate: true })
 
@@ -211,20 +217,24 @@ defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
         <h2>{{ historyItem?.name }} · {{ t('scheduleHistory') }}</h2>
         <Button @click="!consumeMobileBack() && historyLayer.close()">{{ t('scheduledTasks') }}</Button>
       </div>
-      <Alert v-if="historyError" type="error" :message="historyError" />
-      <Empty v-if="!historyLoading && !history.length" :description="t('scheduleNoHistory')" />
+      <Alert v-if="historyError" type="error" role="alert" :message="historyError" />
+      <p v-else-if="historyLoading && !history.length" role="status">{{ t('uiLoading') }}</p>
+      <Empty v-else-if="historyReady && !history.length" :description="t('scheduleNoHistory')" />
       <ul class="schedule-list">
         <li v-for="run in history" :key="run.id" class="schedule-row">
           <div><strong>{{ format(run.dueAt, historyItem?.rule) }}</strong><p>{{ runLabel(run) }}</p></div>
           <Button v-if="run.sessionId" @click="router.push({ path: pathInWorkspace(`/sessions/${run.sessionId}`), query: { history: '1' } })">{{ t('open') }}</Button>
         </li>
       </ul>
-      <Button v-if="before" :disabled="historyLoading" @click="readHistory(true)">{{ t('scheduleOlder') }}</Button>
+      <Button v-if="historyError" @click="readHistory(!!before)">{{ t('retry') }}</Button>
+      <Button v-else-if="before" :disabled="historyLoading" @click="readHistory(true)">{{ t('scheduleOlder') }}</Button>
     </template>
     <template v-else>
       <div class="settings-toolbar"><p>{{ t(mobileServiceHint || 'scheduleServiceHint') }}</p></div>
-      <Alert v-if="error || actionError" type="error" :message="error || actionError" />
-      <Empty v-if="!loading && !items.length" :description="t('scheduleEmpty')" />
+      <Alert v-if="error || actionError" type="error" role="alert" :message="error || actionError" />
+      <Button v-if="error" @click="refresh">{{ t('retry') }}</Button>
+      <p v-else-if="loading && !items.length" role="status">{{ t('uiLoading') }}</p>
+      <Empty v-else-if="data && !items.length" :description="t('scheduleEmpty')" />
       <ul class="schedule-list">
         <li v-for="item in items" :key="item.id" :data-schedule-id="item.id" class="schedule-row">
           <div>
@@ -290,11 +300,20 @@ defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
       <p role="status" class="schedule-preview" :class="{ 'schedule-preview-error': inputError || previewError }">
         {{ inputError || previewError || (preview ? t('scheduleNext', { time: format(preview, editor.rule) }) : preview === 0 ? t('scheduleNoNext') : '') }}
       </p>
-      <FieldRoot id="schedule-model" class="schedule-field" :disabled="saving">
+      <p v-if="!modelsReady" class="schedule-note" aria-live="polite">
+        {{ t(stateConnection.phase === 'error' ? 'stateSyncFailed' : 'uiLoading') }}
+      </p>
+      <FieldRoot v-else-if="models.length" id="schedule-model" class="schedule-field" :disabled="saving">
         <FieldLabel>{{ t('model') }}</FieldLabel>
-        <Select id="schedule-model" :value="editor.modelKey" :options="modelOptions" show-search option-filter-prop="searchText" option-label-prop="fullLabel"
+        <Select id="schedule-model" :value="editor.modelKey || (editor.id || defaultModelKey ? '' : undefined)" :options="modelOptions"
+          :placeholder="t('chooseModel')" show-search option-filter-prop="searchText" option-label-prop="fullLabel"
           :disabled="saving" @update:value="value => { if (editor) editor.modelKey = typeof value === 'string' ? value : '' }" />
       </FieldRoot>
+      <template v-if="modelsReady && !models.length">
+        <p v-if="editor.id || editor.modelKey" class="schedule-note">{{ t('model') }}: {{ editor.modelKey ? modelName(editor.modelKey) : t('scheduleDefaultModel') }}</p>
+        <p class="schedule-note" role="note">{{ t('scheduleNeedsModel') }}</p>
+      </template>
+      <p v-else-if="modelsReady && !modelAvailable && (editor.id || editor.modelKey)" class="schedule-note">{{ t('scheduleModelUnavailable') }}</p>
     </form>
     <template #footer>
       <Button :disabled="saving" @click="editorLayer.close">{{ t('cancel') }}</Button>
@@ -310,6 +329,7 @@ defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
 .schedule-row { padding-block: .85rem; border-block-end: 1px solid var(--border-subtle); }
 .schedule-heading h2, .schedule-row h2 { margin: 0; font-size: 1.06rem; overflow-wrap: anywhere; }
 .schedule-summary { color: var(--muted); }
+.schedule-note { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
 .schedule-row > div { min-width: 0; }
 .schedule-row p { margin: .25rem 0; overflow-wrap: anywhere; }
 .schedule-list { padding: 0; margin: .75rem 0; list-style: none; }

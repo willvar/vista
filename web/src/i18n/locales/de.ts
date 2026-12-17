@@ -620,6 +620,7 @@ export default {
   "scheduleWeekly": "Wöchentlich",
   "scheduleMinutes": "Intervall in Minuten",
   "scheduleWeekday": "Wochentag",
+  "scheduleNeedsModel": "Verbinden oder aktivieren Sie unter „Dienstverbindungen“ ein Konversationsmodell, um geplante Aufgaben auszuführen.",
   "scheduleDefaultModel": "Standardmodell zur Ausführungszeit verwenden",
   "scheduleConflict": "Die Aufgabe wurde geändert oder läuft bereits. Prüfen Sie den aktuellen Status.",
   "scheduleInvalidTiming": "Prüfen Sie den Zeitplan. Wählen Sie für eine einmalige Aufgabe einen Zeitpunkt in der Zukunft.",

@@ -53,7 +53,7 @@ export function usePagedList<T extends PageInfo>(options: {
         const value = await options.client.request<T>(requested, { signal: requestSignal })
         if (!requestSignal.aborted && version === generation && requested === path.value) apply(value)
       } catch (cause) {
-        if (!requestSignal.aborted && version === generation) {
+        if (!requestSignal.aborted && version === generation && requested === path.value) {
           error.value = options.message?.(cause) ?? String(cause)
           throw cause
         }
@@ -65,7 +65,9 @@ export function usePagedList<T extends PageInfo>(options: {
     try { await promise } catch (cause) { if (propagate) throw cause }
   }
   watch(path, () => {
-    if (enabled.value && loadedPath !== path.value) void read()
+    if (!enabled.value) return
+    if (loadedPath !== path.value) void read()
+    else error.value = '' // Returning to the loaded page abandons the previous query's error.
   })
   watch(enabled, active => {
     unsubscribe?.()

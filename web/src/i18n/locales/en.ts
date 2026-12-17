@@ -617,6 +617,7 @@ export default {
   "scheduleWeekly": "Every week",
   "scheduleMinutes": "Interval in minutes",
   "scheduleWeekday": "Day of the week",
+  "scheduleNeedsModel": "Connect or enable a conversation model in Service connections to run scheduled tasks.",
   "scheduleDefaultModel": "Use the default model at run time",
   "scheduleConflict": "This task changed or is already running. Check its current state before trying again.",
   "scheduleInvalidTiming": "Check the schedule. For a one-time task, choose a time in the future.",

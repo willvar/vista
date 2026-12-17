@@ -620,6 +620,7 @@ export default {
   "scheduleWeekly": "毎週",
   "scheduleMinutes": "間隔（分）",
   "scheduleWeekday": "曜日",
+  "scheduleNeedsModel": "定期タスクを実行するには、「サービス接続」で会話モデルを接続または有効にしてください。",
   "scheduleDefaultModel": "実行時の既定モデルを使う",
   "scheduleConflict": "タスクが変更されたか実行中です。状態を確認してからやり直してください。",
   "scheduleInvalidTiming": "実行予定を確認してください。一度だけ実行するタスクには未来の時刻を指定してください。",

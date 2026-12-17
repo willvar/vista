@@ -573,6 +573,7 @@ export default { ...base, ...{
   "scheduleWeekly": "每週",
   "scheduleMinutes": "間隔分鐘數",
   "scheduleWeekday": "星期幾",
+  "scheduleNeedsModel": "要執行定時任務，請先在「服務連線」中連線或啟用一個對話模型。",
   "scheduleDefaultModel": "使用執行時的預設模型",
   "scheduleConflict": "任務已變更或正在執行。請檢視當前狀態後重試。",
   "scheduleInvalidTiming": "請檢查時間設定。僅執行一次的任務需選擇未來的時間。",

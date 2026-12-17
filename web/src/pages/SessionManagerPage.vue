@@ -73,7 +73,8 @@ const batchView = shallowRef<{
 const batchCompleted = ref(0)
 const managedSessions = computed(() => batchView.value?.rows ?? editingRows.value ?? (ready.value ? sessionPage.value?.items ?? [] : []))
 const managedStats = computed(() => batchView.value?.stats ?? liveStats.value)
-const managedPagination = computed(() => batchView.value ?? { page: page.value, pageSize: pageSize.value, total: sessionPage.value?.total ?? 0 })
+// Use the current query snapshot for pagination, except while a batch owns the view.
+const managedPagination = computed(() => batchView.value ?? (ready.value && !archiveError.value ? sessionPage.value : undefined))
 const filters = computed(() => [
   { value: 'all', label: t('sessionFilterAll'), accessibleLabel: t('allSessions'), count: managedStats.value.total },
   { value: 'open', label: t('sessionFilterOpen'), accessibleLabel: t('openSessions'), count: managedStats.value.open },
@@ -84,6 +85,7 @@ function managedWorkerAvailable(id: string) {
 }
 watch(renamingSessionID, id => { editingRows.value = id ? managedSessions.value.slice() : null }, { flush: 'sync' })
 function changePage(current: number, size: number) {
+  if (!managedPagination.value || busy.value || renamingSessionID.value) return
   selectedIDs.value = new Set()
   pageSize.value = size
   page.value = current
@@ -295,7 +297,7 @@ function localTime(utc: string) {
       <v-alert v-if="entryError" type="error" show-icon :message="entryError" />
       <v-alert v-if="!batchView && archiveError" type="error" show-icon :message="archiveError" />
       <p v-else-if="!batchView && archiveLoading && !ready" class="session-manager-loading" role="status">{{ t('loadingSessions') }}</p>
-      <v-empty v-if="!managedSessions.length && !archiveLoading && !archiveError" class="vista-empty-state session-manager-empty"
+      <v-empty v-if="!batchView && ready && !managedSessions.length && !archiveLoading && !archiveError" class="vista-empty-state session-manager-empty"
         :description="t(totalSessions ? 'noMatchingSessions' : 'noSessionsYet')" role="status" />
       <div v-for="item in managedSessions" :key="item.id" class="managed-session" :data-session-id="item.id"
         :class="{ 'managed-session-selected': selectedIDs.has(item.id), 'managed-session-selecting': selecting }">
@@ -326,7 +328,7 @@ function localTime(utc: string) {
         <v-button variant="text" danger :disabled="busy" :aria-label="t('deleteSelected')" @click="beginBatch('delete')">{{ t('delete') }}</v-button>
       </div>
     </Transition>
-    <ListPagination :page="managedPagination.page" :page-size="managedPagination.pageSize" :total="managedPagination.total"
+    <ListPagination v-if="managedPagination" :page="managedPagination.page" :page-size="managedPagination.pageSize" :total="managedPagination.total"
       :disabled="busy || !!renamingSessionID" @change="changePage" />
 </WorkspaceModal>
 <v-modal :open="deleteOpen" class="session-delete-modal session-confirmation" centered :z-index="1200" width="min(420px, calc(100vw - 2rem))"
