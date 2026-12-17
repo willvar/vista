@@ -89,7 +89,7 @@ const consumers: [RegExp, string[]][] = [
   [/^internal\/(?:store|server)\/session_title\.go$|^web\/src\/composables\/usePresentation\.ts$/, ['conversation', 'sessions']],
   [/^internal\/(?:store|server)\/drafts\.go$|^web\/src\/composables\/serviceDrafts\./, ['conversation', 'about', 'sessions']],
   [/^web\/src\/ContextCompaction\.vue$/, ['contextHeader']],
-  [/^internal\/(?:generation\/|provider\/output_catalog|modelcatalog\/(?:generation|inventory|custom_model_metadata)|resources\/generated\.go|server\/generation_settings\.go)|^scripts\/onnx-decision\/|^web\/src\/(?:Generation|state\/generationCards)/, ['models', 'conversation']],
+  [/^internal\/(?:generation\/|provider\/output_catalog|modelcatalog\/(?:generation|inventory|custom_model_metadata)|resources\/generated\.go|server\/generation_(?:settings|roster)\.go)|^scripts\/onnx-decision\/|^web\/src\/(?:Generation|state\/generationCards)/, ['models', 'conversation']],
   [/^web\/src\/(?:App\.vue$|SessionActionDialog\.vue$)|^internal\/(?:server|store)\/(?:session|conversation)_actions\.go$|^internal\/agent\/tool_(?:session|history)\.go$/, ['sessions', 'conversation']],
   [/^web\/src\/(?:RunTrace\.vue|composables\/useConversation(?:Scroll)?\.ts)$/, ['conversation']],
   [/^sdk\/src\/(?:sse\.ts|conversationSync\.ts|state\/workspace\.ts)$/, ['sessions', 'conversation']],

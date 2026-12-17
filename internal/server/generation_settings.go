@@ -129,22 +129,13 @@ func (a *App) generationCandidates(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	snapshot, err := a.modelSettingsSnapshot()
+	result, err := a.generationRosterState()
 	if err != nil {
 		settingsHTTPError(w, err, 500)
 		return
 	}
-	result := []generationOption{}
-	if snapshot.exists {
-		a.modelMu.RLock()
-		base, inventories := a.baseModels, maps.Clone(a.customInventories)
-		a.modelMu.RUnlock()
-		for _, kind := range []string{model.ImageOutput, model.VideoOutput, model.DecisionOutput} {
-			result = append(result, generationOptions(base, inventories, kind)...)
-		}
-	}
 	w.Header().Set("Cache-Control", "no-store")
-	jsonOut(w, result)
+	jsonOut(w, result.Options)
 }
 
 func (a *App) generationTargets(ctx context.Context) []model.GenerationTarget {

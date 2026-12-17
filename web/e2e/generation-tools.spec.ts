@@ -216,7 +216,7 @@ test('disabling a connection clears its specialized model choices and enabling i
     }
     await page.goto(`${vista.origin}/settings/models`)
     const specialized = page.locator('[data-generation-purpose]:not([data-generation-purpose="chat"])')
-    const selected = specialized.locator('.generation-legacy, .ui-select-selection-item:not(.ui-select-placeholder)')
+    const selected = specialized.locator('.ui-select-selection-item:not(.ui-select-placeholder)')
     await expect(selected).toHaveText(['Fixture Canvas', 'Fixture Clip', 'Fixture Judge'].map(name => `${account} · ${name}`))
     const toggle = page.getByRole('switch', { name: `Enable ${account}`, exact: true })
     await toggle.click()
@@ -225,7 +225,7 @@ test('disabling a connection clears its specialized model choices and enabling i
     await dialog.getByRole('button', { name: 'Disable provider connection', exact: true }).click()
     await expect(toggle).not.toBeChecked()
     await expect(selected).toHaveCount(0)
-    await expect(specialized.locator('.ui-select-placeholder')).toHaveText(['Choose a model', 'Choose a model', 'Choose a model'])
+    await expect(specialized.locator('.ui-select-placeholder')).toHaveText(['Not configured', 'Not configured', 'Not configured'])
     expect((await vista.api('/model-config')).generation).toEqual([])
     expect((await vista.api('/generation-models')).some((row: { connection: string }) => row.connection === connection)).toBe(false)
     await toggle.click()
@@ -368,7 +368,7 @@ test.describe('without an existing provider', () => {
       return route.continue()
     })
     page.on('request', request => {
-      if (new URL(request.url()).pathname === '/api/generation-models') rosterReads++
+      if (new URL(request.url()).pathname === '/api/generation-roster') rosterReads++
     })
     try {
       await page.goto(`${vista.origin}/settings/models`)
@@ -393,16 +393,42 @@ test.describe('without an existing provider', () => {
     } finally { failFirst(); finishRetry() }
   })
 
-  test('an unavailable saved purpose can still be managed without a connection', async ({ page, vista }) => {
+  test('waits for an eligible roster before clearing a saved purpose', { tag: '@responsive' }, async ({ page, vista }) => {
     const empty = await vista.api('/model-config')
     expect(empty.models).toEqual([])
-    await page.route('**/api/model-config', route => route.fulfill({ json: {
-      ...empty, generation: [{ kind: 'image', connection: 'previous-connection', model: 'saved-image' }],
-    } }))
+    const video = { kind: 'video', connection: 'video-connection', connectionName: 'Saved video gateway', model: 'saved-video', name: 'Saved video' }
+    let settings = { ...empty, generation: [
+      { kind: 'image', connection: 'previous-connection', model: 'saved-image' },
+      video,
+    ] }
+    let roster = { options: [video], pending: ['image'] }
+    const writes: unknown[] = []
+    await page.route('**/api/model-config', async route => {
+      const request = route.request()
+      if (request.method() === 'GET') return route.fulfill({ json: settings })
+      if (request.method() !== 'PATCH') return route.fulfill({ status: 405 })
+      const body = request.postDataJSON()
+      writes.push(body)
+      if (body.revision !== settings.settingsRevision) return route.fulfill({ status: 409, json: { error: 'settings_conflict' } })
+      const [epoch, revision] = String(settings.settingsRevision).split(':')
+      settings = { ...settings, generation: settings.generation.filter((row: { kind: string }) => row.kind !== body.generation.kind), settingsRevision: `${epoch}:${Number(revision) + 1}` }
+      return route.fulfill({ json: settings })
+    })
+    await page.route('**/api/generation-roster', route => route.fulfill({ json: roster }))
     await page.goto(`${vista.origin}/settings/models`)
     const image = page.locator('[data-generation-purpose="image"]')
-    await expect(image.locator('.generation-legacy')).toContainText('saved-image')
-    await expect(image.locator('.generation-legacy button')).toBeEnabled()
+    const videoRow = page.locator('[data-generation-purpose="video"]')
+    await expect(image.locator('.ui-select-placeholder')).toHaveText('Loading…')
+    await expect(image.locator('.generation-legacy')).toHaveCount(0)
+    await expect(videoRow.locator('.ui-select-selection-item')).toContainText('Saved video')
+    expect(writes).toEqual([])
+    roster = { options: [video], pending: [] }
+    await page.reload()
+    await expect.poll(() => writes.length).toBe(1)
+    expect(writes[0]).toMatchObject({ generation: { kind: 'image', model: '' }, revision: empty.settingsRevision })
+    await expect(image.locator('.ui-select-placeholder')).toHaveText('Not configured')
+    await expect(image.locator('.generation-legacy')).toHaveCount(0)
+    await expect(videoRow.locator('.ui-select-selection-item')).toContainText('Saved video')
     await expect(page.locator('.provider-empty-state')).toHaveCount(0)
   })
 

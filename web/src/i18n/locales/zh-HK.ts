@@ -570,11 +570,9 @@ export default { ...base, ...{
   "generationNeedConnection": "請先連接支持此用途的服務商。",
   "generationNoFirstFrame": "此連接不能使用會話裏的私有圖片作為首幀。",
   "generationNoCandidates": "已有連接中沒有可確認用於此用途的模型。",
-  "generationSavedUnavailable": "已保存：{model}（不在當前列表中）",
   "generationSettingsChanged": "設置已變化。請關閉並重新打開此表單。",
   "generationWorkflow": "導入 ComfyUI API 工作流",
   "generationWorkflowInvalid": "請選擇不超過 16 KiB 的 API 工作流 JSON 文件。",
-  "generationClear": "清除綁定",
   "generationVideoRunning": "正在生成視頻…",
   "generationFailed": "生成失敗；請查看執行詳情。",
   "generationOpenVideo": "打開視頻資源"

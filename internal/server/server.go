@@ -483,6 +483,7 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("/api/user-agent", a.userAgentSettings)
 	mux.HandleFunc("/api/model-config", a.modelSettings)
 	mux.HandleFunc("/api/generation-models", a.generationCandidates)
+	mux.HandleFunc("/api/generation-roster", a.generationRosterAPI)
 	mux.HandleFunc("/api/provider-config", a.providerSettings)
 	mux.HandleFunc("/api/provider-config/impact", a.providerRemovalImpact)
 	mux.HandleFunc("/api/provider-import", a.importProviders)
