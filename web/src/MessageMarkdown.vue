@@ -6,8 +6,11 @@ import { useWorkspace } from './composables/useWorkspace'
 import type { ReplyImageNames } from './composables/useReplyImageNames'
 import { useMessageFileRoute } from './composables/useMessageFileRoute'
 import { renderMarkdown } from './ui/markdown'
+import { parseHTMLReply } from './ui/htmlReply'
+import MessageHTML from './MessageHTML.vue'
 import './ui/messageFile.css'
-const props = defineProps<{ content: string; role: string; previewId?: string; sessionId?: string; imageNames?: ReplyImageNames }>()
+const props = defineProps<{ content: string; role: string; previewId?: string; sessionId?: string; imageNames?: ReplyImageNames; allowHtmlReply?: boolean; allowInteractiveReply?: boolean; streaming?: boolean }>()
+const html = computed(() => props.allowHtmlReply && props.role === 'assistant' ? parseHTMLReply(props.content) : undefined)
 const emit = defineEmits<{ failure: [error: unknown] }>()
 const { t } = useI18n()
 const { client } = useWorkspace()
@@ -59,7 +62,8 @@ watchPostEffect(() => {
 </script>
 
 <template>
-  <template v-if="rendered.failed"><small role="status">{{ t('messagePlainTextFallback') }}</small><div class="markdown message-plain-text" :data-quote-role="role">{{ content }}</div></template>
+  <MessageHTML v-if="html && sessionId" :body="html.body" :interactive="html.interactive && allowInteractiveReply" :session-id="sessionId" :streaming="streaming" />
+  <template v-else-if="rendered.failed"><small role="status">{{ t('messagePlainTextFallback') }}</small><div class="markdown message-plain-text" :data-quote-role="role">{{ content }}</div></template>
   <div v-else ref="body" class="markdown" :data-quote-role="role" @click="openMedia" v-html="rendered.html"></div>
 </template>
 

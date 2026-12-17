@@ -39,10 +39,10 @@ export const responsiveGrep = new RegExp([
 
 const groups: Record<string, string[]> = {
   navigation: ['layer-navigation', 'settings-navigation', 'modal-header', 'modal-motion', 'mobile-back', 'drawer-swipe', 'images', 'follow-up'],
-  conversation: ['service-drafts', 'resumable-uploads', 'generation-tools', 'background-process', 'compaction', 'composer-sizing', 'conversation-sync', 'detached', 'empty-reply', 'execution-flow', 'failure-analysis', 'follow-up', 'images', 'interjection', 'iteration', 'layout', 'main-outputs', 'message-math', 'message-revert', 'conversation-history-versions', 'model-diagnostics', 'model-retry', 'provider-output', 'question', 'quoted-reply', 'usage', 'worker-status'],
+  conversation: ['service-drafts', 'resumable-uploads', 'generation-tools', 'background-process', 'compaction', 'composer-sizing', 'conversation-sync', 'detached', 'empty-reply', 'execution-flow', 'failure-analysis', 'follow-up', 'images', 'interjection', 'iteration', 'layout', 'main-outputs', 'message-html', 'message-html-interaction', 'message-math', 'message-revert', 'conversation-history-versions', 'model-diagnostics', 'model-retry', 'provider-output', 'question', 'quoted-reply', 'usage', 'worker-status'],
   sessions: ['background-process', 'workspaces', 'branch-workspace', 'management-pagination', 'session-actions', 'agent-session-tools', 'session-batch', 'session-bulk', 'session-close', 'session-flow', 'session-manager', 'session-sidebar', 'session-reminders', 'session-scope', 'state-sync'],
   models: ['generation-tools', 'codex-login', 'model-catalog', 'model-names', 'model-visibility', 'onboarding', 'provider-errors', 'provider-import', 'provider-setup', 'selection-flow', 'selection-stats'],
-  personalization: ['conversation-history-versions', 'agent-settings', 'long-term-instructions', 'extension-import', 'settings-batch'],
+  personalization: ['conversation-history-versions', 'agent-settings', 'reply-html-preference', 'long-term-instructions', 'extension-import', 'settings-batch'],
   skills: ['skills-settings', 'extension-import', 'settings-batch'],
   mcp: ['mobile-host-settings', 'mcp-settings', 'extension-import', 'settings-batch'],
   search: ['search-settings'],
@@ -74,6 +74,7 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/composables\/useDrawerSwipe\.ts$/, ['sidebar', 'navigation']],
   [/^web\/src\/(?:android-host-state\.ts|Message(?:File(?:Preview)?|Images)\.vue|File(?:Pdf|Text)Preview\.vue|composables\/(?:useMessage(?:Image|File)Route|useReplyImageNames)\.ts|ui\/(?:(?:filePreview|fileTextMarkup|imageDownload|markdown)\.ts|messageFile\.(?:ts|css)))$/, ['navigation', 'conversation']],
   [/^web\/src\/ui\/markdownMath\.(?:ts|css)$/, ['conversation']],
+  [/^web\/(?:index\.html|src\/(?:Message(?:HTML|InteractiveFrame|Markdown|QuoteSelection)\.vue|ui\/html(?:Reply(?:\.ts|Frame\.js)|InteractiveFrame\.js)))$|^internal\/agent\/(?:context|run_scope)\.go$/, ['conversation']],
   [/^internal\/(?:server\/resource_storage|store\/(?:images|resource_storage)|resources\/(?:backend|check_lock|migration|reclaim|object_recovery))\.go$/, ['about', 'conversation']],
   [/^internal\/(?:schedule\/|(?:server|store)\/schedules\.go$)|^web\/src\/(?:Schedule(?:Settings|ClockInput|DateTimeInput)\.vue|state\/scheduleTiming\.ts|pages\/(?:Schedules|Settings)Page\.vue)$/, ['schedules']],
   [/^web\/src\/state\/clientRuntime\.ts$/, ['about']],
@@ -116,6 +117,7 @@ const consumers: [RegExp, string[]][] = [
   [/^internal\/provider\/(?:prompt_cache|cache_|bedrock_cache|codex_routing|request_state|catalog(?:_credentials|_resolve)?\.go$)|^internal\/modelcatalog\/|^internal\/server\/(?:model_settings|custom_models|local_models|model_directory|model_selection|model_credentials|provider_settings|provider_network|provider_removal|provider_import|processing_tiers|connection_statistics)/, ['models', 'conversation']],
   [/^web\/src\/(?:Provider|Model|DefaultModel|Reasoning|ConversationResponseOptions|ConnectionUsage)|^web\/src\/(?:state\/model|composables\/useProvider)|^internal\/(?:model|models|selection)\//, ['models', 'conversation']],
   [/^web\/src\/(?:AgentSettings|Delegation|BranchingSettings)|^internal\/(?:agentconfig)\//, ['personalization', 'conversation']],
+  [/^web\/src\/(?:pages\/SettingsPage\.vue|composables\/useProviderSettings\.ts)$|^internal\/server\/agent_settings\.go$/, ['personalization']],
   [/^web\/src\/(?:Skill)|^internal\/skill/, ['skills', 'conversation']],
   [/^web\/src\/MCP|^internal\/mcp/, ['mcp', 'conversation']],
   [/^web\/src\/(?:Search|WebPreview)|^internal\/web(?:search|fetch)/, ['search', 'conversation']],

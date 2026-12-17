@@ -1,8 +1,8 @@
 import { computed, onScopeDispose, reactive, ref, shallowRef, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ControlElement, JsonSchema7, UISchemaElement } from '@jsonforms/core'
-import { VistaAPIError } from '@vista/client'
-import type { VistaClient, createWorkspaceSync, AgentSettings, GenerationKind, ModelCatalog, ModelInfo, ModelSetting, ModelSettings, PromptCaching, ProviderSetup } from '@vista/client'
+import { pageVersionAtLeast, VistaAPIError } from '@vista/client'
+import type { VistaClient, createWorkspaceSync, AgentSettings, AgentSettingsSnapshot, AgentSettingsUpdate, AgentSettingsUpdateResult, GenerationKind, ModelCatalog, ModelInfo, ModelSetting, ModelSettings, PromptCaching, ProviderSetup } from '@vista/client'
 import { languages } from '../i18n/languages.ts'
 import { readLanguagePreference, setLanguagePreference, type LanguagePreference } from '../i18n'
 
@@ -22,7 +22,7 @@ type SettingsDependencies = {
   modelCatalog: Ref<ModelCatalog>
 }
 
-export function useProviderSettings({ client, error, stateSync, modelCatalog }: SettingsDependencies) {
+export function useProviderSettings({ client, error, stateSync, modelCatalog }: SettingsDependencies, personalizationActive: () => boolean) {
   const { t, locale } = useI18n({ useScope: 'global' })
   function api<T = unknown>(path: string, options?: RequestInit) { return client.request<T>(path, options) }
   const languagePreference = ref<LanguagePreference>(readLanguagePreference())
@@ -84,6 +84,8 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
   const maxDelegationDepth = ref(8)
   const automaticTitles = ref(true)
   const savedAutomaticTitles = ref(true)
+  const replyPreference = shallowRef<AgentSettingsSnapshot>()
+  const replyPreferenceError = ref('')
   const agentSettingsBusy = ref(false)
   const agentSettingsLoading = ref(false)
   const agentSettingsError = ref('')
@@ -113,14 +115,48 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
   }))
   watch([agentInstructions, delegationDepth, automaticTitles], () => { agentSettingsSaved.value = false }, { flush: 'sync' })
   let agentSettingsRevision = 0
-  onScopeDispose(() => { agentSettingsRevision++ })
+  const agentSettingsLifetime = new AbortController()
+  onScopeDispose(() => { agentSettingsRevision++; agentSettingsLifetime.abort() })
+  let agentSettingsRead: Promise<AgentSettings> | undefined
+  function readAgentSettings() {
+    const signal = AbortSignal.any([agentSettingsLifetime.signal, AbortSignal.timeout(10_000)])
+    return agentSettingsRead ??= api<AgentSettings>('/agent-settings', { signal }).finally(() => { agentSettingsRead = undefined })
+  }
+  function acceptReplyPreference({ htmlReplies, version }: Partial<AgentSettingsSnapshot>) {
+    if (typeof htmlReplies !== 'boolean' || typeof version !== 'string') return
+    const current = replyPreference.value?.version
+    if (current !== version && pageVersionAtLeast(current, version)) return
+    replyPreference.value = { htmlReplies, version }
+    replyPreferenceError.value = ''
+  }
+  watch(personalizationActive, (active, _, onCleanup) => {
+    if (!active) return
+    onCleanup(stateSync.subscribe(['agent-settings'], async (_, signal, point) => {
+      if (point.agentSettings) { acceptReplyPreference(point.agentSettings); return }
+      const target = `${point.epoch}:${point.revisions['agent-settings']}`
+      if (pageVersionAtLeast(replyPreference.value?.version, target)) return
+      // Initial loads share the existing GET. A missing push only recovers the
+      // reply preference, never the instructions or delegation editor drafts.
+      const pending = agentSettingsRead
+      try {
+        let saved = await readAgentSettings()
+        if (pending && !signal.aborted && saved.version && !pageVersionAtLeast(saved.version, target)) saved = await readAgentSettings()
+        if (!signal.aborted) acceptReplyPreference(saved)
+      } catch (e) {
+        if (signal.aborted) return
+        if (!pending) replyPreferenceError.value = String(e)
+        // Do not acknowledge a revision that was not recovered. Reuse the stream retry.
+        throw new Error('Could not recover the reply preference', { cause: e })
+      }
+    }))
+  }, { immediate: true })
   async function loadAgentSettings(onlyInstructions = false) {
     const revision = ++agentSettingsRevision
     agentSettingsLoading.value = true
     agentSettingsError.value = ''
     agentSettingsSaved.value = false
     try {
-      const result = await api<AgentSettings>('/agent-settings')
+      const result = await readAgentSettings()
       if (revision !== agentSettingsRevision) return
       agentInstructions.value = result.instructions
       agentInstructionsPath.value = result.instructionsPath
@@ -129,6 +165,7 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
       savedAgentInstructions.value = result.instructions
       agentSettingsResetKeys.instructions++
       if (!onlyInstructions) {
+        if (personalizationActive()) acceptReplyPreference(result)
         delegationDepth.value = result.delegationDepth
         savedDelegationDepth.value = result.delegationDepth
         maxDelegationDepth.value = result.maxDelegationDepth
@@ -141,23 +178,32 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
     } catch (e) { if (revision === agentSettingsRevision) agentSettingsError.value = String(e) }
     finally { if (revision === agentSettingsRevision) agentSettingsLoading.value = false }
   }
-  async function saveAgentSettings(field: AgentField) {
-    if (!canSaveAgentField(field)) return
+  async function saveAgentSettings(field: AgentField | 'htmlReplies', enabled?: boolean) {
     // Keep partial-update semantics: unchanged fields may have been edited elsewhere.
-    const input: Partial<Pick<AgentSettings, 'instructions' | 'delegationDepth' | 'automaticTitles'>> & { expectedSha256?: string } = {}
+    const input: AgentSettingsUpdate = {}
+    if (field === 'htmlReplies') {
+      if (agentSettingsLoading.value || agentSettingsBusy.value || !replyPreference.value || enabled === undefined || enabled === replyPreference.value.htmlReplies) return
+      input.htmlReplies = enabled
+    } else if (!canSaveAgentField(field)) return
     if (field === 'instructions' && agentInstructions.value !== savedAgentInstructions.value) { input.instructions = agentInstructions.value; input.expectedSha256 = agentInstructionsSHA256.value }
     if (field === 'delegationDepth' && delegationDepth.value !== savedDelegationDepth.value) input.delegationDepth = delegationDepth.value
     if (field === 'automaticTitles' && automaticTitles.value !== savedAutomaticTitles.value) input.automaticTitles = automaticTitles.value
     const revision = agentSettingsRevision
+    const replyEpoch = replyPreference.value?.version.split(':')[0]
     agentSettingsBusy.value = true
     agentSettingsError.value = ''
     agentSettingsSaved.value = false
     try {
-      const saved = await api<{ instructionsSha256?: string } | undefined>('/agent-settings', { method: 'PUT', body: JSON.stringify(input) })
+      const saved = await api<AgentSettingsUpdateResult>('/agent-settings', { method: 'PUT', body: JSON.stringify(input) })
       if (revision !== agentSettingsRevision) return
       if (input.instructions !== undefined) { savedAgentInstructions.value = input.instructions; agentInstructionsSHA256.value = saved!.instructionsSha256! }
       if (input.delegationDepth !== undefined) savedDelegationDepth.value = input.delegationDepth
       if (input.automaticTitles !== undefined) savedAutomaticTitles.value = input.automaticTitles
+      if (input.htmlReplies !== undefined) {
+        if (typeof saved?.htmlReplies !== 'boolean' || typeof saved.version !== 'string') throw new Error('Invalid agent settings acknowledgement')
+        const currentEpoch = replyPreference.value?.version.split(':')[0]
+        if (currentEpoch === replyEpoch || currentEpoch === saved.version.split(':')[0]) acceptReplyPreference(saved)
+      }
       agentSettingsResetKey.value++
       for (const key of ['instructions', 'delegationDepth', 'automaticTitles'] as const) if (input[key] !== undefined) agentSettingsResetKeys[key]++
       agentSettingsSaved.value = true
@@ -609,7 +655,7 @@ export function useProviderSettings({ client, error, stateSync, modelCatalog }: 
     agentSettingsDraft, agentSettingsSchema, agentSettingsResetKey,
     agentSettingsResetKeys, canSaveAgentField,
     agentSettingsBusy, agentSettingsLoading, agentSettingsError, agentSettingsSaved, agentInstructionsConflict,
-    loadAgentSettings, saveAgentSettings, modelDraft, modelFormOpen, chosenModels,
+    replyPreference, replyPreferenceError, loadAgentSettings, saveAgentSettings, modelDraft, modelFormOpen, chosenModels,
     acceptModelSettings,
     providerDraftVersion, providerConflict, manualModelIDs, canReuseHeader, editingProvider, providerOptions, canSaveProvider,
     providerChoice, providerChoiceSchema, providerChoiceUISchema,

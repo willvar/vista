@@ -6,17 +6,23 @@ import { useRouteLayer } from './routeLayers'
 export function useMessageFileRoute() {
   const route = useRoute()
   const layer = useRouteLayer('file-preview', to => to.name === 'session')
-  function openFile(event: MouseEvent, href: string) {
+  function resolveFileHref(href: string) {
     const session = route.params.id
-    if (route.name !== 'session' || typeof session !== 'string' || event.defaultPrevented || event.button ||
-      event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return false
+    if (route.name !== 'session' || typeof session !== 'string') return
     const conversation = new URL(scopedWorkspacePath(routeWorkspaceId(route.params), `/api/sessions/${encodeURIComponent(session)}/`), location.origin)
-    const key = filePreviewKey(href, conversation, location.href)
+    return filePreviewKey(href, conversation, location.href)
+  }
+  function openFileHref(href: string) {
+    const key = resolveFileHref(href)
     if (!key) return false
-    event.preventDefault()
-    event.stopPropagation()
     void layer.open(key)
     return true
   }
-  return { ...layer, openFile }
+  function openFile(event: MouseEvent, href: string) {
+    if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !openFileHref(href)) return false
+    event.preventDefault()
+    event.stopPropagation()
+    return true
+  }
+  return { ...layer, openFile, openFileHref, resolveFileHref }
 }

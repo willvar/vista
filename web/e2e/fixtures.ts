@@ -233,6 +233,13 @@ export const nativeFixture = {
       const lastUser = input.messages?.map(isUserInput).lastIndexOf(true) ?? -1
       const prompt = replyWithPrompt ? lastMessage?.role === 'tool' && lastMessage.tool_call_id === 'setup-question'
         ? lastMessage.content : input.messages?.[lastUser]?.content : 'Hi'
+      if (!titleRequest && replyWithPrompt && typeof prompt === 'string' && prompt.startsWith('Fixture HTML reply:')) {
+        const chunks: string[] = JSON.parse(prompt.slice('Fixture HTML reply:'.length))
+        response.write('data: ' + JSON.stringify({ choices: [{ delta: { content: chunks[0] }, finish_reason: null }] }) + '\n\n')
+        if (gate && streamBeforeGate) await gate
+        response.end('data: ' + JSON.stringify({ choices: [{ delta: { content: chunks[1] }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n')
+        return
+      }
       const currentMessages = input.messages?.slice(lastUser + 1) || []
       const runtimeEvents = currentMessages
         .filter(message => message.role === 'user' && String(message.content).startsWith('Runtime completion event.'))

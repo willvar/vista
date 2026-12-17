@@ -21,7 +21,7 @@ func prepareSessionContext(ctx context.Context, command workerproto.Command) (pr
 	}
 	ctx = replylanguage.WithDefault(ctx, command.ReplyLanguage)
 	command.Action = "compact" // Load existing context without appending an input.
-	return prepareContext(ctx, command, nil, 0, settings.DelegationDepth)
+	return prepareContext(ctx, command, nil, 0, settings.DelegationDepth, settings.HTMLReplies)
 }
 
 // EstimateSessionContext uses the same assembly path as a new main request.

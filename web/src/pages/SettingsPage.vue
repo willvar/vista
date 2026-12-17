@@ -174,7 +174,7 @@ const {
   agentSettingsDraft, agentSettingsSchema,
   agentSettingsResetKeys, canSaveAgentField,
   agentSettingsBusy, agentSettingsLoading, agentSettingsError, agentSettingsSaved, agentInstructionsConflict,
-  loadAgentSettings, saveAgentSettings, modelDraft, modelFormOpen, chosenModels,
+  replyPreference, replyPreferenceError, loadAgentSettings, saveAgentSettings, modelDraft, modelFormOpen, chosenModels,
   providerDraftVersion, providerConflict, manualModelIDs, canReuseHeader, editingProvider, providerOptions, canSaveProvider,
   providerChoice, providerChoiceSchema, providerChoiceUISchema,
   deploymentModelSelection, providerModelOptions, usesAPIKey, authenticationHeader,
@@ -183,7 +183,7 @@ const {
   updateSelectedModels, changeProvider,
   startProviderConnection, cancelModelForm, loadModelSettings, editProvider, providerGroups,
   saveProvider, clearCustomModels, setDefaultModel, setDefaultReasoning, enableProvider, changingProvider,
-} = useProviderSettings(workspace)
+} = useProviderSettings(workspace, () => route.name === 'settings-personalization')
 const disablingProvider = computed(() => providerChange.value?.action === 'disable')
 const providerChangeTitle = computed(() => t(disablingProvider.value ? 'disableProviderConnection' : 'disconnectProvider'))
 const providerReplacementLabel = computed(() => {
@@ -429,6 +429,17 @@ watch([() => route.name, () => route.query.session], () => {
             </div>
           </section>
           <BranchingSettings />
+          <section class="general-setting" aria-labelledby="html-replies-heading">
+            <v-alert v-if="replyPreferenceError" type="error" role="alert" :message="replyPreferenceError" />
+            <div class="agent-instructions-heading">
+              <h3 id="html-replies-heading">{{ t('htmlReplies') }}</h3>
+              <v-switch :checked="replyPreference?.htmlReplies" :disabled="!replyPreference || agentSettingsLoading || agentSettingsBusy"
+                aria-labelledby="html-replies-heading" aria-describedby="html-replies-hint html-replies-scope"
+                @update:checked="saveAgentSettings('htmlReplies', $event)" />
+            </div>
+            <p id="html-replies-hint">{{ t('htmlRepliesHint') }}</p>
+            <p id="html-replies-scope">{{ t('htmlRepliesScope') }}</p>
+          </section>
         </div>
         <div v-if="route.name === 'settings'" class="settings-content">
           <div v-if="settings.models.length" class="settings-toolbar"><p>{{ t('manageProvidersHint') }}</p></div>

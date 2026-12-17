@@ -6,7 +6,7 @@ import type { Locator, Page } from '@playwright/test'
 import { fillTextFixture } from './text-fixture'
 
 async function mockAgentSettings(page: Page, origin: string, section = 'general') {
-  const saved = { instructions: 'Keep responses concise.', instructionsPath: '/home/test/.config/vista/AGENTS.md', instructionsSha256: createHash('sha256').update('Keep responses concise.').digest('hex'), delegationDepth: 1, maxDelegationDepth: 8, automaticTitles: true }
+  const saved = { instructions: 'Keep responses concise.', instructionsPath: '/home/test/.config/vista/AGENTS.md', instructionsSha256: createHash('sha256').update('Keep responses concise.').digest('hex'), delegationDepth: 1, maxDelegationDepth: 8, automaticTitles: true, htmlReplies: false, version: 'mock-state:0' }
   const puts: { instructions?: string; expectedSha256?: string; delegationDepth?: number; automaticTitles?: boolean }[] = []
   const forbidden: string[] = []
   const unexpected: string[] = []

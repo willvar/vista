@@ -2,6 +2,8 @@
 <html data-vista-host="service">
   <head>
     <meta charset="utf-8">
+    <!-- Permit srcdoc, but not network navigations inside reply frames. -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'none'">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Vista</title>
     <link rel="icon" type="image/svg+xml" href="/src/brand/favicon.svg">

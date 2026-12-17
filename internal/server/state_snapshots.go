@@ -73,6 +73,13 @@ func (a *App) addStateSnapshots(ctx context.Context, host string, point *stateCh
 			point.ServerConfig = &config
 		}
 	}
+	if changed(agentSettingsTopic) {
+		version := point.Epoch + ":" + strconv.FormatUint(point.Revisions[agentSettingsTopic], 10)
+		// A concurrent commit belongs to a later checkpoint, not this revision.
+		if settings, current, err := a.readVersionedAgentSettings(); err == nil && current == version {
+			point.AgentSettings = &agentSettingsState{settings.HTMLReplies, version}
+		}
+	}
 	if changed("network") {
 		version := point.Epoch + ":" + strconv.FormatUint(point.Revisions["network"], 10)
 		if config, err := a.networkConfigSnapshot(version); err == nil {

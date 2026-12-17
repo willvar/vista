@@ -298,6 +298,50 @@ test('scheduled task snapshots reuse the last revision and recover on a new inst
   assert.deepEqual(sent[2], [])
 })
 
+test('HTML reply settings use scoped snapshots and discard them across gaps and reconnects', async t => {
+  const interests: StateTopic[][] = []
+  const f = fixture(async (_, topics) => { interests.push(topics) })
+  t.after(() => f.sync.stop())
+  const values: (boolean | undefined)[] = []
+  const close = f.sync.subscribe(['agent-settings'], async (_, __, point) => { values.push(point.agentSettings?.htmlReplies) })
+  f.sync.start(); await until(() => f.sinks.length === 1)
+  f.point({}, 'server-a', 0, { subscriptionId: 'first' })
+  await until(() => interests.length === 1 && values.length === 1)
+  assert.deepEqual(interests[0], ['agent-settings'])
+  f.point({ 'agent-settings': 1 }, 'server-a', 0, { agentSettings: { htmlReplies: true, version: 'server-a:1' } })
+  await until(() => values.length === 2)
+  f.point({ 'agent-settings': 1, skills: 1 })
+  await until(() => f.sync.snapshot()?.agentSettings?.htmlReplies === true)
+  f.point({ 'agent-settings': 3 })
+  await until(() => values.length === 3)
+  assert.deepEqual(values, [undefined, true, undefined])
+  f.point({ 'agent-settings': 4 }, 'server-a', 0, { agentSettings: { htmlReplies: false, version: 'server-a:4' } })
+  await until(() => values.length === 4)
+  f.sinks[0]!.close(); await until(() => f.sinks.length === 2)
+  f.point({}, 'server-b', 1, { subscriptionId: 'second' })
+  await until(() => interests.length === 2 && values.length === 5)
+  assert.deepEqual(values, [undefined, true, undefined, false, undefined])
+  close(); await until(() => interests.length === 3)
+  assert.deepEqual(interests[2], [])
+})
+
+test('HTML reply settings reject malformed values and mismatched revisions', async t => {
+  for (const agentSettings of [null, { version: 'server-a:1' }, { htmlReplies: 'false', version: 'server-a:1' }, { htmlReplies: false, version: 'server-a:0' }]) {
+    const f = fixture(); t.after(() => f.sync.stop())
+    const values: (boolean | undefined)[] = []
+    f.sync.subscribe(['agent-settings'], async (_, __, point) => { values.push(point.agentSettings?.htmlReplies) })
+    f.sync.start(); await until(() => f.sinks.length === 1)
+    f.point({ 'agent-settings': 1 }, 'server-a', 0, { agentSettings } as WorkspaceSnapshots)
+    await until(() => f.sinks.length === 2)
+    assert.ok(f.connections.some(value => value.error?.includes('Invalid agent settings snapshot')))
+    assert.deepEqual(values, [])
+    f.point({ 'agent-settings': 1 }, 'server-a', 1, { agentSettings: { htmlReplies: false, version: 'server-a:1' } })
+    await until(() => values.length === 1)
+    assert.deepEqual(values, [false])
+    f.sync.stop()
+  }
+})
+
 test('workspace registry updates are scoped and only reused at the same revision', async t => {
   const interests: string[][] = []
   const f = fixture(async (_, topics) => { interests.push(topics) })
@@ -327,9 +371,9 @@ test('the current SDK reconciles legacy registry revisions and interests', async
   const f = fixture(async (_, topics) => { interests.push(topics) })
   t.after(() => f.sync.stop())
   const seen: number[] = []
-  f.sync.subscribe(['workspaces'], async (_, __, ___, revisions) => { seen.push(revisions.workspaces) })
+  f.sync.subscribe(['workspaces', 'agent-settings'], async (_, __, ___, revisions) => { seen.push(revisions.workspaces) })
   f.sync.start(); await until(() => f.sinks.length === 1)
-  const revisions = Object.fromEntries(stateTopics.filter(topic => topic !== 'workspaces').map(topic => [topic, 0]))
+  const revisions = Object.fromEntries(stateTopics.filter(topic => topic !== 'workspaces' && topic !== 'agent-settings').map(topic => [topic, 0]))
   const write = (rev: number) => f.sinks[0]!.enqueue(encoder.encode(
     `event: state\ndata: ${JSON.stringify({ epoch: 'old', subscriptionId: 'legacy', revisions: { ...revisions, profiles: rev } })}\n\n`))
   write(5); await until(() => seen.length === 1 && interests.length === 1)

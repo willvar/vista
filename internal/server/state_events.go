@@ -38,7 +38,7 @@ const maxStateEventStreams = maxEventStreams
 const maxStateFrameBytes = 512 << 10
 const maxStateSnapshotBytes = maxStateFrameBytes - len("event: state\ndata: \n\n")
 
-var stateTopics = []string{"sessions", "status", "activity", "models", "catalog", "provider-login", "mcp", "storage", "diagnostics", "statistics", "connection-statistics", "skills", "server-config", "network", "workspaces", legacyWorkspaceTopic, "drafts", "schedules"}
+var stateTopics = []string{"sessions", "status", "activity", "models", "catalog", "provider-login", "mcp", "storage", "diagnostics", "statistics", "connection-statistics", "skills", "server-config", "network", "workspaces", legacyWorkspaceTopic, "drafts", "schedules", agentSettingsTopic}
 
 type stateSessionWindow struct {
 	store.SessionPage
@@ -64,6 +64,7 @@ type stateCheckpoint struct {
 	Storage        *resourceStorageStatus     `json:"storage,omitempty"`
 	Diagnostics    *diagnosticChanges         `json:"diagnostics,omitempty"`
 	ServerConfig   *serverConfigState         `json:"serverConfig,omitempty"`
+	AgentSettings  *agentSettingsState        `json:"agentSettings,omitempty"`
 }
 
 func (a *App) stateUpdate(ctx context.Context, host string, previous stateCheckpoint) (stateCheckpoint, error) {

@@ -18,6 +18,7 @@ const MaxDelegationDepth = 8
 type Settings struct {
 	DelegationDepth int  `json:"delegationDepth"`
 	AutomaticTitles bool `json:"automaticTitles"`
+	HTMLReplies     bool `json:"htmlReplies"`
 }
 
 func ValidateDelegationDepth(depth int) error {
@@ -43,6 +44,7 @@ func decodeSettings(data []byte, exists bool) (Settings, error) {
 	var input struct {
 		DelegationDepth *int            `json:"delegationDepth"`
 		AutomaticTitles json.RawMessage `json:"automaticTitles"`
+		HTMLReplies     json.RawMessage `json:"htmlReplies"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -63,6 +65,13 @@ func decodeSettings(data []byte, exists bool) (Settings, error) {
 		}
 		settings.AutomaticTitles = *enabled
 	}
+	if len(input.HTMLReplies) > 0 {
+		var enabled *bool
+		if err := json.Unmarshal(input.HTMLReplies, &enabled); err != nil || enabled == nil {
+			return Settings{}, errors.New("htmlReplies must be a boolean")
+		}
+		settings.HTMLReplies = *enabled
+	}
 	if err := ValidateDelegationDepth(settings.DelegationDepth); err != nil {
 		return Settings{}, err
 	}
@@ -81,9 +90,9 @@ func WriteSettings(dir string, settings Settings) error {
 }
 
 // UpdateSettings applies only supplied fields under the shared configuration lock.
-// An omitted automaticTitles field stays omitted rather than becoming explicit.
-func UpdateSettings(dir string, delegationDepth *int, automaticTitles *bool) error {
-	if delegationDepth == nil && automaticTitles == nil {
+// Omitted optional fields stay omitted rather than becoming explicit.
+func UpdateSettings(dir string, delegationDepth *int, automaticTitles, htmlReplies *bool) error {
+	if delegationDepth == nil && automaticTitles == nil && htmlReplies == nil {
 		return nil
 	}
 	if delegationDepth != nil {
@@ -98,6 +107,7 @@ func UpdateSettings(dir string, delegationDepth *int, automaticTitles *bool) err
 		var saved struct {
 			DelegationDepth int   `json:"delegationDepth"`
 			AutomaticTitles *bool `json:"automaticTitles,omitempty"`
+			HTMLReplies     *bool `json:"htmlReplies,omitempty"`
 		}
 		saved.DelegationDepth = DefaultDelegationDepth
 		if exists {
@@ -110,6 +120,9 @@ func UpdateSettings(dir string, delegationDepth *int, automaticTitles *bool) err
 		}
 		if automaticTitles != nil {
 			saved.AutomaticTitles = automaticTitles
+		}
+		if htmlReplies != nil {
+			saved.HTMLReplies = htmlReplies
 		}
 		return json.Marshal(saved)
 	})

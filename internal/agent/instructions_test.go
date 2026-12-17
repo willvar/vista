@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"vista/internal/agentconfig"
+	"vista/internal/appdirs"
 	modelcfg "vista/internal/model"
 	"vista/internal/workerproto"
 )
@@ -68,7 +69,36 @@ func TestGlobalInstructionsApplyOnNextRun(t *testing.T) {
 	if len(seen) != 2 || strings.Contains(seen[0], "Reply in Chinese.") || !strings.Contains(seen[1], "User's global instructions:\nReply in Chinese.") {
 		t.Fatalf("instructions were not applied on the next run: %+v", seen)
 	}
-	for _, prompt := range seen {
+	settings, err := agentconfig.ReadSettings(configDir)
+	if err != nil || settings.HTMLReplies {
+		t.Fatalf("HTML replies must default to off: %v, %v", settings, err)
+	}
+	settings.HTMLReplies = true
+	if err := agentconfig.WriteSettings(configDir, settings); err != nil {
+		t.Fatal(err)
+	}
+	runOnce()
+	settings.HTMLReplies = false
+	if err := agentconfig.WriteSettings(configDir, settings); err != nil {
+		t.Fatal(err)
+	}
+	runOnce()
+	if len(seen) != 4 {
+		t.Fatalf("model calls: %d", len(seen))
+	}
+	for i, prompt := range seen {
+		if enabled := strings.Contains(prompt, "<!--vista:html--> and then write a static HTML fragment"); enabled != (i == 2) {
+			t.Fatalf("unexpected HTML instruction in call %d: enabled=%v", i+1, enabled)
+		}
+		if i == 2 && (!strings.Contains(prompt, "width media queries") || !strings.Contains(prompt, "<!--vista:html-interactive-->") ||
+			!strings.Contains(prompt, "do not set a fixed width or max-width on the outer wrapper") ||
+			!strings.Contains(prompt, "Do not create or publish a separate HTML file unless the user explicitly asks") ||
+			!strings.Contains(prompt, "Do not use this format for progress, tool arguments, structured questions or their options.")) {
+			t.Fatal("enabled prompt did not scope responsive HTML to user-facing replies")
+		}
+		if i != 2 && (!strings.Contains(prompt, "Use Markdown for your final user-facing reply") || strings.Contains(prompt, "<!--vista:html-interactive-->")) {
+			t.Fatal("disabled prompt did not request Markdown")
+		}
 		for _, rule := range []string{
 			"For Git edits, default to a task-owned worktree and branch even for one agent.",
 			"Read-only work needs none.",
@@ -82,5 +112,32 @@ func TestGlobalInstructionsApplyOnNextRun(t *testing.T) {
 		if strings.Contains(prompt, "Obsolete state-directory instructions.") {
 			t.Fatal("instructions were loaded from the state directory")
 		}
+	}
+}
+
+func TestRunScopePreservesHTMLReplyPreference(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "vista")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := appdirs.WithConfigDir(context.Background(), dir)
+	settings := agentconfig.Settings{DelegationDepth: agentconfig.DefaultDelegationDepth, AutomaticTitles: true, HTMLReplies: true}
+	if err := agentconfig.WriteSettings(dir, settings); err != nil {
+		t.Fatal(err)
+	}
+	started, err := newRunScope(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.HTMLReplies = false
+	if err := agentconfig.WriteSettings(dir, settings); err != nil {
+		t.Fatal(err)
+	}
+	next, err := newRunScope(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !started.htmlReplies || next.htmlReplies {
+		t.Fatalf("format changed in a started execution or was not applied to the next: started=%v, next=%v", started.htmlReplies, next.htmlReplies)
 	}
 }

@@ -377,7 +377,7 @@ export function useConversationScroll(options: {
       .find(item => item.dataset.timelineKey === from.key)
     // Restore against the row's actual position in the flow.
     const offset = row ? viewport.scrollTop + row.getBoundingClientRect().top - viewport.getBoundingClientRect().top + from.within : offsetFor(from)
-    if (Math.abs(viewport.scrollTop - offset) > 1) viewport.scrollTop = offset
+    if (Math.abs(viewport.scrollTop - offset) > 1) scrollToOffset(offset)
   }
   function prepareDestination(offset: number, key?: string) {
     const from = readingAnchor ?? anchorAt(element.value?.scrollTop || 0)
@@ -482,8 +482,7 @@ export function useConversationScroll(options: {
     readRevision, measurementRevision,
     () => demand.value.map(item => { const row = rows.value[item.index]; return !row || (options.rowReady?.(row) ?? true) }).join(),
     () => viewport.value.map(item => `${item.key}/${item.start}/${item.size}`).join('|')], updatePreparation, { flush: 'post' })
-  // Focus navigation and text selection can scroll without taking input
-  // ownership. Button visibility follows the DOM position, not follow intent.
+  // Button visibility follows the DOM position, not follow intent.
   function updatePosition() {
     const viewport = element.value
     scrollOffset.value = viewport?.scrollTop || 0
@@ -712,9 +711,19 @@ export function useConversationScroll(options: {
       if (index !== undefined && index > 0) bound(first, available.value[Math.max(0, index - count)])
     })().finally(() => { if (current === generation) olderWindow = undefined })
   }
-  function onScroll() {
+  function onScroll(event?: Event) {
+    const previousOffset = scrollOffset.value
     updatePosition()
-    const offset = element.value?.scrollTop || 0
+    const offset = scrollOffset.value
+    const ownCorrection = !input && offset === compensatedOffset
+    compensatedOffset = undefined
+    // A reply frame can scroll the list natively without a host wheel or
+    // touch event. Detect movement at the follow boundary, not a growing
+    // scroll range under an unchanged offset or a clamp to the new end.
+    if (event?.isTrusted && !input && !ownCorrection && !paused.value && !loading.value && !jumpPhase.value
+      && (following.value ? offset < previousOffset && !atEnd.value : offset > previousOffset && atEnd.value)) {
+      navigate(Math.sign(offset - previousOffset))
+    }
     if (input && offset !== inputOffset) {
       const now = performance.now(), distance = Math.abs(offset - inputOffset)
       const height = Math.max(1, viewportHeight.value), elapsed = now - lastMovementAt
@@ -726,8 +735,6 @@ export function useConversationScroll(options: {
       inputAtEnd = atEnd.value || offset > inputOffset && offset >= inputEnd - 3
       inputOffset = offset
     }
-    const ownCorrection = !input && offset === compensatedOffset
-    compensatedOffset = undefined
     if (!ownCorrection) rememberPosition()
     if (input) scheduleIdle()
     maybeEarlier()

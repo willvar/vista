@@ -244,7 +244,7 @@ func TestQuestionHistoryPairsAnswersAcrossRestartCompactionAndFollowingRuns(t *t
 				t.Fatal(err)
 			}
 			command.Action, command.RunID, command.MessageSequence, command.Prompt, command.QuestionCallID = "", "revised", user.Sequence, user.Content, user.QuestionCallID
-			prepared, err = prepareContext(ctx, command, nil, 0, 0)
+			prepared, err = prepareContext(ctx, command, nil, 0, 0, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -297,7 +297,7 @@ func TestQuestionHistorySupersededOrInterruptedRemainsPaired(t *testing.T) {
 				t.Fatal(err)
 			}
 			command.RunID, command.MessageSequence, command.Prompt = "next", user.Sequence, user.Content
-			prepared, err := prepareContext(ctx, command, nil, 0, 0)
+			prepared, err := prepareContext(ctx, command, nil, 0, 0, false)
 			if err != nil {
 				t.Fatal(err)
 			}

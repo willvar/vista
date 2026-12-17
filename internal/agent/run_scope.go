@@ -19,6 +19,7 @@ type runScope struct {
 	modelTurns atomic.Int32
 	// Read once at the root run's start and shared unchanged by all descendants.
 	delegationDepth int
+	htmlReplies     bool
 	// A separate flag preserves the difference between an explicit zero and an
 	// uninitialized runScope used by tests or internal callers.
 	delegationDepthSet bool
@@ -44,5 +45,5 @@ func newRunScope(ctx context.Context, delegations *delegationRegistry) (*runScop
 	if delegations == nil {
 		delegations = newDelegationRegistry()
 	}
-	return &runScope{events: newRuntimeMailbox(), delegationDepth: settings.DelegationDepth, delegationDepthSet: true, delegations: delegations}, nil
+	return &runScope{events: newRuntimeMailbox(), delegationDepth: settings.DelegationDepth, delegationDepthSet: true, htmlReplies: settings.HTMLReplies, delegations: delegations}, nil
 }

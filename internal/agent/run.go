@@ -154,7 +154,7 @@ func run(ctx context.Context, command workerproto.Command, emit func(workerproto
 	toolCtx, cancelTools := context.WithCancel(ctx)
 	var toolWork sync.WaitGroup
 	defer func() { cancelTools(); toolWork.Wait() }()
-	prepared, err := prepareContext(ctx, command, emit, depth, scope.delegationLimit())
+	prepared, err := prepareContext(ctx, command, emit, depth, scope.delegationLimit(), scope.htmlReplies)
 	if err != nil {
 		return "", err
 	}

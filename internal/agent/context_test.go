@@ -83,7 +83,7 @@ func TestPreparedContextRetainsTaskInstructionsHistoryAndToolOrder(t *testing.T)
 			}
 			prepared, err := prepareContext(ctx, command, func(event workerproto.Result) error {
 				return fmt.Errorf("cached history unexpectedly emitted %s", event.Kind)
-			}, tc.depth, 2)
+			}, tc.depth, 2, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -167,7 +167,7 @@ func TestPreparedContextDoesNotInheritEarlierRunChecklist(t *testing.T) {
 			if _, _, err := db.BeginRun(ctx, "s", "new", "new-user", "New task"); err != nil {
 				t.Fatal(err)
 			}
-			prepared, err := prepareContext(ctx, workerproto.Command{SessionID: "s", RunID: "new", Prompt: "New task"}, func(workerproto.Result) error { return nil }, 0, 0)
+			prepared, err := prepareContext(ctx, workerproto.Command{SessionID: "s", RunID: "new", Prompt: "New task"}, func(workerproto.Result) error { return nil }, 0, 0, false)
 			if err != nil {
 				t.Fatal(err)
 			}

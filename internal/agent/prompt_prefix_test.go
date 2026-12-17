@@ -146,7 +146,7 @@ func TestPromptPrefixLedgerRestoresAcrossRunsAndCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := workerproto.Command{SessionID: "session", RunID: "first-run", MessageSequence: user.Sequence, Prompt: "first", Model: model}
-	prepared, err := prepareContext(ctx, command, nil, 0, 0)
+	prepared, err := prepareContext(ctx, command, nil, 0, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestPromptPrefixLedgerRestoresAcrossRunsAndCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	command.RunID, command.MessageSequence, command.Prompt = "second-run", user.Sequence, "second"
-	prepared, err = prepareContext(ctx, command, nil, 0, 0)
+	prepared, err = prepareContext(ctx, command, nil, 0, 0, false)
 	if err != nil || prepared.messages[0].Content != base || len(prepared.prefix) != 0 {
 		t.Fatalf("baseline replay: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestPromptPrefixLedgerRestoresAcrossRunsAndCheckpoint(t *testing.T) {
 	if err := agentconfig.Write(config, "changed policy"); err != nil {
 		t.Fatal(err)
 	}
-	prepared, err = prepareContext(ctx, command, nil, 0, 0)
+	prepared, err = prepareContext(ctx, command, nil, 0, 0, false)
 	if err != nil || prepared.messages[0].Content != base || len(prepared.prefix) != 2 {
 		t.Fatalf("rule update replay: %v", err)
 	}

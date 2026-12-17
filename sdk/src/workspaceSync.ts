@@ -1,8 +1,8 @@
 import { streamSSE } from './sse.js'
 import type { VistaClient } from './vista.js'
-import type { ServerStatus, SessionListSnapshot, SessionWindowInterest, SessionWindowSnapshot, ModelCatalog, ModelDiagnosticSummary, NetworkConfiguration, OMPCatalogInfo, LoginUpdate, MCPState, ResourceStorageStatus, ScheduleSnapshot, ServerConfig, WorkspaceEntry } from './types.js'
+import type { AgentSettingsSnapshot, ServerStatus, SessionListSnapshot, SessionWindowInterest, SessionWindowSnapshot, ModelCatalog, ModelDiagnosticSummary, NetworkConfiguration, OMPCatalogInfo, LoginUpdate, MCPState, ResourceStorageStatus, ScheduleSnapshot, ServerConfig, WorkspaceEntry } from './types.js'
 
-export const stateTopics = ['sessions', 'status', 'models', 'catalog', 'provider-login', 'mcp', 'storage', 'diagnostics', 'statistics', 'skills', 'connection-statistics', 'server-config', 'network', 'workspaces', 'drafts', 'schedules'] as const
+export const stateTopics = ['sessions', 'status', 'models', 'catalog', 'provider-login', 'mcp', 'storage', 'diagnostics', 'statistics', 'skills', 'connection-statistics', 'server-config', 'network', 'workspaces', 'drafts', 'schedules', 'agent-settings'] as const
 export type StateTopic = typeof stateTopics[number]
 export type StateConnection = { phase: 'connecting' | 'ready' | 'error' | 'stopped'; error?: string }
 export type WorkspaceSnapshots = {
@@ -12,6 +12,7 @@ export type WorkspaceSnapshots = {
   providerLogins?: LoginUpdate[]; mcp?: MCPState; storage?: ResourceStorageStatus
   network?: NetworkConfiguration
   serverConfig?: ServerConfig
+  agentSettings?: AgentSettingsSnapshot
   schedules?: ScheduleSnapshot
   workspaces?: WorkspaceEntry[]
   diagnostics?: { after: number; through: number; records: ModelDiagnosticSummary[] }
@@ -23,7 +24,7 @@ type Listener = {
   active: boolean; lifetime: AbortController; seen: Partial<Record<StateTopic, number>>; epoch: string; attempt: number; pending?: Promise<void>
 }
 const snapshotKeys = { sessions: 'sessions', status: 'status', models: 'models', catalog: 'catalog',
-  'provider-login': 'providerLogins', mcp: 'mcp', storage: 'storage', diagnostics: 'diagnostics', statistics: undefined, skills: undefined, 'connection-statistics': undefined, 'server-config': 'serverConfig', network: 'network', workspaces: 'workspaces', drafts: undefined, schedules: 'schedules' } as const
+  'provider-login': 'providerLogins', mcp: 'mcp', storage: 'storage', diagnostics: 'diagnostics', statistics: undefined, skills: undefined, 'connection-statistics': undefined, 'server-config': 'serverConfig', network: 'network', workspaces: 'workspaces', drafts: undefined, schedules: 'schedules', 'agent-settings': 'agentSettings' } as const
 type Options = {
   client: Pick<VistaClient, 'openWorkspaceEvents' | 'request'>
   status: (status: StateConnection) => void
@@ -89,13 +90,14 @@ export function createWorkspaceSync(options: Options) {
     latest = undefined
     let subscriptionId = '', sentInterests = '', updatingInterests = false
     let workspaceInterest = 'workspaces'
+    let supportsAgentSettings = false
     let subscriptionSignal: AbortSignal | undefined
     const updateInterests = async () => {
       if (!subscriptionId || !subscriptionSignal || subscriptionSignal.aborted || updatingInterests || !current()) return
       updatingInterests = true
       try {
         while (current()) {
-          const topics = [...new Set([...listeners].flatMap(listener => listener.topics.map(topic => topic === 'workspaces' ? workspaceInterest : topic)))].sort()
+          const topics = [...new Set([...listeners].flatMap(listener => listener.topics.map(topic => topic === 'workspaces' ? workspaceInterest : topic)))].filter(topic => topic !== 'agent-settings' || supportsAgentSettings).sort()
           const window = sessionWindow
           const key = JSON.stringify([topics, window])
           if (key === sentInterests) break
@@ -136,6 +138,9 @@ export function createWorkspaceSync(options: Options) {
           point.revisions.workspaces = legacy
           workspaceInterest = 'profiles'
         }
+        // Older servers can still serve all pre-existing topics.
+        supportsAgentSettings = point.revisions?.['agent-settings'] !== undefined
+        if (point.revisions && !supportsAgentSettings) point.revisions['agent-settings'] = 0
         if (!point.epoch || !point.revisions || stateTopics.some(topic => !Number.isSafeInteger(point.revisions[topic]) || point.revisions[topic]! < 0)) throw new Error('Invalid state checkpoint')
         if (point.subscriptionId && point.subscriptionId !== subscriptionId) {
           subscriptionId = point.subscriptionId; subscriptionSignal = signal; sentInterests = ''; interestsChanged?.()
@@ -164,6 +169,8 @@ export function createWorkspaceSync(options: Options) {
           || typeof point.serverConfig.version !== 'string' || !point.serverConfig.schema || !point.serverConfig.config
           || !Number.isSafeInteger(point.serverConfig.config.port) || point.serverConfig.config.port < 1 || point.serverConfig.config.port > 65535
           || !Number.isSafeInteger(point.serverConfig.runningPort) || !['file', 'default'].includes(point.serverConfig.source))) throw new Error('Invalid server configuration snapshot')
+        if (point.agentSettings !== undefined && (!supportsAgentSettings || typeof point.agentSettings?.htmlReplies !== 'boolean'
+          || point.agentSettings.version !== `${point.epoch}:${point.revisions['agent-settings']}`)) throw new Error('Invalid agent settings snapshot')
         if (point.network !== undefined && (!point.network || typeof point.network.revision !== 'string' || typeof point.network.version !== 'string' || !point.network.config || !Array.isArray(point.network.config.profiles))) throw new Error('Invalid network configuration snapshot')
         if (point.workspaces !== undefined && (!Array.isArray(point.workspaces) || point.workspaces[0]?.id !== 'default'
           || point.workspaces.some(space => !space || typeof space.id !== 'string' || typeof space.name !== 'string'

@@ -46,7 +46,7 @@ func TestRunChecklistIsContextDataNotAnInstructionBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := workerproto.Command{SessionID: "session", RunID: "run", MessageSequence: user.Sequence, Prompt: "task", Model: modelcfg.Model{Provider: "openai-responses", ID: "fixture"}}
-	prepared, err := prepareContext(ctx, command, nil, 0, 0)
+	prepared, err := prepareContext(ctx, command, nil, 0, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}

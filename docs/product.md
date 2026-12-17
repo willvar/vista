@@ -50,6 +50,9 @@ Workspaces have separate conversations, model connections, proxy preferences, sk
 - Connected providers are listed A–Z by the name on each card, using the same case-insensitive Pinyin order as conversation titles. Renaming a connection updates its position without changing the default model.
 - The first sent message creates a conversation and Worker. Open conversations have resident Workers, subject to admission and health checks. Navigating away or closing the browser leaves work running. Closing a conversation from the sidebar or Manage sessions closes all its branches, stops their managed work, and keeps their history. Confirmed deletion removes the entire conversation, including all branches and their history.
 - On touch-first devices, Enter inserts a new line; tap Send or use Ctrl/Cmd + Enter with a keyboard to send. Message actions such as Copy are always visible on touch-first devices. On desktop, Enter sends and Shift + Enter inserts a new line.
+- In **Settings → Personalization**, enable **Rich reply formatting** at the bottom to ask the model to format ordinary replies with HTML and responsive diagrams. It is off by default, and Markdown still supports images, tables and equations. Changes apply to new executions; saved replies and structured questions are unchanged.
+- A completed interactive HTML reply can run controls or animation in the conversation without downloading a web page. Use the controls in the reply directly. Select text and confirm the quote in Vista; the quote preserves the text, not the chart state. Interactive replies do not offer whole-reply copy or a manual text-view toggle. Ordinary HTML stays non-executable. On hosts without the preview, the text remains available.
+- HTML replies follow the Vista theme and grow with the content. Links stay where they are written. Like in Markdown, ordinary external links open in a separate tab and a normal click on a conversation attachment opens its preview, without navigating away from the reply. For ordinary HTML, use **Read as text** to select an excerpt for a follow-up. Copying an ordinary HTML reply copies its text with captions instead of graphics; copying Markdown still copies its source. Native shells without the HTML preview show the text directly.
 - Messages and replies render LaTeX math. Use `\( … \)` or `$…$` within a line, or put `\[ … \]` or `$$ … $$` on separate lines for a displayed equation. Scroll wide equations horizontally. Code spans and code blocks keep the original syntax. The message’s Copy action copies the Markdown source, not the rendered equation.
 - A plain click on a conversation link in Vista content opens the conversation in the current tab when it points to the same service. Browser Back restores the previous conversation and its draft. External links and explicit new-tab actions are unchanged.
 - When viewing a closed conversation without reopening it, the composer is hidden. Reopening brings back the saved draft.
@@ -149,7 +152,7 @@ The configuration root has three fixed user configuration filenames: the main `c
 | --- | --- | --- |
 | `server` | Saved listening port, separate from the running listener | `server.json` |
 | `capacity` | Memory budgets and active conversation limits | `capacity.json` |
-| `agent` | Delegation depth and automatic conversation titles | `agent-settings.json` |
+| `agent` | Delegation depth, automatic conversation titles, and HTML reply preference | `agent-settings.json` |
 | `search` | Search/page-reading services, order and output preview limits | `search.json` |
 | `userAgent` | HTTP client identity settings | `user-agent.json` |
 | `models` | Model connections and model settings | `models.json` |
