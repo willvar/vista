@@ -57,7 +57,7 @@ const { synchronization, snapshotReady, openingSessionId, viewRevision, resynchr
   contextUsage, inspectContextUsage, canCompact, compactSession, compacting, compactionResult, compaction, manualCompacting, compactionRequestPending,
   modelByRun,
   hasOlder, hasNewer, lastEvent, loadOlder, openingRuns, readOutputIndexes, readDisplayOutput, releaseDisplayOutput, modelOutputLoading, modelOutputFailure,
-  fullMessageText, resultsForMessage, resultsForTrace, traceSegment, trailingTrace, runReplyTurns, runActivityAnchor, firstRunSequence, setFollowLatest } = workspace.conversation
+  fullMessageText, fullReplyBodies, resultsForMessage, resultsForTrace, traceSegment, trailingTrace, runReplyTurns, runActivityAnchor, firstRunSequence, setFollowLatest } = workspace.conversation
 const shareBusy = ref(false)
 const shareError = ref<AndroidShare>()
 const sharePrompt = computed(() => !!androidShare.value && (route.name !== 'home' || shareError.value === androidShare.value))
@@ -329,9 +329,9 @@ function canCopyReply(message: ConversationItem, parts?: readonly Message[]) {
   const isInteractive = (part: Message) => part.role === 'assistant' && !part.contextSummary && !part.failure && parseHTMLReply(part.content)?.interactive
   return !isInteractive(message) && !parts?.some(isInteractive)
 }
-function footerCopy(message: ConversationItem, parts?: readonly Message[]) {
+function footerCopy(message: ConversationItem) {
   const assistant = message.role === 'assistant' && !message.contextSummary && !message.failure
-  if (parts?.length) return () => Promise.all(parts.map(fullMessageText)).then(text => text.map(htmlReplyText).join('\n\n'))
+  if (assistant && message.runId && !message.questionCallId) return () => fullReplyBodies(message).then(text => text.map(htmlReplyText).join('\n\n'))
   if (message.mainOutput || needsFullMessageText(message)) return () => fullMessageText(message).then(text => assistant ? htmlReplyText(text) : text)
   if (assistant && htmlReplyBody(message.content) !== undefined) return async () => htmlReplyText(message.content)
 }
@@ -621,7 +621,7 @@ onUnmounted(() => {
           <template v-if="!row.message.progress && row.replyParts?.length !== 0" #footer><div class="reply-footer">
   <MessageBranchSwitch v-if="row.message.role === 'user' && branchNavigation.get(row.message.id)"
     :navigation="branchNavigation.get(row.message.id)!" :busy="branchSwitchBusy" @select="switchBranch" />
-  <MessageActions v-if="canCopyReply(row.message, row.replyParts)" :allow-mutation="row.message.role === 'user'" :mutation-disabled="busy || !selected.open" @edit="beginEditMessage(row.message)" @withdraw="requestWithdrawal(row.message)" :text="row.message.content" :full-text="footerCopy(row.message, row.replyParts)" /><MessageUsage v-if="row.message.role === 'assistant'" :results="row.replyParts?.flatMap(resultsForMessage) ?? resultsForMessage(row.message)" :model-name="runModelName(row.message)" :run-duration-ms="row.message.runDurationMs" /></div></template></Bubble></article>
+  <MessageActions v-if="canCopyReply(row.message, row.replyParts)" :allow-mutation="row.message.role === 'user'" :mutation-disabled="busy || !selected.open" @edit="beginEditMessage(row.message)" @withdraw="requestWithdrawal(row.message)" :text="row.message.content" :full-text="footerCopy(row.message)" /><MessageUsage v-if="row.message.role === 'assistant'" :results="row.replyParts?.flatMap(resultsForMessage) ?? resultsForMessage(row.message)" :model-name="runModelName(row.message)" :run-duration-ms="row.message.runDurationMs" /></div></template></Bubble></article>
           </TimelineItem></div>
 
         </div>

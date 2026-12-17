@@ -6,7 +6,6 @@ import { Button } from './ui'
 import Bubble from './ui/Bubble.vue'
 import { useWorkspace } from './composables/useWorkspace'
 import { useFullOutput } from './composables/useFullOutput'
-import MessageActions from './MessageActions.vue'
 import MessageMarkdown from './MessageMarkdown.vue'
 
 const props = defineProps<{
@@ -33,7 +32,6 @@ const text = computed(() => props.complete ? props.body : output.value?.content)
         <small v-else-if="!failure" class="report-loading" role="status">{{ t('outputLoading') }}</small>
         <div v-if="failure" class="report-error"><small role="alert">{{ t('outputLoadFailed') }}</small><Button @click="retry">{{ t('retry') }}</Button></div>
       </template>
-      <template v-if="text !== undefined" #footer><div class="reply-footer"><MessageActions :text="text" /></div></template>
     </Bubble>
   </article>
 </template>

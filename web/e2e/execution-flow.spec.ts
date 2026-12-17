@@ -2603,7 +2603,10 @@ test('task controls stay with running work without displaying agent roles @respo
     await expect(stop).toHaveAccessibleName(/Stop task · Inspect the shared source folder/)
     await expect(row.locator('.trace-agent-role')).toHaveCount(0)
     await expect(row.locator('.trace-agent-purpose')).toHaveCount(0)
-    if (id === 'grandchild-a') await expect(row.locator('.trace-agent-error')).toHaveText(`Independent result from ${id}.`)
+    if (id === 'grandchild-a') {
+      await expect(row.locator('.tabler-icon-circle-x')).toHaveCount(1)
+      await expect(row.locator('.trace-agent-error, .tool-output-error')).toHaveCount(0)
+    }
     await readFull(tool)
     await expect(row).toContainText(`Independent result from ${id}.`)
     await tool.click()
@@ -2613,20 +2616,10 @@ test('task controls stay with running work without displaying agent roles @respo
   fixture.append('model_reasoning_delta', { taskId: 'child-b', parentTaskId: 'main', depth: 1, turn: 5, content: `${lead}\n\n${'Check environment overrides. '.repeat(9)}\n\n**${detail}**` })
   await scrollToTraceStep(page, trace, fixture.runId, 'reasoning/child-b/5', 'end')
   const reasoning = trace.locator('[data-step-key="reasoning/child-b/5"]')
-  const reasoningToggle = reasoning.locator('.ui-thought-chain-node-header')
-  await expect(reasoningToggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(reasoningToggle).toContainText('Model reasoning')
-  await expect(reasoningToggle.locator('.trace-input-preview')).toContainText(lead)
-  await expect(reasoningToggle.locator('.ui-thought-chain-node-title')).toHaveCSS('white-space', 'nowrap')
-  await expect(reasoning.locator('.trace-reasoning')).toHaveCount(0)
-  await expect(reasoning.locator('.trace-agent-role')).toHaveCount(0)
-  await expect(reasoning.locator('[data-stop-task="child-b"]')).toHaveAccessibleName(/Stop task/)
-  await reasoningToggle.click()
+  await expect(reasoning.locator('.trace-reasoning')).toContainText(lead)
   await expect(reasoning.locator('.trace-reasoning strong')).toHaveText(detail)
-  await expect(reasoningToggle.locator('.trace-input-preview')).toHaveCount(0)
-  await reasoningToggle.click()
-  await expect(reasoningToggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(reasoning.locator('.trace-reasoning')).toHaveCount(0)
+  await expect(reasoning.locator('.ui-thought-chain-node-header, .trace-agent-role')).toHaveCount(0)
+  await expect(reasoning.locator('[data-stop-task="child-b"]')).toHaveAccessibleName(/Stop task/)
   await expect(trace.locator('.ui-thought-chain-node-header').filter({ hasText: /Delegate to Child session|Delegated by Main session/ })).toHaveCount(0)
   await assertNoHorizontalOverflow(page)
   expect(fixture.unexpected).toEqual([])
@@ -2651,13 +2644,16 @@ test('a restart-interrupted task keeps its status instead of becoming a reply @r
   expect(fixture.unexpected).toEqual([])
 })
 
-test('saved task report is an ordinary reply without splitting the main stream @responsive', async ({ page, mockOrigin }) => {
+test('saved task report is an ordinary reply without splitting the main stream or adding a copy button @responsive', async ({ page, context, mockOrigin }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const runId = 'child-report', createdAt = '2026-01-01T12:00:00Z'
   const task = { id: 'main/check', parentId: 'main', title: 'Check the routes' }
   const fragment = 'Found one unregistered route.'
   const rest = '\n\n检查完成。'
   const text = fragment + rest
   const path = `/sessions/execution-session/runs/${runId}/model-output?turn=2`
+  const mainPath = `/sessions/execution-session/runs/${runId}/model-output?turn=1`
+  const outputContents: Record<string, string> = { [path]: text }
   const tool = (callId: string, summary: string) => ({ status: 'succeeded', tool: { name: 'read_file', callId, summary }, content: '{}' })
   const add = (sequence: number, kind: string, data: object): StreamEvent => ({ sequence, kind, createdAt, data: { runId, ...data } })
   const fixture = await mockExecution(page, mockOrigin, [
@@ -2667,7 +2663,7 @@ test('saved task report is an ordinary reply without splitting the main stream @
     add(4, 'tool', tool('app', 'app.ts')),
     add(5, 'model_delta', { turn: 1, content: 'The interface returns ' }),
     add(6, 'model_delta', { taskId: task.id, depth: 1, turn: 2, content: fragment }),
-  ], { outputContents: { [path]: text } })
+  ], { outputContents })
   const main = page.locator('.message-row.assistant[data-timeline-sequence="5"] .markdown')
   const result = page.locator('.message-row.assistant[data-step-key="report/main/check"]')
   const status = page.locator('[data-step-key="outcome/main/check"]')
@@ -2677,6 +2673,7 @@ test('saved task report is an ordinary reply without splitting the main stream @
   fixture.append('agent_task', { taskId: task.id, task: { ...task, status: 'succeeded', report: { runId, turn: 2, bytes: Buffer.byteLength(text) } } })
   await expect(result.locator('article.assistant .markdown p')).toHaveText([fragment, rest.trim()])
   await expect(result).toHaveAttribute('data-timeline-sequence', '7')
+  await expect(page.locator('.message-row.assistant').getByRole('button', { name: 'Copy reply', exact: true })).toHaveCount(0)
   await expect(status).toContainText('Completed')
   await expect(status).not.toContainText(fragment)
   await expect(status.locator('[aria-expanded]')).toHaveCount(0)
@@ -2697,6 +2694,21 @@ test('saved task report is an ordinary reply without splitting the main stream @
   await expect(result).toHaveAttribute('data-timeline-sequence', '7')
   await expect(page.getByText(fragment, { exact: true })).toHaveCount(1)
   expect(fixture.outputReads.filter(read => read.startsWith(path))).toEqual([`${path}&full=1`])
+  outputContents[mainPath] = 'The interface returns an empty list.'
+  const reply: Message = { id: 'route-answer', role: 'assistant', runId, sequence: fixture.events.at(-1)!.sequence + 1,
+    createdAt, content: '<!--vista:html--><p>Use the fallback.</p>' }
+  fixture.session.executing = false
+  fixture.append('run_finished', { status: 'succeeded', message: reply })
+  const copy = page.locator('.message-row.assistant').getByRole('button', { name: 'Copy reply', exact: true })
+  await expect(copy).toHaveCount(1)
+  await copy.click()
+  const expected = `The interface returns an empty list.\n\n${text}\n\nUse the fallback.`
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected)
+  await page.reload()
+  await expect(copy).toHaveCount(1)
+  await page.evaluate(() => navigator.clipboard.writeText(''))
+  await copy.click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected)
   await assertNoHorizontalOverflow(page)
   expect(fixture.unexpected).toEqual([])
 })
@@ -3698,6 +3710,29 @@ test('skill step headers show names while expanded details retain the source pat
   expect(fixture.unexpected).toEqual([])
 })
 
+
+test('main and delegated commands have the same preview and exit-code disclosure @responsive', async ({ page, mockOrigin }) => {
+  const fixture = await mockExecution(page, mockOrigin, hydrationEvents().slice(0, 2))
+  const command = 'printf ' + 'x'.repeat(220)
+  const child = { id: 'check', parentId: 'main', title: 'Check it', status: 'started' }
+  fixture.append('agent_task', { taskId: child.id, task: child })
+  for (const taskId of ['main', child.id]) {
+    fixture.append('tool', { taskId, status: 'failed', tool: { name: 'shell', callId: taskId, input: { command } },
+      content: JSON.stringify({ preview: 'Output', complete: true, exitCode: 7 }) })
+  }
+  const trace = page.locator('.run-trace')
+  for (const taskId of ['main', child.id]) {
+    const title = await scrollToTraceStep(page, trace, fixture.runId, `tool/${taskId}/${taskId}`, 'end')
+    const row = trace.locator(`[data-step-key="tool/${taskId}/${taskId}"]`)
+    await expect(row.locator('.trace-input-preview')).toHaveText(command)
+    await expect(row.locator('.ui-thought-chain-node-title')).toHaveCSS('white-space', 'nowrap')
+    await expect(row.locator('.tabler-icon-circle-x')).toHaveCount(1)
+    await expect(row.getByText('exit code 7', { exact: true })).toHaveCount(0)
+    await readFull(title)
+    await expect(row.locator('.tool-output-error')).toHaveText('exit code 7')
+  }
+  expect(fixture.unexpected).toEqual([])
+})
 
 test('tool failure status follows output at the same width before and after reload @responsive', async ({ page, mockOrigin, hasTouch }, testInfo) => {
   const events = hydrationEvents().slice(0, 2)

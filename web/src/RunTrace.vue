@@ -151,7 +151,7 @@ const statusEntry = computed(() => ({
 }))
 const entries = computed<TraceTimelineEntry[]>(() => showLoading.value ? [statusEntry.value] : [
   ...(showStatus.value ? [statusEntry.value] : []),
-  ...items.value.map(node => ({ key: node.key, sequence: node.sequence, lastSequence: node.lastSequence })),
+  ...items.value.map(node => ({ key: node.key, sequence: node.sequence, lastSequence: node.lastSequence, report: node.report })),
 ])
 // Reuse the run's existing overview/history reads; older generation results
 // need not be fetched separately when they leave the recent event tail.

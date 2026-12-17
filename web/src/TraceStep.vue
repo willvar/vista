@@ -5,7 +5,7 @@ import { Button, LoadingIcon } from './ui'
 import { IconChevronRight, IconCircleCheck, IconCircleX, IconMessage, IconPlayerStop } from '@tabler/icons-vue'
 import type { TraceNodeView as Node } from './ui/traceTypes'
 import type { RunTraceNode } from './state/runTrace'
-import { compactTraceText, reasoningDisplayText, toolSummaryText } from './state/runTrace'
+import { reasoningDisplayText, toolSummaryText } from './state/runTrace'
 import { renderMarkdown } from './ui/markdown'
 import TraceResultCard from './TraceResultCard.vue'
 import PlainTextOutput from './PlainTextOutput.vue'
@@ -17,16 +17,13 @@ const emit = defineEmits<{ expand: [open: boolean]; retry: [node: RunTraceNode] 
 const { t } = useI18n()
 const slots = useSlots()
 const ToolOutput = () => slots['tool-output']?.({ node: props.item, expanded: props.expanded })
-const childReasoning = computed(() => props.item.kind === 'reasoning' && props.item.taskId !== 'main')
-const disclosureKind = computed(() => props.item.kind === 'tool' || props.item.kind === 'source' || !!props.item.assignment || childReasoning.value)
+const disclosureKind = computed(() => props.item.kind === 'tool' || props.item.kind === 'source' || !!props.item.assignment)
 const markdown = computed(() => renderMarkdown(props.item.kind === 'reasoning' ? reasoningDisplayText(props.item.body) : props.item.body))
 const inputText = computed(() => props.item.kind === 'tool' ? props.item.input?.command || props.item.summary || '' : props.item.kind === 'source' ? props.item.body : '')
 const inputPreview = computed(() => {
   if (props.item.assignment) return props.expanded ? '' : props.item.assignment.preview
-  if (childReasoning.value) return props.expanded ? '' : compactTraceText(props.item.body, 180)
   if (props.item.taskLabel) return props.item.taskLabel
-  const preview = toolSummaryText(props.item.toolName, inputText.value).replace(/\s+/g, ' ').trim()
-  return props.item.taskId !== 'main' ? compactTraceText(preview, 180) : preview
+  return toolSummaryText(props.item.toolName, inputText.value).replace(/\s+/g, ' ').trim()
 })
 // Keep the full tool input reachable even when only a narrow viewport clips the title.
 const hasToolInput = computed(() => props.item.kind === 'tool' && !!inputPreview.value)
@@ -40,8 +37,11 @@ function toggle() { if (collapsible.value) emit('expand', !props.expanded) }
 </script>
 
 <template>
-  <div v-if="item.kind === 'reasoning' && !childReasoning" :id="nodeId(item.key)" class="trace-reasoning markdown" :aria-label="t('modelReasoning')" v-html="markdown"></div>
-  <div v-else class="ui-thought-chain trace-process-message" :class="{ 'trace-wrap-title': item.taskId !== 'main' && !childReasoning }">
+  <template v-if="item.kind === 'reasoning'">
+    <div :id="nodeId(item.key)" class="trace-reasoning markdown" :aria-label="t('modelReasoning')" v-html="markdown"></div>
+    <div class="trace-step-actions"><slot name="actions" /></div>
+  </template>
+  <div v-else class="ui-thought-chain trace-process-message">
     <div class="ui-thought-chain-node" :class="`ui-thought-chain-node-${item.status || 'default'}`">
       <div class="ui-thought-chain-node-box">
         <div class="trace-step-head">
@@ -52,10 +52,9 @@ function toggle() { if (collapsible.value) emit('expand', !props.expanded) }
         </component>
         <div class="trace-step-actions"><slot name="actions" /></div>
         </div>
-        <p v-if="item.error && (item.kind === 'outcome' || item.taskId !== 'main' && item.kind === 'tool' && !expanded)" class="trace-agent-error error">{{ item.error }}</p>
+        <p v-if="item.error && item.kind === 'outcome'" class="trace-agent-error error">{{ item.error }}</p>
         <div v-if="!disclosureKind || (collapsible && expanded)" :id="`${nodeId(item.key)}-content`" class="trace-step-details">
-        <div v-if="childReasoning" class="trace-reasoning markdown" :aria-label="t('modelReasoning')" v-html="markdown"></div>
-        <template v-else-if="item.assignment">
+        <template v-if="item.assignment">
           <div class="ui-thought-chain-node-description">{{ item.assignment.meta }}</div>
           <p class="trace-agent-purpose">{{ item.assignment.purpose }}</p>
         </template>
@@ -92,7 +91,6 @@ function toggle() { if (collapsible.value) emit('expand', !props.expanded) }
 .trace-step-head>.ui-thought-chain-node-header{flex:1;min-width:0}
 .trace-step-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.35rem;align-items:center;align-self:center;max-width:100%}
 .trace-step-actions:empty{display:none}
-.trace-wrap-title .ui-thought-chain-node-title{white-space:normal;overflow-wrap:anywhere}
 .trace-agent-purpose,.trace-agent-error{margin:.25rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 .trace-agent-error{padding-inline-start:24px}
 @media(max-width:600px){

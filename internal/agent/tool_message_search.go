@@ -11,10 +11,10 @@ import (
 
 var searchMessagesSchema = map[string]any{"type": "function", "function": map[string]any{
 	"name":        "search_messages",
-	"description": "Find saved messages by a case-insensitive literal keyword or phrase, including short Chinese terms. Searches this workspace, including closed conversations; set sessionId to narrow it. Results follow visible history versions and include a short untrusted excerpt and a readRef to pass unchanged to read_session. Copy nextCursor unchanged with the same query to continue, even if the current page found nothing. Does not search attachments or unsaved streaming output.",
+	"description": "Find saved messages and published task reports by a case-insensitive literal keyword or phrase, including short Chinese terms. Searches this workspace, including closed conversations; set sessionId to narrow it. Results follow visible history versions and include a short untrusted excerpt and a readRef to pass unchanged to read_session. Copy nextCursor unchanged with the same query to continue, even if the current page found nothing. Does not search attachments or unsaved streaming output.",
 	"parameters": map[string]any{"type": "object", "properties": map[string]any{
 		"query": map[string]any{"type": "string"}, "sessionId": map[string]any{"type": "string"}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 20},
-		"cursor": map[string]any{"type": "object", "properties": map[string]any{"row": map[string]any{"type": "integer", "minimum": 1}, "offset": map[string]any{"type": "integer", "minimum": 0}, "messageId": map[string]any{"type": "string"}}, "required": []string{"row"}},
+		"cursor": map[string]any{"type": "object", "properties": map[string]any{"row": map[string]any{"type": "integer", "minimum": 1}, "offset": map[string]any{"type": "integer", "minimum": 0}, "messageId": map[string]any{"type": "string"}, "reportOrigin": map[string]any{"type": "string"}}, "required": []string{"row"}},
 	}, "required": []string{"query"}},
 }}
 
@@ -51,7 +51,11 @@ func (r *toolRuntime) searchMessages(ctx context.Context, call provider.ToolCall
 	}
 	matches := make([]match, 0, len(page.Matches))
 	for _, hit := range page.Matches {
-		matches = append(matches, match{hit, messageReadRef(hit.SessionID, hit.Sequence)})
+		ref := messageReadRef(hit.SessionID, hit.Sequence)
+		if hit.Report != nil {
+			ref = reportReadRef(hit.SessionID, hit.Report)
+		}
+		matches = append(matches, match{hit, ref})
 	}
 	return marshalResult(struct {
 		Matches []match                    `json:"matches"`

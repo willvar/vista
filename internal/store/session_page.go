@@ -200,7 +200,8 @@ func sessionMessageMatches(ctx context.Context, tx *gorm.DB, text string) ([]str
 		seen[match.RootID] = true
 		roots = append(roots, match.RootID)
 	}
-	return roots, nil
+	reportRoots, err := searchReportGroups(ctx, tx, needle, seen)
+	return append(roots, reportRoots...), err
 }
 
 // Match the sidebar badges: pending replies, unread assistant messages and

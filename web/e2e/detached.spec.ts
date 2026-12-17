@@ -53,6 +53,9 @@ test('background child survives refresh and the next reply, then saves its tool 
   const output = await vista.api(`/sessions/${session.id}/runs/${report.runId}/model-output?turn=${report.turn}&full=1`)
   expect(output.content).toBe('Background report complete.')
   expect(output.complete).toBe(true)
+  // This phrase was saved only as a task report, not a message.
+  const matches = await vista.api(`/sessions?page=1&pageSize=10&search=${encodeURIComponent(output.content)}`)
+  expect(matches.items.map((item: { id: string }) => item.id)).toEqual([session.id])
   const childTools = events.filter((event: any) => event.kind === 'tool' && event.data.taskId === 'main/background')
   expect(childTools.filter((event: any) => event.data.status === 'started')).toHaveLength(1)
   expect(childTools.filter((event: any) => event.data.status === 'succeeded')).toHaveLength(1)

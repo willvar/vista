@@ -1,11 +1,12 @@
-import type { ConversationItem, Message } from '@vista/client'
+import type { AgentTaskView, ConversationItem, Message } from '@vista/client'
 import type { GenerationCard } from './generationCards.ts'
 
-export type TraceTimelineEntry = { key: string; sequence: number; lastSequence: number }
+export type TraceTimelineEntry = { key: string; sequence: number; lastSequence: number; report?: AgentTaskView['report'] }
 export type TimelineEntry = {
   key: string
   sequence: number
   message?: ConversationItem
+  report?: AgentTaskView['report']
   generation?: GenerationCard
   trace?: string
   step?: string
@@ -56,7 +57,7 @@ export function conversationTimeline(messages: readonly ConversationItem[], trac
   const rows: TimelineEntry[] = messages.map(message => ({ key: message.displayKey, sequence: message.displaySequence, message }))
   for (const [trace, entries] of Object.entries(traces)) for (const entry of entries) {
     if (entry.lastSequence < start) continue
-    rows.push({ key: traceTimelineKey(trace, entry.key), sequence: entry.sequence, trace, step: entry.key })
+    rows.push({ key: traceTimelineKey(trace, entry.key), sequence: entry.sequence, trace, step: entry.key, ...(entry.report ? { report: entry.report } : {}) })
   }
   for (const generation of generations) if (generation.sequence >= start) {
     rows.push({ key: `generation/${generation.key}`, sequence: generation.sequence, generation })

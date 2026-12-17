@@ -64,7 +64,8 @@ test.describe('interleaved reply text and reasoning', () => {
 test.describe('persistent main output', () => {
   test.use({ progressCalls: 6 })
 
-  test('six progress bodies survive tools, final reply and refresh with one process entry', async ({ page, vista }, testInfo) => {
+  test('six progress bodies survive tools, final reply and refresh with one process entry', async ({ page, context, vista }, testInfo) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await page.reload()
     const release = vista.pauseModelReplies(true)
     try {
@@ -95,6 +96,9 @@ test.describe('persistent main output', () => {
         await expect(finalReply.locator('.message-meta small')).toHaveCount(0)
         await expect(finalReply.locator('.reply-footer .message-model-name')).toContainText('Layout test')
         await expect(finalReply.locator('.message-model-name + .token-usage')).toContainText('input 140')
+        await finalReply.getByRole('button', { name: 'Copy reply', exact: true }).click()
+        const copied = [...Array.from({ length: 6 }, (_, i) => `Progress ${i + 1}.\n\nSaved progress text.`), 'Final progress answer.'].join('\n\n')
+        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(copied)
         expect(await page.locator('.messages').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
       }
       await check()

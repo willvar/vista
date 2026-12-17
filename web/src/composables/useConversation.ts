@@ -11,6 +11,7 @@ import { reasoningChoiceLabel } from '../ui/reasoning.ts'
 import { notifyResult } from '../ui/resultToast.ts'
 import { configuredConversationModel, visibleModels } from '../state/modelVisibility.ts'
 import { failureAnalysisPrompt, type FailureContext } from '../state/failureAnalysis.ts'
+import { readReplyCopy } from '../state/replyCopy.ts'
 
 export type ConversationOptions = {
   client: VistaClient
@@ -869,6 +870,19 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     return output.content
   }
 
+  async function fullReplyBodies(message: Message) {
+    const scope = currentScope
+    if (!scope || !current(scope)) throw new Error('Reply is no longer visible')
+    const view = viewRevision.value
+    const read = <T>(path: string) => request<T>(scope, path)
+    const result = await readReplyCopy(read, scope.id, message, messages.value, state.hasOlder, (runId, turn) => {
+      const record = state.mainOutputs.find(item => item.runId === runId && item.turn === turn && item.complete && item.loaded)
+      return record ? mainOutputText(record) : undefined
+    })
+    if (!current(scope) || view !== viewRevision.value) throw new Error('Reply history changed during copy')
+    return result
+  }
+
   async function draftFiles(scope: Scope, images: ImageRef[]) {
     const files: File[] = []
     for (const [index, image] of images.entries()) {
@@ -1515,7 +1529,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     synchronization, syncDiagnostics, snapshotReady, openingSessionId, viewRevision, resynchronize, renderFailure, setFollowLatest, inspectContextUsage,
     selectSession, clearSession, refreshConversation, loadOlderActivity, showRecentActivity, loadOlder, loadNewer, loadLatest, markRead,
     send, submitMessage, analyzingFailure, canAnalyzeFailure, analyzeFailure, canRetryFailure, retryFailure, submitQuestion, cancelExecution, cancelPendingSends, readModelOutput, modelOutputLoading, modelOutputFailure,
-    fullMessageText, resultsForMessage, resultsForRun, resultsForTrace, traceSegment, trailingTrace, runStartedAt, runReplyTurns, runActivityAnchor, firstRunSequence, liveDrafts,
+    fullMessageText, fullReplyBodies, resultsForMessage, resultsForRun, resultsForTrace, traceSegment, trailingTrace, runStartedAt, runReplyTurns, runActivityAnchor, firstRunSequence, liveDrafts,
     hasVisibleRun, chooseImages, addImages, addLocalAttachments, appendSharedDraft, pasteImages, dropImages, removeImage,
   }
 }

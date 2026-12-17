@@ -75,6 +75,9 @@ func prepareContext(ctx context.Context, command workerproto.Command, emit func(
 	if customInstructions != "" {
 		messages[0].Content += "\n\nUser's global instructions:\n" + customInstructions
 	}
+	if depth == 0 {
+		messages[0].Content += "\n\nGive the user a self-contained final reply. Include the conclusions and necessary facts without requiring them to read intermediate work or delegate reports."
+	}
 	if depth > 0 {
 		messages[0].Content += delegatedReportPrompt
 	} else if htmlReplies {
