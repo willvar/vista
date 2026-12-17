@@ -279,6 +279,7 @@ export default { ...base, ...{
   "backToSettings": "返回設置",
   "editTitle": "重命名",
   "scheduleMessage": "要發送的消息",
+  "scheduleNeedsModel": "要運行定時任務，請先在「服務連接」中連接或啓用一個對話模型。",
   "scheduleDefaultModel": "使用執行時的默認模型",
   "scheduleConflict": "任務已變更或正在運行。請查看當前狀態後重試。",
   "scheduleInvalidTiming": "請檢查時間設置。僅運行一次的任務需選擇未來的時間。",

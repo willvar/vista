@@ -620,6 +620,7 @@ export default {
   "scheduleWeekly": "每周",
   "scheduleMinutes": "间隔分钟数",
   "scheduleWeekday": "星期几",
+  "scheduleNeedsModel": "要运行定时任务，请先在「服务连接」中连接或启用一个对话模型。",
   "scheduleDefaultModel": "使用执行时的默认模型",
   "scheduleConflict": "任务已变更或正在运行。请查看当前状态后重试。",
   "scheduleInvalidTiming": "请检查时间设置。仅运行一次的任务需选择未来的时间。",

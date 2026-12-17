@@ -620,6 +620,7 @@ export default {
   "scheduleWeekly": "Cada semana",
   "scheduleMinutes": "Intervalo en minutos",
   "scheduleWeekday": "Día de la semana",
+  "scheduleNeedsModel": "Conecta o activa un modelo de conversación en Conexiones de servicios para ejecutar tareas programadas.",
   "scheduleDefaultModel": "Usar el modelo predeterminado al ejecutar",
   "scheduleConflict": "La tarea cambió o ya está en ejecución. Comprueba su estado antes de reintentar.",
   "scheduleInvalidTiming": "Revisa el horario. Para una tarea de una sola vez, elige un momento futuro.",

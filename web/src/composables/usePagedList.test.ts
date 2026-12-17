@@ -72,6 +72,27 @@ test('rapid paging rejects late responses and server clamping does not trigger a
   f.scope.stop()
 })
 
+test('a late failure from an abandoned query does not replace the loaded page state', async () => {
+  let fail!: (cause: Error) => void
+  const rejected = new Promise<never>((_, reject) => { fail = reject })
+  let reads = 0
+  const f = fixture(async <T>(path: string) => {
+    reads++
+    return (path.includes('page=2') ? await rejected : result()) as T
+  })
+  await f.point()
+  f.page.value = 2
+  await settle()
+  assert.equal(f.resource.ready.value, false)
+  f.page.value = 1
+  fail(new Error('Previous query failed'))
+  await settle()
+  assert.equal(f.resource.ready.value, true)
+  assert.equal(f.resource.error.value, '')
+  assert.equal(reads, 2)
+  f.scope.stop()
+})
+
 test('revisions and epochs invalidate pages and concurrent reads share errors for stream recovery', async () => {
   let reads = 0
   let fail = false
