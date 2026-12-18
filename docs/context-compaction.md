@@ -3,7 +3,7 @@
 [简体中文](./context-compaction.zh-CN.md)
 
 Vista owns overflow detection. It does not infer a provider's real context limit
-from a model ID, the OMP catalog, usage percentages, or previous failures.
+from a model ID, the model catalog, usage percentages, or previous failures.
 
 ## Detection
 

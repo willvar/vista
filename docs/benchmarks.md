@@ -45,7 +45,7 @@ Keep profile files and run output private; both can contain sensitive data.
 Supply `--model-key` if the intended model is not the profile's default.
 Omit `--reasoning-effort` to use Vista's default or provide a supported value explicitly.
 
-The adapters transfer only the selected model, its matching Codex credential, and `omp-models.json` if present.
+The adapters transfer only the selected model, its matching Codex credential, and `model-catalog.json` (or legacy `omp-models.json`) if present.
 Include the downloaded catalog when the selected model uses catalog routing; benchmark runs do not update it.
 GAIA also copies optional `search.json` network-query settings.
 Global instructions, memory, user skills, MCP connections, and other models are not transferred.

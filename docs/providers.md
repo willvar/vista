@@ -74,7 +74,7 @@ Cache capabilities are selected independently of transport routing. See [prompt 
 
 Models.dev supplies input/output modalities and specialized categories independently of chat protocol admission. A known specialized model cannot become a chat model by declaring text output. Settings stores one optional binding for each of image generation, video generation, and structured decisions. Connect a service once under Model connections, then assign its models under Specialized models. Services without chat models use the same connection editor. Pick from the models categorized and grouped by saved connection; the server selects a compatible adapter. Built-in connections use typed model directories. A custom gateway needs a compatible per-model media API declaration in its inventory; a chat protocol alone is not evidence. Empty lists do not invite a guessed model or API. Saved bindings missing from a settled directory or inventory are cleared automatically; while that data is still loading, the picker shows a loading state without clearing them. No additional address or key is stored, and the tool never switches connection or model.
 
-Specialized model names come from the service inventory or, for catalog-based choices, from models.dev followed by OMP. A missing name or one identical to the model ID does not suppress a name from the next source. Vista shows the model ID when neither catalog supplies a name; adapter declarations can add candidates, not separate display names.
+Specialized model names come from the service inventory or, for catalog-based choices, from OpenRouter's public media catalog (for OpenRouter image/video models) and models.dev. A missing name or one identical to the model ID does not suppress a name from the next source. Vista shows the model ID when no catalog supplies a name; adapter declarations can add candidates, not separate display names.
 
 The [media transports](../internal/generation) adapt the OpenClaw `v2026.11.5` wire formats for text-to-image, text-to-video, and a single private first frame when supported. An input that requires a public image URL is not sent. ComfyUI accepts an API workflow with named input and output nodes; Vista does not edit workflows. Text decisions retain the result as an artifact and use the selected service's native decision protocol: System One, OpenAI or Gemini Decisions, or Levanto Sage. The locked OpenClaw integrations include Baseten, ClawRouter, Google, Levanto, Liquid AI, local ONNX, OpenAI, OpenRouter, SubQ and TypeSafe. A saved OpenCode Console connection also offers its System One models; an OpenCode Go connection never switches to Console. Typed metadata and published routes are not a confirmation of workspace access. ClawRouter checks the connection's catalog; ONNX lists the model loaded by the local scorer. A Microsoft Foundry image connection uses the saved deployment name. For MAI Image, use the resource endpoint or its `/mai/v1` base; for Azure GPT Image, use the Azure OpenAI resource endpoint or an explicit `/openai/v1` base. For routes that require turning a private reference into a public upload, Vista offers text generation only. Provider capability and account entitlement still apply. Local protocol fixtures describe the adapter behavior, not verified live support.
 
@@ -114,7 +114,7 @@ Builds with a non-`dev` `VERSION` first run [the version updater](../scripts/upd
 
 Built-in setups encapsulate platform-specific endpoint and authentication requirements:
 
-- OpenAI API-key and OpenAI Codex are separate entries. Codex uses ChatGPT device-code login and its own OMP-backed inventory and credential refresh.
+- OpenAI API-key and OpenAI Codex are separate entries. Codex uses ChatGPT device-code login, account-specific live model discovery (`/codex/models`, including reasoning effort levels and processing tiers, with missing metadata enriched from `models.dev["openai"]`), and credential refresh.
 - Copilot provides device-code login and account-specific model discovery.
 - Azure keeps the actual model identity separate from the deployment used in requests.
 - Bedrock selects credential sources and uses AWS signing/Converse or Mantle Responses as applicable.
@@ -127,37 +127,30 @@ Additional native transports include Mistral and Vercel AI Gateway. These are bu
 
 | Source | Purpose |
 | --- | --- |
-| Oh My Pi online catalog | Basic metadata, limits, and API discriminators |
-| models.dev online catalog | Primary model metadata and explicit reasoning controls, kept separate before merging |
+| models.dev online catalog | Primary model metadata, modalities, specialized categories, and explicit reasoning controls |
+| OpenRouter public media endpoints | Supplementary OpenRouter dedicated image (`/api/v1/images/models`) and video (`/api/v1/videos/models`) model inventories |
 | [Provider routes](../internal/provider/catalog_providers.csv) | Vista protocol packages, endpoints, and credential environment variables |
 | [Route overrides](../internal/provider/catalog_overrides.csv) | Required per-model protocol or endpoint differences |
 | [Generated regression fixture](../scripts/provider_matrix/testdata/catalog.csv) | Deterministic route/configuration comparison, not live-request results |
 
-The [snapshot generator](../scripts/build_omp_model_catalog.py) accepts an explicit OMP checkout and writes a [test fixture](../internal/testcatalog/testdata/omp-models.json); builds do not embed it. Runtime checks update OMP and models.dev together. Merge keys are exact provider/model IDs: free-suffix stripping or approximate model-name matching is not used to copy capabilities. For matching entries, models.dev supplies names, input capabilities, reasoning support, and explicit controls; OMP fills unknown limits and tool support and retains models absent from models.dev. Existing OMP API discriminators remain transport hints. Vista owns protocol routes, endpoints, and authentication; models.dev endpoints and authentication do not enter routing.
+Offline protocol and route tests use the recorded [test fixture](../internal/testcatalog/testdata/model-catalog.json); builds do not embed it. Vista owns protocol routes, endpoints, and authentication; models.dev endpoints and authentication do not enter routing, while model-level package discriminators route multi-API gateways such as OpenCode Zen and Bedrock Mantle.
 
-Both the generator and runtime reader accept OMP's version-1 compact catalogs, including shared nodes, provider constants, and boolean masks.
-Only Vista's stable metadata subset is retained; OMP transport compatibility bases and deltas are not imported.
-Unsupported versions or invalid references fail the update while retaining the installed catalog.
-Verify the generator with `python3 -m unittest discover -s scripts -p 'build_omp_model_catalog_test.py'`.
+[Reasoning selection](../internal/provider/reasoning_controls.go) gives priority to the connection's own live declarations (including Copilot `reasoning_effort`, Codex `supported_reasoning_levels`, and custom `reasoning_efforts`); otherwise it uses explicit models.dev controls (with same-provider Bedrock regional sibling fallback when a regional profile omits controls). Custom connections can look up those controls by exact model ID without changing the configured endpoint or protocol. If neither discovery nor the catalog supplies usable controls, Vista uses the provider default.
+Catalog imports omit unsupported effort names without failing the update or adding a notice. Malformed metadata still fails validation.
 
-[Reasoning selection](../internal/provider/reasoning_controls.go) gives priority to the connection's own declarations, including `reasoning_efforts` in its model list; otherwise it uses explicit models.dev controls. Custom connections can look up those controls by exact model ID without changing the configured endpoint or protocol. If neither discovery nor the catalog supplies usable controls, use the provider default, not OMP tiers.
-Catalog imports omit unsupported effort names without failing the update or adding a notice. OMP import also ignores mappings for undeclared efforts; defaults and mappings for omitted efforts are not retained. Malformed metadata still fails validation.
+Native choices are encoded as declared, including explicit `off`; Default sends no override. Budget presets are token counts bounded by the published range and adapter. Controls are offered only where the protocol can encode them; when a protocol toggle is present, redundant `budget:0` and overlapping `none`/`off` effort entries are deduplicated into the single toggle-off option.
 
-Native choices are encoded as declared, including explicit `off`; Default sends no override. Budget presets are token counts bounded by the published range and adapter. Controls are offered only where the protocol can encode them; a literal `off` differs from a protocol toggle.
-
-Zen, custom, Copilot, and local discovery still decide account/service availability. Metadata alone does not certify tools, images, reasoning, or context size on a particular gateway. Context overflow handling is [independent of catalog limits](./context-compaction.md).
+Zen, custom, Copilot, Codex, and local discovery still decide account/service availability. Metadata alone does not certify tools, images, reasoning, or context size on a particular gateway. Context overflow handling is [independent of catalog limits](./context-compaction.md).
 
 ## Download and installation
 
-There is no bundled model catalog. A fresh installation or full reset starts with an empty catalog until the first successful download. Existing downloads are loaded at startup. Models that require this metadata are unavailable while the catalog is empty; explicitly configured custom models can still be used.
-
-[OMP downloads](../internal/provider/omp_catalog_update.go) first obtain the file SHA from GitHub Contents API. Raw GitHub and jsDelivr addresses are tried in shuffled order; downloaded bytes must match that Git blob SHA. An unchanged revision skips the OMP file download but still checks models.dev.
+There is no bundled model catalog. A fresh installation or full reset starts with an empty catalog until the first successful download. Existing downloads are loaded at startup (`model-catalog.json`, with one-way fallback migration from legacy `omp-models.json` snapshots that contain a `modelsDev` block). Models that require this metadata are unavailable while the catalog is empty; explicitly configured custom models and live-discovered accounts can still be used.
 
 [models.dev downloads](../internal/provider/models_dev_catalog.go) use models.dev, models.opencode.ai, and Stencil. Addresses are shuffled, tried at most once, and each download attempt has a 15-second deadline. A normalized metadata digest ignores formatting and unused mirror fields. Superseded digests are remembered for three days to reject known-old content; this is a mirror-delay heuristic, not proof that an unseen digest is newer.
 
 Ordinary additions and small corrections can be accepted from one publisher. [Risky changes](../internal/provider/models_dev_reliability.go)—removals, API changes, capability/control losses, changed existing reasoning controls, large known-limit changes, and widespread edits—need confirmation of affected provider/model fields from another publisher. models.dev and models.opencode.ai count as one publisher; Stencil counts as another. Unrelated additions need not match. Unconfirmed changes retain the active catalog and identify conflicts; a mirror serving current content does not erase a known conflict. ETags and old-digest history persist with the catalog. A parser-schema upgrade bypasses old ETags and does not count newly retained control fields as widespread upstream edits.
 
-Both sources are staged and validated before atomic save to configuration-root `omp-models.json`. A failure in either source, connection validation, or saving keeps the current installation. Removing a model is not a connection error: the associated account remains, the model leaves the picker, and a saved selection is not replaced with a different model. Changed source content updates the reported update time; unchanged checks do not. Restart reloads the saved sources and rebuilds the merge. New runs use the update without a service restart.
+[OpenRouter media updates](../internal/provider/openrouter_media_catalog.go) refresh alongside models.dev as best-effort supplementary inventories; an OpenRouter failure retains previously cached media rows without failing the models.dev update. The staged catalog is validated before atomic save to configuration-root `model-catalog.json`. A failure in models.dev validation, connection loading, or saving keeps the current installation. Removing a model is not a connection error: the associated account remains, the model leaves the picker, and a saved selection is not replaced with a different model. Changed catalog or media content updates the reported update time; unchanged checks do not. New runs use the update without a service restart.
 
 [Scheduling](../internal/server/model_catalog_updates.go) saves results, next check, and seven days of history separately in `model-catalog-status.json`. Successful checks schedule 24 hours plus up to 15 minutes of jitter; failures retry after six hours. Startup checks if due. Manual and automatic checks share a lock. `GET /api/model-catalog` reads status/history; `POST` starts a check. About Vista keeps the content-update time outside the history dialog and check/schedule details inside it.
 
@@ -165,7 +158,7 @@ Both sources are staged and validated before atomic save to configuration-root `
 
 Adapters preserve portable text/tool pairs while handling protocol-specific replay fields. Provider-executed hosted calls keep opaque IDs and are never executed again as local tools. Extra citations beyond the parser's source limit are ignored rather than failing the whole response. HTTP/stream handling uses shared error, cancellation, and buffering rules in [model_http.go](../internal/provider/model_http.go). Explicit overflow enters compaction; ordinary failures do not replay tool effects.
 
-Regenerate the deterministic route matrix after changing the OMP test fixture or routes:
+Regenerate the deterministic route matrix after changing the model catalog test fixture or routes:
 
 ```sh
 GOWORK=off go run ./scripts/provider_matrix > scripts/provider_matrix/testdata/catalog.csv

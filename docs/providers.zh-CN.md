@@ -74,7 +74,7 @@ WebUI 连接列表来自[服务商配置](../internal/modelcatalog/provider_setu
 
 models.dev 的输入／输出模态和专用类别独立于对话协议准入。已知专用模型不能仅凭文本输出进入对话候选。设置分别保存生图、生视频和结构化决策的可选绑定。先在模型连接里接入服务商，再在专用模型里选择该连接和模型。只提供媒体的服务商也在同一入口添加。在按产出分类、按已有连接分组的列表中选择模型，由 Vista 决定兼容的适配器。内置连接采用模型目录的类别信息；自定义网关必须在模型目录中声明兼容的媒体接口，对话协议本身不算能力依据。无候选时不要求猜接口或型号；目录或清单加载完成后，已保存但不在列表中的绑定会自动清除；相关数据仍在加载时，选择器显示加载状态，不提前清除。绑定不另存地址或密钥，工具不擅自切换连接或模型。
 
-专用模型的显示名来自服务返回的列表；使用目录的候选则先取 models.dev，再取 OMP。名称缺失或与模型 ID 相同时，继续查下一来源；两个目录都没有名称就显示模型 ID。适配器声明可以补充候选，但不另外维护显示名。
+专用模型的显示名来自服务返回的列表；使用目录的候选则来自 OpenRouter 公开媒体目录（OpenRouter 生图／生视频）及 models.dev。名称缺失或与模型 ID 相同时，继续查下一来源；目录都没有名称就显示模型 ID。适配器声明可以补充候选，但不另外维护显示名。
 
 [媒体传输](../internal/generation)按 OpenClaw `v2026.11.5` 的接口格式实现文生图、文生视频和接口支持的单张私有首帧。要求公开图片链接的输入方式不会发送。ComfyUI 接受带输入和输出节点的 API 工作流，Vista 不编辑工作流。文字决策沿用所选服务的原生接口（System One、OpenAI 或 Gemini Decisions、Levanto Sage），并将结构化结果保留为工具产物。锁定版 OpenClaw 的决策对接包括 Baseten、ClawRouter、Google、Levanto、Liquid AI、本地 ONNX、OpenAI、OpenRouter、SubQ 和 TypeSafe。已保存的 OpenCode Console 连接也会提供它的 System One 模型；OpenCode Go 不会自动转去 Console。公开类别与协议并不等于工作区授权。ClawRouter 核对当前连接的目录；ONNX 列出本地服务实际加载的模型；Microsoft Foundry 生图使用连接里保存的部署名。MAI Image 使用资源地址或 `/mai/v1` 基础地址；Azure GPT Image 使用 Azure OpenAI 资源地址或显式的 `/openai/v1` 基础地址。必须把私人参考图转成公开上传地址的路线只提供文生视频。实际能力和权限由服务商与账号决定；本地协议用例不代表真实服务已验证。
 
@@ -114,7 +114,7 @@ models.dev 的输入／输出模态和专用类别独立于对话协议准入。
 
 内置入口封装平台特有的端点和认证要求：
 
-- OpenAI API Key 与 OpenAI Codex 是独立入口。Codex 使用 ChatGPT 设备码登录，拥有独立的 OMP 模型清单及凭据续期。
+- OpenAI API Key 与 OpenAI Codex 是独立入口。Codex 使用 ChatGPT 设备码登录，通过账号实时接口（`/codex/models`）发现模型清单、推理档位与处理层级（缺省元数据由 `models.dev["openai"]` 补齐），并独立管理凭据续期。
 - Copilot 提供设备码登录和账号模型发现。
 - Azure 区分实际模型身份与请求使用的部署名。
 - Bedrock 按凭据来源使用 AWS 签名／Converse 或 Mantle Responses。
@@ -127,37 +127,30 @@ models.dev 的输入／输出模态和专用类别独立于对话协议准入。
 
 | 来源 | 用途 |
 | --- | --- |
-| Oh My Pi 在线目录 | 基本资料、限制和 API 判别信息 |
-| models.dev 在线目录 | 模型资料及显式推理控制的主要来源，合并前独立保存 |
+| models.dev 在线目录 | 模型资料、模态、专用类别及显式推理控制的主要来源 |
+| OpenRouter 公开媒体接口 | 补充 OpenRouter 专职生图（`/api/v1/images/models`）和生视频（`/api/v1/videos/models`）模型清单 |
 | [服务商路由](../internal/provider/catalog_providers.csv) | Vista 协议包、端点及凭据环境变量 |
 | [路由覆盖](../internal/provider/catalog_overrides.csv) | 必需的模型级协议或端点差异 |
 | [生成的回归基准](../scripts/provider_matrix/testdata/catalog.csv) | 确定性的路由／配置对照，不是真实请求结果 |
 
-[快照生成器](../scripts/build_omp_model_catalog.py)接收指定的 OMP checkout，生成[测试夹具](../internal/testcatalog/testdata/omp-models.json)，构建不会内嵌它。运行时检查整体更新 OMP 和 models.dev。合并按精确服务商／模型 ID 匹配，不通过去掉 free 后缀或近似型号复制能力。匹配条目的名称、输入能力、推理支持及显式控制以 models.dev 为准；OMP 补齐未知限制和工具支持，并保留 models.dev 中缺少的模型。已有 OMP API 判别信息仍用于传输提示。协议路由、端点和认证由 Vista 管理，models.dev 的端点和认证不进入路由。
+离线协议与路由测试使用录制的[测试夹具](../internal/testcatalog/testdata/model-catalog.json)，构建不会内嵌它。协议路由、端点和认证由 Vista 管理，models.dev 的端点和认证不进入路由；模型级包判别信息仅用于 OpenCode Zen、Bedrock Mantle 等多路由网关。
 
-生成器与运行时读取器都支持 OMP 第 1 版压缩目录，包括共享节点、服务商公共字段及布尔位图。
-仅保留 Vista 使用的稳定元数据，不导入 OMP 传输兼容配置的基值和差量。
-不支持的版本或无效引用会使本次更新失败，并保留已安装目录。
-生成器验证命令为 `python3 -m unittest discover -s scripts -p 'build_omp_model_catalog_test.py'`。
+[推理选择](../internal/provider/reasoning_controls.go)优先用连接实际发布的能力（包括 Copilot 的 `reasoning_effort`、Codex 的 `supported_reasoning_levels` 与自定义连接的 `reasoning_efforts`）；其次使用 models.dev 明确列出的控制（Bedrock 区域前缀缺失控制时回退到同服务商兄弟条目）。自定义连接可以按精确模型 ID 查找档位，不改变已配置的端点或协议。发现结果和目录均没有可用控制时，保留服务商默认。
+目录导入会略过不支持的档位名，不因此阻断更新或新增提示。格式错误的元数据仍不能通过校验。
 
-[推理选择](../internal/provider/reasoning_controls.go)优先用连接实际发布的能力，包括模型列表中的 `reasoning_efforts`；其次使用 models.dev 明确列出的控制。自定义连接可以按精确模型 ID 查找档位，不改变已配置的端点或协议。发现结果和目录均没有可用控制时，保留服务商默认，不从 OMP 补齐。
-目录导入会略过不支持的档位名，不因此阻断更新或新增提示。OMP 导入也会忽略未声明档位的映射，不保留被略过档位的默认值和映射。格式错误的元数据仍不能通过校验。
+原生档位按服务商声明原样编码，包括明确列出的 `off`；「默认」不附加覆盖。预算以 token 预设显示，受发布范围和适配器限制。仅当协议支持时才显示相应控制；协议开关存在时，重复的 `budget:0` 及重叠的 `none`/`off` 档位会合并到统一的关闭选项中。
 
-原生档位按服务商声明原样编码，包括明确列出的 `off`；「默认」不附加覆盖。预算以 token 预设显示，受发布范围和适配器限制。仅当协议支持时才显示相应控制；原生 `off` 与协议开关是不同能力。
-
-Zen、自定义、Copilot 和本地发现仍决定账号／服务可用性。元数据本身不能证明特定中转的工具、图片、推理或上下文容量，超限处理[独立于目录限制](./context-compaction.zh-CN.md)。
+Zen、自定义、Copilot、Codex 和本地发现仍决定账号／服务可用性。元数据本身不能证明特定中转的工具、图片、推理或上下文容量，超限处理[独立于目录限制](./context-compaction.zh-CN.md)。
 
 ## 下载与安装
 
-Vista 不内置模型目录。首次安装或完整重置后，目录在第一次下载成功前为空；启动时会加载已下载的目录。目录为空时，依赖该元数据的模型不可用，明确配置的自定义模型仍可使用。
-
-[OMP 下载](../internal/provider/omp_catalog_update.go)先通过 GitHub Contents API 获取文件 SHA，再随机尝试 GitHub Raw 和 jsDelivr，字节必须匹配 Git blob SHA。同版本跳过 OMP 文件下载，但仍检查 models.dev。
+Vista 不内置模型目录。首次安装或完整重置后，目录在第一次下载成功前为空；启动时会加载已下载的目录（`model-catalog.json`，不存在时向下兼容从旧版 `omp-models.json` 迁出其中的 `modelsDev` 数据）。目录为空时，依赖该元数据的模型不可用，明确配置的自定义模型与实时发现账号仍可使用。
 
 [models.dev 下载](../internal/provider/models_dev_catalog.go)使用 models.dev、models.opencode.ai 和 Stencil。地址随机排序，每个最多尝试一次，每次下载期限为 15 秒。对有效元数据规范化计算摘要，忽略格式和无关镜像字段；已替代摘要保留三天以拒绝已知旧内容。这是镜像延迟启发式，不是未知摘要较新的证明。
 
 普通新增和小修正可由单一发布方提供。[风险变化](../internal/provider/models_dev_reliability.go)包括删除、API 变化、能力／控制丢失、已有推理控制变化、已知限制大变及大范围修改，需要另一发布方确认受影响服务商／模型的具体字段。models.dev 和 models.opencode.ai 算同一发布方，Stencil 为另一方；无关新增不必一致。未确认变化保留现用目录并列出冲突，镜像返回现用内容不抵消已知分歧。ETag 和旧摘要历史随目录保存。解析结构升级会绕过旧 ETag，也不会把新保留的控制字段计作上游大范围修改。
 
-两份来源先暂存、校验，再原子保存到配置根目录的 `omp-models.json`。任一来源、连接校验或保存失败均保留现用安装。模型移除不算连接错误：账户仍保留，该模型从候选中消失，已保存的选择不会被换成另一个模型。内容变化才推进更新时间，未变化检查不推进。重启重新加载原始来源并重建合并；新执行无需重启服务即可使用更新。
+[OpenRouter 媒体更新](../internal/provider/openrouter_media_catalog.go)随 models.dev 并行刷新并独立容错，OpenRouter 拉取失败时保留原有媒体条目，不阻断主目录更新。暂存目录校验后原子保存到配置根目录的 `model-catalog.json`。models.dev 校验、连接加载或保存失败均保留现用安装。模型移除不算连接错误：账户仍保留，该模型从候选中消失，已保存的选择不会被换成另一个模型。目录或媒体内容变化才推进更新时间，未变化检查不推进。新执行无需重启服务即可使用更新。
 
 [自动计划](../internal/server/model_catalog_updates.go)将结果、下次检查及七天历史独立保存在 `model-catalog-status.json`。成功后 24 小时加最多 15 分钟随机延迟，失败六小时后重试，启动时到期即检查；手动与自动检查互斥。`GET /api/model-catalog` 读取状态和历史，`POST` 发起检查。「关于 Vista」在历史弹框外显示内容更新时间，检查与计划详情放在弹框内。
 
@@ -165,7 +158,7 @@ Vista 不内置模型目录。首次安装或完整重置后，目录在第一�
 
 适配器保留通用正文／工具配对，处理协议特有回放字段。服务商已执行的托管调用保存 opaque ID，不再作为本地工具执行。超过解析器来源数量上限的引用被忽略，不导致整流失败。HTTP／流处理共用 [model_http.go](../internal/provider/model_http.go) 的错误、取消及缓冲规则；明确超限进入压缩，普通失败不重放工具副作用。
 
-修改 OMP 测试夹具或路由后重新生成确定性路由基准：
+修改模型目录测试夹具或路由后重新生成确定性路由基准：
 
 ```sh
 GOWORK=off go run ./scripts/provider_matrix > scripts/provider_matrix/testdata/catalog.csv
