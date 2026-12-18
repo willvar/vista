@@ -192,9 +192,10 @@ func TestMiniMaxNativeOptionsValidation(t *testing.T) {
 	}
 	for _, data := range []string{
 		`{"default":"mini","models":[{"key":"mini","provider":"catalog","providerId":"minimax","id":"MiniMax-M2.7","route":"bad","apiKey":"key"}]}`,
-		`{"default":"mini","models":[{"key":"mini","provider":"catalog","providerId":"minimax","id":"MiniMax-M2.7","route":"chat","reasoningEffort":"high","apiKey":"key"}]}`,
+		`{"default":"mini","models":[{"key":"mini","provider":"catalog","providerId":"minimax","id":"MiniMax-M2.7","route":"chat","reasoningEffort":"extreme","apiKey":"key"}]}`,
 		`{"default":"mini","models":[{"key":"mini","provider":"catalog","providerId":"minimax","id":"MiniMax-M2.7","route":"messages","reasoningSplit":false,"apiKey":"key"}]}`,
-		`{"default":"mini","models":[{"key":"mini","provider":"catalog","providerId":"minimax","id":"MiniMax-M2.7","route":"responses","reasoningEffort":"max","apiKey":"key"}]}`,
+		`{"default":"mini","models":[{"key":"mini","provider":"catalog","providerId":"minimax","id":"MiniMax-M2.7","route":"messages","effort":"none","apiKey":"key"}]}`,
+		`{"default":"mini","models":[{"key":"mini","provider":"catalog","providerId":"minimax","id":"MiniMax-M2.7","route":"responses","reasoningEffort":"extreme","apiKey":"key"}]}`,
 		`{"default":"mini","models":[{"key":"mini","provider":"catalog","providerId":"minimax","id":"MiniMax-M2.7","route":"responses","thinking":{"type":"adaptive"},"apiKey":"key"}]}`,
 		`{"default":"mini","models":[{"key":"mini","provider":"catalog","providerId":"minimax","id":"MiniMax-M2.7","route":"chat","thinking":{"type":"enabled"},"apiKey":"key"}]}`,
 		`{"default":"mini","models":[{"key":"mini","provider":"catalog","providerId":"minimax","id":"MiniMax-M2.7","route":"messages","thinking":{"type":"adaptive","clear_thinking":false},"apiKey":"key"}]}`,
@@ -242,5 +243,50 @@ func TestMiniMaxNativeOptionsValidation(t *testing.T) {
 	turn, err := provider.ModelTurn(context.Background(), model, []provider.ChatMessage{{Role: "user", Content: "hello"}}, nil)
 	if err != nil || turn.Text != "Done" {
 		t.Fatalf("MiniMax explicit reasoningSplit turn: %+v, err=%v", turn, err)
+	}
+	for _, tc := range []struct {
+		name, config, field, nested, want string
+	}{
+		{"messages effort", `{"default":"mini","models":[{"key":"mini","provider":"catalog","providerId":"minimax","id":"MiniMax-M2.7","route":"messages","effort":"max","baseUrl":%q,"apiKey":"key"}]}`, "output_config", "effort", "max"},
+		{"chat effort", `{"default":"mini","models":[{"key":"mini","provider":"catalog","providerId":"minimax","id":"MiniMax-M2.7","route":"chat","reasoningEffort":"max","baseUrl":%q,"apiKey":"key"}]}`, "reasoning_effort", "", "max"},
+		{"responses effort", `{"default":"mini","models":[{"key":"mini","provider":"catalog","providerId":"minimax","id":"MiniMax-M2.7","route":"responses","reasoningEffort":"xhigh","baseUrl":%q,"apiKey":"key"}]}`, "reasoning", "effort", "xhigh"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var captured map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&captured); err != nil {
+					t.Error(err)
+				}
+				http.Error(w, "stop after capture", http.StatusBadRequest)
+			}))
+			defer srv.Close()
+			base := srv.URL + "/v1"
+			if tc.name == "messages effort" {
+				base = srv.URL + "/anthropic/v1"
+			}
+			if err := configstore.Write(root, configstore.Models, []byte(fmt.Sprintf(tc.config, base))); err != nil {
+				t.Fatal(err)
+			}
+			cat, err := Load(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, _, err := cat.Resolve("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = provider.ModelTurn(context.Background(), m, []provider.ChatMessage{{Role: "user", Content: "hello"}}, nil)
+			if captured == nil {
+				t.Fatal("request did not reach endpoint")
+			}
+			if tc.nested != "" {
+				obj, _ := captured[tc.field].(map[string]any)
+				if obj[tc.nested] != tc.want {
+					t.Fatalf("%s.%s = %v, want %s", tc.field, tc.nested, obj[tc.nested], tc.want)
+				}
+			} else if captured[tc.field] != tc.want {
+				t.Fatalf("%s = %v, want %s", tc.field, captured[tc.field], tc.want)
+			}
+		})
 	}
 }

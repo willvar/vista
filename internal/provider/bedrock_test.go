@@ -309,6 +309,7 @@ func TestBedrockModelSpecificReasoningEffort(t *testing.T) {
 		{"Claude", "anthropic.claude-haiku-4-5-20251001-v1:0", "output_config"},
 		{"OpenAI Harmony", "openai.gpt-oss-120b-1:0", "reasoning_effort"},
 		{"OpenAI Responses style", "openai.gpt-5.6-sol", "reasoning"},
+		{"Amazon Ergo", "us.amazon.ergo-1.0", "reasoning"},
 		{"Nova", "amazon.nova-2-lite-v1:0", "reasoningConfig"},
 	} {
 		t.Run(check.name, func(t *testing.T) {
@@ -332,7 +333,7 @@ func TestBedrockModelSpecificReasoningEffort(t *testing.T) {
 					}
 				case "reasoningConfig":
 					value, _ := body.Additional[check.field].(map[string]any)
-					if value["maxReasoningEffort"] != "high" {
+					if value["type"] != "enabled" || value["maxReasoningEffort"] != "high" {
 						t.Errorf("Bedrock effort shape: %+v", body.Additional)
 					}
 				default:
@@ -363,6 +364,57 @@ func TestBedrockModelSpecificReasoningEffort(t *testing.T) {
 				t.Fatalf("Bedrock effort turn: %+v, calls=%d, err=%v", turn, calls, err)
 			}
 		})
+	}
+}
+
+func TestBedrockEffortNoneMinimalAndNovaToggle(t *testing.T) {
+	for _, effort := range []string{"none", "minimal"} {
+		t.Run("openai-"+effort, func(t *testing.T) {
+			var captured map[string]any
+			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Additional map[string]any `json:"additionalModelRequestFields"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				captured = body.Additional
+				http.Error(w, "stop", http.StatusBadRequest)
+			}))
+			defer endpoint.Close()
+			model := modelcfg.Model{Provider: "bedrock", ProviderID: "amazon-bedrock", ID: "us.openai.gpt-5.4", AWSRegion: "us-east-1", AWSAccessID: "test", AWSSecret: "secret", BaseURL: endpoint.URL, ReasoningEffort: effort}
+			_, _ = ModelTurn(context.Background(), model, []ChatMessage{{Role: "user", Content: "hi"}}, nil)
+			reasoning, _ := captured["reasoning"].(map[string]any)
+			if reasoning["effort"] != effort {
+				t.Fatalf("Bedrock OpenAI %s effort: %+v", effort, captured)
+			}
+		})
+	}
+	for _, kind := range []string{"enabled", "disabled"} {
+		t.Run("nova-toggle-"+kind, func(t *testing.T) {
+			var captured map[string]any
+			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				captured = body
+				http.Error(w, "stop", http.StatusBadRequest)
+			}))
+			defer endpoint.Close()
+			model := modelcfg.Model{Provider: "bedrock", ProviderID: "amazon-bedrock", ID: "us.amazon.nova-2-lite-v1:0", AWSRegion: "us-east-1", AWSAccessID: "test", AWSSecret: "secret", BaseURL: endpoint.URL, Thinking: &modelcfg.ThinkingOption{Type: kind}}
+			_, _ = ModelTurn(context.Background(), model, []ChatMessage{{Role: "user", Content: "hi"}}, nil)
+			additional, _ := captured["additionalModelRequestFields"].(map[string]any)
+			cfg, _ := additional["reasoningConfig"].(map[string]any)
+			if cfg["type"] != kind || additional["thinking"] != nil || captured["inferenceConfig"] != nil {
+				t.Fatalf("Nova toggle %s payload: %+v", kind, captured)
+			}
+		})
+	}
+	budget := 4096
+	invalidNova := modelcfg.Model{Provider: "bedrock", ProviderID: "amazon-bedrock", ID: "amazon.nova-2-lite-v1:0", AWSRegion: "us-east-1", AWSAccessID: "test", AWSSecret: "secret", BaseURL: "http://127.0.0.1:1", Thinking: &modelcfg.ThinkingOption{Type: "enabled", BudgetTokens: &budget}}
+	if _, err := ModelTurn(context.Background(), invalidNova, []ChatMessage{{Role: "user", Content: "hi"}}, nil); err == nil || !strings.Contains(err.Error(), "invalid Bedrock thinking option") {
+		t.Fatalf("Nova budget thinking accepted: %v", err)
 	}
 }
 

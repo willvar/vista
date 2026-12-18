@@ -23,6 +23,10 @@ func GeminiTurn(ctx context.Context, model modelcfg.Model, messages []ChatMessag
 	return geminiTurn(ctx, model, messages, schemas, nil)
 }
 
+func isGemma4Model(id string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimPrefix(id, "models/")), "gemma-4")
+}
+
 // Validate explicit controls against published reasoning controls, independently
 // of model naming. Unknown models may use explicit protocol options; automatic
 // controls and summaries still require published capabilities.
@@ -33,7 +37,7 @@ func validateGeminiThinkingOptions(providerID, id, level string, budget *int) er
 	if budget != nil && (level != "" || *budget < -1 || *budget > 32768) {
 		return errors.New("invalid Gemini thinking budget")
 	}
-	if level != "" && !slices.Contains([]string{"minimal", "low", "medium", "high"}, level) {
+	if level != "" && !slices.Contains([]string{"minimal", "low", "medium", "high", "xhigh"}, level) {
 		return errors.New("invalid Gemini thinking level")
 	}
 	metadata, known := ompModelForMetadata(providerID, strings.TrimPrefix(id, "models/"))
@@ -48,7 +52,7 @@ func validateGeminiThinkingOptions(providerID, id, level string, budget *int) er
 		if budget != nil && *budget >= 0 && !(controls.toggle && *budget == 0) && (controls.budget.Min != nil && *budget < *controls.budget.Min || controls.budget.Max != nil && *budget > *controls.budget.Max) {
 			return errors.New("Gemini thinking budget is outside the published range")
 		}
-		if level != "" && !slices.Contains(controls.efforts, level) {
+		if level != "" && !slices.Contains(controls.efforts, level) && !(controls.toggle && controls.budget == nil && isGemma4Model(id) && (level == "minimal" || level == "high")) {
 			return errors.New("Gemini model does not support thinking levels")
 		}
 	}

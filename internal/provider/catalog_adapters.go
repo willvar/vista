@@ -33,6 +33,8 @@ var catalogAdapters = map[string]catalogAdapter{
 	"zhipuai-coding-plan":      {resolveRoute: resolveZAIRoute, validation: &zaiValidation},
 	"moonshotai":               {resolveRoute: resolveMoonshotRoute, validation: &moonshotValidation},
 	"moonshotai-cn":            {resolveRoute: resolveMoonshotRoute, validation: &moonshotValidation},
+	"kimi-code-plan-cn":        {validation: &moonshotValidation},
+	"kimi-code-plan-global":    {validation: &moonshotValidation},
 	"alibaba":                  {resolveRoute: resolveAlibabaRoute, validation: &alibabaValidation},
 	"alibaba-cn":               {resolveRoute: resolveAlibabaRoute, validation: &alibabaValidation},
 	"meta":                     {resolveRoute: resolveMetaRoute, validation: &metaValidation},

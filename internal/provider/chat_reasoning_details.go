@@ -89,7 +89,7 @@ func chatReasoningReplayField(providerID string, message ChatMessage) (string, e
 	if hasKimiReasoningDetail(message.ReasoningDetails) {
 		return "reasoning_content", nil
 	}
-	if providerID == "openrouter" {
+	if openRouterStyleProvider(providerID) {
 		return "reasoning", nil
 	}
 	if len(message.ReasoningDetails) == 0 {
@@ -106,8 +106,16 @@ func alibabaProvider(id string) bool {
 	return false
 }
 
+func openRouterStyleProvider(id string) bool {
+	return id == "openrouter" || id == "standardcompute"
+}
+
 func moonshotProvider(id string) bool {
-	return id == "moonshotai" || id == "moonshotai-cn" || id == "kimi-for-coding"
+	switch id {
+	case "moonshotai", "moonshotai-cn", "kimi-for-coding", "kimi-code-plan-cn", "kimi-code-plan-global":
+		return true
+	}
+	return false
 }
 
 func hasKimiReasoningDetail(items []json.RawMessage) bool {

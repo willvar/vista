@@ -134,6 +134,76 @@ func TestGeminiSendsThinkingLevelForGeminiThree(t *testing.T) {
 	}
 }
 
+func TestGeminiXHighAndGemma4Toggle(t *testing.T) {
+	original := CurrentOMPCatalog()
+	t.Cleanup(original.Activate)
+	file := ompCatalogFile{
+		Source: "oh-my-pi", Revision: "fixture", ModelCount: 2,
+		Providers: map[string]map[string]OMPModel{
+			"google": {
+				"gemini-4-neon":     {Name: "Gemini 4 Neon", API: "google-generative-ai", Reasoning: true, Input: []string{"text"}},
+				"gemma-4-26b-a4b-it": {Name: "Gemma 4 26B", API: "google-generative-ai", Reasoning: true, Input: []string{"text"}},
+			},
+		},
+	}
+	file.ModelsDev = testModelsDevCatalog(t, `{"google":{"id":"google","models":{
+		"gemini-4-neon":{"id":"gemini-4-neon","name":"Gemini 4 Neon","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"reasoning_options":[{"type":"effort","values":["low","medium","high","xhigh"]}]},
+		"gemma-4-26b-a4b-it":{"id":"gemma-4-26b-a4b-it","name":"Gemma 4 26B","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"reasoning_options":[{"type":"toggle"}]}
+	}},"google-vertex":{"id":"google-vertex","models":{
+		"gemini-4-neon":{"id":"gemini-4-neon","name":"Gemini 4 Neon","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"reasoning_options":[{"type":"effort","values":["low","medium","high","xhigh"]}]}
+	}}}`)
+	data, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := decodeOMPCatalog(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.Activate()
+
+	for _, tc := range []struct {
+		protocol, providerID, id, choice, wantLevel string
+		wantOptions                                 []string
+	}{
+		{"gemini", "google", "gemini-4-neon", "xhigh", "XHIGH", []string{"low", "medium", "high", "xhigh"}},
+		{"vertex-gemini", "google-vertex", "gemini-4-neon", "xhigh", "XHIGH", []string{"low", "medium", "high", "xhigh"}},
+		{"gemini", "google", "gemma-4-26b-a4b-it", "off", "MINIMAL", []string{"off", "on"}},
+		{"gemini", "google", "gemma-4-26b-a4b-it", "on", "HIGH", []string{"off", "on"}},
+	} {
+		t.Run(tc.protocol+"/"+tc.id+"/"+tc.choice, func(t *testing.T) {
+			var captured map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&captured); err != nil {
+					t.Error(err)
+				}
+				http.Error(w, "stop", http.StatusBadRequest)
+			}))
+			defer srv.Close()
+			model := modelcfg.Model{Provider: tc.protocol, ProviderID: tc.providerID, ID: tc.id, BaseURL: srv.URL, APIKey: "key"}
+			if got := SessionReasoningOptions(model); !reflect.DeepEqual(got, tc.wantOptions) {
+				t.Fatalf("options = %v, want %v", got, tc.wantOptions)
+			}
+			if err := ApplyReasoningEffort(&model, tc.choice); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = ModelTurn(context.Background(), model, []ChatMessage{{Role: "user", Content: "hi"}}, nil)
+			gen, _ := captured["generationConfig"].(map[string]any)
+			tcObj, _ := gen["thinkingConfig"].(map[string]any)
+			if tcObj["thinkingLevel"] != tc.wantLevel || tcObj["includeThoughts"] != true || tcObj["thinkingBudget"] != nil {
+				t.Fatalf("thinkingConfig = %+v, want level %s", tcObj, tc.wantLevel)
+			}
+		})
+	}
+	if err := validateGeminiThinkingOptions("google", "gemma-4-26b-a4b-it", "low", nil); err == nil {
+		t.Fatal("gemma-4 accepted unsupported low level")
+	}
+	budget := 1024
+	if err := validateGeminiThinkingOptions("google", "gemma-4-26b-a4b-it", "", &budget); err == nil {
+		t.Fatal("gemma-4 accepted unsupported thinking budget")
+	}
+}
+
 func TestGeminiPreservesCumulativeVisibleThoughts(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

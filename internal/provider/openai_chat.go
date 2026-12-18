@@ -185,7 +185,7 @@ func openAIChatTurnWithReasoning(ctx context.Context, model modelcfg.Model, mess
 		}
 		body = map[string]any{"config": map[string]any{"stream": map[string]any{"enabled": true}, "modules": map[string]any{"prompt_templating": map[string]any{"model": map[string]any{"name": requestModelID(model), "params": map[string]any{"stream_options": map[string]any{"include_usage": true}}}, "prompt": prompt}}}}
 	}
-	if model.ProviderID == "openrouter" || model.ProviderID == "standardcompute" {
+	if openRouterStyleProvider(model.ProviderID) {
 		includeUsage := true
 		if model.OpenRouter != nil {
 			if model.OpenRouter.Usage != nil {
@@ -305,6 +305,9 @@ func openAIChatTurnWithReasoning(ctx context.Context, model modelcfg.Model, mess
 	if minimaxProvider(model.ProviderID) {
 		if !model.ReasoningDisabled && model.Thinking != nil {
 			body["thinking"] = model.Thinking
+		}
+		if !model.ReasoningDisabled && model.ReasoningEffort != "" {
+			body["reasoning_effort"] = model.ReasoningEffort
 		}
 		if !model.ReasoningDisabled {
 			reasoningSplit := true
@@ -505,7 +508,7 @@ func openAIChatTurnWithReasoning(ctx context.Context, model modelcfg.Model, mess
 						reasoningFields = append(reasoningFields, field.name)
 					}
 				}
-				if model.ProviderID == "openrouter" || model.ProviderID == "standardcompute" {
+				if openRouterStyleProvider(model.ProviderID) {
 					for _, annotations := range [][]annotation{choice.Delta.Annotations, choice.Message.Annotations} {
 						for _, annotation := range annotations {
 							if annotation.Type == "url_citation" {

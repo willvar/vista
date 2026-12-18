@@ -64,25 +64,32 @@ func bedrockTurnWithReasoning(ctx context.Context, model modelcfg.Model, message
 		if requested == nil {
 			requested = model.Thinking.BudgetAlias
 		}
-		if model.Thinking.Type != "disabled" && model.Thinking.Type != "adaptive" && (model.Thinking.Type != "enabled" || requested == nil || *requested < 1024 || *requested > 32768) {
-			return Turn{}, errors.New("invalid Bedrock thinking option")
-		}
-		if !strings.Contains(model.ID, "anthropic.claude") {
-			return Turn{}, errors.New("Bedrock thinking option requires an Anthropic Claude model")
-		}
-		maxTokens := model.OutputLimit
-		if maxTokens <= 0 {
-			maxTokens = 4096
-		}
-		maxTokens = min(maxTokens, 64000)
-		if maxTokens < 2048 {
-			return Turn{}, errors.New("Bedrock output limit cannot fit thinking budget")
-		}
-		input.InferenceConfig = &types.InferenceConfiguration{MaxTokens: aws.Int32(int32(maxTokens))}
-		if model.Thinking.Type == "adaptive" || model.Thinking.Type == "disabled" {
-			additional["thinking"] = map[string]any{"type": model.Thinking.Type}
+		if strings.Contains(model.ID, "amazon.nova-2-lite") {
+			if (model.Thinking.Type != "enabled" && model.Thinking.Type != "disabled") || requested != nil {
+				return Turn{}, errors.New("invalid Bedrock thinking option")
+			}
+			additional["reasoningConfig"] = map[string]any{"type": model.Thinking.Type}
 		} else {
-			additional["thinking"] = map[string]any{"type": "enabled", "budget_tokens": min(*requested, maxTokens/2)}
+			if model.Thinking.Type != "disabled" && model.Thinking.Type != "adaptive" && (model.Thinking.Type != "enabled" || requested == nil || *requested < 1024 || *requested > 32768) {
+				return Turn{}, errors.New("invalid Bedrock thinking option")
+			}
+			if !strings.Contains(model.ID, "anthropic.claude") {
+				return Turn{}, errors.New("Bedrock thinking option requires an Anthropic Claude model")
+			}
+			maxTokens := model.OutputLimit
+			if maxTokens <= 0 {
+				maxTokens = 4096
+			}
+			maxTokens = min(maxTokens, 64000)
+			if maxTokens < 2048 {
+				return Turn{}, errors.New("Bedrock output limit cannot fit thinking budget")
+			}
+			input.InferenceConfig = &types.InferenceConfiguration{MaxTokens: aws.Int32(int32(maxTokens))}
+			if model.Thinking.Type == "adaptive" || model.Thinking.Type == "disabled" {
+				additional["thinking"] = map[string]any{"type": model.Thinking.Type}
+			} else {
+				additional["thinking"] = map[string]any{"type": "enabled", "budget_tokens": min(*requested, maxTokens/2)}
+			}
 		}
 	}
 	if !model.ReasoningDisabled && model.ReasoningEffort != "" {
@@ -94,10 +101,10 @@ func bedrockTurnWithReasoning(ctx context.Context, model modelcfg.Model, message
 			additional["output_config"] = map[string]any{"effort": model.ReasoningEffort}
 		case strings.Contains(model.ID, "openai.gpt-oss"):
 			additional["reasoning_effort"] = model.ReasoningEffort
-		case strings.Contains(model.ID, "openai."):
+		case strings.Contains(model.ID, "openai."), strings.Contains(model.ID, "amazon.ergo"):
 			additional["reasoning"] = map[string]any{"effort": model.ReasoningEffort}
 		default:
-			additional["reasoningConfig"] = map[string]any{"maxReasoningEffort": model.ReasoningEffort}
+			additional["reasoningConfig"] = map[string]any{"type": "enabled", "maxReasoningEffort": model.ReasoningEffort}
 		}
 	}
 	if len(additional) > 0 {
@@ -193,7 +200,7 @@ func bedrockTurnWithReasoning(ctx context.Context, model modelcfg.Model, message
 
 func validBedrockEffort(value string) bool {
 	switch value {
-	case "low", "medium", "high", "xhigh", "max":
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
 		return true
 	}
 	return false

@@ -70,13 +70,13 @@ func SessionReasoningOptions(model modelcfg.Model) []string {
 		return append(choices, slices.DeleteFunc(controls.efforts, func(effort string) bool { return effort == "off" })...)
 	case "gemini", "vertex-gemini":
 		for _, effort := range controls.efforts {
-			if slices.Contains([]string{"minimal", "low", "medium", "high", "default"}, effort) {
+			if slices.Contains([]string{"minimal", "low", "medium", "high", "xhigh", "default"}, effort) {
 				choices = append(choices, effort)
 			}
 		}
 		return choices
 	case "bedrock":
-		if !strings.Contains(model.ID, "anthropic.") && !strings.Contains(model.ID, "openai.") && !strings.Contains(model.ID, "amazon.nova-2-lite") {
+		if !strings.Contains(model.ID, "anthropic.") && !strings.Contains(model.ID, "openai.") && !strings.Contains(model.ID, "amazon.nova-2-lite") && !strings.Contains(model.ID, "amazon.ergo") {
 			return nil
 		}
 	}
@@ -88,7 +88,7 @@ func applyResponsesReasoning(model *modelcfg.Model, effort string) {
 }
 
 func applyChatReasoning(model *modelcfg.Model, effort string) {
-	if model.ProviderID == "openrouter" {
+	if openRouterStyleProvider(model.ProviderID) {
 		options := modelcfg.OpenRouterOptions{}
 		if model.OpenRouter != nil {
 			options = *model.OpenRouter

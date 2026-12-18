@@ -25,7 +25,10 @@ var bedrockValidation = catalogValidationPolicy{
 	reasoningEffort: validateBedrockCatalogReasoningEffort,
 }
 var minimaxValidation = catalogValidationPolicy{
-	thinking:        validateMiniMaxCatalogThinking,
+	thinking: validateMiniMaxCatalogThinking,
+	messagesEffort: func(item CatalogConfig) bool {
+		return slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, item.Effort)
+	},
 	reasoningEffort: validateMiniMaxCatalogReasoningEffort,
 }
 var moonshotValidation = catalogValidationPolicy{
@@ -43,7 +46,7 @@ var alibabaValidation = catalogValidationPolicy{
 var metaValidation = catalogValidationPolicy{
 	thinking: validateMetaCatalogThinking,
 	messagesEffort: func(item CatalogConfig) bool {
-		return slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, item.Effort)
+		return slices.Contains([]string{"minimal", "low", "medium", "high", "xhigh", "max"}, item.Effort)
 	},
 	reasoningEffort: validateMetaCatalogReasoningEffort,
 }
@@ -96,7 +99,9 @@ func validateBedrockCatalogThinking(item CatalogConfig) error {
 	if budget == nil {
 		budget = thinking.BudgetAlias
 	}
-	if item.Provider != "bedrock" || !strings.Contains(item.ID, "anthropic.claude") || thinking.Type != "enabled" || budget == nil || *budget < 1024 || *budget > 32000 || thinking.BudgetTokens != nil && thinking.BudgetAlias != nil || thinking.ClearThinking != nil || thinking.Keep != "" || thinking.Display != "" || thinking.BlockBinding != nil {
+	novaToggle := item.Provider == "bedrock" && strings.Contains(item.ID, "amazon.nova-2-lite") && (thinking.Type == "enabled" || thinking.Type == "disabled") && budget == nil && thinking.ClearThinking == nil && thinking.Keep == "" && thinking.Display == "" && thinking.BlockBinding == nil
+	claudeBudget := item.Provider == "bedrock" && strings.Contains(item.ID, "anthropic.claude") && thinking.Type == "enabled" && budget != nil && *budget >= 1024 && *budget <= 32000 && !(thinking.BudgetTokens != nil && thinking.BudgetAlias != nil) && thinking.ClearThinking == nil && thinking.Keep == "" && thinking.Display == "" && thinking.BlockBinding == nil
+	if !novaToggle && !claudeBudget {
 		return fmt.Errorf("model %q has invalid Bedrock thinking option", item.Key)
 	}
 	return nil
@@ -160,7 +165,7 @@ func validateZAICatalogThinking(item CatalogConfig) error {
 }
 
 func validateBedrockCatalogReasoningEffort(item CatalogConfig) error {
-	bedrockConverse := item.Provider == "bedrock" && slices.Contains([]string{"low", "medium", "high", "max"}, item.ReasoningEffort)
+	bedrockConverse := item.Provider == "bedrock" && slices.Contains([]string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, item.ReasoningEffort)
 	mantleResponses := item.Provider == "bedrock-mantle-responses" && slices.Contains([]string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, item.ReasoningEffort)
 	if !bedrockConverse && !mantleResponses {
 		return fmt.Errorf("model %q has invalid Bedrock reasoningEffort", item.Key)
@@ -176,7 +181,7 @@ func validateZAICatalogReasoningEffort(item CatalogConfig) error {
 }
 
 func validateMoonshotCatalogReasoningEffort(item CatalogConfig) error {
-	if !slices.Contains([]string{"low", "high", "max"}, item.ReasoningEffort) {
+	if !slices.Contains([]string{"none", "low", "high", "max"}, item.ReasoningEffort) {
 		return fmt.Errorf("model %q has invalid Moonshot reasoningEffort", item.Key)
 	}
 	return nil
@@ -186,8 +191,8 @@ func validateMiniMaxCatalogReasoningEffort(item CatalogConfig) error {
 	if !slices.Contains([]string{"minimax", "minimax-cn", "minimax-coding-plan", "minimax-cn-coding-plan"}, item.ProviderID) {
 		return unsupportedCatalogReasoningEffort(item)
 	}
-	if item.Provider != "openai-responses" || !slices.Contains([]string{"none", "minimal", "low", "medium", "high"}, item.ReasoningEffort) {
-		return fmt.Errorf("model %q has invalid MiniMax Responses reasoningEffort", item.Key)
+	if item.Provider != "openai-responses" && item.Provider != "openai-chat" || !slices.Contains([]string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, item.ReasoningEffort) {
+		return fmt.Errorf("model %q has invalid MiniMax reasoningEffort", item.Key)
 	}
 	return nil
 }

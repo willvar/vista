@@ -147,7 +147,7 @@ func ValidateCatalogOptions(item CatalogConfig, metadata CatalogMetadata) error 
 		}
 	}
 	if item.EnableThinking != nil || item.ThinkingBudget != nil && !geminiRoute || item.PreserveThinking != nil || item.ClearThinking != nil {
-		if !strings.HasPrefix(item.ProviderID, "alibaba") || item.Provider != "openai-chat" && (item.Provider != "openai-responses" || item.ThinkingBudget != nil || item.PreserveThinking != nil || item.ClearThinking != nil) || item.ThinkingBudget != nil && (*item.ThinkingBudget < -1 || *item.ThinkingBudget > 65536) {
+		if !strings.HasPrefix(item.ProviderID, "alibaba") || item.Provider != "openai-chat" && (item.Provider != "openai-responses" || item.ThinkingBudget != nil || item.PreserveThinking != nil || item.ClearThinking != nil) || item.ThinkingBudget != nil && (*item.ThinkingBudget < -1 || *item.ThinkingBudget > 262144) {
 			return fmt.Errorf("model %q has invalid Alibaba Chat thinking controls", item.Key)
 		}
 	}

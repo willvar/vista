@@ -157,7 +157,7 @@ func supportsBudgetControl(model modelcfg.Model) bool {
 	case "bedrock":
 		return strings.Contains(model.ID, "anthropic.")
 	case "openai-chat":
-		return model.ProviderID == "openrouter" || alibabaProvider(model.ProviderID)
+		return openRouterStyleProvider(model.ProviderID) || alibabaProvider(model.ProviderID)
 	}
 	return false
 }
@@ -167,13 +167,14 @@ func supportsToggleControl(model modelcfg.Model, controls reasoningControls) boo
 	case "anthropic", "vertex-anthropic":
 		return true
 	case "bedrock":
-		return supportsBudgetControl(model)
+		return supportsBudgetControl(model) || strings.Contains(model.ID, "amazon.nova-2-lite")
 	case "gemini", "vertex-gemini":
-		// The budget API defines 0 as off and -1 as dynamic thinking. A
-		// toggle-only model may use a different API; don't invent that mapping.
-		return controls.budget != nil
+		// The budget API defines 0 as off and -1 as dynamic thinking. Gemma 4
+		// toggle-only models use thinkingLevel MINIMAL/HIGH; don't invent a
+		// mapping for other toggle-only models.
+		return controls.budget != nil || (controls.toggle && len(controls.efforts) == 0 && isGemma4Model(model.ID))
 	case "openai-chat":
-		return model.ProviderID == "openrouter" || alibabaProvider(model.ProviderID) || moonshotProvider(model.ProviderID) || zaiChatProvider(model.ProviderID) || minimaxProvider(model.ProviderID) || model.ProviderID == "deepseek"
+		return openRouterStyleProvider(model.ProviderID) || alibabaProvider(model.ProviderID) || moonshotProvider(model.ProviderID) || zaiChatProvider(model.ProviderID) || minimaxProvider(model.ProviderID) || model.ProviderID == "deepseek"
 	case "openai-responses":
 		return alibabaProvider(model.ProviderID)
 	}
@@ -208,7 +209,7 @@ func budgetBounds(model modelcfg.Model, option ReasoningOption) (int, int) {
 	case "gemini", "vertex-gemini":
 		maximum = min(maximum, 32768)
 	case "openai-chat":
-		if model.ProviderID == "openrouter" && model.OutputLimit > 0 {
+		if openRouterStyleProvider(model.ProviderID) && model.OutputLimit > 0 {
 			maximum = min(maximum, model.OutputLimit/2)
 		}
 		if alibabaProvider(model.ProviderID) && model.MaxCompletionTokens != nil {
@@ -245,7 +246,7 @@ func applyBudgetControl(model *modelcfg.Model, budget int) {
 	case "gemini", "vertex-gemini":
 		model.ThinkingBudget = &budget
 	case "openai-chat":
-		if model.ProviderID == "openrouter" {
+		if openRouterStyleProvider(model.ProviderID) {
 			options := modelcfg.OpenRouterOptions{}
 			if model.OpenRouter != nil {
 				options = *model.OpenRouter
@@ -262,12 +263,28 @@ func applyBudgetControl(model *modelcfg.Model, budget int) {
 func applyToggleControl(model *modelcfg.Model, enabled bool) {
 	switch model.Provider {
 	case "gemini", "vertex-gemini":
+		if isGemma4Model(model.ID) && controlsFor(*model).budget == nil {
+			if enabled {
+				model.ThinkingLevel = "high"
+			} else {
+				model.ThinkingLevel = "minimal"
+			}
+			return
+		}
 		budget := 0
 		if enabled {
 			budget = -1
 		}
 		model.ThinkingBudget = &budget
 	case "anthropic", "vertex-anthropic", "bedrock":
+		if model.Provider == "bedrock" && strings.Contains(model.ID, "amazon.nova-2-lite") {
+			kind := "disabled"
+			if enabled {
+				kind = "enabled"
+			}
+			model.Thinking = &modelcfg.ThinkingOption{Type: kind}
+			return
+		}
 		if !enabled {
 			model.Thinking = &modelcfg.ThinkingOption{Type: "disabled"}
 		} else {
@@ -275,7 +292,7 @@ func applyToggleControl(model *modelcfg.Model, enabled bool) {
 		}
 	case "openai-chat", "openai-responses":
 		switch {
-		case model.ProviderID == "openrouter":
+		case openRouterStyleProvider(model.ProviderID):
 			options := modelcfg.OpenRouterOptions{}
 			if model.OpenRouter != nil {
 				options = *model.OpenRouter

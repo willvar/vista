@@ -53,6 +53,47 @@ func TestCatalogValidationKeepsFamilyAndRouteRestrictions(t *testing.T) {
 			item: CatalogConfig{Provider: "openai-chat", ProviderID: "minimax", Thinking: &modelcfg.ThinkingOption{Type: "invalid"}, Effort: "invalid", ReasoningEffort: "invalid"},
 			want: `model "model" has invalid MiniMax thinking option`,
 		},
+		{
+			name: "MiniMax Messages effort",
+			item: CatalogConfig{Provider: "anthropic", ProviderID: "minimax", Effort: "max"},
+		},
+		{
+			name: "MiniMax Chat effort",
+			item: CatalogConfig{Provider: "openai-chat", ProviderID: "minimax", ReasoningEffort: "xhigh"},
+		},
+		{
+			name: "MiniMax Responses max effort",
+			item: CatalogConfig{Provider: "openai-responses", ProviderID: "minimax", ReasoningEffort: "max"},
+		},
+		{
+			name: "Kimi Code Plan CN none effort",
+			item: CatalogConfig{Provider: "openai-chat", ProviderID: "kimi-code-plan-cn", ReasoningEffort: "none"},
+		},
+		{
+			name: "Kimi Code Plan Global thinking",
+			item: CatalogConfig{Provider: "openai-chat", ProviderID: "kimi-code-plan-global", Thinking: &modelcfg.ThinkingOption{Type: "enabled"}},
+		},
+		{
+			name: "Bedrock Converse none and xhigh effort",
+			item: CatalogConfig{Provider: "bedrock", ProviderID: "amazon-bedrock", ID: "us.openai.gpt-5.4", ReasoningEffort: "none"},
+		},
+		{
+			name: "Bedrock Nova toggle thinking",
+			item: CatalogConfig{Provider: "bedrock", ProviderID: "amazon-bedrock", ID: "us.amazon.nova-2-lite-v1:0", Thinking: &modelcfg.ThinkingOption{Type: "enabled"}},
+		},
+		{
+			name: "Meta Messages minimal effort",
+			item: CatalogConfig{Provider: "anthropic", ProviderID: "meta", Effort: "minimal"},
+		},
+		{
+			name: "Alibaba Chat thinking budget up to 262144",
+			item: CatalogConfig{Provider: "openai-chat", ProviderID: "alibaba", ThinkingBudget: new(262144)},
+		},
+		{
+			name: "Alibaba Chat thinking budget over 262144 rejected",
+			item: CatalogConfig{Provider: "openai-chat", ProviderID: "alibaba", ThinkingBudget: new(262145)},
+			want: `model "model" has invalid Alibaba Chat thinking controls`,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			test.item.Key = "model"

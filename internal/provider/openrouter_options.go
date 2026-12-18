@@ -16,7 +16,7 @@ func validateOpenRouterOptions(providerID, protocol string, options *modelcfg.Op
 	if options == nil {
 		return nil
 	}
-	if (providerID != "openrouter" && providerID != "standardcompute") || protocol != "openai-chat" {
+	if !openRouterStyleProvider(providerID) || protocol != "openai-chat" {
 		return errors.New("openRouter options require a pinned OpenRouter Chat model")
 	}
 	encoded, err := json.Marshal(options)
