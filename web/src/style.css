@@ -205,22 +205,9 @@ a {
   padding-block: var(--history-padding-start, 0px) var(--history-padding-end, 0px);
 }
 .timeline-row { flex: none; display: flow-root; box-sizing: border-box; min-width: 0; overflow-anchor: none; }
-/* The backdrop belongs to the viewport, not the moving DOM window. It is
-   already painted if a thumb movement gets ahead of the scroll listener. */
-.history-seek-backdrop {
-  position: absolute;
-  inset-block: 0;
-  inset-inline: var(--history-padding-inline) 16px;
-  pointer-events: none;
-  background:
-    repeating-linear-gradient(transparent 0 29px, var(--border) 29px 38px, transparent 38px 102px) left top / min(76%, 45rem) 100% no-repeat,
-    repeating-linear-gradient(transparent 0 49px, var(--surface-subtle) 49px 57px, transparent 57px 102px) left top / min(49%, 29rem) 100% no-repeat;
-}
-.messages-windowed { z-index: 1; }
 .message-space-windowed {
   position: relative;
   box-sizing: border-box;
-  background: linear-gradient(var(--canvas), var(--canvas)) left var(--history-window-top, 0px) / 100% var(--history-window-size, 0px) no-repeat;
 }
 /* A long row can span the viewport with its start already above it. */
 .timeline-seek-preview {
@@ -780,6 +767,11 @@ a {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+@media (min-width: 831px) and (min-height: 521px) {
+  .conversation-history.has-anchor-rail > .messages {
+    padding-inline-start: calc(var(--history-padding-inline, 4px) + 28px);
+  }
 }
 .conversation-history>button {
   align-self: center;

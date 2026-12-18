@@ -1059,6 +1059,8 @@ export default { ...base, ...{
   "traceProcessStopRequested": "已請求停止程序",
   "bytesCount": "{count} 位元組",
   "jumpToLatest": "回到最新訊息",
+  "conversationAnchors": "訊息導航",
+  "anchorTurnLabel": "第 {index} 條訊息",
   "copyReply": "複製回覆",
   "copiedReply": "已複製",
   "conversationSynchronizing": "正在同步會話內容…",

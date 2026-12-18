@@ -516,6 +516,8 @@ export default { ...base, ...{
   "traceProcessStopRequested": "已請求停止進程",
   "bytesCount": "{count} 字節",
   "jumpToLatest": "回到最新消息",
+  "conversationAnchors": "消息導航",
+  "anchorTurnLabel": "第 {index} 條消息",
   "stateSyncSlow": "加載時間比平時更長，仍在等待 Vista 響應…",
   "htmlReplyText": "閲讀文字版",
   "htmlReplyNoText": "此回覆沒有文字説明。",

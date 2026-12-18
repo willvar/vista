@@ -1149,6 +1149,8 @@ export default {
   "traceProcessStopRequested": "프로세스 중지 요청됨",
   "bytesCount": "{count}바이트",
   "jumpToLatest": "최신 메시지로 이동",
+  "conversationAnchors": "메시지 탐색",
+  "anchorTurnLabel": "메시지 {index}",
   "copyReply": "답변 복사",
   "copiedReply": "복사됨",
   "conversationSynchronizing": "대화 내용을 동기화하는 중…",

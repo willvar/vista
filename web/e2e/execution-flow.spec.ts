@@ -953,7 +953,7 @@ function visibleDestination(list: Locator, selector: string) {
 }
 
 nativeScrollbarTest.describe('native conversation scrollbar', () => {
-  nativeScrollbarTest('a fast thumb drag has a prepainted fallback and shows the destination preview', { tag: '@desktop-only' }, async ({ page, mockOrigin }) => {
+  nativeScrollbarTest('a fast thumb drag shows the destination preview and settles on the full message', { tag: '@desktop-only' }, async ({ page, mockOrigin }) => {
     test.setTimeout(60_000)
     const runId = 'fast-thumb', createdAt = '2026-01-01T12:00:00Z'
     const messages: Message[] = Array.from({ length: 84 }, (_, index) => ({ id: `thumb-fast-${index}`, sequence: index + 1,
@@ -965,8 +965,6 @@ nativeScrollbarTest.describe('native conversation scrollbar', () => {
     const list = page.locator('.messages')
     await scrollConversationTo(page, .16)
     await expect.poll(() => scrollPosition(page)).toBeGreaterThan(1000)
-    // Do not let the virtualizer's scroll-idle read from the previous move
-    // deliver the next offset while this test is deliberately holding it.
     await expect(list.locator('.timeline-seek-preview')).toHaveCount(0)
     await settleLayout(page)
     const before = await list.evaluate(el => {
@@ -982,57 +980,14 @@ nativeScrollbarTest.describe('native conversation scrollbar', () => {
     await page.mouse.move(before.x, before.start)
     await page.mouse.down()
     try {
-      // Hold notification, not the actual browser input. The backdrop must
-      // already be paintable when the thumb moves past every mounted row.
-      await list.evaluate(el => {
-        const hold = (event: Event) => { if (event.target === el) event.stopImmediatePropagation() }
-        window.addEventListener('scroll', hold, true)
-        Object.assign(el, { releaseScroll: () => {
-          window.removeEventListener('scroll', hold, true)
-          delete (el as unknown as { releaseScroll?: () => void }).releaseScroll
-          el.dispatchEvent(new Event('scroll'))
-        } })
-      })
       await page.mouse.move(before.x, before.end)
       await expect.poll(() => scrollPosition(page)).toBeGreaterThan(before.offset + before.span / 2)
-      const gap = await list.evaluate(el => {
-        const box = el.getBoundingClientRect()
-        const visible = [...el.querySelectorAll('.timeline-row')].some(row => {
-          const rect = row.getBoundingClientRect(); return rect.bottom > box.top && rect.top < box.bottom
-        })
-        const backdrop = el.parentElement?.querySelector('.history-seek-backdrop')
-        return { visible, backdrop: backdrop && getComputedStyle(backdrop).backgroundImage }
-      })
-      expect(gap.visible).toBe(false)
-      expect(gap.backdrop).toContain('repeating-linear-gradient')
-      await settleLayout(page)
-      expect(await list.evaluate(el => {
-        const bounds = el.getBoundingClientRect()
-        return [...el.querySelectorAll('.timeline-row')].some(row => {
-          const rect = row.getBoundingClientRect(); return rect.bottom > bounds.top && rect.top < bounds.bottom
-        })
-      }), 'The screenshot must still be in the induced coverage gap').toBe(false)
-      // Check pixels from the compositor, not just CSS. Exclude the rail,
-      // edges and the floating latest button from the sample.
-      const box = (await list.boundingBox())!
-      const png = await page.screenshot({ clip: { x: box.x + box.width * .35, y: box.y + 8, width: box.width * .3, height: box.height * .6 }, scale: 'css' })
-      expect(await page.evaluate(async encoded => {
-        const bytes = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0))
-        const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
-        const canvas = new OffscreenCanvas(image.width, image.height)
-        const ctx = canvas.getContext('2d')!
-        ctx.drawImage(image, 0, 0)
-        const x = Math.floor(image.width / 2), { data } = ctx.getImageData(x, 0, 1, image.height)
-        return new Set(Array.from({ length: image.height }, (_, row) => data[row * 4])).size
-      }, png.toString('base64')), 'The actual message area must not be a flat blank frame').toBeGreaterThan(1)
-      await list.evaluate(el => (el as unknown as { releaseScroll: () => void }).releaseScroll())
       // Overscan is mounted but deliberately not on screen. Check the visible
       // content rather than the first matching node in that wider DOM window.
       await expect.poll(() => visibleDestination(list, '.timeline-seek-preview')).toBe(true)
       await expect(list.locator('article')).toHaveCount(0)
       expect(Math.abs((await scrollPosition(page)) / before.span - .85)).toBeLessThan(.06)
     } finally {
-      await list.evaluate(el => (el as unknown as { releaseScroll?: () => void }).releaseScroll?.())
       await page.mouse.up()
     }
     await expect(list.locator('.timeline-seek-preview')).toHaveCount(0)

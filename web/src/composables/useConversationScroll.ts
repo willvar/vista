@@ -20,9 +20,14 @@ export function useConversationScroll(options: {
   missing: Ref<Set<string>>
   paused: Ref<boolean>
   earlier: () => Promise<unknown>
+  hasNewer?: () => boolean
+  newer?: () => Promise<unknown>
+  slidingWindow?: () => boolean
   viewportBudget?: boolean
 }) {
   const { element, rows: available, paused } = options
+  const hasMoreNewer = () => !!options.hasNewer?.()
+  const useSlidingWindow = () => !!options.viewportBudget && !!options.slidingWindow?.()
   type Boundary = Pick<TimelineEntry, 'key' | 'sequence'>
   const first = shallowRef<Boundary>(), last = shallowRef<Boundary>()
   const earlierOpened = ref(false)
@@ -34,7 +39,7 @@ export function useConversationScroll(options: {
   })
   const collapsedSizes = new Map<string, number>()
   let refit = !!options.viewportBudget
-  let measuredWidth = 0, olderWindow: Promise<void> | undefined
+  let measuredWidth = 0, olderWindow: Promise<void> | undefined, newerWindow: Promise<void> | undefined
   const knownOrder = computed(() => new Map(available.value.map((row, index) => [row.key, index])))
   function positionOf(mark: Boundary, edge: 'start' | 'end') {
     const index = knownOrder.value.get(mark.key)
@@ -58,6 +63,7 @@ export function useConversationScroll(options: {
     }) ? previous : next
   })
   const pendingNewer = computed(() => range.value.end < available.value.length)
+  const hasUnrenderedNewer = () => hasMoreNewer() || pendingNewer.value
   function bound(edge: typeof first, row: TimelineEntry | undefined) {
     if (edge.value?.key !== row?.key || edge.value?.sequence !== row?.sequence) edge.value = row && { key: row.key, sequence: row.sequence }
   }
@@ -75,6 +81,8 @@ export function useConversationScroll(options: {
   const overscan = 6
   let readingAnchor: Anchor | undefined
   let compensatedOffset: number | undefined
+  let programmaticOffset: number | undefined
+  let layoutClampedOffset: number | undefined
   let applying = false
   const touching = ref(false)
   const motion = ref(false)
@@ -130,6 +138,8 @@ export function useConversationScroll(options: {
   }
   function takeControl() {
     compensatedOffset = undefined
+    programmaticOffset = undefined
+    layoutClampedOffset = undefined
     cancelDestination()
     const offset = element.value?.scrollTop || 0
     if (!input) {
@@ -173,9 +183,9 @@ export function useConversationScroll(options: {
     seeking.value = false
     if (preparation.value || location.value) return
     updatePosition()
-    following.value = !seekEarlierAtEdge && (reachedEnd || atEnd.value)
+    following.value = !seekEarlierAtEdge && !hasUnrenderedNewer() && (reachedEnd || atEnd.value)
     seekEarlierAtEdge = false
-    void nextTick(() => { measureVisible(); syncEnd(); maybeEarlier(); queueMeasure() })
+    void nextTick(() => { measureVisible(); syncEnd(); trimWindow(); maybeEarlier(); maybeNewer(); queueMeasure() })
   }
   const scrollbar = useScrollbarDrag(element, takeControl, () => {
     // Pointerup can precede the last native scroll event.
@@ -258,19 +268,6 @@ export function useConversationScroll(options: {
       size: fast ? item.size : instance.itemSizeCache.get(item.key) ?? measurements.get(String(item.key))?.size ?? 0,
       windowed: true, seeking: fast }))
   })
-  const windowBacking = computed(() => {
-    if (!virtualized.value) return
-    const instance = windowing.value, items = instance.getVirtualItems()
-    const range = instance.range
-    if (!range || !items.length) return
-    // Cover the window, not a disjoint destination being prepared offscreen.
-    const first = items.find(item => item.index === Math.max(0, range.startIndex - overscan))
-    const last = items.find(item => item.index === Math.min(rows.value.length - 1, range.endIndex + overscan))
-    if (!first || !last) return
-    const start = first.index === 0 ? 0 : first.start
-    const end = last.index === rows.value.length - 1 ? virtualHeight.value : last.end
-    return { '--history-window-top': `${start}px`, '--history-window-size': `${Math.max(0, end - start)}px` }
-  })
   function virtualLayoutAt(index: number) {
     const instance = windowing.value
     instance.getTotalSize() // Bring the layout cache up to date without measuring the DOM.
@@ -346,8 +343,12 @@ export function useConversationScroll(options: {
     return view ? Math.max(0, view.scrollHeight - view.clientHeight) : 0
   }
   function scrollToOffset(top: number, options?: { behavior?: ScrollBehavior }) {
-    element.value?.scrollTo({ top, behavior: options?.behavior || 'auto' })
-    if (element.value) scrollOffset.value = element.value.scrollTop
+    const view = element.value
+    if (!view) return
+    const before = view.scrollTop
+    view.scrollTo({ top, behavior: options?.behavior || 'auto' })
+    scrollOffset.value = view.scrollTop
+    if (view.scrollTop !== before) programmaticOffset = view.scrollTop
   }
   function scrollToEnd(options?: { behavior?: ScrollBehavior }) { scrollToOffset(endOffset(), options) }
   function ready(start: number, end: number) {
@@ -417,7 +418,7 @@ export function useConversationScroll(options: {
     applying = false
     // The browser position is the source of truth.
     updatePosition()
-    following.value = pending.follow || atEnd.value
+    following.value = !hasUnrenderedNewer() && (pending.follow || atEnd.value)
     rememberPosition()
     if (!pending.locate) maybeEarlier()
     return true
@@ -500,7 +501,7 @@ export function useConversationScroll(options: {
       scrollToEnd({ behavior: smoothCommand ? 'smooth' : 'auto' })
     }
   }
-  const showJumpToLatest = computed(() => presented.value && !jumpPhase.value && (!atEnd.value || pendingNewer.value))
+  const showJumpToLatest = computed(() => presented.value && !jumpPhase.value && (!atEnd.value || hasUnrenderedNewer()))
   watch(scrollHeight, () => {
     // The native range can grow after a prepared jump already wrote its end.
     if (applying && preparation.value?.follow && !smoothCommand) scrollToEnd()
@@ -683,11 +684,91 @@ export function useConversationScroll(options: {
     rememberPosition()
     fitViewport(view)
   }
+  function syncLayoutClamp() {
+    const view = element.value
+    if (!view || input || paused.value || !following.value || loading.value || jumpPhase.value) return
+    const end = endOffset()
+    // A layout contraction (e.g. alert banner dismissed, composer shrunk, or
+    // streamed draft shortened) synchronously clamps scrollTop downward and
+    // enqueues an async trusted scroll event. Record the clamped offset before
+    // later content grows scrollHeight and turns that queued event into a false
+    // upward-scroll signal.
+    if (view.scrollTop < scrollOffset.value && end - view.scrollTop <= 3) {
+      layoutClampedOffset = view.scrollTop
+      scrollOffset.value = view.scrollTop
+      viewportHeight.value = view.clientHeight
+    }
+  }
   onUpdated(() => {
+    syncLayoutClamp()
     if (canKeepReadingPosition()) beforePaintMeasure()
     else queueMeasure()
   })
 
+  function rowBounds(index: number) {
+    if (virtualized.value) {
+      const item = virtualLayoutAt(index)
+      return item ? { start: item.start, size: item.size } : undefined
+    }
+    const row = rows.value[index]
+    return row ? measurements.get(row.key) : undefined
+  }
+  function computeTrimEnd(viewport: HTMLElement, bufferScreens = 1.1): TimelineEntry | undefined {
+    if (!useSlidingWindow() || rows.value.length <= 6) return
+    const visibleEnd = rangeAt(viewport.scrollTop).end
+    const keepBottom = viewport.scrollTop + viewport.clientHeight + Math.max(viewport.clientHeight * bufferScreens, 700)
+    let keepIndex = rows.value.length - 1
+    while (keepIndex > visibleEnd + 1) {
+      const box = rowBounds(keepIndex)
+      if (!box || box.start <= keepBottom) break
+      keepIndex--
+    }
+    return keepIndex < rows.value.length - 1 ? rows.value[keepIndex] : undefined
+  }
+  function computeTrimStart(viewport: HTMLElement, bufferScreens = 1.1): TimelineEntry | undefined {
+    if (!useSlidingWindow() || rows.value.length <= 6) return
+    const visibleStart = rangeAt(viewport.scrollTop).start
+    const keepTop = viewport.scrollTop - Math.max(viewport.clientHeight * bufferScreens, 700)
+    if (keepTop <= 0) return
+    const firstBox = rowBounds(0)
+    let keepIndex = 0
+    while (keepIndex < Math.max(0, visibleStart - 1)) {
+      const box = rowBounds(keepIndex)
+      if (!box || box.start + box.size >= keepTop) break
+      keepIndex++
+    }
+    if (keepIndex <= 0) return
+    const keptBox = rowBounds(keepIndex)
+    if (firstBox && keptBox && keptBox.start - firstBox.start < 240) return
+    return rows.value[keepIndex]
+  }
+  function relaxVirtualizationIfCompact() {
+    if (!virtualized.value || rows.value.length > 24 || paused.value || dragging.value || input || preparation.value || location.value) return
+    windowing.value.measure()
+    virtualized.value = false
+    clearMeasurements()
+    queueMeasure()
+  }
+  function trimWindow() {
+    const viewport = element.value
+    if (!useSlidingWindow() || !viewport || !presented.value || paused.value || dragging.value || input || preparation.value || location.value || jumpPhase.value) return
+    if (following.value && !hasUnrenderedNewer()) {
+      const trimmedFirst = computeTrimStart(viewport, 1.3)
+      if (trimmedFirst) {
+        bound(first, trimmedFirst)
+        void nextTick(() => { relaxVirtualizationIfCompact(); syncEnd() })
+      } else {
+        relaxVirtualizationIfCompact()
+      }
+      return
+    }
+    const trimmedEnd = computeTrimEnd(viewport)
+    const trimmedStart = computeTrimStart(viewport)
+    if (trimmedStart) readingAnchor = readingAnchorAt(viewport.scrollTop) ?? readingAnchor
+    if (trimmedStart) bound(first, trimmedStart)
+    if (trimmedEnd) bound(last, trimmedEnd)
+    if (trimmedStart || trimmedEnd) queueMeasure()
+  }
   function maybeEarlier() {
     const viewport = element.value
     if (!presented.value || preparation.value || location.value || following.value || !viewport) return
@@ -708,20 +789,65 @@ export function useConversationScroll(options: {
       await nextTick()
       if (current !== generation || !before) return
       const index = knownOrder.value.get(before.key)
+      const trimmedLast = element.value ? computeTrimEnd(element.value) : undefined
       if (index !== undefined && index > 0) bound(first, available.value[Math.max(0, index - count)])
+      if (trimmedLast) bound(last, trimmedLast)
     })().finally(() => { if (current === generation) olderWindow = undefined })
+  }
+  function maybeNewer() {
+    const viewport = element.value
+    if (!presented.value || preparation.value || location.value || following.value || !viewport) return
+    const remaining = endOffset() - viewport.scrollTop
+    const threshold = options.viewportBudget ? Math.min(200, viewport.clientHeight / 2) : Math.max(240, viewport.clientHeight * 1.5)
+    if (remaining >= threshold) return
+    if (!options.viewportBudget) { if (hasMoreNewer()) void options.newer?.(); return }
+    if (newerWindow || paused.value) return
+    if (range.value.end >= available.value.length && !hasMoreNewer()) return
+    const current = generation
+    const after = available.value[range.value.end - 1]
+    const sample = rows.value.slice(-8).flatMap(row => collapsedSizes.get(row.key) ?? [])
+    const average = sample.length ? sample.reduce((sum, size) => sum + size, 0) / sample.length : 80
+    const count = Math.max(4, Math.min(24, Math.ceil(viewport.clientHeight / average)))
+    newerWindow = (async () => {
+      if (range.value.end >= available.value.length && hasMoreNewer()) await options.newer?.()
+      await nextTick()
+      if (current !== generation || !after) return
+      const index = knownOrder.value.get(after.key)
+      const view = element.value
+      const trimmedFirst = view ? computeTrimStart(view) : undefined
+      if (trimmedFirst && view) readingAnchor = readingAnchorAt(view.scrollTop) ?? readingAnchor
+      if (trimmedFirst) bound(first, trimmedFirst)
+      if (index !== undefined && index < available.value.length - 1) {
+        bound(last, available.value[Math.min(available.value.length - 1, index + count)])
+      }
+    })().finally(() => { if (current === generation) newerWindow = undefined })
   }
   function onScroll(event?: Event) {
     const previousOffset = scrollOffset.value
+    const previousViewportHeight = viewportHeight.value
     updatePosition()
     const offset = scrollOffset.value
-    const ownCorrection = !input && offset === compensatedOffset
+    const clampedHit = !input && layoutClampedOffset !== undefined && Math.abs(offset - layoutClampedOffset) <= 3
+    const ownCorrection = !input && (
+      offset === compensatedOffset
+      || (programmaticOffset !== undefined && Math.abs(offset - programmaticOffset) <= 1)
+      || clampedHit
+    )
     compensatedOffset = undefined
+    programmaticOffset = undefined
+    layoutClampedOffset = undefined
+    const viewportGrew = viewportHeight.value - previousViewportHeight
+    const clampedByViewportGrowth = !input && following.value && viewportGrew > 0
+      && offset < previousOffset && previousOffset - offset <= viewportGrew + 3
+    if (clampedByViewportGrowth || (clampedHit && following.value && !atEnd.value)) {
+      syncEnd()
+      return
+    }
     // A reply frame can scroll the list natively without a host wheel or
     // touch event. Detect movement at the follow boundary, not a growing
     // scroll range under an unchanged offset or a clamp to the new end.
     if (event?.isTrusted && !input && !ownCorrection && !paused.value && !loading.value && !jumpPhase.value
-      && (following.value ? offset < previousOffset && !atEnd.value : offset > previousOffset && atEnd.value)) {
+      && (following.value ? offset < previousOffset && !atEnd.value : !hasUnrenderedNewer() && offset > previousOffset && atEnd.value)) {
       navigate(Math.sign(offset - previousOffset))
     }
     if (input && offset !== inputOffset) {
@@ -738,6 +864,7 @@ export function useConversationScroll(options: {
     if (!ownCorrection) rememberPosition()
     if (input) scheduleIdle()
     maybeEarlier()
+    maybeNewer()
   }
   function navigate(nextDirection: number) {
     if (!nextDirection || element.value?.classList.contains('usage-scroll-locked')) return
@@ -867,6 +994,45 @@ export function useConversationScroll(options: {
   function showLatest() {
     if (jumpPhase.value === 'preparing' && options.viewportBudget && pendingNewer.value) bound(last, available.value.at(-1))
   }
+  function resetWindow(focusKey?: string) {
+    if (virtualized.value) {
+      windowing.value.measure()
+      virtualized.value = false
+    }
+    clearMeasurements()
+    collapsedSizes.clear()
+    readingAnchor = undefined
+    compensatedOffset = undefined
+    programmaticOffset = undefined
+    layoutClampedOffset = undefined
+    olderWindow = undefined
+    newerWindow = undefined
+    earlierOpened.value = !!focusKey
+    refit = !!options.viewportBudget && !focusKey
+    windowReady.value = !options.viewportBudget || !!focusKey
+    const all = available.value
+    if (!all.length) {
+      first.value = undefined
+      last.value = undefined
+      return
+    }
+    if (focusKey) {
+      const index = knownOrder.value.get(focusKey)
+      if (index !== undefined) {
+        const beforeRows = useSlidingWindow() ? 3 : 4
+        const afterRows = useSlidingWindow() ? 12 : 24
+        bound(first, all[Math.max(0, index - beforeRows)])
+        bound(last, all[Math.min(all.length - 1, index + afterRows)])
+      } else {
+        bound(first, all[0])
+        bound(last, all.at(-1))
+      }
+    } else {
+      bound(first, all[Math.max(0, all.length - 6)])
+      bound(last, all.at(-1))
+    }
+    queueMeasure()
+  }
   const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
   let presenting: number | undefined
   let refitWhenOpeningReady = false
@@ -924,13 +1090,15 @@ export function useConversationScroll(options: {
     refitWhenOpeningReady = false
     seedExhausted.value = false
     cancelDestination()
-    first.value = undefined; last.value = undefined; earlierOpened.value = false; olderWindow = undefined
+    first.value = undefined; last.value = undefined; earlierOpened.value = false; olderWindow = undefined; newerWindow = undefined
     seekEarlierAtEdge = false; touchStartY = undefined
     refit = !!options.viewportBudget
     windowReady.value = !options.viewportBudget
     collapsedSizes.clear()
     readingAnchor = undefined
     compensatedOffset = undefined
+    programmaticOffset = undefined
+    layoutClampedOffset = undefined
     jumpPhase.value = null
     clearMeasurements()
     reads.clear()
@@ -947,7 +1115,7 @@ export function useConversationScroll(options: {
   watch(element, viewport => {
     viewportObserver?.disconnect()
     if (!viewport) return
-    viewportObserver = new ResizeObserver(() => { measureVisible(); syncEnd(); updatePosition() })
+    viewportObserver = new ResizeObserver(() => { syncLayoutClamp(); measureVisible(); syncEnd(); updatePosition() })
     viewportObserver.observe(viewport)
     measureVisible()
   }, { flush: 'post' })
@@ -955,5 +1123,5 @@ export function useConversationScroll(options: {
   window.addEventListener('resize', refitOnResize)
   onScopeDispose(() => { generation++; cancelDestination(); clearTimeout(idleTimer); releaseTouchTarget(); window.removeEventListener('blur', onBlur); window.removeEventListener('resize', refitOnResize); viewportObserver?.disconnect(); rowObserver?.disconnect(); cancelAnimationFrame(measureFrame) })
   return { rows, layouts, viewport, demand, presented, fittingSeed, loading, following, resolvingLocation, atStart, showJumpToLatest, dragging,
-    virtualized, virtualHeight, windowBacking, measure, follow, beginJump, showLatest, jump, inspect, beginLocation, revealLocation, restoreLocation, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onPointerDown, onKeyDown }
+    virtualized, virtualHeight, measure, follow, beginJump, showLatest, resetWindow, jump, inspect, beginLocation, revealLocation, restoreLocation, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onPointerDown, onKeyDown }
 }

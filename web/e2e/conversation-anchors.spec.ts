@@ -1,0 +1,218 @@
+import type { Page } from '@playwright/test'
+import { test, expect, type VistaFixture } from './fixtures'
+
+test.use({ replyWithPrompt: true })
+
+async function seedTurns(vista: VistaFixture, count: number) {
+  const session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: `Anchors ${count}` }) })
+  const base = `/sessions/${session.id}`
+  for (let i = 1; i <= count; i++) {
+    const content = `Anchor turn ${i}: ${'Detailed engineering context for scrolling. '.repeat(8)}`
+    await vista.api(`${base}/messages`, { method: 'POST', body: JSON.stringify({ content }) })
+    await expect.poll(async () => (await vista.api(`${base}/checkpoint`)).session.executing).toBe(false)
+  }
+  return session.id as string
+}
+
+const systemBack = (page: Page) => page.evaluate(() => !window.dispatchEvent(new Event('vista:android-back', { cancelable: true })))
+
+test('left anchor dot rail stays hidden on single-turn conversations', { tag: '@desktop-only' }, async ({ page, vista }) => {
+  const id = await seedTurns(vista, 1)
+  await page.goto(`${vista.origin}/sessions/${id}`)
+  await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.messages article.assistant .markdown')).toContainText('Anchor turn 1')
+  await expect(page.locator('.conversation-anchor-rail')).toHaveCount(0)
+})
+
+test('left anchor dot rail jumps across distant history in one bounded window request and tracks live turns', { tag: '@desktop-only' }, async ({ page, vista }) => {
+  test.setTimeout(90_000)
+  const id = await seedTurns(vista, 16)
+  const base = `/sessions/${id}`
+  const requests: string[] = []
+  page.on('request', req => {
+    const url = new URL(req.url())
+    if (url.pathname.startsWith(`/api${base}/message`)) requests.push(`${url.pathname}${url.search}`)
+  })
+
+  await page.goto(`${vista.origin}${base}`)
+  const list = page.locator('.messages')
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.messages article.assistant .markdown').last()).toContainText('Anchor turn 16')
+
+  // All 16 user anchors are indexed even though the initial snapshot loaded only 20 messages.
+  const rail = page.locator('.conversation-anchor-rail')
+  await expect(rail).toBeVisible()
+  const dots = rail.locator('.anchor-dot-btn')
+  await expect(dots).toHaveCount(16)
+  await expect(dots.nth(15)).toHaveAttribute('aria-current', 'location')
+
+  // Hovering an earlier dot previews its turn number and prompt text.
+  await dots.nth(1).hover()
+  const popover = page.locator('.anchor-preview-popover')
+  await expect(popover).toBeVisible()
+  await expect(popover).toContainText('#2')
+  await expect(popover).toContainText('Anchor turn 2:')
+
+  // Clicking dot #2 jumps directly in 1 /message-window request without paging /messages?before=.
+  requests.length = 0
+  await dots.nth(1).click()
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  const targetUser = page.locator('.messages article.user .markdown').filter({ hasText: 'Anchor turn 2:' })
+  await expect(targetUser).toBeInViewport()
+  await expect(dots.nth(1)).toHaveAttribute('aria-current', 'location')
+  expect(requests.filter(path => path.includes('/message-window?around='))).toHaveLength(1)
+  expect(requests.filter(path => path.includes('/messages?before='))).toHaveLength(0)
+
+  // Window remains bounded around Turn #2; Turn #16 is evicted until returning to latest.
+  await expect(page.locator('.messages article.assistant .markdown').filter({ hasText: 'Anchor turn 16' })).toHaveCount(0)
+  const jumpLatest = page.getByRole('button', { name: 'Jump to latest', exact: true })
+  await expect(jumpLatest).toBeVisible()
+
+  // Returning to latest restores the live tail cleanly and hides Jump to latest.
+  await jumpLatest.click()
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.messages article.assistant .markdown').filter({ hasText: 'Anchor turn 16' })).toBeInViewport()
+  await expect(jumpLatest).toBeHidden()
+  await expect(dots.nth(15)).toHaveAttribute('aria-current', 'location')
+
+  // Sending a new message appends dot #17 live and highlights it.
+  await page.locator('.sender-card textarea').fill('Anchor turn 17 live follow-up')
+  await page.locator('.sender-card .composer-send').click()
+  await expect(dots).toHaveCount(17)
+  await expect(page.locator('.messages article.assistant .markdown').last()).toContainText('Anchor turn 17 live follow-up')
+  await expect(dots.nth(16)).toHaveAttribute('aria-current', 'location')
+})
+
+test('sliding window keeps scrollHeight bounded when scrolling up through long multi-turn history and keeps active dot in rail view', { tag: '@desktop-only' }, async ({ page, vista }) => {
+  test.setTimeout(120_000)
+  // 28 turns exceeds the desktop rail track height (~520px) and forces multi-screen scrolling.
+  const id = await seedTurns(vista, 28)
+  const base = `/sessions/${id}`
+  await page.goto(`${vista.origin}${base}`)
+  const list = page.locator('.messages')
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.messages article.assistant .markdown').last()).toContainText('Anchor turn 28')
+
+  // Initial mount must scroll the rail track so active dot #28 is visible inside the track.
+  const activeInTrack = await page.evaluate(() => {
+    const track = document.querySelector<HTMLElement>('.anchor-rail-track')
+    const active = track?.querySelector<HTMLElement>('.anchor-dot-btn[aria-current="location"]')
+    if (!track || !active) return false
+    const tb = track.getBoundingClientRect(), ab = active.getBoundingClientRect()
+    return ab.top >= tb.top - 1 && ab.bottom <= tb.bottom + 1
+  })
+  expect(activeInTrack).toBe(true)
+
+  // Repeatedly scroll upward; sliding window must evict far-bottom turns so scrollHeight stays bounded.
+  let peakScrollHeight = 0
+  let clientHeight = 0
+  for (let step = 0; step < 12; step++) {
+    await list.evaluate(el => {
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -400, bubbles: true, cancelable: true }))
+      el.scrollTop = 0
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await page.waitForTimeout(260)
+    await expect(list).toHaveAttribute('aria-busy', 'false')
+    const metrics = await list.evaluate(el => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }))
+    clientHeight = metrics.clientHeight
+    peakScrollHeight = Math.max(peakScrollHeight, metrics.scrollHeight)
+    const renderedTail = await page.locator('.messages article.assistant .markdown').filter({ hasText: 'Anchor turn 28' }).count()
+    if (renderedTail === 0) break
+  }
+
+  // Tail Turn #28 must have been evicted as we slid upward, and scrollHeight never ballooned.
+  await expect(page.locator('.messages article.assistant .markdown').filter({ hasText: 'Anchor turn 28' })).toHaveCount(0)
+  expect(peakScrollHeight).toBeLessThan(clientHeight * 6)
+  // Active anchor dot must have moved off #28 to match the visible earlier turn.
+  const activeIndex = await page.locator('.anchor-dot-btn[aria-current="location"]').getAttribute('data-anchor-index')
+  expect(Number(activeIndex)).toBeLessThan(28)
+
+  // Jumping back to latest restores Turn #28 with compact non-virtualized tail.
+  await page.getByRole('button', { name: 'Jump to latest', exact: true }).click()
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.messages article.assistant .markdown').filter({ hasText: 'Anchor turn 28' })).toBeInViewport()
+  await expect(page.locator('.message-space-windowed')).toHaveCount(0)
+  await expect(page.locator('.anchor-dot-btn[aria-current="location"]')).toHaveAttribute('data-anchor-index', '28')
+})
+
+test('mobile turn-jump modal navigates to distant turns and dismisses via mobile Back', { tag: '@mobile-only' }, async ({ page, vista }) => {
+  test.setTimeout(90_000)
+  const id = await seedTurns(vista, 16)
+  const base = `/sessions/${id}`
+  const requests: string[] = []
+  page.on('request', req => {
+    const url = new URL(req.url())
+    if (url.pathname.startsWith(`/api${base}/message`)) requests.push(`${url.pathname}${url.search}`)
+  })
+
+  await page.goto(`${vista.origin}${base}`)
+  const list = page.locator('.messages')
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.conversation-anchor-rail')).toBeHidden()
+
+  const trigger = page.locator('.mobile-anchors-trigger')
+  await expect(trigger).toBeVisible()
+  await expect(trigger).toContainText('16')
+
+  // Open turn-jump modal and verify touch target height >= 44px and mobile Back dismissal.
+  await trigger.click()
+  const dialog = page.getByRole('dialog', { name: 'Message navigation', exact: true })
+  await expect(dialog).toBeVisible()
+  const items = dialog.locator('.mobile-anchor-item')
+  await expect(items).toHaveCount(16)
+  const height = await items.first().evaluate(el => el.getBoundingClientRect().height)
+  expect(height).toBeGreaterThanOrEqual(44)
+  expect(await systemBack(page)).toBe(true)
+  await expect(dialog).toBeHidden()
+  await expect(page).toHaveURL(`${vista.origin}${base}`)
+
+  // Re-open modal and jump to Turn #2 in one bounded window request.
+  requests.length = 0
+  await trigger.click()
+  await expect(dialog).toBeVisible()
+  await items.nth(1).click()
+  await expect(dialog).toBeHidden()
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.messages article.user .markdown').filter({ hasText: 'Anchor turn 2:' })).toBeInViewport()
+  expect(requests.filter(path => path.includes('/message-window?around='))).toHaveLength(1)
+  expect(requests.filter(path => path.includes('/messages?before='))).toHaveLength(0)
+
+  const jumpLatest = page.getByRole('button', { name: 'Jump to latest', exact: true })
+  await expect(jumpLatest).toBeVisible()
+  await jumpLatest.click()
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.messages article.assistant .markdown').filter({ hasText: 'Anchor turn 16' })).toBeInViewport()
+  await expect(jumpLatest).toBeHidden()
+})
+
+test('viewport expansion clamp while following does not break follow mode or freeze incoming replies', { tag: '@responsive' }, async ({ page, vista }) => {
+  test.setTimeout(60_000)
+  const id = await seedTurns(vista, 6)
+  const base = `/sessions/${id}`
+  await page.goto(`${vista.origin}${base}`)
+  const list = page.locator('.messages')
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.messages article.assistant .markdown').last()).toContainText('Anchor turn 6')
+
+  // Simulate a transient notice banner appearing above .workspace-body and then
+  // disappearing right before a new reply arrives (the exact layout-clamp sequence
+  // where clientHeight grows and browser clamps scrollTop downward).
+  await page.evaluate(() => {
+    const header = document.querySelector('.conversation-header')
+    const banner = document.createElement('div')
+    banner.id = 'test-layout-clamp-banner'
+    banner.style.height = '56px'
+    banner.style.flexShrink = '0'
+    header?.insertAdjacentElement('afterend', banner)
+  })
+  await page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    document.getElementById('test-layout-clamp-banner')?.remove()
+  })
+
+  // Send a new message immediately; follow mode must remain active and render the new reply at the bottom.
+  await vista.api(`${base}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Post-clamp live turn 7' }) })
+  await expect(page.locator('.messages article.assistant .markdown').filter({ hasText: 'Post-clamp live turn 7' })).toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Jump to latest', exact: true })).toBeHidden()
+})

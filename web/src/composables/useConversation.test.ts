@@ -2691,3 +2691,56 @@ test('queued text is fetched only for editing and never replaces the queue previ
   assert.equal(await reading, false)
   assert.equal(conversation.pendingBusy.value[item.id], false)
 })
+
+test('loadAround replaces the loaded window with a bounded anchor slice and supersedes stale older reads', async t => {
+  const older = deferred<Message[]>()
+  const reads: string[] = []
+  const { conversation } = fixture(t, path => {
+    if (path.startsWith('/sessions/a/messages?before=')) { reads.push(path); return older.promise }
+    if (path === '/sessions/a/message-window?around=5&limit=10') {
+      reads.push(path)
+      return Promise.resolve({
+        messages: [
+          message('u-2', 3, 'r-2', 'user'),
+          message('a-2', 4, 'r-2', 'assistant'),
+          message('u-3', 5, 'r-3', 'user'),
+          message('a-3', 6, 'r-3', 'assistant'),
+        ],
+        hasOlder: true,
+        hasNewer: true,
+      })
+    }
+  })
+  await conversation.selectSession(session('a'))
+  conversation.hasOlder.value = true
+  const staleOlder = conversation.loadOlder()
+  const jumped = await conversation.loadAround(5)
+  assert.equal(jumped, true)
+  older.resolve([message('stale', 1, 'r-1', 'user')])
+  assert.equal(await staleOlder, false)
+  assert.deepEqual(reads, ['/sessions/a/messages?before=1', '/sessions/a/message-window?around=5&limit=10'])
+  assert.deepEqual(conversation.messages.value.map(item => item.id), ['u-2', 'a-2', 'u-3', 'a-3'])
+  assert.equal(conversation.hasOlder.value, true)
+  assert.equal(conversation.hasNewer.value, true)
+})
+
+test('loadLatest replaces a disjoint anchor window instead of joining a missing gap', async t => {
+  const latestPage = Array.from({ length: 100 }, (_, i) => message(`m-${101 + i}`, 101 + i, `r-${101 + i}`, i % 2 ? 'assistant' : 'user'))
+  let jumping = false
+  const { conversation } = fixture(t, path => {
+    if (!jumping) return
+    if (path === '/sessions/a/message-window?around=5&limit=10') {
+      return Promise.resolve({ messages: [message('u-3', 5, 'r-3', 'user'), message('a-3', 6, 'r-3', 'assistant')], hasOlder: true, hasNewer: true })
+    }
+    if (path === '/sessions/a/messages') return Promise.resolve(latestPage)
+  })
+  await conversation.selectSession(session('a'))
+  jumping = true
+  assert.equal(await conversation.loadAround(5), true)
+  assert.equal(await conversation.loadLatest(), true)
+  assert.equal(conversation.messages.value.length, 100)
+  assert.equal(conversation.messages.value[0]?.id, 'm-101')
+  assert.equal(conversation.messages.value.at(-1)?.id, 'm-200')
+  assert.equal(conversation.hasOlder.value, true)
+  assert.equal(conversation.hasNewer.value, false)
+})

@@ -1149,6 +1149,8 @@ export default {
   "traceProcessStopRequested": "Запрошена остановка процесса",
   "bytesCount": "{count} байт",
   "jumpToLatest": "К последнему сообщению",
+  "conversationAnchors": "Навигация по сообщениям",
+  "anchorTurnLabel": "Сообщение {index}",
   "copyReply": "Копировать ответ",
   "copiedReply": "Скопировано",
   "conversationSynchronizing": "Синхронизация содержимого диалога…",

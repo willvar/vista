@@ -1149,6 +1149,8 @@ export default {
   "traceProcessStopRequested": "已请求停止进程",
   "bytesCount": "{count} 字节",
   "jumpToLatest": "回到最新消息",
+  "conversationAnchors": "消息导航",
+  "anchorTurnLabel": "第 {index} 条消息",
   "copyReply": "复制回复",
   "copiedReply": "已复制",
   "conversationSynchronizing": "正在同步会话内容…",

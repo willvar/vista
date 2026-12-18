@@ -41,6 +41,8 @@ export function useConversationHistory(options: {
   release?: (item: ConversationItem) => void
   hasOlder: () => boolean
   older: () => Promise<boolean | void>
+  hasNewer?: () => boolean
+  newer?: () => Promise<boolean | void>
 }) {
   const start = ref<number>()
   const items = shallowRef<ConversationItem[]>([])
@@ -48,6 +50,7 @@ export function useConversationHistory(options: {
   const loading = ref(false)
   const failure = ref('')
   const prepending = ref(false)
+  const appending = ref(false)
   const missing = ref(new Set<string>())
   const failed = new Map<string, string>()
   const bodyRequests = new Map<string, Promise<void>>()
@@ -60,10 +63,12 @@ export function useConversationHistory(options: {
   const candidates = computed(() => start.value === undefined ? [] : options.items.value.filter(item => item.displaySequence >= start.value!))
   const candidatesByKey = computed(() => new Map(candidates.value.map(item => [item.displayKey, item])))
   const hasEarlier = computed(() => options.hasOlder() || start.value !== undefined && options.items.value.some(item => item.displaySequence < start.value!))
+  const hasLater = computed(() => !!options.hasNewer?.())
   let generation = 0
   let disposed = false
   let request: Promise<void> | undefined
   let olderRequest: Promise<false | void> | undefined
+  let newerRequest: Promise<false | void> | undefined
   let changed = false
   let initialized = false
   let sessionIdentity: string | undefined
@@ -251,6 +256,43 @@ export function useConversationHistory(options: {
       sourceChanged = true; start.value = first; void prepare()
     }
   }
+  function resetToWindow() {
+    opening = false
+    olderRequest = undefined
+    newerRequest = undefined
+    prepending.value = false
+    appending.value = false
+    start.value = options.items.value[0]?.displaySequence ?? 0
+    sourceChanged = true
+    publish()
+    void prepare()
+  }
+  function resetToLatest() {
+    opening = false
+    olderRequest = undefined
+    newerRequest = undefined
+    prepending.value = false
+    appending.value = false
+    start.value = options.items.value.slice(-batchSize)[0]?.displaySequence ?? 0
+    sourceChanged = true
+    publish()
+    void prepare()
+  }
+  async function newer() {
+    if (newerRequest || appending.value || !hasLater.value || !options.newer) return newerRequest
+    retainWindow()
+    const current = generation
+    appending.value = true
+    newerRequest = (async () => {
+      if (await options.newer!() === false) return false
+      if (disposed || current !== generation) return
+      sourceChanged = true
+      void prepare()
+    })().finally(() => {
+      if (current === generation) { newerRequest = undefined; appending.value = false }
+    })
+    return newerRequest
+  }
   async function earlier() {
     if (olderRequest || prepending.value || !hasEarlier.value) return olderRequest
     retainWindow()
@@ -275,7 +317,7 @@ export function useConversationHistory(options: {
     bodyRequests.clear()
     failed.clear()
     sourceChanged = true
-    request = undefined; olderRequest = undefined; changed = false; prepending.value = false
+    request = undefined; olderRequest = undefined; newerRequest = undefined; changed = false; prepending.value = false; appending.value = false
     if (changedSession) {
       opening = true
       start.value = undefined; items.value = []; prepared.value = false
@@ -298,5 +340,5 @@ export function useConversationHistory(options: {
   watch(options.synchronized, ready => { if (ready) void prepare() }, { flush: 'post' })
   watch(options.paused, paused => { if (!paused) void prepare() }, { flush: 'post' })
   onScopeDispose(() => { disposed = true; generation++ })
-  return { items, candidates, start, prepared, loading, failure, prepending, hasEarlier, earlier, prepare, retry, missing, setVisible, settleOpening, retainWindow }
+  return { items, candidates, start, prepared, loading, failure, prepending, appending, hasEarlier, hasLater, earlier, newer, resetToWindow, resetToLatest, prepare, retry, missing, setVisible, settleOpening, retainWindow }
 }

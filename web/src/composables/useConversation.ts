@@ -2,8 +2,8 @@ import { workspaceStorageKey } from '../client/workspaceScope.ts'
 import { attachmentPaths, nativeAttachment, nativeAttachmentPath, previewImage, serviceDrafts, type DraftInput } from './serviceDrafts.ts'
 import { computed, onScopeDispose, reactive, ref, shallowRef, toRefs, watch, type Ref } from 'vue'
 import { attachmentUploads, UploadInterrupted } from './attachmentUploads.ts'
-import { messageBecomesFile, VistaAPIError, mergeSessionMetadata, restoreConversationSnapshot, createConversationSync, appendMessage, createConversationState, messageResults, runResults, pruneConversationWindow, reduceConversationEvent, replyTraceSegments, trailingTraceSegment, conversationItems, displayBodyVersion, displayOutputKey, hydrateMainOutput, mainOutputKey, mainOutputText, mergeMainOutputs, confirmInputEvent, projectInputQueue, jobActive } from '@vista/client'
-import type { VistaClient, MessageDraft, HistoryChange, ImageRef, ConversationSyncStatus, ConversationSyncDiagnostics, Artifact, ConversationSnapshot, CompactionStatus, ContextUsage, Job, MainOutput, Message, ModelCatalog, OutputView, QuestionAnswer, QueuedInput, SendMessageResult, Session, SessionActionPreview, StreamEvent, ReplyTraceSegment, ConversationItem, MainOutputRecord } from '@vista/client'
+import { messageBecomesFile, VistaAPIError, mergeSessionMetadata, restoreConversationSnapshot, createConversationSync, appendMessage, createConversationState, messageResults, replaceConversationWindow, runResults, pruneConversationWindow, reduceConversationEvent, replyTraceSegments, trailingTraceSegment, conversationItems, displayBodyVersion, displayOutputKey, hydrateMainOutput, mainOutputKey, mainOutputText, mergeMainOutputs, confirmInputEvent, projectInputQueue, jobActive } from '@vista/client'
+import type { VistaClient, MessageDraft, HistoryChange, ImageRef, ConversationMessageWindow, ConversationSyncStatus, ConversationSyncDiagnostics, Artifact, ConversationSnapshot, CompactionStatus, ContextUsage, Job, MainOutput, Message, ModelCatalog, OutputView, QuestionAnswer, QueuedInput, SendMessageResult, Session, SessionActionPreview, StreamEvent, ReplyTraceSegment, ConversationItem, MainOutputRecord } from '@vista/client'
 import { toolOperationLabelKey, compactTraceText, toolSummaryText } from '../state/runTrace.ts'
 import { useInteractionPreferences, type InteractionPreferences } from './useInteractionPreferences.ts'
 import { formatQuotedReply, quoteStoragePrefix, readQuotedReply, type QuotedReply, type QuotedText } from '../state/quotedReply.ts'
@@ -295,6 +295,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   let recentHasOlderActivity = false
   let olderActivityCursor = 0
   let readingSequence = 0
+  let windowRequest = 0
 
   function ownsScope(scope: Scope): boolean {
     return currentScope === scope && generation === scope.generation && !scope.controller.signal.aborted
@@ -762,39 +763,60 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     const first = state.messages[0]
     if (!scope || !current(scope) || !first || paging.value) return false
     const view = viewRevision.value
+    const token = ++windowRequest
     paging.value = true
     try {
       const page = await request<Message[]>(scope, `/sessions/${scope.id}/messages?before=${first.sequence}`)
-      if (!current(scope) || view !== viewRevision.value) return false
+      if (!current(scope) || view !== viewRevision.value || token !== windowRequest) return false
       const next = [...page, ...state.messages]
       state.messages = [...new Map(next.map(message => [message.id, message])).values()].sort((a, b) => a.sequence - b.sequence)
       state.hasOlder = page.length === 100
       return true
     } catch (failure) { report(scope, failure); return false }
-    finally { if (current(scope)) paging.value = false }
+    finally { if (current(scope) && token === windowRequest) paging.value = false }
   }
-  async function loadNewer() {
+  async function loadNewer(): Promise<boolean> {
     const scope = currentScope
     const last = state.messages.at(-1)
-    if (!scope || !current(scope) || !last || paging.value) return
+    if (!scope || !current(scope) || !last || !state.hasNewer || paging.value) return false
+    const view = viewRevision.value
+    const token = ++windowRequest
     paging.value = true
     try {
       const page = await request<Message[]>(scope, `/sessions/${scope.id}/messages?after=${last.sequence}`)
-      if (!current(scope)) return
+      if (!current(scope) || view !== viewRevision.value || token !== windowRequest) return false
       const next = [...state.messages, ...page]
       state.messages = [...new Map(next.map(message => [message.id, message])).values()].sort((a, b) => a.sequence - b.sequence)
       state.hasNewer = page.length === 100 || (state.messages.at(-1)?.sequence || 0) < state.latestMessageSequence
-    } catch (failure) { report(scope, failure) }
-    finally { if (current(scope)) paging.value = false }
+      return true
+    } catch (failure) { report(scope, failure); return false }
+    finally { if (current(scope) && token === windowRequest) paging.value = false }
+  }
+  async function loadAround(sequence: number, limit = 10): Promise<boolean> {
+    const scope = currentScope
+    if (!scope || !current(scope) || !Number.isSafeInteger(sequence) || sequence <= 0) return false
+    const view = viewRevision.value
+    const token = ++windowRequest
+    paging.value = true
+    try {
+      const window = await request<ConversationMessageWindow>(scope, `/sessions/${scope.id}/message-window?around=${sequence}&limit=${limit}`)
+      if (!current(scope) || view !== viewRevision.value || token !== windowRequest) return false
+      Object.assign(state, replaceConversationWindow(state, window))
+      indexedRuns.clear(); modelOutputRequests.clear(); mainOutputRequests.clear()
+      modelOutputLoading.value = {}; modelOutputFailure.value = {}
+      return true
+    } catch (failure) { report(scope, failure); return false }
+    finally { if (current(scope) && token === windowRequest) paging.value = false }
   }
   async function loadLatest() {
     const scope = currentScope
-    if (!scope || !current(scope) || paging.value) return false
+    if (!scope || !current(scope)) return false
     const view = viewRevision.value
+    const token = ++windowRequest
     paging.value = true
     try {
       const page = await request<Message[]>(scope, `/sessions/${scope.id}/messages`)
-      if (!current(scope) || view !== viewRevision.value) return false
+      if (!current(scope) || view !== viewRevision.value || token !== windowRequest) return false
       let window = page
       let last = window.at(-1)?.sequence || 0
       // Reading an older retained window stops appending new SSE messages.
@@ -803,20 +825,28 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
         const received = state.messages.filter(message => message.sequence > last)
         const newer = received.length && received.at(-1)!.sequence >= state.latestMessageSequence ? received
           : await request<Message[]>(scope, `/sessions/${scope.id}/messages?after=${last}`)
-        if (!current(scope) || view !== viewRevision.value) return false
+        if (!current(scope) || view !== viewRevision.value || token !== windowRequest) return false
         const next = newer.at(-1)?.sequence || 0
         if (next <= last) throw new Error('Latest message page did not advance')
         window = [...window, ...newer]
         last = next
       }
-      const retained = new Map(state.messages.map(message => [message.id, message]))
-      for (const message of window) retained.set(message.id, message)
-      state.messages = [...retained.values()].sort((a, b) => a.sequence - b.sequence)
-      state.hasOlder &&= page.length === 100
-      state.hasNewer = false
+      const disjoint = page.length === 100 && state.messages.length > 0 && window.length > 0
+        && state.messages.at(-1)!.sequence < window[0]!.sequence
+      if (disjoint) {
+        Object.assign(state, replaceConversationWindow(state, { messages: window, hasOlder: true, hasNewer: false }))
+        indexedRuns.clear(); modelOutputRequests.clear(); mainOutputRequests.clear()
+        modelOutputLoading.value = {}; modelOutputFailure.value = {}
+      } else {
+        const retained = new Map(state.messages.map(message => [message.id, message]))
+        for (const message of window) retained.set(message.id, message)
+        state.messages = [...retained.values()].sort((a, b) => a.sequence - b.sequence)
+        state.hasOlder &&= page.length === 100
+        state.hasNewer = false
+      }
       return true
     } catch (failure) { report(scope, failure); return false }
-    finally { if (current(scope)) paging.value = false }
+    finally { if (current(scope) && token === windowRequest) paging.value = false }
   }
 
   function hasVisibleRun(runId: string) { return !!runId && (messages.value.some(message => message.runId === runId) || !state.hasNewer && activeRunID.value === runId) }
@@ -1527,7 +1557,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
      pendingInputs, inputQueuePaused, pendingBusy, mutateInput, resumeInputs, compaction, compacting, compactionResult, contextUsage, canCompact, compactSession, manualCompacting, compactionRequestPending, continueAfterCompaction, fillContinueDraft,
     draft, beginDraftComposition: () => persisted?.beginComposition(), quotedTexts, quoteSelection, removeQuote, agentWorking, agentStatus, hasTaskDetails, recallLastUserMessage,
     synchronization, syncDiagnostics, snapshotReady, openingSessionId, viewRevision, resynchronize, renderFailure, setFollowLatest, inspectContextUsage,
-    selectSession, clearSession, refreshConversation, loadOlderActivity, showRecentActivity, loadOlder, loadNewer, loadLatest, markRead,
+    selectSession, clearSession, refreshConversation, loadOlderActivity, showRecentActivity, loadOlder, loadNewer, loadAround, loadLatest, markRead,
     send, submitMessage, analyzingFailure, canAnalyzeFailure, analyzeFailure, canRetryFailure, retryFailure, submitQuestion, cancelExecution, cancelPendingSends, readModelOutput, modelOutputLoading, modelOutputFailure,
     fullMessageText, fullReplyBodies, resultsForMessage, resultsForRun, resultsForTrace, traceSegment, trailingTrace, runStartedAt, runReplyTurns, runActivityAnchor, firstRunSequence, liveDrafts,
     hasVisibleRun, chooseImages, addImages, addLocalAttachments, appendSharedDraft, pasteImages, dropImages, removeImage,

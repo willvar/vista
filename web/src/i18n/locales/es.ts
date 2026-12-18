@@ -1149,6 +1149,8 @@ export default {
   "traceProcessStopRequested": "Detención del proceso solicitada",
   "bytesCount": "{count} bytes",
   "jumpToLatest": "Ir al final",
+  "conversationAnchors": "Navegación de mensajes",
+  "anchorTurnLabel": "Mensaje {index}",
   "copyReply": "Copiar respuesta",
   "copiedReply": "Copiado",
   "conversationSynchronizing": "Sincronizando el contenido de la conversación…",

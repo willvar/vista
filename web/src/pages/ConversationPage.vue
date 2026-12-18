@@ -6,9 +6,10 @@ import { htmlReplyBody, htmlReplyResourceImages, htmlReplyText, parseHTMLReply, 
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Empty as VEmpty, Alert as VAlert, Button as VButton, Modal as VModal, Spin as VSpin } from '../ui'
-import { IconMenu2, IconArrowBarDown, IconPencil, IconSubtask } from '@tabler/icons-vue'
+import { IconMenu2, IconArrowBarDown, IconPencil, IconSubtask, IconListNumbers } from '@tabler/icons-vue'
 import Bubble from '../ui/Bubble.vue'
 import TimelineItem from '../TimelineItem.vue'
+import ConversationAnchorRail from '../ConversationAnchorRail.vue'
 import ConversationSender from '../ConversationSender.vue'
 import ConversationResponseOptions from '../ConversationResponseOptions.vue'
 import ContextCompaction from '../ContextCompaction.vue'
@@ -27,7 +28,7 @@ import MessageMarkdown from '../MessageMarkdown.vue'
 import { continuationFooters, conversationTimeline, recentSentMessage, type TimelineLayout, type TimelineEntry, type TraceTimelineEntry } from '../state/conversationTimeline'
 import { createRunTraceView, type RunTraceViewState } from '../state/runTraceView'
 import { displayOutputKey, needsFullDisplayText, needsFullMessageText, jobActive } from '@vista/client'
-import type { Message, ReplyTraceSegment, ConversationItem, ConversationBranch, MessageDraft, StreamEvent } from '@vista/client'
+import type { Message, ReplyTraceSegment, ConversationAnchor, ConversationItem, ConversationBranch, MessageDraft, StreamEvent } from '@vista/client'
 import MessageUsage from '../MessageUsage.vue'
 import MessageActions from '../MessageActions.vue'
 import FailureHelp from '../FailureHelp.vue'
@@ -56,7 +57,7 @@ const { synchronization, snapshotReady, openingSessionId, viewRevision, resynchr
   agentWorking, agentStatus, activeRunID, jobs, artifacts, runClock,
   contextUsage, inspectContextUsage, canCompact, compactSession, compacting, compactionResult, compaction, manualCompacting, compactionRequestPending,
   modelByRun,
-  hasOlder, hasNewer, lastEvent, loadOlder, openingRuns, readOutputIndexes, readDisplayOutput, releaseDisplayOutput, modelOutputLoading, modelOutputFailure,
+  hasOlder, hasNewer, anchors, lastEvent, loadOlder, loadNewer, loadAround, openingRuns, readOutputIndexes, readDisplayOutput, releaseDisplayOutput, modelOutputLoading, modelOutputFailure,
   fullMessageText, fullReplyBodies, resultsForMessage, resultsForTrace, traceSegment, trailingTrace, runReplyTurns, runActivityAnchor, firstRunSequence, setFollowLatest } = workspace.conversation
 const shareBusy = ref(false)
 const shareError = ref<AndroidShare>()
@@ -205,6 +206,8 @@ const history = useConversationHistory({
   release: releaseDisplayOutput,
   hasOlder: () => hasOlder.value,
   older: loadOlder,
+  hasNewer: () => hasNewer.value,
+  newer: loadNewer,
 })
 const availableTraces = computed(() => {
   if (history.start.value === undefined) return []
@@ -280,8 +283,41 @@ const seededTraces = computed(() => new Set(availableTraces.value.filter(source 
 const scrolling = useConversationScroll({ element: messageList, rows: timeline, session: () => selected.value?.id,
   prepared: history.prepared, openingReady, readableSavedReply, rowReady, openingReply: () => openingReply.value,
   seedRow: row => !agentWorking.value && (row.trace ? seededTraces.value.has(row.trace) : openingEvents.value.has(row.message?.runId || row.generation?.runId || '')),
-  missing: history.missing, paused, earlier: history.earlier, viewportBudget: true })
+  missing: history.missing, paused, earlier: history.earlier, hasNewer: () => hasNewer.value, newer: history.newer, slidingWindow: () => anchors.value.length >= 2, viewportBudget: true })
 const { showJumpToLatest } = scrolling
+const showAnchors = computed(() => scrolling.presented.value && anchors.value.length >= 2)
+const mobileAnchorsOpen = ref(false)
+const selectedAnchorId = ref('')
+watch(() => selected.value?.id, () => { mobileAnchorsOpen.value = false; selectedAnchorId.value = '' })
+watch(scrolling.dragging, dragging => { if (dragging) selectedAnchorId.value = '' })
+const activeAnchorId = computed(() => {
+  const list = anchors.value
+  if (!list.length) return ''
+  const visibleRows = scrolling.viewport.value.map(item => scrolling.rows.value[item.index]).filter((row): row is TimelineEntry => !!row)
+  if (selectedAnchorId.value && visibleRows.some(row => row.key === selectedAnchorId.value)
+    && list.some(anchor => anchor.id === selectedAnchorId.value)) {
+    return selectedAnchorId.value
+  }
+  if (scrolling.following.value && !hasNewer.value) return list.at(-1)!.id
+  const visibleUser = visibleRows.find(row => row.message?.role === 'user')
+  if (visibleUser?.message && list.some(anchor => anchor.id === visibleUser.message!.id)) {
+    return visibleUser.message.id
+  }
+  const topSequence = visibleRows[0]?.sequence
+  if (topSequence === undefined) return list.at(-1)!.id
+  for (let index = list.length - 1; index >= 0; index--) {
+    if (list[index]!.sequence <= topSequence) return list[index]!.id
+  }
+  return list[0]!.id
+})
+function anchorPreviewText(anchor: ConversationAnchor, index: number) {
+  return anchor.preview || t('anchorTurnLabel', { index: index + 1 })
+}
+async function jumpToAnchor(anchor: ConversationAnchor) {
+  mobileAnchorsOpen.value = false
+  selectedAnchorId.value = anchor.id
+  await locateSource({ key: anchor.id, sequence: anchor.sequence }, t('recentSentUnavailable'))
+}
 onUnmounted(setFollowLatest(() => scrolling.following.value))
 function retainHistoryWindow() {
   history.retainWindow()
@@ -420,6 +456,7 @@ const traceViews = ref<Record<string, RunTraceViewState>>({})
 watch(() => [...workspace.conversation.messages.value.map(message => traceSegment(message)?.key), trailingTrace.value?.key], keys => {
   const retained = new Set(keys)
   for (const key of Object.keys(traceViews.value)) if (!retained.has(key)) delete traceViews.value[key]
+  if ([...requestedTraces.value].some(key => !retained.has(key))) requestedTraces.value = new Set([...requestedTraces.value].filter(key => retained.has(key)))
   if ([...settledTraces.value].some(key => !retained.has(key))) settledTraces.value = new Set([...settledTraces.value].filter(key => retained.has(key)))
   const entries = Object.entries(traceEntries.value).filter(([key]) => retained.has(key))
   if (entries.length !== Object.keys(traceEntries.value).length) traceEntries.value = Object.fromEntries(entries)
@@ -462,14 +499,24 @@ function observeReply(element: unknown) {
   if (element instanceof HTMLElement && element.dataset.replySequence) readObserver?.observe(element)
 }
 async function jumpToLatest() {
+  selectedAnchorId.value = ''
   scrolling.beginJump()
   const sessionId = selected.value?.id
-  if (hasNewer.value && !await workspace.conversation.loadLatest()) { scrolling.inspect(); return }
+  const returningFromWindow = hasNewer.value
+  if (returningFromWindow && !await workspace.conversation.loadLatest()) { scrolling.inspect(); return }
   if (selected.value?.id !== sessionId) return
   // prepare() publishes the window synchronously, then reads its demanded
   // bodies. Let the jump select that demand before waiting for any body.
-  void history.prepare()
-  scrolling.showLatest()
+  if (returningFromWindow) {
+    history.resetToLatest()
+    scrolling.resetWindow()
+  } else if (anchors.value.length >= 2) {
+    history.resetToLatest()
+    scrolling.resetWindow()
+  } else {
+    void history.prepare()
+    scrolling.showLatest()
+  }
   await nextTick()
   if (selected.value?.id === sessionId && scrolling.following.value) scrolling.jump()
 }
@@ -497,22 +544,22 @@ async function locateSource(source: Pick<QuoteSource, 'key' | 'sequence'>, unava
     if (signal.aborted) return
     if (!history.prepared.value) throw new Error('Could not open conversation history')
     const conversation = workspace.conversation
-    if (hasNewer.value && source.sequence > (messages.value.at(-1)?.displaySequence || 0)
-      && !await conversation.loadLatest()) throw new Error('Could not read the latest messages')
+    const firstLoaded = conversation.messages.value[0]?.sequence ?? Infinity
+    const lastLoaded = conversation.messages.value.at(-1)?.sequence ?? 0
+    const outsideLoaded = (hasOlder.value && source.sequence < firstLoaded)
+      || (hasNewer.value && source.sequence > lastLoaded)
     const run = /^output\/([^/]+)\//.exec(source.key)?.[1]
-    let indexed = false
-    const covered = () => history.start.value !== undefined && history.start.value <= source.sequence
-      && (!hasOlder.value || (conversation.messages.value[0]?.sequence ?? Infinity) <= source.sequence)
-    while (!signal.aborted) {
-      // Resolve output indexes explicitly. The target may be outside every
-      // mounted range, even though its run is in the current message page.
-      if (run && !indexed && (conversation.messages.value.some(message => message.runId === run) || activeRunID.value === run)) {
+    if (outsideLoaded) {
+      if (!await loadAround(source.sequence)) throw new Error('Could not read the requested message window')
+      if (signal.aborted) return
+      if (run && (conversation.messages.value.some(message => message.runId === run) || activeRunID.value === run)) {
         if (!await readOutputIndexes([run])) throw new Error('Could not read the referenced output index')
         if (signal.aborted) return
-        indexed = true
       }
+      history.resetToWindow()
       const item = history.candidates.value.find(item => item.displayKey === source.key || item.id === source.key)
       if (item) {
+        scrolling.resetWindow(item.displayKey)
         await nextTick()
         if (signal.aborted) return
         revealed = scrolling.revealLocation(signal, item.displayKey, () => { error.value = unavailable })
@@ -520,12 +567,38 @@ async function locateSource(source: Pick<QuoteSource, 'key' | 'sequence'>, unava
           quoteSourceKey.value = item.displayKey
           signal.addEventListener('abort', () => { quoteSourceKey.value = '' }, { once: true })
         }
-        break
       }
-      if (covered() || !history.hasEarlier.value) break
-      const before = history.start.value
-      if (await history.earlier() === false) throw new Error('Could not read earlier messages')
-      if (history.start.value === before) break
+    } else {
+      let indexed = false
+      const covered = () => history.start.value !== undefined && history.start.value <= source.sequence
+        && (!hasOlder.value || (conversation.messages.value[0]?.sequence ?? Infinity) <= source.sequence)
+      while (!signal.aborted) {
+        // Resolve output indexes explicitly. The target may be outside every
+        // mounted range, even though its run is in the current message page.
+        if (run && !indexed && (conversation.messages.value.some(message => message.runId === run) || activeRunID.value === run)) {
+          if (!await readOutputIndexes([run])) throw new Error('Could not read the referenced output index')
+          if (signal.aborted) return
+          indexed = true
+        }
+        const item = history.candidates.value.find(item => item.displayKey === source.key || item.id === source.key)
+        if (item) {
+          if (anchors.value.length >= 2 && !scrolling.rows.value.some(row => row.key === item.displayKey)) {
+            scrolling.resetWindow(item.displayKey)
+          }
+          await nextTick()
+          if (signal.aborted) return
+          revealed = scrolling.revealLocation(signal, item.displayKey, () => { error.value = unavailable })
+          if (revealed && highlight) {
+            quoteSourceKey.value = item.displayKey
+            signal.addEventListener('abort', () => { quoteSourceKey.value = '' }, { once: true })
+          }
+          break
+        }
+        if (covered() || !history.hasEarlier.value) break
+        const before = history.start.value
+        if (await history.earlier() === false) throw new Error('Could not read earlier messages')
+        if (history.start.value === before) break
+      }
     }
     if (!signal.aborted && !revealed) error.value = unavailable
   } catch {
@@ -551,6 +624,10 @@ onUnmounted(() => {
         <div class="conversation-header" :class="{ 'has-recent-sent': !!recentSent }"><v-button variant="text" class="icon-button mobile-sessions-trigger" :aria-label="t('sessions')" :aria-expanded="mobileSessionsOpen" @click="workspace.openMobileSessions"><IconMenu2 /><span v-if="attentionCount" class="session-attention-dot" role="img" :aria-label="t('sessionsNeedAttention', { count: attentionCount })"></span></v-button><div class="conversation-heading"><InlineSessionTitle :key="selected.id" :session="selected" v-model:editing="renamingTitle"><div class="session-heading-title"><h2 :title="displaySessionTitle(selected)">{{ displaySessionTitle(selected) }}</h2><v-button class="icon-button" variant="text" :aria-label="t('editTitle')" @click="renamingTitle = true"><IconPencil /></v-button></div></InlineSessionTitle></div><div class="conversation-header-tools">
           <WorkerStatus v-if="debugMode && selected.open" :key="selected.id" :memory="selectedWorkerMemory" :available="workerAvailable(selected.id)" />
           <ContextCompaction :key="selected.id" :usage="contextUsage" :disabled="!canCompact || !workerAvailable(selected.id)" @inspect="inspectContextUsage" @compact="compactSession" />
+          <v-button v-if="showAnchors" variant="text" class="icon-button header-status-trigger mobile-anchors-trigger"
+            :aria-label="t('conversationAnchors')" :title="t('conversationAnchors')" :aria-expanded="mobileAnchorsOpen"
+            @click="mobileAnchorsOpen = true">
+            <IconListNumbers aria-hidden="true" /><span class="background-processes-count">{{ anchors.length }}</span></v-button>
           <v-button v-if="jobs.length" variant="text" class="icon-button header-status-trigger background-processes-trigger"
             :aria-label="t('backgroundProcessCount', { count: runningJobs })" :title="t('backgroundProcessCount', { count: runningJobs })" @click="openProcesses()">
             <IconSubtask aria-hidden="true" /><span class="background-processes-count">{{ runningJobs }}</span></v-button>
@@ -565,15 +642,15 @@ onUnmounted(() => {
         </div>
         <div class="workspace-body">
         <div class="conversation-column" :class="{ 'has-execution': showExecution }">
-        <div class="conversation-history">
-        <div v-if="scrolling.virtualized.value" class="history-seek-backdrop" aria-hidden="true" />
-        <div ref="messageList" class="messages" :class="{ empty, 'history-preparing': !scrolling.presented.value, 'messages-windowed': scrolling.virtualized.value }"
-          :data-history-start="history.items.value[0]?.displaySequence" :data-history-end="history.items.value.at(-1)?.displaySequence" :data-render-start="scrolling.rows.value[0]?.sequence" :data-history-loading="history.loading.value" :aria-busy="scrolling.loading.value" :inert="!scrolling.presented.value" @scroll="scrolling.onScroll" @wheel="scrolling.onWheel"
-          @touchstart="scrolling.onTouchStart" @touchmove.passive="scrolling.onTouchMove" @touchend.passive="scrolling.onTouchEnd" @touchcancel.passive="scrolling.onTouchEnd"
-          @pointerdown.capture="scrolling.onPointerDown" @keydown.capture="scrolling.onKeyDown">
+        <div class="conversation-history" :class="{ 'has-anchor-rail': showAnchors }">
+        <ConversationAnchorRail v-if="showAnchors" :anchors="anchors" :active-id="activeAnchorId" :format-time="localTime" @select="jumpToAnchor" />
+        <div ref="messageList" class="messages" :class="{ empty, 'history-preparing': !scrolling.presented.value }"
+          :data-history-start="history.items.value[0]?.displaySequence" :data-history-end="history.items.value.at(-1)?.displaySequence" :data-render-start="scrolling.rows.value[0]?.sequence" :data-history-loading="history.loading.value" :aria-busy="scrolling.loading.value" :inert="!scrolling.presented.value" @scroll="scrolling.onScroll" @wheel="selectedAnchorId = ''; scrolling.onWheel($event)"
+          @touchstart="selectedAnchorId = ''; scrolling.onTouchStart($event)" @touchmove.passive="scrolling.onTouchMove" @touchend.passive="scrolling.onTouchEnd" @touchcancel.passive="scrolling.onTouchEnd"
+          @pointerdown.capture="scrolling.onPointerDown" @keydown.capture="selectedAnchorId = ''; scrolling.onKeyDown($event)">
           <v-empty v-if="empty" class="vista-empty-state conversation-empty" :description="t('conversationEmpty')" />
           <div class="message-space" :class="{ 'message-space-windowed': scrolling.virtualized.value }"
-            :style="scrolling.virtualized.value ? { height: `${scrolling.virtualHeight.value}px`, ...scrolling.windowBacking.value } : undefined"
+            :style="scrolling.virtualized.value ? { height: `${scrolling.virtualHeight.value}px` } : undefined"
             :data-count="history.items.value.length" :data-row-count="scrolling.rows.value.length">
           <RenderGuard v-for="source in traceSources" :key="`${source.segment.key}/${viewRevision}`" :reset-key="source.segment.key" @failure="renderFailure"><RunTrace
             :key="`${source.segment.key}/${viewRevision}`"
@@ -667,6 +744,26 @@ onUnmounted(() => {
       </v-modal>
 
       <component :is="processDialog" v-if="selected && processDialog" :key="selected.id" ref="processes" :session-id="selected.id" :jobs="jobs" />
+      <v-modal :open="mobileAnchorsOpen && showAnchors" :title="t('conversationAnchors')" :footer="null" :width="440" @cancel="mobileAnchorsOpen = false">
+        <ul class="mobile-anchor-list" :aria-label="t('conversationAnchors')">
+          <li v-for="(anchor, index) in anchors" :key="anchor.id">
+            <button
+              type="button"
+              class="mobile-anchor-item"
+              :class="{ active: anchor.id === activeAnchorId }"
+              :data-anchor-id="anchor.id"
+              :aria-current="anchor.id === activeAnchorId ? 'location' : undefined"
+              @click="jumpToAnchor(anchor)"
+            >
+              <span class="mobile-anchor-meta">
+                <span class="mobile-anchor-index">#{{ index + 1 }}</span>
+                <time v-if="anchor.createdAt" :datetime="anchor.createdAt">{{ localTime(anchor.createdAt) }}</time>
+              </span>
+              <span class="mobile-anchor-preview">{{ anchorPreviewText(anchor, index) }}</span>
+            </button>
+          </li>
+        </ul>
+      </v-modal>
       <v-modal :open="!!withdrawTarget" centered :width="480" :title="t('withdrawMessageTitle')" :confirm-loading="busy" :ok-text="t('withdrawMessage')" :cancel-text="t('cancel')" :mask-closable="!busy" :closable="!busy" :keyboard="!busy" :cancel-button-props="{ disabled: busy }"
         :ok-button-props="{ disabled: rollbackFailure?.reviewRequired }" @cancel="withdrawTarget = null" @ok="confirmWithdrawal">
         <p>{{ t(withdrawTarget?.preview.branching === false ? 'withdrawMessageInPlaceBody' : 'withdrawMessageBody') }}</p>
@@ -691,6 +788,15 @@ onUnmounted(() => {
 .conversation-header.has-recent-sent{flex-wrap:wrap;row-gap:6px}
 @media(max-height:520px){.conversation-header.has-recent-sent{flex-wrap:nowrap}}
 .background-processes-trigger.ui-btn{gap:.25rem;min-width:32px;width:auto}
+.mobile-anchors-trigger.ui-btn{display:none;gap:.25rem;min-width:32px;width:auto;padding-inline:6px}
+@media(max-width:830px),(max-height:520px){.mobile-anchors-trigger.ui-btn{display:inline-flex}}
+.mobile-anchor-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:min(62dvh,460px);overflow-y:auto}
+.mobile-anchor-item{display:flex;flex-direction:column;align-items:flex-start;gap:3px;width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--border-subtle);border-radius:10px;background:var(--surface-subtle);color:var(--text);text-align:start;cursor:pointer}
+.mobile-anchor-item:hover,.mobile-anchor-item:focus-visible{background:var(--hover);border-color:var(--border-strong)}
+.mobile-anchor-item.active{background:var(--accent-soft);border-color:var(--accent)}
+.mobile-anchor-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;font-size:12px;color:var(--muted)}
+.mobile-anchor-index{font-weight:600;font-variant-numeric:tabular-nums;color:var(--accent)}
+.mobile-anchor-preview{font-size:var(--font-size-small);line-height:1.45;color:var(--text);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .background-processes-count{font-size:12px;font-variant-numeric:tabular-nums}
 .conversation-sync-notice,.conversation-render-notice{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:var(--font-size-body);line-height:1.6}
 .conversation-sync-notice{padding:8px 16px;border-bottom:1px solid var(--border)}

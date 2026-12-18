@@ -1149,6 +1149,8 @@ export default {
   "traceProcessStopRequested": "プロセスの停止を要求",
   "bytesCount": "{count} バイト",
   "jumpToLatest": "最新に移動",
+  "conversationAnchors": "メッセージナビゲーション",
+  "anchorTurnLabel": "メッセージ {index}",
   "copyReply": "回答をコピー",
   "copiedReply": "コピー済み",
   "conversationSynchronizing": "会話内容を同期しています…",
