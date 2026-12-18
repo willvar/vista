@@ -17,7 +17,9 @@ import (
 	"vista/internal/configstore"
 	"vista/internal/copilotauth"
 	"vista/internal/modelcatalog"
+	"vista/internal/provider"
 	"vista/internal/store"
+	"vista/internal/testcatalog"
 )
 
 func TestCopilotDiscoveryOverridesPinnedRouteAndRetainsInventoryOnFailure(t *testing.T) {
@@ -327,5 +329,38 @@ func TestStatusWithoutProviderHasNoDefaultModel(t *testing.T) {
 	}
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &status) != nil || status.State != "running" || status.Provider != "" || status.Model != "" || status.Default != "" || status.DefaultKey != "" {
 		t.Fatalf("empty status: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestCopilotDiscoveryPopulatesLiveReasoningEfforts(t *testing.T) {
+	original := provider.CurrentOMPCatalog()
+	t.Cleanup(original.Activate)
+	testcatalog.Install(t, provider.LoadOMPCatalog)
+
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[
+			{"id":"gpt-live-effort","model_picker_enabled":true,"supported_endpoints":["/responses"],"capabilities":{"limits":{"max_prompt_tokens":128000,"max_output_tokens":16000},"supports":{"tool_calls":true,"reasoning_effort":["low","medium","high","xhigh","unsupported"]}}},
+			{"id":"claude-haiku-4.5","model_picker_enabled":true,"supported_endpoints":["/v1/messages"],"capabilities":{"limits":{"max_prompt_tokens":128000,"max_output_tokens":16000},"supports":{"tool_calls":true}}}
+		]}`)
+	}))
+	defer endpoint.Close()
+	source := configuredModel{Key: "copilot", ConnectionID: "acct", Provider: "openai-responses", ProviderID: "github-copilot", ID: "gpt-live-effort", BaseURL: endpoint.URL, APIKey: "token"}
+	base := modelCatalog{Default: "copilot", Models: []configuredModel{source}}
+	app := &App{models: base, baseModels: base, localModels: map[string][]modelcatalog.InventoryModel{}}
+	app.refreshCopilotModels(context.Background())
+	public := app.modelsSnapshot().Public()
+	byID := map[string]modelInfo{}
+	for _, m := range public {
+		byID[m.ID] = m
+	}
+	live := byID["gpt-live-effort"]
+	if !live.CatalogReasoning || !slices.Equal(live.ReasoningOptions, []string{"low", "medium", "high", "xhigh"}) {
+		t.Fatalf("Copilot live reasoning efforts lost: %+v", live)
+	}
+	// Empty reasoning_effort must leave discoveredReasoning nil so models.dev
+	// budget controls on Claude still surface rather than being suppressed.
+	claude := byID["claude-haiku-4.5"]
+	if !slices.Contains(claude.ReasoningOptions, "budget:8000") {
+		t.Fatalf("Copilot model without reasoning_effort lost models.dev budget fallback: %+v", claude)
 	}
 }

@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"vista/internal/copilotauth"
+	modelcfg "vista/internal/model"
 	"vista/internal/network"
 )
 
@@ -136,11 +138,28 @@ func discoverCopilotModels(parent context.Context, source Configured) ([]Configu
 		if vision {
 			inputModalities = append(inputModalities, "image")
 		}
+		var discoveredReasoning *modelcfg.ReasoningCapabilities
+		if len(item.Capabilities.Supports.ReasoningEffort) > 0 {
+			var efforts []string
+			for _, value := range item.Capabilities.Supports.ReasoningEffort {
+				value = strings.ToLower(strings.TrimSpace(value))
+				if slices.Contains([]string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, value) && !slices.Contains(efforts, value) {
+					efforts = append(efforts, value)
+				}
+			}
+			if len(efforts) > 0 {
+				discoveredReasoning = &modelcfg.ReasoningCapabilities{
+					Supported: true,
+					Options:   []modelcfg.ReasoningOption{{Type: "effort", Values: efforts}},
+				}
+			}
+		}
 		metadata := InventoryModel{
 			ID: item.ID, protocol: protocol, Tools: item.Capabilities.Supports.Tools,
 			Context: contextLimit, inputLimit: limit.Input, outputLimit: limit.Output,
-			catalogReasoning: len(item.Capabilities.Supports.ReasoningEffort) > 0,
-			status:           "active", inputModalities: inputModalities, outputModalities: []string{"text"},
+			catalogReasoning:    len(item.Capabilities.Supports.ReasoningEffort) > 0,
+			discoveredReasoning: discoveredReasoning,
+			status:              "active", inputModalities: inputModalities, outputModalities: []string{"text"},
 			discoverySource: "github-copilot",
 		}
 		connection := source.DiscoveryTemplate()
