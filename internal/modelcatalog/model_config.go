@@ -151,7 +151,28 @@ func LoadWithModelCatalog(dir string, snapshot *provider.ModelCatalogSnapshot) (
 	return projectSavedCatalog(dir, catalog, snapshot)
 }
 
-const missingModelStatus = "unavailable"
+const (
+	missingModelStatus = "unavailable"
+	// MaxSavedModelEntries bounds total saved model and standalone media
+	// connection entries in config.json (excluding up to 3 specialized
+	// generation-* bindings).
+	MaxSavedModelEntries  = 128
+	maxGenerationBindings = 3
+	// MaxModelSettingsBytes bounds serialized models JSON in config.json.
+	MaxModelSettingsBytes = 128 << 10
+)
+
+// SavedEntryCount returns the number of saved model and standalone media
+// connection entries, excluding specialized generation-* role bindings.
+func SavedEntryCount(catalog Catalog) int {
+	count := 0
+	for _, item := range catalog.Models {
+		if item.Generation == nil {
+			count++
+		}
+	}
+	return count
+}
 
 // ConnectionOnly identifies a durable connection with no model selection.
 // Legacy rows with an ID still retain their old model key and connection data.
@@ -212,8 +233,8 @@ func Read(dir string) (Catalog, bool, error) {
 	if err != nil || !exists {
 		return Catalog{}, exists, err
 	}
-	if len(data) > 32<<10 {
-		return Catalog{}, false, errors.New("models section in config.json exceeds 32 KiB")
+	if len(data) > MaxModelSettingsBytes {
+		return Catalog{}, false, errors.New("models section in config.json exceeds 128 KiB")
 	}
 	var catalog Catalog
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -320,8 +341,8 @@ func FromEnvironment() (Catalog, error) {
 }
 
 func Validate(catalog Catalog) error {
-	if len(catalog.Models) > 19 {
-		return errors.New("configure at most 16 models")
+	if len(catalog.Models) > MaxSavedModelEntries+maxGenerationBindings {
+		return fmt.Errorf("configure at most %d models or media service connections", MaxSavedModelEntries)
 	}
 	seen := map[string]bool{}
 	chat := map[string]bool{}
@@ -338,8 +359,8 @@ func Validate(catalog Catalog) error {
 			continue
 		}
 		connections++
-		if connections > 16 {
-			return errors.New("configure at most 16 models or media service connections")
+		if connections > MaxSavedModelEntries {
+			return fmt.Errorf("configure at most %d models or media service connections", MaxSavedModelEntries)
 		}
 		if !item.generationOnly() && !item.ConnectionOnly() {
 			chat[item.Key] = true

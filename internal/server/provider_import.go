@@ -26,7 +26,7 @@ func (a *App) importProviders(w http.ResponseWriter, r *http.Request) {
 		Fingerprint    string   `json:"fingerprint"`
 		IDs            []string `json:"ids"`
 	}
-	if decodeSettingsRequest(r.Body, &input) != nil || input.Source != "opencode" || input.Action != "preview" && input.Action != "import" || len(input.ConfigPath) > 4096 || len(input.CredentialPath) > 4096 || len(input.IDs) > 16 {
+	if decodeSettingsRequest(r.Body, &input) != nil || input.Source != "opencode" || input.Action != "preview" && input.Action != "import" || len(input.ConfigPath) > 4096 || len(input.CredentialPath) > 4096 || len(input.IDs) > modelcatalog.MaxSavedModelEntries {
 		settingsHTTPError(w, errors.New("invalid provider import request"), http.StatusBadRequest)
 		return
 	}
@@ -104,7 +104,7 @@ func (a *App) importProviders(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if len(raw.Models) > 16 {
+		if modelcatalog.SavedEntryCount(raw) > modelcatalog.MaxSavedModelEntries {
 			settingsHTTPError(w, errors.New("import exceeds the saved model limit; select fewer connections or models"), http.StatusBadRequest)
 			return
 		}

@@ -232,17 +232,32 @@ func SameConnection(first, second Configured) bool {
 	return first.Provider == second.Provider && sameID && first.BaseURL == second.BaseURL
 }
 
-// Save validates the resolved copy, but writes only the raw user configuration.
-func Save(dir string, raw Catalog) (Catalog, error) {
+func prepareSave(dir string, raw Catalog) (Catalog, []byte, error) {
 	raw.Models = slices.Clone(raw.Models)
 	raw.promoteLegacyGenerationConnections()
 	resolved, err := projectSavedCatalog(dir, raw, provider.CurrentModelCatalog())
 	if err != nil {
-		return Catalog{}, err
+		return Catalog{}, nil, err
 	}
 	data, err := json.Marshal(raw)
-	if err != nil || len(data) > 32<<10 {
-		return Catalog{}, errors.New("model settings exceed 32 KiB")
+	if err != nil || len(data) > MaxModelSettingsBytes {
+		return Catalog{}, nil, errors.New("model settings exceed 128 KiB")
+	}
+	return resolved, data, nil
+}
+
+// ValidateForSave checks whether raw can be projected, validated, and encoded
+// within config.json limits without writing to disk.
+func ValidateForSave(dir string, raw Catalog) error {
+	_, _, err := prepareSave(dir, raw)
+	return err
+}
+
+// Save validates the resolved copy, but writes only the raw user configuration.
+func Save(dir string, raw Catalog) (Catalog, error) {
+	resolved, data, err := prepareSave(dir, raw)
+	if err != nil {
+		return Catalog{}, err
 	}
 	if err := writeFile(dir, data); err != nil {
 		return Catalog{}, errors.New("could not save model settings")

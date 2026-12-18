@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"vista/internal/configstore"
 	"vista/internal/model"
 	"vista/internal/modelcatalog"
+	"vista/internal/provider"
 	"vista/internal/store"
 )
 
@@ -360,4 +362,195 @@ func TestLastUsableProviderCanBeDisabledOrRemoved(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDisableProviderSucceedsAtSavedEntryLimit(t *testing.T) {
+	fillDisabled := func(count int) []configuredModel {
+		rows := make([]configuredModel, 0, count)
+		for i := 0; i < count; i++ {
+			rows = append(rows, configuredModel{
+				Key:            fmt.Sprintf("disabled-%03d", i),
+				ConnectionID:   fmt.Sprintf("disabled-conn-%03d", i),
+				Name:           fmt.Sprintf("Disabled %03d", i),
+				Provider:       "openai-chat",
+				ProviderID:     "custom",
+				BaseURL:        fmt.Sprintf("https://disabled-%03d.example.test/v1", i),
+				Authentication: "bearer",
+				APIKey:         "disabled-fixture-key",
+				ID:             "not-in-catalog",
+				Disabled:       true,
+			})
+		}
+		return rows
+	}
+
+	t.Run("catalog replacement swaps default pin at entry limit", func(t *testing.T) {
+		ctx := t.Context()
+		a := directoryTestApp(t)
+		googleIDs := provider.CurrentModelCatalog().TextModelIDs("google")
+		openaiIDs := provider.CurrentModelCatalog().TextModelIDs("openai")
+		if len(googleIDs) == 0 || len(openaiIDs) == 0 {
+			t.Fatalf("embedded catalog missing google/openai models: google=%d openai=%d", len(googleIDs), len(openaiIDs))
+		}
+		primaryConn := configuredModel{
+			Key:          "primary-conn",
+			ConnectionID: "primary-conn-id",
+			Name:         "Primary OpenAI",
+			Provider:     "catalog",
+			ProviderID:   "openai",
+			APIKey:       "primary-fixture-key",
+		}
+		googleConn := configuredModel{
+			Key:          "google-conn",
+			ConnectionID: "google-conn-id",
+			Name:         "Google Gemini",
+			Provider:     "catalog",
+			ProviderID:   "google",
+			APIKey:       "google-fixture-key",
+		}
+		// 125 disabled rows + primary anchor + google anchor = 127; selecting a discovered
+		// primary default brings saved entries to MaxSavedModelEntries (128).
+		models := append([]configuredModel{primaryConn, googleConn}, fillDisabled(modelcatalog.MaxSavedModelEntries-3)...)
+		var err error
+		a.baseModels, err = modelcatalog.Save(a.configDir, modelCatalog{Models: models})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.rebuildModelsLocked()
+		var primaryDiscovered string
+		for _, m := range a.modelsSnapshot().Models {
+			if m.ConnectionID == primaryConn.ConnectionID && m.Available() {
+				primaryDiscovered = m.Key
+				break
+			}
+		}
+		if primaryDiscovered == "" {
+			t.Fatal("missing catalog-expanded model for primary")
+		}
+		if err := a.selectDefaultModel(ctx, primaryDiscovered); err != nil {
+			t.Fatalf("select primary default: %v", err)
+		}
+		beforeDisable, _, err := modelcatalog.Read(a.configDir)
+		if err != nil || modelcatalog.SavedEntryCount(beforeDisable) != modelcatalog.MaxSavedModelEntries {
+			t.Fatalf("expected %d saved entries before disable, got %d (err=%v)", modelcatalog.MaxSavedModelEntries, modelcatalog.SavedEntryCount(beforeDisable), err)
+		}
+
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/provider-config/impact?key=primary-conn", nil).WithContext(ctx))
+		if w.Code != http.StatusOK {
+			t.Fatalf("impact status %d: %s", w.Code, w.Body)
+		}
+		var impact providerRemovalImpact
+		if err := json.Unmarshal(w.Body.Bytes(), &impact); err != nil || impact.ClearsDefault || impact.Replacement == nil {
+			t.Fatalf("unexpected impact: %+v (%v)", impact, err)
+		}
+
+		body, _ := json.Marshal(map[string]any{
+			"key":                   primaryConn.Key,
+			"disabled":              true,
+			"revision":              impact.SettingsRevision,
+			"expectedReplacement":   impact.Replacement.Key,
+			"expectedClearsDefault": false,
+		})
+		w = httptest.NewRecorder()
+		a.handler().ServeHTTP(w, httptest.NewRequest(http.MethodPatch, "/api/provider-config", bytes.NewReader(body)).WithContext(ctx))
+		if w.Code != http.StatusOK {
+			t.Fatalf("disabling primary at entry limit failed: status=%d body=%s", w.Code, w.Body)
+		}
+
+		saved, exists, err := modelcatalog.Read(a.configDir)
+		if err != nil || !exists {
+			t.Fatalf("read saved config: exists=%t err=%v", exists, err)
+		}
+		if modelcatalog.SavedEntryCount(saved) != modelcatalog.MaxSavedModelEntries {
+			t.Fatalf("saved entry count grew: got %d, want %d", modelcatalog.SavedEntryCount(saved), modelcatalog.MaxSavedModelEntries)
+		}
+		if saved.Default != impact.Replacement.Key {
+			t.Fatalf("replacement default was not durably persisted: got %q, want %q", saved.Default, impact.Replacement.Key)
+		}
+		if !saved.Models[0].Disabled || saved.Models[1].Key != googleConn.Key || !saved.Models[1].ConnectionOnly() {
+			t.Fatalf("anchor rows unexpectedly altered: primary=%+v google=%+v", saved.Models[0], saved.Models[1])
+		}
+		reloaded, err := modelcatalog.Load(a.configDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, key, err := reloaded.Resolve(""); err != nil || key != impact.Replacement.Key {
+			t.Fatalf("reloaded default failed: key=%q want=%q err=%v", key, impact.Replacement.Key, err)
+		}
+	})
+
+	t.Run("overflowing legacy replacement falls back to implicit default", func(t *testing.T) {
+		useExplicitReasoningCatalog(t)
+		ctx := t.Context()
+		a := directoryTestApp(t)
+		primary := configuredModel{
+			Key:            "primary",
+			ConnectionID:   "primary-conn",
+			Name:           "Primary",
+			Provider:       "openai-responses",
+			ProviderID:     "custom",
+			BaseURL:        "https://primary.example.test/v1",
+			Authentication: "bearer",
+			APIKey:         "primary-fixture-key",
+			ID:             "gpt-6-luna",
+		}
+		legacy := configuredModel{
+			Key:            "legacy-explicit",
+			ConnectionID:   "legacy-conn",
+			Name:           "Legacy Gateway",
+			Provider:       "openai-responses",
+			ProviderID:     "custom",
+			BaseURL:        "https://legacy.example.test/v1",
+			Authentication: "bearer",
+			APIKey:         "legacy-fixture-key",
+			ID:             "not-in-catalog",
+		}
+		models := append([]configuredModel{primary, legacy}, fillDisabled(modelcatalog.MaxSavedModelEntries-2)...)
+		var err error
+		a.baseModels, err = modelcatalog.Save(a.configDir, modelCatalog{Default: primary.Key, Models: models})
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, ok := customSourceFor(a.baseModels.Models[1])
+		if !ok {
+			t.Fatal("missing legacy discovery source")
+		}
+		a.customInventories = map[string][]modelcatalog.InventoryModel{source.identity(): {{ID: "gpt-6-luna"}}}
+		a.rebuildModelsLocked()
+
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/provider-config/impact?key=primary", nil).WithContext(ctx))
+		if w.Code != http.StatusOK {
+			t.Fatalf("impact status %d: %s", w.Code, w.Body)
+		}
+		var impact providerRemovalImpact
+		if err := json.Unmarshal(w.Body.Bytes(), &impact); err != nil || impact.ClearsDefault || impact.Replacement == nil || impact.Replacement.ID != "gpt-6-luna" {
+			t.Fatalf("unexpected impact: %+v (%v)", impact, err)
+		}
+
+		body, _ := json.Marshal(map[string]any{
+			"key":                   primary.Key,
+			"disabled":              true,
+			"revision":              impact.SettingsRevision,
+			"expectedReplacement":   impact.Replacement.Key,
+			"expectedClearsDefault": false,
+		})
+		w = httptest.NewRecorder()
+		a.handler().ServeHTTP(w, httptest.NewRequest(http.MethodPatch, "/api/provider-config", bytes.NewReader(body)).WithContext(ctx))
+		if w.Code != http.StatusOK {
+			t.Fatalf("disabling primary with overflowing legacy replacement failed: status=%d body=%s", w.Code, w.Body)
+		}
+
+		saved, exists, err := modelcatalog.Read(a.configDir)
+		if err != nil || !exists {
+			t.Fatalf("read saved config: exists=%t err=%v", exists, err)
+		}
+		if modelcatalog.SavedEntryCount(saved) != modelcatalog.MaxSavedModelEntries || !saved.Models[0].Disabled || saved.Default != "" {
+			t.Fatalf("unexpected saved state after overflow fallback: count=%d disabled=%t default=%q", modelcatalog.SavedEntryCount(saved), saved.Models[0].Disabled, saved.Default)
+		}
+		if live := a.modelsSnapshot(); live.Default != impact.Replacement.Key {
+			t.Fatalf("implicit default did not fall back to discovered replacement: got %q, want %q", live.Default, impact.Replacement.Key)
+		}
+	})
 }

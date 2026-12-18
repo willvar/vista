@@ -147,14 +147,17 @@ func (a *App) removeProviderAvailability(ctx context.Context, snapshot modelSett
 		}
 		raw.Models = append(raw.Models, row)
 	}
-	if plan.ClearsDefault || replacement != "" {
+	if plan.ClearsDefault {
 		raw.Default = ""
 	}
 	if replacement != "" {
-		// Persist a replacement owned by a saved connection. Discovered models
-		// without a saved anchor can still be the implicit default.
-		if updated, err := modelcatalog.SelectDefault(raw, snapshot.live, replacement); err == nil {
+		// Persist a replacement owned by a saved connection, pruning any stale
+		// discovered pin from the prior default. Never let default persistence
+		// overflow the saved entry limit or block disabling.
+		if updated, err := modelcatalog.SelectDefault(raw, snapshot.live, replacement); err == nil && modelcatalog.ValidateForSave(a.configDir, updated) == nil {
 			raw = updated
+		} else {
+			raw.Default = ""
 		}
 	}
 	return a.commitModelSettingsWithResetLocked(ctx, snapshot, raw, remove, plan.modelKeys, plan.connectionRefs)

@@ -1,9 +1,13 @@
 package modelcatalog
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 
 	"vista/internal/copilotauth"
 	modelcfg "vista/internal/model"
@@ -49,8 +53,74 @@ func NewSettingsError(code, message string, details map[string]any) *SettingsErr
 	return &SettingsError{Code: code, Message: message, Details: details}
 }
 
-// SelectDefault also persists an anchor for models discovered after connecting.
+// isDiscoveredDefaultPin identifies a saved row whose key matches the
+// deterministic hash generated for a live-discovered or catalog-expanded model.
+func isDiscoveredDefaultPin(row Configured) bool {
+	if row.Generation != nil || row.ID == "" {
+		return false
+	}
+	if row.ProviderID == "github-copilot" {
+		identity := cmp.Or(row.ConnectionID, CopilotSourceID(row))
+		hash := sha256.Sum256([]byte(identity + "\x00" + row.ID))
+		return row.Key == fmt.Sprintf("copilot-%x", hash[:6])
+	}
+	identity := cmp.Or(row.ConnectionID, row.Provider+"\x00"+row.ProviderID+"\x00"+row.BaseURL)
+	hash := sha256.Sum256([]byte(identity + "\x00" + row.ID))
+	return row.Key == fmt.Sprintf("remote-%x", hash[:10])
+}
+
+func migrateGenerationConnectionKey(models []Configured, oldKey, target string) {
+	if oldKey == "" || target == "" || oldKey == target {
+		return
+	}
+	for i, row := range models {
+		if row.Generation != nil && row.Generation.Connection == oldKey {
+			binding := *row.Generation
+			binding.Connection = target
+			models[i].Generation = &binding
+		}
+	}
+}
+
+func pruneStaleDefaultPin(models []Configured, previousDefault, nextDefault string) []Configured {
+	if previousDefault == "" || previousDefault == nextDefault {
+		return models
+	}
+	index := -1
+	for i, row := range models {
+		if row.Key == previousDefault {
+			index = i
+			break
+		}
+	}
+	if index < 0 || !isDiscoveredDefaultPin(models[index]) {
+		return models
+	}
+	stale := models[index]
+	hasSibling := false
+	for i, row := range models {
+		if i == index {
+			continue
+		}
+		if row.Generation != nil && row.Generation.Connection == stale.Key {
+			return models
+		}
+		if row.Generation == nil && SameConnection(stale, row) {
+			hasSibling = true
+		}
+	}
+	if !hasSibling {
+		return models
+	}
+	return slices.Delete(models, index, index+1)
+}
+
+// SelectDefault persists the chosen default model, reusing any existing
+// discovered default pin on the same connection and pruning a stale discovered
+// default pin when switching away, while keeping connection anchor keys stable.
 func SelectDefault(raw, live Catalog, key string) (Catalog, error) {
+	raw.Models = slices.Clone(raw.Models)
+	previousDefault := raw.Default
 	available := false
 	for _, model := range live.Models {
 		if model.Key == key && model.Available() {
@@ -69,6 +139,7 @@ func SelectDefault(raw, live Catalog, key string) (Catalog, error) {
 			if model.Disabled {
 				return Catalog{}, errors.New("this model connection is disabled")
 			}
+			raw.Models = pruneStaleDefaultPin(raw.Models, previousDefault, key)
 			raw.Default = key
 			return raw, nil
 		}
@@ -80,20 +151,41 @@ func SelectDefault(raw, live Catalog, key string) (Catalog, error) {
 		if model.Disabled {
 			return Catalog{}, errors.New("this model connection is disabled")
 		}
-		for _, anchor := range raw.Models {
-			if !SameConnection(anchor, model) {
+		anchorIdx, pinIdx := -1, -1
+		for i, row := range raw.Models {
+			if row.Generation != nil || !SameConnection(row, model) {
 				continue
 			}
-			persisted := anchor
-			persisted.Key, persisted.ID = key, model.ID
-			if LocalProvider(model.ProviderID) || model.ProviderID == "github-copilot" || model.ProviderID == "openai-codex" {
-				persisted.Provider, persisted.BaseURL, persisted.ResponsesRoute = model.Provider, model.BaseURL, model.ResponsesRoute
-				persisted.Tools, persisted.Context = model.Tools, model.Context
+			if anchorIdx < 0 {
+				anchorIdx = i
 			}
-			raw.Models = append(raw.Models, persisted)
-			raw.Default = key
-			return raw, nil
+			if pinIdx < 0 && isDiscoveredDefaultPin(row) {
+				pinIdx = i
+			}
 		}
+		if anchorIdx < 0 {
+			continue
+		}
+		anchor := raw.Models[anchorIdx]
+		if pinIdx >= 0 {
+			anchor = raw.Models[pinIdx]
+		}
+		persisted := anchor
+		persisted.Key, persisted.ID = key, model.ID
+		if LocalProvider(model.ProviderID) || model.ProviderID == "github-copilot" || model.ProviderID == "openai-codex" {
+			persisted.Provider, persisted.BaseURL, persisted.ResponsesRoute = model.Provider, model.BaseURL, model.ResponsesRoute
+			persisted.Tools, persisted.Context = model.Tools, model.Context
+		}
+		if pinIdx >= 0 {
+			oldKey := raw.Models[pinIdx].Key
+			raw.Models[pinIdx] = persisted
+			migrateGenerationConnectionKey(raw.Models, oldKey, cmp.Or(persisted.ConnectionID, persisted.Key))
+		} else {
+			raw.Models = append(raw.Models, persisted)
+		}
+		raw.Models = pruneStaleDefaultPin(raw.Models, previousDefault, key)
+		raw.Default = key
+		return raw, nil
 	}
 	return Catalog{}, errors.New("model is not configured")
 }
