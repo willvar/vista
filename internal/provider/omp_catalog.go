@@ -271,25 +271,29 @@ func ompModel(providerID, modelID string) (OMPModel, bool) {
 	return CurrentOMPCatalog().model(providerID, modelID)
 }
 
+func cloneOMPModel(model OMPModel) OMPModel {
+	model.Input = append([]string(nil), model.Input...)
+	if model.SupportsTools != nil {
+		tools := *model.SupportsTools
+		model.SupportsTools = &tools
+	}
+	if model.Thinking != nil {
+		thinking := *model.Thinking
+		thinking.Efforts = append([]string(nil), thinking.Efforts...)
+		thinking.EffortMap = mapsClone(thinking.EffortMap)
+		model.Thinking = &thinking
+	}
+	model.ReasoningOptions = cloneReasoningOptions(model.ReasoningOptions)
+	return model
+}
+
 func (catalog *OMPCatalogSnapshot) model(providerID, modelID string) (OMPModel, bool) {
 	if catalog == nil || modelID == "" {
 		return OMPModel{}, false
 	}
 	for _, candidate := range catalogProviderCandidates(providerID) {
 		if model, ok := catalog.models[candidate][modelID]; ok {
-			model.Input = append([]string(nil), model.Input...)
-			if model.SupportsTools != nil {
-				tools := *model.SupportsTools
-				model.SupportsTools = &tools
-			}
-			if model.Thinking != nil {
-				thinking := *model.Thinking
-				thinking.Efforts = append([]string(nil), thinking.Efforts...)
-				thinking.EffortMap = mapsClone(thinking.EffortMap)
-				model.Thinking = &thinking
-			}
-			model.ReasoningOptions = cloneReasoningOptions(model.ReasoningOptions)
-			return model, true
+			return cloneOMPModel(model), true
 		}
 	}
 	return OMPModel{}, false
@@ -298,8 +302,10 @@ func (catalog *OMPCatalogSnapshot) model(providerID, modelID string) (OMPModel, 
 // ompModelForMetadata supplies metadata for custom connections without choosing
 // their wire protocol. Provider-scoped rows always win; for a custom or unknown
 // service identity, prefer the canonical OpenAI row and then stable common
-// Provider identities before falling back to lexical order. This is still a
-// local catalog lookup and never merges rows from different Providers.
+// Provider identities before falling back to lexical order. When the first
+// matching reasoning row lacks explicit controls, continue scanning in the same
+// order for an exact-ID row that publishes them. This is still a local catalog
+// lookup and never merges rows from different Providers.
 func ompModelForMetadata(providerID, modelID string) (OMPModel, bool) {
 	catalog := CurrentOMPCatalog()
 	if model, ok := catalog.model(providerID, modelID); ok {
@@ -308,25 +314,41 @@ func ompModelForMetadata(providerID, modelID string) (OMPModel, bool) {
 	if providerID != "" && providerID != "custom" || catalog == nil || modelID == "" {
 		return OMPModel{}, false
 	}
-	preferred := []string{"openai", "opencode-zen", "opencode-go", "anthropic", "google", "deepseek"}
+	preferred := []string{"openai", "opencode-zen", "opencode-go", "anthropic", "google", "deepseek", "xai", "alibaba", "moonshotai", "zai", "minimax", "mistral", "cohere"}
 	seen := map[string]bool{}
+	ordered := make([]string, 0, len(catalog.models)+len(preferred))
 	for _, candidate := range preferred {
 		seen[candidate] = true
-		if _, ok := catalog.models[candidate][modelID]; ok {
-			return catalog.model(candidate, modelID)
-		}
+		ordered = append(ordered, candidate)
 	}
-	providers := make([]string, 0, len(catalog.models))
+	rest := make([]string, 0, len(catalog.models))
 	for candidate := range catalog.models {
 		if !seen[candidate] {
-			providers = append(providers, candidate)
+			rest = append(rest, candidate)
 		}
 	}
-	sort.Strings(providers)
-	for _, candidate := range providers {
-		if _, ok := catalog.models[candidate][modelID]; ok {
-			return catalog.model(candidate, modelID)
+	sort.Strings(rest)
+	ordered = append(ordered, rest...)
+	var first OMPModel
+	foundFirst := false
+	for _, candidate := range ordered {
+		row, ok := catalog.models[candidate][modelID]
+		if !ok {
+			continue
 		}
+		if !foundFirst {
+			first, foundFirst = row, true
+			if !row.Reasoning || len(row.ReasoningOptions) > 0 {
+				return cloneOMPModel(row), true
+			}
+			continue
+		}
+		if row.Reasoning && len(row.ReasoningOptions) > 0 {
+			return cloneOMPModel(row), true
+		}
+	}
+	if foundFirst {
+		return cloneOMPModel(first), true
 	}
 	return OMPModel{}, false
 }

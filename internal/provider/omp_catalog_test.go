@@ -110,3 +110,57 @@ func TestProviderlessMetadataUsesOneDeterministicOMPRow(t *testing.T) {
 		t.Fatalf("unknown providerless model received guessed metadata: efforts=%v name=%q", got, ModelDisplayNameFor("", "vista-private-model"))
 	}
 }
+
+func TestCustomMetadataPrefersExplicitReasoningControlsWithoutMerging(t *testing.T) {
+	original := CurrentOMPCatalog()
+	t.Cleanup(original.Activate)
+	file := ompCatalogFile{
+		Source: "oh-my-pi", Revision: "fixture", ModelCount: 3,
+		Providers: map[string]map[string]OMPModel{
+			"openai": {
+				"gpt-5":   {Name: "GPT-5 OpenAI", API: "openai-responses", Reasoning: true, Input: []string{"text"}, ContextWindow: 400000, MaxTokens: 128000},
+				"gpt-4.1": {Name: "GPT-4.1", API: "openai-responses", Reasoning: false, Input: []string{"text"}, ContextWindow: 1000000, MaxTokens: 32768},
+			},
+			"z-third-party": {
+				"gpt-4.1": {Name: "GPT-4.1 Noisy", API: "openai-completions", Reasoning: true, Input: []string{"text"}},
+			},
+		},
+	}
+	file.ModelsDev = testModelsDevCatalog(t, `{
+		"openai":{"id":"openai","models":{
+			"gpt-5":{"id":"gpt-5","name":"GPT-5 OpenAI","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"limit":{"context":400000,"output":128000}},
+			"gpt-4.1":{"id":"gpt-4.1","name":"GPT-4.1","reasoning":false,"modalities":{"input":["text"],"output":["text"]},"limit":{"context":1000000,"output":32768}}
+		}},
+		"opencode":{"id":"opencode","models":{
+			"gpt-5":{"id":"gpt-5","name":"GPT-5 Zen","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"limit":{"context":400000,"output":128000},"reasoning_options":[{"type":"effort","values":["minimal","low","medium","high"]}]}
+		}},
+		"z-third-party":{"id":"z-third-party","models":{
+			"gpt-4.1":{"id":"gpt-4.1","name":"GPT-4.1 Noisy","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"reasoning_options":[{"type":"effort","values":["high"]}]}
+		}}
+	}`)
+	data, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := decodeOMPCatalog(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.Activate()
+
+	for _, providerID := range []string{"", "custom"} {
+		row, ok := ompModelForMetadata(providerID, "gpt-5")
+		if !ok || row.Name != "GPT-5 Zen" || len(row.ReasoningOptions) != 1 || !slices.Equal(row.ReasoningOptions[0].Values, []string{"minimal", "low", "medium", "high"}) {
+			t.Fatalf("%q gpt-5 row = %+v, ok=%v", providerID, row, ok)
+		}
+		nonReasoning, ok := ompModelForMetadata(providerID, "gpt-4.1")
+		if !ok || nonReasoning.Reasoning || len(nonReasoning.ReasoningOptions) != 0 || nonReasoning.Name != "GPT-4.1" {
+			t.Fatalf("%q gpt-4.1 was overridden by noisy provider: %+v", providerID, nonReasoning)
+		}
+	}
+	// Provider-scoped lookup still stays strictly on openai.
+	scoped, ok := ompModelForMetadata("openai", "gpt-5")
+	if !ok || len(scoped.ReasoningOptions) != 0 {
+		t.Fatalf("scoped openai lookup leaked another provider: %+v", scoped)
+	}
+}
