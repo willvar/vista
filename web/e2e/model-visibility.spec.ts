@@ -399,6 +399,7 @@ test('provider confirmation cancels pending previews and requires a fresh review
     await expect(confirm).toBeInViewport({ ratio: 1 })
     await confirm.click()
     await expect(dialog.getByText('Model settings changed. Check the impact again before confirming.', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('Internal fixture error', { exact: true })).toHaveCount(0)
     await expect(confirm).toBeDisabled()
     await expect(replacement(2)).toHaveCount(0)
     await dialog.getByRole('button', { name: 'Retry', exact: true }).click()
@@ -406,6 +407,7 @@ test('provider confirmation cancels pending previews and requires a fresh review
     expect(writes).toEqual([{ key: 'test', disabled: true, revision: 'fixture:2', expectedReplacement: 'fallback-2', expectedClearsDefault: false }])
     await confirm.click()
     await expect(dialog.getByText('Vista couldn’t change this connection.', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('Internal fixture error', { exact: true })).toBeVisible()
     await expect(confirm).toBeDisabled()
     expect(writes[1]).toEqual({ key: 'test', disabled: true, revision: 'fixture:3', expectedReplacement: 'fallback-3', expectedClearsDefault: false })
 

@@ -196,7 +196,7 @@ function instructionsFocus() { return document.getElementById('fullscreen-agent-
 const {
   languagePreference, languageChoice, languageOptions, regionOptions, settingsBusy, settingsError,
   showUnrecognizedModels, visibilityBusy, setShowUnrecognizedModels,
-  providerChange, providerChangeOpen, providerImpact, providerChangeError,
+  providerChange, providerChangeOpen, providerImpact, providerChangeError, providerChangeDetail,
   previewProviderChange, loadProviderImpact, cancelProviderChange, confirmProviderChange, settings, acceptModelSettings,
   modelSettingsReady, modelSettingsLoadError,
   agentInstructions,
@@ -574,7 +574,7 @@ watch([() => route.name, () => route.query.session], () => {
     <div v-if="providerChange" class="provider-change-summary">
       <p>{{ t(disablingProvider ? 'disableProviderConfirm' : 'disconnectProviderConfirm', { name: providerChange.name }) }}</p>
       <template v-if="providerChangeError">
-        <v-alert type="error" :message="t(providerChangeError)" />
+        <v-alert type="error" :message="t(providerChangeError)" :description="providerChangeDetail || undefined" />
         <v-button @click="loadProviderImpact">{{ t('retry') }}</v-button>
       </template>
       <template v-else-if="providerImpact">

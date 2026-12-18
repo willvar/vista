@@ -86,7 +86,7 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
       await api('/preferences', { method: 'PATCH', body: JSON.stringify({ showUnrecognizedModels: enabled }) })
       reportSaved(t(enabled ? 'resultShowing' : 'resultHidden', { item: t('resultUnrecognizedModels') }))
     }
-    catch (cause) { settingsError.value = String(cause) }
+    catch (cause) { settingsError.value = cause instanceof Error ? cause.message : String(cause) }
     finally { visibilityBusy.value = false }
   }
   const settings = ref<ModelSettings>({ default: '', models: [] })
@@ -522,7 +522,7 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
         if (catalog && !catalog.updating) catalogRevision = nextRevision
         modelSettingsLoadError.value = ''
       } catch (cause) {
-        if (!signal.aborted) modelSettingsLoadError.value = String(cause)
+        if (!signal.aborted) modelSettingsLoadError.value = cause instanceof Error ? cause.message : String(cause)
         throw cause
       }
     })
@@ -593,6 +593,7 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
   const providerChangeOpen = ref(false)
   const providerImpact = shallowRef<ProviderImpact>()
   const providerChangeError = ref<ProviderChangeError>()
+  const providerChangeDetail = ref('')
   let impactRequest: AbortController | undefined
   function cancelProviderChange() {
     impactRequest?.abort()
@@ -607,6 +608,14 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
     }
     return fallback
   }
+  function changeErrorDetail(cause: unknown, kind: ProviderChangeError): string {
+    if (kind === 'providerChangeConflict') return ''
+    if (cause instanceof VistaAPIError) {
+      const detail = cause.message.trim()
+      if (detail && !/^HTTP \d+$/.test(detail)) return detail
+    }
+    return ''
+  }
   async function loadProviderImpact() {
     const target = providerChange.value
     if (!providerChangeOpen.value || !target || impactRequest || settingsBusy.value) return
@@ -614,13 +623,18 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
     impactRequest = request
     providerImpact.value = undefined
     providerChangeError.value = undefined
+    providerChangeDetail.value = ''
     try {
       const impact = await api<ProviderImpact>(`/provider-config/impact?${new URLSearchParams({ key: target.key })}`, { signal: request.signal })
       if (request.signal.aborted) return
       if (impact?.settingsRevision) providerImpact.value = impact
       else providerChangeError.value = 'providerImpactFailed'
     } catch (cause) {
-      if (!request.signal.aborted) providerChangeError.value = changeError(cause, 'providerImpactFailed')
+      if (!request.signal.aborted) {
+        const kind = changeError(cause, 'providerImpactFailed')
+        providerChangeError.value = kind
+        providerChangeDetail.value = changeErrorDetail(cause, kind)
+      }
     } finally { if (impactRequest === request) impactRequest = undefined }
   }
   function previewProviderChange(key: string, name: string, action: ProviderChange['action']) {
@@ -636,6 +650,7 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
       expectedClearsDefault: impact.clearsDefault }
     settingsBusy.value = true
     settingsError.value = ''
+    providerChangeDetail.value = ''
     const stillOpen = () => providerChangeOpen.value && providerChange.value === target
     try {
       if (target.action === 'disable') {
@@ -646,7 +661,9 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
     } catch (cause) {
       if (!stillOpen()) return
       providerImpact.value = undefined
-      providerChangeError.value = changeError(cause, 'providerChangeFailed')
+      const kind = changeError(cause, 'providerChangeFailed')
+      providerChangeError.value = kind
+      providerChangeDetail.value = changeErrorDetail(cause, kind)
     } finally { settingsBusy.value = false }
   }
   async function setDefaultModel(key: string) {
@@ -656,7 +673,7 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
     try {
       await api('/model-config', { method: 'PATCH', body: JSON.stringify({ key }) })
       reportSaved(t('resultDefaultModelUpdated'))
-    } catch (e) { settingsError.value = String(e) }
+    } catch (e) { settingsError.value = e instanceof Error ? e.message : String(e) }
     finally { settingsBusy.value = false }
   }
   async function setDefaultReasoning(key: string, effort: string) {
@@ -666,13 +683,13 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
     try {
       await api('/preferences', { method: 'PATCH', body: JSON.stringify({ reasoningByModelKey: { [key]: effort } }) })
       reportSaved(t('resultUpdated', { item: t('defaultReasoningEffort') }))
-    } catch (e) { settingsError.value = String(e) }
+    } catch (e) { settingsError.value = e instanceof Error ? e.message : String(e) }
     finally { settingsBusy.value = false }
   }
   return {
     languagePreference, languageChoice, languageOptions, regionOptions, settingsBusy, settingsError,
     showUnrecognizedModels, visibilityBusy, setShowUnrecognizedModels,
-    providerChange, providerChangeOpen, providerImpact, providerChangeError,
+    providerChange, providerChangeOpen, providerImpact, providerChangeError, providerChangeDetail,
     previewProviderChange, loadProviderImpact, cancelProviderChange, confirmProviderChange, settings, modelSettingsReady, modelSettingsLoadError,
     agentInstructions, agentInstructionsPath, savedAgentInstructions,
     maxDelegationDepth,
