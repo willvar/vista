@@ -84,7 +84,17 @@ func setupFor(id string) (ProviderSetup, bool) {
 			return setup, true
 		}
 	}
+	if setup, ok := standardCatalogSetup(id); ok {
+		return setup, true
+	}
 	return ProviderSetup{}, false
+}
+
+func standardCatalogSetup(id string) (ProviderSetup, bool) {
+	if !provider.IsStandardCatalogProvider(id) {
+		return ProviderSetup{}, false
+	}
+	return ProviderSetup{ID: id, Name: cmp.Or(provider.CatalogProviderName(id), id)}, true
 }
 
 // ConnectionDisplayName matches the connected-provider card, including
@@ -121,10 +131,16 @@ func catalogInventorySetup(id string) bool {
 }
 
 func ProviderSetups() []ProviderSetup {
+	return ProviderSetupsFor()
+}
+
+func ProviderSetupsFor(configured ...Configured) []ProviderSetup {
 	setups := make([]ProviderSetup, 0, len(providerSetups))
+	seen := make(map[string]bool, len(providerSetups))
 	for _, setup := range providerSetups {
 		if supportedSetup(setup.ID) {
 			setups = append(setups, setup)
+			seen[setup.ID] = true
 		}
 	}
 	for index := range setups {
@@ -142,6 +158,24 @@ func ProviderSetups() []ProviderSetup {
 				continue
 			}
 			setup.Models = append(setup.Models, SetupModel{ID: id, Name: provider.ModelDisplayNameFor(setup.ID, id)})
+		}
+	}
+	saved := map[string]bool{}
+	for _, model := range configured {
+		if model.Provider == "catalog" && model.ProviderID != "" {
+			saved[model.ProviderID] = true
+		}
+	}
+	for _, id := range provider.StandardCatalogProviderIDs() {
+		if seen[id] {
+			continue
+		}
+		if !saved[id] && len(provider.CatalogTextModelIDs(id)) == 0 {
+			continue
+		}
+		if setup, ok := standardCatalogSetup(id); ok {
+			setups = append(setups, setup)
+			seen[id] = true
 		}
 	}
 	for _, spec := range generation.Specs() {

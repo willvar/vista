@@ -21,12 +21,42 @@ func TestBuiltInSetupsRequireImplementedRoutes(t *testing.T) {
 			t.Fatalf("built-in provider has no implemented route: %s", setup.ID)
 		}
 	}
-	for _, id := range []string{"cohere", "alibaba", "alibaba-cn", "zhipuai", "siliconflow", "alibaba-coding-plan-cn"} {
+	for _, id := range []string{"databricks", "snowflake-cortex", "cloudflare-workers-ai", "cloudflare-ai-gateway", "azure-cognitive-services", "gitlab", "qvac", "sap-ai-core", "watsonx", "atomic-chat", "lynkr", "privatemode-ai"} {
 		if _, ok := setupFor(id); ok {
-			t.Fatalf("removed provider still has a built-in entry: %s", id)
+			t.Fatalf("ineligible provider has a built-in entry: %s", id)
 		}
 		if _, err := ChangeConnection(context.Background(), Catalog{}, false, http.MethodPost, ConnectionInput{Provider: "catalog", ProviderID: id, APIKey: "test-key"}); err == nil {
-			t.Fatalf("removed built-in entry is still accepted: %s", id)
+			t.Fatalf("ineligible built-in entry is still accepted: %s", id)
+		}
+	}
+	byID := map[string]ProviderSetup{}
+	for _, setup := range ProviderSetups() {
+		byID[setup.ID] = setup
+	}
+	for _, id := range []string{"custom", "openai", "zai", "ollama"} {
+		if _, ok := byID[id]; !ok {
+			t.Fatalf("curated provider missing: %s", id)
+		}
+	}
+	for id, wantName := range map[string]string{"kilo": "Kilo Gateway", "cohere": "Cohere", "siliconflow": "SiliconFlow", "nvidia": "Nvidia"} {
+		setup, ok := byID[id]
+		if !ok || setup.Name != wantName {
+			t.Fatalf("auto-derived provider setup mismatch for %s: ok=%v %+v", id, ok, setup)
+		}
+	}
+	for _, emptyID := range []string{"ai21", "v0"} {
+		if _, ok := byID[emptyID]; ok {
+			t.Fatalf("empty-catalog standard provider should not appear in default setups: %s", emptyID)
+		}
+		retained := false
+		for _, setup := range ProviderSetupsFor(Configured{Provider: "catalog", ProviderID: emptyID}) {
+			if setup.ID == emptyID {
+				retained = true
+				break
+			}
+		}
+		if !retained {
+			t.Fatalf("saved standard provider was omitted from ProviderSetupsFor: %s", emptyID)
 		}
 	}
 }

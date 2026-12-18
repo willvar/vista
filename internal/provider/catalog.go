@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
+	"sort"
 	"strings"
 	"sync"
 
@@ -93,6 +95,51 @@ func LookupCatalogProvider(id string) (CatalogProvider, error) {
 		return CatalogProvider{}, errors.New("Provider has no built-in route")
 	}
 	return item, nil
+}
+
+// IsStandardCatalogProvider reports whether id has a fixed HTTPS route with
+// single-API-key authentication and no extra endpoint or credential fields.
+func IsStandardCatalogProvider(id string) bool {
+	catalogOnce.Do(loadCatalogProviders)
+	if catalogError != nil {
+		return false
+	}
+	item, ok := catalogProviders[id]
+	return ok && isStandardCatalogProvider(item)
+}
+
+// StandardCatalogProviderIDs returns all eligible single-API-key catalog
+// providers in lexical order.
+func StandardCatalogProviderIDs() []string {
+	catalogOnce.Do(loadCatalogProviders)
+	if catalogError != nil {
+		return nil
+	}
+	var ids []string
+	for id, item := range catalogProviders {
+		if isStandardCatalogProvider(item) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+func isStandardCatalogProvider(item CatalogProvider) bool {
+	if item.ID == "" || item.Protocol == "" || item.BaseURL == "" || strings.Contains(item.BaseURL, "${") || len(item.KeyNames) == 0 {
+		return false
+	}
+	u, err := url.Parse(item.BaseURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || localLoopback(u.Hostname()) {
+		return false
+	}
+	for _, name := range item.KeyNames {
+		if !catalogCredentialName(name) {
+			return false
+		}
+	}
+	adapter := catalogAdapterFor(item.ID)
+	return adapter.resolveEndpoint == nil && adapter.resolveCredential == nil && adapter.finishEndpoint == nil && adapter.prepareRun == nil && adapter.prepareRequest == nil && !adapter.ambientCredentials
 }
 
 // HasModel reports membership in this snapshot, without resolving a route.

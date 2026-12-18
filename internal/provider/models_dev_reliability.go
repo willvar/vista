@@ -56,7 +56,7 @@ func modelsDevChangesToConfirm(current, candidate *modelsDevCatalog) []modelsDev
 			for _, field := range slices.Sorted(maps.Keys(previous)) {
 				// Older parsers did not retain budget/toggle controls. Merely
 				// materializing them is not a widespread upstream metadata edit.
-				if field == "reasoningOptions" && current.Schema < modelsDevSchema {
+				if field == "reasoningOptions" && current.Schema < 2 {
 					continue
 				}
 				if reflect.DeepEqual(previous[field], updated[field]) {

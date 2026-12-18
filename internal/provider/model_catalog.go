@@ -53,6 +53,7 @@ type modelCatalogFile struct {
 	ModelCount    int                                  `json:"modelCount"`
 	UpdatedAt     string                               `json:"updatedAt,omitempty"`
 	Providers     map[string]map[string]CatalogModel   `json:"providers"`
+	ProviderNames map[string]string                    `json:"providerNames,omitempty"`
 	Types         map[string]map[string]string         `json:"types,omitempty"`
 	Specialized   map[string]map[string]OutputMetadata `json:"specialized,omitempty"`
 	Media         map[string]map[string]OutputMetadata `json:"media,omitempty"`
@@ -142,6 +143,11 @@ func decodeModelCatalog(data []byte) (*ModelCatalogSnapshot, error) {
 			return nil, errors.New("invalid models.dev catalog history")
 		}
 	}
+	for providerID, name := range catalog.ProviderNames {
+		if providerID == "" || len(providerID) > 128 || strings.TrimSpace(name) == "" || len(name) > 128 {
+			return nil, errors.New("invalid model catalog provider name")
+		}
+	}
 	models := normalizeCatalogModels(catalog.Providers)
 	return &ModelCatalogSnapshot{data: catalog, models: models}, nil
 }
@@ -155,6 +161,7 @@ func modelCatalogFileFromModelsDev(dev *modelsDevCatalog, updatedAt string, medi
 		ModelCount:    dev.ModelCount,
 		UpdatedAt:     updatedAt,
 		Providers:     dev.Providers,
+		ProviderNames: dev.ProviderNames,
 		Types:         dev.Types,
 		Specialized:   dev.Specialized,
 		Media:         media,
@@ -168,14 +175,15 @@ func (f modelCatalogFile) modelsDevCatalog() *modelsDevCatalog {
 		return nil
 	}
 	return &modelsDevCatalog{
-		Schema:      f.Schema,
-		Revision:    f.Revision,
-		ModelCount:  f.ModelCount,
-		Providers:   f.Providers,
-		Types:       f.Types,
-		Specialized: f.Specialized,
-		History:     f.History,
-		ETags:       f.ETags,
+		Schema:        f.Schema,
+		Revision:      f.Revision,
+		ModelCount:    f.ModelCount,
+		Providers:     f.Providers,
+		ProviderNames: f.ProviderNames,
+		Types:         f.Types,
+		Specialized:   f.Specialized,
+		History:       f.History,
+		ETags:         f.ETags,
 	}
 }
 
@@ -202,6 +210,12 @@ func normalizeLegacyOpencodeProvider(catalog *modelCatalogFile) {
 			catalog.Specialized["opencode"] = zen
 		}
 		delete(catalog.Specialized, "opencode-zen")
+	}
+	if zen, ok := catalog.ProviderNames["opencode-zen"]; ok {
+		if _, exists := catalog.ProviderNames["opencode"]; !exists {
+			catalog.ProviderNames["opencode"] = zen
+		}
+		delete(catalog.ProviderNames, "opencode-zen")
 	}
 	if rev, err := catalog.modelsDevCatalog().revision(); err == nil && rev != "" {
 		catalog.Revision = rev
@@ -465,6 +479,18 @@ func catalogModelForMetadata(providerID, modelID string) (CatalogModel, bool) {
 // CatalogModelMetadata returns a copy of the active row for a provider/model pair.
 func CatalogModelMetadata(providerID, modelID string) (CatalogModel, bool) {
 	return CurrentModelCatalog().model(providerID, modelID)
+}
+
+// CatalogProviderName returns the published display name for providerID when present.
+func CatalogProviderName(providerID string) string {
+	return CurrentModelCatalog().ProviderName(providerID)
+}
+
+func (catalog *ModelCatalogSnapshot) ProviderName(providerID string) string {
+	if catalog == nil {
+		return ""
+	}
+	return catalog.data.ProviderNames[providerID]
 }
 
 // CatalogModelIDs returns the sorted active model IDs for a provider.

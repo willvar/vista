@@ -442,7 +442,8 @@ test.describe('without an existing provider', () => {
     await page.getByRole('button', { name: 'Connect provider', exact: true }).click()
     const editor = page.locator('.provider-connection-modal')
     await editor.getByRole('combobox', { name: 'Provider', exact: true }).click()
-    await page.getByRole('option', { name: 'DeepInfra', exact: true }).click()
+    await editor.getByRole('combobox', { name: 'Provider', exact: true }).fill('fal')
+    await page.getByRole('option', { name: 'fal', exact: true }).click()
     await editor.getByLabel('Base URL', { exact: true }).fill('http://127.0.0.1:9')
     await editor.locator('input[type=password]').fill(testKey)
     await editor.getByRole('button', { name: 'Connect provider', exact: true }).click()
@@ -455,19 +456,19 @@ test.describe('without an existing provider', () => {
     const video = page.locator('[data-generation-purpose="video"]')
     await expect(purposes.locator('[data-generation-purpose="chat"]').getByRole('combobox')).toBeDisabled()
     await expect(image.getByRole('combobox')).toBeEnabled()
-    const imageID = 'black-forest-labs/FLUX-1-schnell'
+    const imageID = 'fal-ai/flux/dev'
     await image.getByRole('combobox').click()
     await page.locator('.ui-select-dropdown:visible').getByRole('option', { name: imageID, exact: true }).click()
-    await expect(image.locator('.ui-select-selection-item')).toHaveText(`DeepInfra · ${imageID}`)
+    await expect(image.locator('.ui-select-selection-item')).toHaveText(`fal · ${imageID}`)
     const saved = await vista.api('/model-config')
     expect(saved.generation).toMatchObject([{ kind: 'image', connection: settings.models[0].connectionId, model: imageID }])
     expect(JSON.stringify(saved)).not.toContain(testKey)
 
-    const videoID = 'Pixverse/Pixverse-T2V'
+    const videoID = 'fal-ai/minimax/video-01-live'
     await expect(video.getByRole('combobox')).toBeEnabled()
     await video.getByRole('combobox').click()
     await page.locator('.ui-select-dropdown:visible').getByRole('option', { name: videoID, exact: true }).click()
-    await expect(video.locator('.ui-select-selection-item')).toHaveText(`DeepInfra · ${videoID}`)
+    await expect(video.locator('.ui-select-selection-item')).toHaveText(`fal · ${videoID}`)
     expect((await vista.api('/model-config')).generation).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'image', connection: settings.models[0].connectionId, model: imageID }),
       expect.objectContaining({ kind: 'video', connection: settings.models[0].connectionId, model: videoID }),
@@ -505,6 +506,7 @@ test('discovers a running ONNX model only in classifications and reuses its loca
     await page.getByRole('button', { name: 'Connect provider', exact: true }).click()
     const editor = page.locator('.provider-connection-modal')
     await editor.getByRole('combobox', { name: 'Provider', exact: true }).click()
+    await editor.getByRole('combobox', { name: 'Provider', exact: true }).fill('ONNX (local)')
     await page.getByRole('option', { name: 'ONNX (local)', exact: true }).click()
     await editor.getByLabel('Base URL', { exact: true }).fill(baseUrl)
     await expect(editor.locator('input[type=password]')).toHaveCount(0)

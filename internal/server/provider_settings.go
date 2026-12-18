@@ -11,7 +11,11 @@ type providerSettingsInput = modelcatalog.ConnectionInput
 func (a *App) providerSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		w.Header().Set("Cache-Control", "no-store")
-		jsonOut(w, modelcatalog.ProviderSetups())
+		var configured []modelcatalog.Configured
+		if snapshot, err := a.modelSettingsSnapshot(); err == nil {
+			configured = snapshot.raw.Models
+		}
+		jsonOut(w, modelcatalog.ProviderSetupsFor(configured...))
 		return
 	}
 	if r.Method == http.MethodPatch {

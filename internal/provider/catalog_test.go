@@ -98,3 +98,29 @@ func TestModelCatalogExcludesNonConversationModels(t *testing.T) {
 		t.Fatal("unknown limits were treated as no text support")
 	}
 }
+
+func TestStandardCatalogProvidersRequireFixedSingleKeyRoutes(t *testing.T) {
+	for _, id := range []string{"kilo", "cohere", "nvidia", "deepinfra", "siliconflow", "alibaba", "zhipuai", "venice", "baseten", "zenmux"} {
+		if !IsStandardCatalogProvider(id) {
+			t.Fatalf("standard single-key provider rejected: %s", id)
+		}
+	}
+	for _, id := range []string{
+		"databricks", "snowflake-cortex", "cloudflare-workers-ai", "infomaniak", "neon",
+		"cloudflare-ai-gateway", "azure-cognitive-services", "gitlab", "qvac", "sap-ai-core", "watsonx",
+		"amazon-bedrock", "azure", "google-vertex", "github-copilot",
+		"atomic-chat", "lmstudio", "lynkr", "privatemode-ai",
+		"does-not-exist",
+	} {
+		if IsStandardCatalogProvider(id) {
+			t.Fatalf("non-standard provider accepted as single-key setup: %s", id)
+		}
+	}
+	ids := StandardCatalogProviderIDs()
+	if !slices.IsSorted(ids) || !slices.Contains(ids, "kilo") {
+		t.Fatalf("StandardCatalogProviderIDs missing kilo or unsorted: %d", len(ids))
+	}
+	if got := CatalogProviderName("kilo"); got != "Kilo Gateway" {
+		t.Fatalf("fixture provider display name mismatch for kilo: %q", got)
+	}
+}

@@ -408,7 +408,8 @@ test('connect Z.ai with only a key, then choose models in the conversation', asy
   const setups = await vista.api('/provider-config')
   const ids = setups.map((setup: { id: string }) => setup.id)
   expect(ids).toContain('custom')
-  for (const removed of ['cohere', 'alibaba', 'alibaba-cn', 'zhipuai', 'siliconflow', 'alibaba-coding-plan-cn']) expect(ids).not.toContain(removed)
+  expect(setups.find((setup: { id: string }) => setup.id === 'kilo')).toMatchObject({ id: 'kilo', name: 'Kilo Gateway' })
+  for (const ineligible of ['databricks', 'snowflake-cortex', 'cloudflare-ai-gateway', 'gitlab', 'watsonx', 'atomic-chat']) expect(ids).not.toContain(ineligible)
 
   await page.goto(vista.origin + '/settings/models')
   const modal = page.locator('.settings-page')
@@ -479,6 +480,46 @@ test('connect Z.ai with only a key, then choose models in the conversation', asy
   await closeSettings(page)
   await expect(page.locator('.composer-model')).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(testInfo.project.use.viewport!.width + 2)
+})
+
+test('provider picker lists and connects auto-derived standard catalog providers', async ({ page, vista }) => {
+  const setups = await vista.api('/provider-config') as { id: string; name: string; generationOnly?: boolean }[]
+  const kilo = setups.find(setup => setup.id === 'kilo')
+  expect(kilo).toMatchObject({ id: 'kilo', name: 'Kilo Gateway' })
+
+  await page.goto(vista.origin + '/settings/models')
+  const settings = page.locator('.settings-page')
+  await settings.getByRole('button', { name: 'Connect provider', exact: true }).click()
+  const form = page.locator('.provider-connection-modal .model-form')
+  const picker = form.locator('.provider-kind-select .ui-select')
+  await picker.click()
+  const dropdown = page.locator('.ui-select-dropdown:visible')
+  await expect(dropdown).toHaveAttribute('data-virtualized', 'true')
+
+  await picker.locator('input').fill('kilo')
+  const kiloOption = dropdown.getByRole('option', { name: 'Kilo Gateway', exact: true })
+  await expect(kiloOption).toBeVisible()
+  await kiloOption.click()
+  await expect(form.getByText('Base URL', { exact: true })).toHaveCount(0)
+  await form.getByLabel(/^Provider API key/).fill('kilo-fixture-key')
+  await form.getByRole('button', { name: 'Connect provider', exact: true }).click()
+  await expect(form).toHaveCount(0)
+
+  const card = settings.locator('.configured-provider').filter({ hasText: 'Kilo Gateway' })
+  await expect(card).toBeVisible()
+  const configured = (await vista.api('/model-config')).models.find((item: { providerId?: string }) => item.providerId === 'kilo')
+  expect(configured).toMatchObject({ provider: 'catalog', providerId: 'kilo', kind: 'kilo', name: 'Kilo Gateway', hasApiKey: true, editable: true })
+  const models = (await vista.api('/models')).models.filter((item: { connectionId: string }) => item.connectionId === configured.connectionId)
+  expect(models.length).toBeGreaterThan(1)
+  expect(models.every((item: { provider: string }) => item.provider === 'openai-chat')).toBe(true)
+
+  await card.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(form.locator('.provider-kind-value')).toHaveText('Kilo Gateway')
+  await form.getByLabel(/^Provider name/).fill('My Kilo')
+  await form.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await expect(form).toHaveCount(0)
+  await page.reload()
+  await expect(settings.locator('.configured-provider').filter({ hasText: 'My Kilo' })).toBeVisible()
 })
 
 test('Azure deployment and local services use their own connection fields', async ({ page, vista }, testInfo) => {

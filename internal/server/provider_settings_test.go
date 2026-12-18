@@ -520,3 +520,47 @@ func TestProviderAvailabilityPersistsAndIsScopedToConnection(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderConfigIncludesAutoCatalogAndSavedProviders(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{configDir: dir}
+	w := httptest.NewRecorder()
+	app.providerSettings(w, httptest.NewRequest(http.MethodGet, "/api/provider-config", nil))
+	var setups []modelcatalog.ProviderSetup
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &setups) != nil {
+		t.Fatalf("GET /api/provider-config: %d %s", w.Code, w.Body.String())
+	}
+	foundKilo := false
+	for _, setup := range setups {
+		if setup.ID == "kilo" {
+			foundKilo = setup.Name == "Kilo Gateway"
+		}
+		if setup.ID == "ai21" {
+			t.Fatal("empty-catalog provider unexpectedly advertised before save")
+		}
+	}
+	if !foundKilo {
+		t.Fatal("auto-derived kilo provider missing from /api/provider-config")
+	}
+	if err := app.changeProviderSettings(t.Context(), http.MethodPost, providerSettingsInput{Provider: "catalog", ProviderID: "ai21", APIKey: "saved-key"}); err != nil {
+		t.Fatalf("save empty-catalog standard provider: %v", err)
+	}
+	w = httptest.NewRecorder()
+	app.providerSettings(w, httptest.NewRequest(http.MethodGet, "/api/provider-config", nil))
+	setups = nil
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &setups) != nil {
+		t.Fatalf("GET /api/provider-config after save: %d %s", w.Code, w.Body.String())
+	}
+	foundSaved := false
+	for _, setup := range setups {
+		if setup.ID == "ai21" {
+			foundSaved = true
+		}
+	}
+	if !foundSaved {
+		t.Fatal("saved standard provider missing from /api/provider-config")
+	}
+}

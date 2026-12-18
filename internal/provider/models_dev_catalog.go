@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -21,14 +22,15 @@ const openCodeModelsCatalogURL = "https://models.opencode.ai/api.json?type=all"
 const stencilCatalogURL = "https://catalog.stencil.so/models.json.zstd"
 
 type modelsDevCatalog struct {
-	Schema      int                                  `json:"schema,omitempty"`
-	Revision    string                               `json:"revision"`
-	ModelCount  int                                  `json:"modelCount"`
-	Providers   map[string]map[string]CatalogModel   `json:"providers"`
-	Types       map[string]map[string]string         `json:"types,omitempty"`
-	Specialized map[string]map[string]OutputMetadata `json:"specialized,omitempty"`
-	History     []modelsDevRevision                  `json:"history,omitempty"`
-	ETags       map[string]string                    `json:"etags,omitempty"`
+	Schema        int                                  `json:"schema,omitempty"`
+	Revision      string                               `json:"revision"`
+	ModelCount    int                                  `json:"modelCount"`
+	Providers     map[string]map[string]CatalogModel   `json:"providers"`
+	ProviderNames map[string]string                    `json:"providerNames,omitempty"`
+	Types         map[string]map[string]string         `json:"types,omitempty"`
+	Specialized   map[string]map[string]OutputMetadata `json:"specialized,omitempty"`
+	History       []modelsDevRevision                  `json:"history,omitempty"`
+	ETags         map[string]string                    `json:"etags,omitempty"`
 }
 
 type modelsDevRevision struct {
@@ -37,7 +39,7 @@ type modelsDevRevision struct {
 }
 
 const modelsDevHistoryWindow = 3 * 24 * time.Hour
-const modelsDevSchema = 2
+const modelsDevSchema = 3
 
 type modelsDevModel struct {
 	ID        string `json:"id"`
@@ -280,12 +282,13 @@ func decodeStencilDownload(compressed []byte) ([]byte, error) {
 func decodeModelsDevCatalog(data []byte) (*modelsDevCatalog, error) {
 	var source map[string]struct {
 		ID     string                    `json:"id"`
+		Name   string                    `json:"name"`
 		Models map[string]modelsDevModel `json:"models"`
 	}
 	if err := json.Unmarshal(data, &source); err != nil {
 		return nil, fmt.Errorf("decode models.dev model data: %w", err)
 	}
-	catalog := &modelsDevCatalog{Schema: modelsDevSchema, Providers: map[string]map[string]CatalogModel{}, Types: map[string]map[string]string{}, Specialized: map[string]map[string]OutputMetadata{}}
+	catalog := &modelsDevCatalog{Schema: modelsDevSchema, Providers: map[string]map[string]CatalogModel{}, ProviderNames: map[string]string{}, Types: map[string]map[string]string{}, Specialized: map[string]map[string]OutputMetadata{}}
 	for providerID, entry := range source {
 		if entry.ID != providerID {
 			return nil, errors.New("models.dev provider identity does not match its catalog entry")
@@ -346,6 +349,9 @@ func decodeModelsDevCatalog(data []byte) (*modelsDevCatalog, error) {
 		if len(rows) > 0 {
 			catalog.Providers[providerID] = rows
 			catalog.ModelCount += len(rows)
+			if name := strings.TrimSpace(entry.Name); name != "" && len(name) <= 128 {
+				catalog.ProviderNames[providerID] = name
+			}
 		}
 	}
 	if err := validateCatalogModels(catalog.Providers, catalog.ModelCount); err != nil {
@@ -362,6 +368,7 @@ func decodeModelsDevCatalog(data []byte) (*modelsDevCatalog, error) {
 func completeModelsDevTypes(catalog, current *modelsDevCatalog, hints []*modelsDevCatalog) (*modelsDevCatalog, error) {
 	staged := *catalog
 	staged.Providers = maps.Clone(catalog.Providers)
+	staged.ProviderNames = map[string]string{}
 	staged.Types = map[string]map[string]string{}
 	for providerID, types := range catalog.Types {
 		staged.Types[providerID] = maps.Clone(types)
@@ -409,6 +416,21 @@ func completeModelsDevTypes(catalog, current *modelsDevCatalog, hints []*modelsD
 		} else {
 			staged.Providers[providerID] = rows
 			staged.ModelCount += len(rows)
+			name := catalog.ProviderNames[providerID]
+			if name == "" {
+				for _, hint := range hints {
+					if other := hint.ProviderNames[providerID]; other != "" {
+						name = other
+						break
+					}
+				}
+			}
+			if name == "" && current != nil {
+				name = current.ProviderNames[providerID]
+			}
+			if name != "" {
+				staged.ProviderNames[providerID] = name
+			}
 		}
 	}
 	if err := validateCatalogModels(staged.Providers, staged.ModelCount); err != nil {

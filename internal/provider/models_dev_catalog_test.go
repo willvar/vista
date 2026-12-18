@@ -235,3 +235,51 @@ func TestModelsDevRevisionIgnoresMirrorFormattingAndScores(t *testing.T) {
 		t.Fatalf("changed metadata retained the same revision: %v", err)
 	}
 }
+
+func TestModelsDevPreservesProviderNamesThroughReload(t *testing.T) {
+	original := CurrentModelCatalog()
+	t.Cleanup(original.Activate)
+	source := `{
+	 "kilo":{"id":"kilo","name":"Kilo Gateway","models":{
+	  "google/gemini-3-flash":{"id":"google/gemini-3-flash","name":"Gemini 3 Flash","limit":{"context":1000000,"output":65536},"modalities":{"input":["text","image"],"output":["text"]},"reasoning":true,"tool_call":true}
+	 }}
+	}`
+	next, err := FetchModelCatalog(context.Background(), modelsDevDownloadClient(t, source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := next.ProviderName("kilo"); got != "Kilo Gateway" {
+		t.Fatalf("provider display name not retained: %q", got)
+	}
+	dir := t.TempDir()
+	if err := next.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := LoadModelCatalog(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := CatalogProviderName("kilo"); got != "Kilo Gateway" {
+		t.Fatalf("provider display name lost after reload: %q", got)
+	}
+	// Schema-2 snapshots without providerNames remain loadable and fall back cleanly.
+	data, err := os.ReadFile(ModelCatalogPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	raw["schema"] = 2
+	delete(raw, "providerNames")
+	legacy, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ModelCatalogPath(dir), legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := LoadModelCatalog(dir); err != nil || CatalogProviderName("kilo") != "" {
+		t.Fatalf("schema-2 snapshot failed reload: %v %q", err, CatalogProviderName("kilo"))
+	}
+}

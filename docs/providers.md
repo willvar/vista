@@ -4,7 +4,7 @@
 
 ## Connections and discovery
 
-The WebUI connection list comes from [provider setups](../internal/modelcatalog/provider_setup.go). Built-in entries require an implemented route, not a current model. Most connections can be saved and edited without a model ID, including while their inventory is empty or unreachable. Custom, Zen, Copilot, and local connections discover models from their own service. Explicit model IDs and required deployment mappings remain supported. A catalog entry does not establish account entitlement.
+The WebUI connection list comes from [provider setups](../internal/modelcatalog/provider_setup.go). Explicit setups cover platform-specific integrations, local services, and curated aliases; additional single-API-key providers with fixed HTTPS routes in [catalog_providers.csv](../internal/provider/catalog_providers.csv) and text models in models.dev are derived automatically using their published models.dev display names and listed together in alphabetical order with search. Built-in entries require an implemented route, not a current model. Most connections can be saved and edited without a model ID, including while their inventory is empty or unreachable. Custom, Zen, Copilot, and local connections discover models from their own service. Explicit model IDs and required deployment mappings remain supported. A catalog entry does not establish account entitlement.
 
 Connections have independent IDs. Credentials, discovery, editing, defaults, and disconnection are connection-scoped, even when URLs or model IDs match. Read APIs report credential presence rather than secret values.
 
