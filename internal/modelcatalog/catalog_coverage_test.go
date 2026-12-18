@@ -10,15 +10,15 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if err := testcatalog.LoadBaseline(provider.LoadOMPCatalog); err != nil {
+	if err := testcatalog.LoadBaseline(provider.LoadModelCatalog); err != nil {
 		panic(err)
 	}
 	os.Exit(m.Run())
 }
 
-// Exercise built-in provider routes against the recorded OMP text inventory,
+// Exercise built-in provider routes against the recorded catalog text inventory,
 // including native service endpoints and an explicit loopback endpoint.
-func TestEveryBuiltInOMPTextModelLoadsThroughServer(t *testing.T) {
+func TestEveryBuiltInCatalogTextModelLoadsThroughServer(t *testing.T) {
 	var failures []string
 	failed := 0
 	report := func(providerID, modelID, mode string, err error) {
@@ -72,6 +72,6 @@ func TestEveryBuiltInOMPTextModelLoadsThroughServer(t *testing.T) {
 		t.Errorf("%d pinned model configurations failed; first cases:\n%s", failed, strings.Join(failures, "\n"))
 	}
 	if count == 0 {
-		t.Fatal("empty OMP fixture inventory")
+		t.Fatal("empty model catalog fixture inventory")
 	}
 }

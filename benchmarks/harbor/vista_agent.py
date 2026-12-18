@@ -52,9 +52,11 @@ class VistaAgent(BaseInstalledAgent):
             await environment.upload_file(path, REMOTE + "/models.json")
         for source, relative in credentials:
             await environment.upload_file(source, REMOTE + "/xdg/vista/" + relative)
-        catalog = self.profile / "omp-models.json"
-        if catalog.is_file():
-            await environment.upload_file(catalog, REMOTE + "/omp-models.json")
+        for name in ("model-catalog.json", "omp-models.json"):
+            catalog = self.profile / name
+            if catalog.is_file():
+                await environment.upload_file(catalog, REMOTE + "/" + name)
+                break
         command = f"chmod 700 {REMOTE} {REMOTE}/xdg {REMOTE}/xdg/vista {REMOTE}/xdg/vista/codex-auth; chmod 600 {REMOTE}/models.json {REMOTE}/runner.py {REMOTE}/benchmark_profile.py; chmod 755 {REMOTE}/vista"
         for _, relative in credentials:
             command += "; chmod 600 " + shlex.quote(REMOTE + "/xdg/vista/" + relative)

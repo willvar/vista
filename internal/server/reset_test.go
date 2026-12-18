@@ -22,7 +22,7 @@ import (
 
 func resetFixture(t *testing.T) (*appHandler, http.Handler) {
 	t.Helper()
-	original := provider.CurrentOMPCatalog()
+	original := provider.CurrentModelCatalog()
 	t.Cleanup(original.Activate)
 	config := filepath.Join(t.TempDir(), "vista")
 	state := filepath.Join(config, "state")
@@ -62,24 +62,24 @@ func TestResetAllReopensEmptyDataAndKeepsInstanceLock(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	h, handler := resetFixture(t)
-	readCatalog := func() provider.OMPCatalogInfo {
+	readCatalog := func() provider.ModelCatalogInfo {
 		t.Helper()
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/model-catalog", nil))
-		var info provider.OMPCatalogInfo
+		var info provider.ModelCatalogInfo
 		if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil || w.Code != http.StatusOK {
 			t.Fatalf("catalog status: %d %s (%v)", w.Code, w.Body, err)
 		}
 		return info
 	}
-	if got := readCatalog(); got != (provider.OMPCatalogInfo{}) {
+	if got := readCatalog(); got != (provider.ModelCatalogInfo{}) {
 		t.Fatalf("fresh startup reported a model catalog: %+v", got)
 	}
 	app := h.app
 	if err := testcatalog.WriteBaseline(app.configDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := provider.LoadOMPCatalog(app.configDir); err != nil {
+	if err := provider.LoadModelCatalog(app.configDir); err != nil {
 		t.Fatal(err)
 	}
 	if got := readCatalog(); got.ModelCount == 0 || got.Revision == "" {
@@ -123,10 +123,10 @@ func TestResetAllReopensEmptyDataAndKeepsInstanceLock(t *testing.T) {
 	if h.app == app || app.ctx.Err() == nil {
 		t.Fatal("old in-memory state was retained")
 	}
-	if got := readCatalog(); got != (provider.OMPCatalogInfo{}) {
+	if got := readCatalog(); got != (provider.ModelCatalogInfo{}) {
 		t.Fatalf("reset did not reopen with an empty model catalog: %+v", got)
 	}
-	if _, err := os.Stat(provider.OMPCatalogPath(app.configDir)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(provider.ModelCatalogPath(app.configDir)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("reset did not remove the downloaded catalog: %v", err)
 	}
 	if catalog := h.app.modelsSnapshot(); catalog.Default != "" || len(catalog.Models) != 0 {

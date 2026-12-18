@@ -1,6 +1,8 @@
 package generation
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"slices"
@@ -11,21 +13,67 @@ import (
 	"vista/internal/provider"
 )
 
-func TestDeclaredChoicesUseCatalogNamesOrModelIDs(t *testing.T) {
-	original := provider.CurrentOMPCatalog()
-	t.Cleanup(original.Activate)
-	dir := t.TempDir()
-	catalog := `{"source":"oh-my-pi","revision":"fixture-image-display-names","modelCount":3,"providers":{
-		"openai":{
-			"gpt-image-1.5":{"name":"gpt-image-1.5","api":"openai-images","input":["text"]},
-			"gpt-image-2":{"name":"Upstream Image 2","api":"openai-responses","input":["text"]}
-		},
-		"openrouter":{"gpt-image-2":{"name":"gpt-image-2","api":"openrouter-images","input":["text"]}}
-	}}`
-	if err := os.WriteFile(provider.OMPCatalogPath(dir), []byte(catalog), 0600); err != nil {
+func writeModelCatalogFixture(t *testing.T, providers map[string]map[string]provider.CatalogModel, specialized map[string]map[string]provider.OutputMetadata, media map[string]map[string]provider.OutputMetadata) string {
+	t.Helper()
+	provJSON, err := json.Marshal(providers)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := provider.LoadOMPCatalog(dir); err != nil {
+	revHash := sha256.Sum256(provJSON)
+	revision := hex.EncodeToString(revHash[:])
+	if len(specialized) > 0 {
+		specJSON, err := json.Marshal(specialized)
+		if err != nil {
+			t.Fatal(err)
+		}
+		combined := sha256.Sum256(append([]byte(revision), specJSON...))
+		revision = hex.EncodeToString(combined[:])
+	}
+	count := 0
+	for _, models := range providers {
+		count += len(models)
+	}
+	payload := map[string]any{
+		"source":      "models.dev",
+		"schema":      2,
+		"revision":    revision,
+		"modelCount":  count,
+		"providers":   providers,
+		"specialized": specialized,
+		"media":       media,
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(provider.ModelCatalogPath(dir), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestDeclaredChoicesUseCatalogNamesOrModelIDs(t *testing.T) {
+	original := provider.CurrentModelCatalog()
+	t.Cleanup(original.Activate)
+	dir := writeModelCatalogFixture(t,
+		map[string]map[string]provider.CatalogModel{
+			"openai": {
+				"gpt-5.4": {Name: "GPT-5.4", API: "openai-responses", Input: []string{"text"}, Output: []string{"text"}},
+			},
+		},
+		map[string]map[string]provider.OutputMetadata{
+			"openai": {
+				"gpt-image-1.5": {ID: "gpt-image-1.5", Name: "gpt-image-1.5", Kind: "image", Input: []string{"text"}, Output: []string{"image"}},
+				"gpt-image-2":   {ID: "gpt-image-2", Name: "Upstream Image 2", Kind: "image", Input: []string{"text"}, Output: []string{"image"}},
+			},
+			"openrouter": {
+				"gpt-image-2": {ID: "gpt-image-2", Name: "gpt-image-2", Kind: "image", Input: []string{"text"}, Output: []string{"image"}},
+			},
+		},
+		nil,
+	)
+	if err := provider.LoadModelCatalog(dir); err != nil {
 		t.Fatal(err)
 	}
 	choices := Choices("openai-codex", model.ImageOutput)
@@ -41,24 +89,31 @@ func TestDeclaredChoicesUseCatalogNamesOrModelIDs(t *testing.T) {
 }
 
 func TestBuiltinChoicesRequireACompatibleTransport(t *testing.T) {
-	original := provider.CurrentOMPCatalog()
+	original := provider.CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	dir := t.TempDir()
-	catalog := `{"source":"oh-my-pi","revision":"nontext-wire-fixture","modelCount":5,"providers":{
-		"google":{
-			"gemini-omni-flash-preview":{"name":"Gemini Omni","kind":"video","api":"google-generative-ai","input":["text"]},
-			"veo-3.1-fast-generate-preview":{"name":"Veo Fast","kind":"video","api":"google-generative-ai","input":["text"]}
+	dir := writeModelCatalogFixture(t,
+		map[string]map[string]provider.CatalogModel{
+			"openai": {
+				"gpt-5.4": {Name: "GPT-5.4", API: "openai-responses", Input: []string{"text"}, Output: []string{"text"}},
+			},
 		},
-		"openai":{"gpt-image-1":{"name":"Retired image model","api":"openai-images","input":["text"]}},
-		"openrouter":{
-			"black-forest-labs/flux-video-upscale":{"name":"Needs an existing video","api":"openrouter-video","input":["text"]},
-			"google/veo-3.1-fast":{"name":"OpenRouter Veo","api":"openrouter-video","input":["text"]}
-		}
-	}}`
-	if err := os.WriteFile(provider.OMPCatalogPath(dir), []byte(catalog), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := provider.LoadOMPCatalog(dir); err != nil {
+		map[string]map[string]provider.OutputMetadata{
+			"google": {
+				"gemini-omni-flash-preview":      {ID: "gemini-omni-flash-preview", Name: "Gemini Omni", Kind: "video", Input: []string{"text"}, Output: []string{"video"}},
+				"veo-3.1-fast-generate-preview":  {ID: "veo-3.1-fast-generate-preview", Name: "Veo Fast", Kind: "video", Input: []string{"text"}, Output: []string{"video"}},
+			},
+			"openai": {
+				"gpt-image-1": {ID: "gpt-image-1", Name: "Retired image model", Kind: "image", Input: []string{"text"}, Output: []string{"image"}},
+			},
+		},
+		map[string]map[string]provider.OutputMetadata{
+			"openrouter": {
+				"black-forest-labs/flux-video-upscale": {ID: "black-forest-labs/flux-video-upscale", Name: "Needs an existing video", Kind: "video", Input: []string{"text"}, Output: []string{"video"}},
+				"google/veo-3.1-fast":                  {ID: "google/veo-3.1-fast", Name: "OpenRouter Veo", Kind: "video", Input: []string{"text"}, Output: []string{"video"}},
+			},
+		},
+	)
+	if err := provider.LoadModelCatalog(dir); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ adapter, kind, excluded, included string }{

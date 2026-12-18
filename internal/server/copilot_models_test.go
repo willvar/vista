@@ -333,9 +333,9 @@ func TestStatusWithoutProviderHasNoDefaultModel(t *testing.T) {
 }
 
 func TestCopilotDiscoveryPopulatesLiveReasoningEfforts(t *testing.T) {
-	original := provider.CurrentOMPCatalog()
+	original := provider.CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	testcatalog.Install(t, provider.LoadOMPCatalog)
+	testcatalog.Install(t, provider.LoadModelCatalog)
 
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"data":[

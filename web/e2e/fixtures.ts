@@ -51,13 +51,7 @@ const execute = promisify(execFile)
 let catalogFixture: string | undefined
 function modelCatalogFixture() {
   if (catalogFixture !== undefined) return catalogFixture
-  const catalog = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../internal/testcatalog/testdata/omp-models.json'), 'utf8'))
-  const reasoning = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../internal/testcatalog/testdata/reasoning.json'), 'utf8'))
-  const providers = Object.fromEntries(Object.keys(reasoning).sort().map(provider => [provider,
-    Object.fromEntries(Object.keys(reasoning[provider]).sort().map(id => [id, reasoning[provider][id]]))]))
-  catalog.modelsDev = { schema: 1, revision: createHash('sha256').update(JSON.stringify(providers)).digest('hex'),
-    modelCount: Object.values(providers).reduce((count, models) => count + Object.keys(models).length, 0), providers }
-  return catalogFixture = JSON.stringify(catalog)
+  return catalogFixture = readFileSync(resolve(import.meta.dirname, '../../internal/testcatalog/testdata/model-catalog.json'), 'utf8')
 }
 
 type NativeOptions = { installedCatalog: boolean; configuredProvider: boolean; additionalModelIDs: string[]; advertisedReasoningEfforts: string[] | undefined; imageModel: boolean; budgetModel: boolean; replyWithPrompt: boolean; followUpTool: boolean; questionTool: boolean; instructionTool: boolean; sessionActionTool: boolean; progressCalls: number; longProgress: boolean; terminalReasoning: boolean; interleavedOutput: boolean; emptyReply: boolean; detachedTask: boolean; backgroundProcess: boolean; fileChanges: boolean; providerOutput: ProviderOutput | undefined; modelFailure: ModelFailure | { sequence: ModelFailure[] } | undefined }
@@ -456,7 +450,7 @@ export const nativeFixture = {
     mkdirSync(configDirectory, { mode: 0o700 })
     if (seed) restoreHistoryState(seed, join(configDirectory, 'state'))
     // Reasoning tests consume explicit models.dev controls, never OMP's inferred tiers.
-    if (installedCatalog) writeFileSync(join(configDirectory, 'omp-models.json'), modelCatalogFixture(), { mode: 0o600 })
+    if (installedCatalog) writeFileSync(join(configDirectory, 'model-catalog.json'), modelCatalogFixture(), { mode: 0o600 })
     // Catalog scheduling has its own mocked tests; ordinary UI fixtures stay offline.
     writeFileSync(join(configDirectory, 'model-catalog-status.json'), JSON.stringify({ nextCheckAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() }), { mode: 0o600 })
     writeFileSync(join(configDirectory, 'models.json'), JSON.stringify(configuredProvider

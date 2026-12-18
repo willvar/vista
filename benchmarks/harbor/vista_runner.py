@@ -88,8 +88,10 @@ def prepare_config(root):
         selected = profile_section(root, "models")
         (config / "models.json").write_text(json.dumps(selected))
         (config / "models.json").chmod(0o600)
-    if (root / "omp-models.json").is_file():
-        shutil.copyfile(root / "omp-models.json", config / "omp-models.json")
+    for name in ("model-catalog.json", "omp-models.json"):
+        if (root / name).is_file():
+            shutil.copyfile(root / name, config / name)
+            break
     return config
 
 

@@ -107,8 +107,8 @@ func controlsFor(model modelcfg.Model) reasoningControls {
 		}
 	}
 	// Custom connections can reuse explicit controls for the exact model ID.
-	// This lookup never supplies a route or an OMP effort mapping.
-	metadata, ok := ompModelForMetadata(model.ProviderID, strings.TrimPrefix(model.ID, "models/"))
+	// This lookup never supplies a route.
+	metadata, ok := catalogModelForMetadata(model.ProviderID, strings.TrimPrefix(model.ID, "models/"))
 	if !ok || !metadata.Reasoning {
 		return reasoningControls{}
 	}
@@ -146,7 +146,7 @@ func modelReasoningSupported(model modelcfg.Model) bool {
 	if live := model.DiscoveredReasoning; live != nil {
 		return live.Supported
 	}
-	metadata, _ := ompModelForMetadata(model.ProviderID, model.ID)
+	metadata, _ := catalogModelForMetadata(model.ProviderID, model.ID)
 	return metadata.Reasoning
 }
 
@@ -172,11 +172,32 @@ func supportsBudgetControl(model modelcfg.Model) bool {
 }
 
 func supportsToggleControl(model modelcfg.Model, controls reasoningControls) bool {
+	manualAnthropicBudgetValid := func() bool {
+		if controls.budget == nil {
+			return true
+		}
+		version := claudeVersionPattern.FindStringSubmatch(strings.ToLower(model.ID))
+		manual := version != nil && version[1] == "4" && version[2] == "5"
+		if len(controls.efforts) > 0 && !manual {
+			return true
+		}
+		minimum, maximum := budgetBounds(model, *controls.budget)
+		return minimum <= maximum
+	}
 	switch model.Provider {
-	case "anthropic", "vertex-anthropic", "cohere":
+	case "anthropic", "vertex-anthropic":
+		return manualAnthropicBudgetValid()
+	case "cohere":
+		if controls.budget != nil {
+			minimum, maximum := budgetBounds(model, *controls.budget)
+			return minimum <= maximum
+		}
 		return true
 	case "bedrock":
-		return supportsBudgetControl(model) || strings.Contains(model.ID, "amazon.nova-2-lite")
+		if strings.Contains(model.ID, "anthropic.") {
+			return manualAnthropicBudgetValid()
+		}
+		return strings.Contains(model.ID, "amazon.nova-2-lite")
 	case "gemini", "vertex-gemini":
 		// The budget API defines 0 as off and -1 as dynamic thinking. Gemma 4
 		// toggle-only models use thinkingLevel MINIMAL/HIGH; don't invent a
@@ -184,7 +205,9 @@ func supportsToggleControl(model modelcfg.Model, controls reasoningControls) boo
 		return controls.budget != nil || (controls.toggle && len(controls.efforts) == 0 && isGemma4Model(model.ID))
 	case "vercel-gateway":
 		switch vercelGatewayCreator(model.ID) {
-		case "anthropic", "alibaba":
+		case "anthropic":
+			return manualAnthropicBudgetValid()
+		case "alibaba":
 			return true
 		case "google":
 			return vercelGatewayGeminiModel(model.ID) && controls.budget != nil

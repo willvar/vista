@@ -64,10 +64,10 @@ export type ResourceStorageCapacity = {
 }
 export type ResourceStorageStatus = { capacity?: ResourceStorageCapacity; checkError?: string; config?: ResourceStorageConfiguration; phase: string; action?: string; stats?: ResourceStorageStats; deletedCount: number; deletedBytes: number; error?: string }
 export type ModelCatalog = { default: string; conversationDefault?: string; models: ModelInfo[]; showUnrecognizedModels?: boolean; settingsRevision?: string }
-export type OMPCatalogInfo = {
+export type ModelCatalogInfo = {
   /** Empty until a model catalog is installed. */
   revision: string
-  modelsDevRevision?: string
+  mediaRevision?: string
   modelCount: number
   providerCount: number
   updatedAt?: string
@@ -85,7 +85,9 @@ export type UserAgentSettings = {
   presets: { id: string; name: string; value: string }[]
   maxLength: number
 }
-export type CatalogCheckRecord = Pick<OMPCatalogInfo, 'revision' | 'modelsDevRevision' | 'modelCount' | 'providerCount' | 'updatedAt'> & {
+export type CatalogCheckRecord = Pick<ModelCatalogInfo, 'revision' | 'mediaRevision' | 'modelCount' | 'providerCount' | 'updatedAt'> & {
+  /** Retained only when reading pre-migration history records. */
+  modelsDevRevision?: string
   checkedAt: string
   automatic: boolean
   changed: boolean

@@ -1,5 +1,5 @@
 // Command provider_matrix writes a per-model verification worklist for the
-// recorded OMP inventory. Its evidence labels are deliberately narrow:
+// recorded models.dev inventory. Its evidence labels are deliberately narrow:
 // resolving or configuring a route does not certify a live Provider.
 package main
 
@@ -22,7 +22,7 @@ func main() {
 }
 
 func writeMatrix(output io.Writer) error {
-	if err := testcatalog.LoadBaseline(provider.LoadOMPCatalog); err != nil {
+	if err := testcatalog.LoadBaseline(provider.LoadModelCatalog); err != nil {
 		return err
 	}
 	writer := csv.NewWriter(output)
@@ -43,8 +43,8 @@ func writeMatrix(output io.Writer) error {
 			if err != nil {
 				return fmt.Errorf("%s/%s: %w", providerID, modelID, err)
 			}
-			routeEvidence := "TestEveryOMPTextModelHasAProtocolRoute"
-			configEvidence := "TestEveryBuiltInOMPTextModelLoadsThroughServer"
+			routeEvidence := "TestEveryCatalogTextModelHasAProtocolRoute"
+			configEvidence := "TestEveryBuiltInCatalogTextModelLoadsThroughServer"
 			endpointEvidence := "configuration_only"
 			toolEvents := "not_applicable"
 			if entry.Tools {

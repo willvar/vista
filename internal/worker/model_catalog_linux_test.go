@@ -3,6 +3,8 @@
 package worker
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -35,7 +37,7 @@ func TestWorkerLoadsCatalogUpdatesAtExecutionBoundariesAndAfterRestart(t *testin
 	input, results := startWorkerFixture(t, root)
 	run := func(input *json.Encoder, results <-chan workerproto.Result, id string, wantSummary bool) {
 		t.Helper()
-		command := workerproto.Command{RunID: id, Prompt: "say done", Model: modelcfg.Model{Provider: "openai-responses", ProviderID: "custom", ID: "vista-omp-runtime", APIKey: "fixture", BaseURL: upstream.URL}}
+		command := workerproto.Command{RunID: id, Prompt: "say done", Model: modelcfg.Model{Provider: "openai-responses", ProviderID: "custom", ID: "vista-catalog-runtime", APIKey: "fixture", BaseURL: upstream.URL}}
 		if err := input.Encode(command); err != nil {
 			t.Fatal(err)
 		}
@@ -70,8 +72,27 @@ func TestWorkerLoadsCatalogUpdatesAtExecutionBoundariesAndAfterRestart(t *testin
 	if err := os.MkdirAll(configDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := []byte(`{"source":"oh-my-pi","revision":"ffffffffffffffffffffffffffffffffffffffff","modelCount":1,"providers":{"openai":{"vista-omp-runtime":{"name":"Runtime model","api":"openai-responses","input":["text"],"contextWindow":100000,"maxTokens":8192,"reasoning":true}}}}`)
-	if err := os.WriteFile(provider.OMPCatalogPath(configDir), snapshot, 0600); err != nil {
+	providers := map[string]map[string]provider.CatalogModel{
+		"openai": {
+			"vista-catalog-runtime": {Name: "Runtime model", API: "openai-responses", Input: []string{"text"}, Output: []string{"text"}, ContextWindow: 100000, MaxTokens: 8192, Reasoning: true},
+		},
+	}
+	provBytes, err := json.Marshal(providers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(provBytes)
+	snapshot, err := json.Marshal(map[string]any{
+		"source":     "models.dev",
+		"schema":     2,
+		"revision":   hex.EncodeToString(digest[:]),
+		"modelCount": 1,
+		"providers":  providers,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(provider.ModelCatalogPath(configDir), snapshot, 0600); err != nil {
 		t.Fatal(err)
 	}
 	run(input, results, "after-update", true)
@@ -84,15 +105,15 @@ func TestWorkerLoadsCatalogUpdatesAtExecutionBoundariesAndAfterRestart(t *testin
 	t.Setenv("VISTA_WORKER_ACK_HELPER_CONFIG_DIR", workspace)
 	workspaceInput, workspaceResults := startWorkerFixture(t, root)
 	run(workspaceInput, workspaceResults, "workspace-uses-device-download", true)
-	if err := os.WriteFile(provider.OMPCatalogPath(configDir), []byte("invalid"), 0600); err != nil {
+	if err := os.WriteFile(provider.ModelCatalogPath(configDir), []byte("invalid"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	run(input, results, "after-corrupt-cache", true)
-	if err := os.Remove(provider.OMPCatalogPath(configDir)); err != nil {
+	if err := os.Remove(provider.ModelCatalogPath(configDir)); err != nil {
 		t.Fatal(err)
 	}
 	run(input, results, "after-removing-download", false)
-	if err := os.WriteFile(provider.OMPCatalogPath(workspace), snapshot, 0600); err != nil {
+	if err := os.WriteFile(provider.ModelCatalogPath(workspace), snapshot, 0600); err != nil {
 		t.Fatal(err)
 	}
 	run(workspaceInput, workspaceResults, "workspace-uses-own-download", true)

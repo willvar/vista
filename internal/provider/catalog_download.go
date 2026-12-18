@@ -84,7 +84,7 @@ func fetchCatalogResponse(ctx context.Context, client *http.Client, url, source 
 
 // Hash the normalized metadata: mirror-specific scores, pricing, key ordering
 // and JSON formatting must not cause an otherwise unchanged catalog to update.
-func catalogRevision(providers map[string]map[string]OMPModel) (string, error) {
+func catalogRevision(providers map[string]map[string]CatalogModel) (string, error) {
 	data, err := json.Marshal(providers)
 	if err != nil {
 		return "", err

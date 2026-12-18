@@ -113,15 +113,15 @@ func TestDiscoveredModelsPreserveConnectionSettings(t *testing.T) {
 				if request.Header.Get("Authorization") != "Bearer fixture-key" {
 					t.Error("discovery lost authentication")
 				}
-				body := `{"data":[{"id":"deepseek-v4-flash","context_length":8192},{"id":"deepseek-v4-pro","context_length":16384}]}`
+				body := `{"data":[{"id":"deepseek-v4.1-flash","context_length":8192},{"id":"deepseek-v4-pro","context_length":16384}]}`
 				if kind == "lmstudio" {
-					body = `{"models":[{"type":"llm","key":"deepseek-v4-flash","max_context_length":8192},{"type":"llm","key":"deepseek-v4-pro","max_context_length":16384}]}`
+					body = `{"models":[{"type":"llm","key":"deepseek-v4.1-flash","max_context_length":8192},{"type":"llm","key":"deepseek-v4-pro","max_context_length":16384}]}`
 				}
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
 			})
 			t.Cleanup(func() { http.DefaultTransport = previous })
 			cache := &modelcfg.PromptCaching{Format: "none"}
-			anchor := configuredModel{Key: "anchor", ConnectionID: "connection", Name: "Fixture", Provider: "openai-responses", ProviderID: kind, ID: "deepseek-v4-flash", BaseURL: "https://upstream.invalid/v1", APIKey: "fixture-key", Authentication: "bearer", ProxyID: profile.ID, PromptCaching: cache, Context: 4096}
+			anchor := configuredModel{Key: "anchor", ConnectionID: "connection", Name: "Fixture", Provider: "openai-responses", ProviderID: kind, ID: "deepseek-v4.1-flash", BaseURL: "https://upstream.invalid/v1", APIKey: "fixture-key", Authentication: "bearer", ProxyID: profile.ID, PromptCaching: cache, Context: 4096}
 			if kind == "custom" {
 				anchor.ResponsesRoute = modelcfg.ResponsesRouteCodexCompatible
 			} else if modelcatalog.ZenProvider(kind) {
@@ -402,7 +402,7 @@ func TestCustomModelsWithSameIDKeepTheirProvider(t *testing.T) {
 func TestConnectedModelInventoryReplacesSavedModelsAfterSuccessfulRefresh(t *testing.T) {
 	for _, kind := range []string{"custom", "opencode", "opencode-go", "lmstudio"} {
 		t.Run(kind, func(t *testing.T) {
-			const savedID, newID = "deepseek-v4-flash", "deepseek-v4-pro"
+			const savedID, newID = "deepseek-v4.1-flash", "deepseek-v4-pro"
 			ids := map[string][]string{"first-key": {savedID, newID}, "second-key": {savedID}}
 			failed := map[string]bool{"first-key": true, "second-key": true}
 			previous := http.DefaultTransport

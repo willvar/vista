@@ -40,7 +40,7 @@ func validateGeminiThinkingOptions(providerID, id, level string, budget *int) er
 	if level != "" && !slices.Contains([]string{"minimal", "low", "medium", "high", "xhigh"}, level) {
 		return errors.New("invalid Gemini thinking level")
 	}
-	metadata, known := ompModelForMetadata(providerID, strings.TrimPrefix(id, "models/"))
+	metadata, known := catalogModelForMetadata(providerID, strings.TrimPrefix(id, "models/"))
 	if known && !metadata.Reasoning {
 		return errors.New("Gemini model does not support thinking")
 	}
@@ -96,7 +96,7 @@ func geminiTurnWithReasoning(ctx context.Context, model modelcfg.Model, messages
 			return Turn{}, err
 		}
 		thinking := map[string]any{}
-		metadata, _ := ompModelForMetadata(model.ProviderID, id)
+		metadata, _ := catalogModelForMetadata(model.ProviderID, id)
 		if metadata.Reasoning || model.ThinkingBudget != nil || model.ThinkingLevel != "" {
 			thinking["includeThoughts"] = true
 		}

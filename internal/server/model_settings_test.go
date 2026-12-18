@@ -488,7 +488,7 @@ func TestZenProviderBatchKeepsOneDefaultAndStableKeys(t *testing.T) {
 }
 
 func TestZenDiscoveryExcludesAbsentLegacyModelAndSaveRejectsIt(t *testing.T) {
-	stubZenModelList(t, "opencode-go", "zen-key", "deepseek-v4-flash", "unknown-new-model")
+	stubZenModelList(t, "opencode-go", "zen-key", "deepseek-v4.1-flash", "unknown-new-model")
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -502,7 +502,7 @@ func TestZenDiscoveryExcludesAbsentLegacyModelAndSaveRejectsIt(t *testing.T) {
 	}
 	response = httptest.NewRecorder()
 	app.discoverZenModels(response, httptest.NewRequest(http.MethodPost, "/api/zen-model-discovery", strings.NewReader(`{"providerId":"opencode-go","apiKey":"zen-key"}`)))
-	if response.Code != 200 || strings.Contains(response.Body.String(), `"retired-model"`) || !strings.Contains(response.Body.String(), `"models":["deepseek-v4-flash"]`) || !strings.Contains(response.Body.String(), `"unsupported":["unknown-new-model"]`) {
+	if response.Code != 200 || strings.Contains(response.Body.String(), `"retired-model"`) || !strings.Contains(response.Body.String(), `"models":["deepseek-v4.1-flash"]`) || !strings.Contains(response.Body.String(), `"unsupported":["unknown-new-model"]`) {
 		t.Fatalf("live Zen inventory: %d %s", response.Code, response.Body.String())
 	}
 	response = httptest.NewRecorder()
@@ -530,8 +530,8 @@ func TestSessionReasoningEffortFollowsSelectedModel(t *testing.T) {
 		{"Relay Sol 6.1 max", modelcfg.Model{Provider: "openai-responses", ID: "gpt-6.1-sol", DiscoveredReasoning: testcatalog.LiveEfforts("max")}, "max", true, "responses"},
 		{"custom Chat Sol 6.1 low", modelcfg.Model{Provider: "openai-chat", ID: "gpt-6.1-sol", DiscoveredReasoning: testcatalog.LiveEfforts("low")}, "low", true, "chat"},
 		{"Sol 6.1 does not offer none", modelcfg.Model{Provider: "openai-responses", ID: "gpt-6.1-sol"}, "none", false, ""},
-		{"custom Chat has no OMP identity", modelcfg.Model{Provider: "openai-chat", ID: "custom"}, "medium", false, ""},
-		{"OMP-only Zen Big Pickle has no verified efforts", modelcfg.Model{Provider: "openai-chat", ProviderID: "opencode", ID: "big-pickle"}, "high", false, ""},
+		{"custom Chat has no catalog identity", modelcfg.Model{Provider: "openai-chat", ID: "custom"}, "medium", false, ""},
+		{"Zen Big Pickle has no verified efforts", modelcfg.Model{Provider: "openai-chat", ProviderID: "opencode", ID: "big-pickle"}, "high", false, ""},
 		{"MiniMax models.dev entry has no controls", modelcfg.Model{Provider: "openai-chat", ProviderID: "minimax", ID: "MiniMax-M2"}, "high", false, ""},
 		{"Claude does not offer xhigh", modelcfg.Model{Provider: "anthropic", ProviderID: "opencode", ID: "claude-sonnet-4-6"}, "xhigh", false, ""},
 		{"unsupported effort", modelcfg.Model{Provider: "openai-responses", ProviderID: "opencode", ID: "gpt-5.4"}, "ultra", false, ""},

@@ -23,9 +23,9 @@ func TestPinnedCopilotProtocolAndHeaders(t *testing.T) {
 
 	for _, check := range []struct{ id, protocol, route string }{
 		{"claude-haiku-4.5", "anthropic", "/v1/messages"},
-		{"gpt-5-mini", "openai-chat", "/chat/completions"},
+		{"grok-4.5", "openai-responses", "/responses"},
 		{"gpt-6-sol", "openai-responses", "/responses"},
-		{"gemini-3.5-flash", "openai-responses", "/responses"},
+		{"gemini-4-neon", "openai-responses", "/responses"},
 		{"kimi-k3", "openai-chat", "/chat/completions"},
 	} {
 		t.Run(check.id, func(t *testing.T) {
@@ -91,7 +91,7 @@ func TestCopilotImageRequestsSetVisionHeaderAcrossRoutes(t *testing.T) {
 	encodedImage := base64.StdEncoding.EncodeToString(image)
 	for _, check := range []struct{ id, protocol, route, reply string }{
 		{"claude-haiku-4.5", "anthropic", "/v1/messages", "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"seen\"}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n"},
-		{"gpt-5-mini", "openai-chat", "/chat/completions", "data: {\"choices\":[{\"delta\":{\"content\":\"seen\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"},
+		{"kimi-k3", "openai-chat", "/chat/completions", "data: {\"choices\":[{\"delta\":{\"content\":\"seen\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"},
 		{"gpt-6-sol", "openai-responses", "/responses", "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg\",\"delta\":\"seen\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n"},
 	} {
 		t.Run(check.id, func(t *testing.T) {

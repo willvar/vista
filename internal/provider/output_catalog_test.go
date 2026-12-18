@@ -34,48 +34,39 @@ func TestSpecializedOutputsAreRetainedWithoutBecomingChat(t *testing.T) {
 }
 
 func TestLegacyTypedRowsAreSelectableWithoutAFullMediaSnapshot(t *testing.T) {
-	snapshot := &OMPCatalogSnapshot{data: ompCatalogFile{
-		Providers: map[string]map[string]OMPModel{
+	snapshot := &ModelCatalogSnapshot{data: modelCatalogFile{
+		Providers: map[string]map[string]CatalogModel{
 			"openai": {"uncategorized-spelling": {Name: "Catalog Image", API: "openai-responses"}},
 		},
-		ModelsDev: &modelsDevCatalog{Schema: 1, Types: map[string]map[string]string{
+		Types: map[string]map[string]string{
 			"openai": {"uncategorized-spelling": "image", "image-in-name": "chat"},
-		}},
+		},
 	}}
 	rows := snapshot.specializedModels("openai", "image")
 	if len(rows) != 1 || rows[0].ID != "uncategorized-spelling" || rows[0].Name != "Catalog Image" {
-		t.Fatalf("lost legacy classification or OMP name: %+v", rows)
+		t.Fatalf("lost legacy classification or provider name: %+v", rows)
 	}
 }
 
 func TestSpecializedModelsReadNamesSeparatelyFromRoutingMetadata(t *testing.T) {
-	snapshot := &OMPCatalogSnapshot{data: ompCatalogFile{
-		Providers: map[string]map[string]OMPModel{"google": {
-			"a": {Name: "OMP A", Kind: "video", Input: []string{"text"}},
-			"b": {Name: "OMP B", API: "google-generative-ai", Input: []string{"text"}},
+	snapshot := &ModelCatalogSnapshot{data: modelCatalogFile{
+		Providers: map[string]map[string]CatalogModel{"google": {
+			"b": {Name: "Catalog B", API: "google-generative-ai", Input: []string{"text"}},
 		}},
-		ModelsDev: &modelsDevCatalog{Specialized: map[string]map[string]OutputMetadata{"google": {
+		Specialized: map[string]map[string]OutputMetadata{"google": {
 			"a": {ID: "a", Name: " Upstream-A ", Kind: "video", Input: []string{"text", "image"}},
 			"b": {ID: "b", Name: " b ", Kind: "video"},
 			"c": {ID: "c", Kind: "video"},
-		}}},
+		}},
 	}}
 	rows := snapshot.specializedModels("google", "video")
-	if len(rows) != 3 || rows[0].Name != "Upstream-A" || rows[1].Name != "OMP B" || rows[2].Name != "c" || !slices.Equal(rows[0].Input, []string{"text", "image"}) || len(rows[1].Input) != 0 {
+	if len(rows) != 3 || rows[0].Name != "Upstream-A" || rows[1].Name != "Catalog B" || rows[2].Name != "c" || !slices.Equal(rows[0].Input, []string{"text", "image"}) || len(rows[1].Input) != 0 {
 		t.Fatalf("display names did not follow catalog priority independently of routing: %+v", rows)
 	}
 }
 
-func TestLegacyModelCatalogKeepsDeclaredMediaAPIs(t *testing.T) {
-	for _, entry := range []struct{ id, kind, api string }{
-		{"unfamiliar-id", "image", "openai-images"}, {"unfamiliar-id", "video", "openrouter-video"}, {"unfamiliar-id", "decision", "openrouter-decisions"},
-		{"arbitrary-video-name", "", "openai-responses"},
-	} {
-		if got := OutputKind(ompOutput(entry.id, OMPModel{API: entry.api})); got != entry.kind {
-			t.Fatalf("%s gave %q; want %q", entry.api, got, entry.kind)
-		}
-	}
-	if len(SpecializedModels("openrouter", "video")) == 0 || len(SpecializedModels("openrouter", "decision")) == 0 {
-		t.Fatal("embedded catalog lost its media and decision choices")
+func TestRecordedCatalogIncludesOpenRouterMediaAndDecisions(t *testing.T) {
+	if len(SpecializedModels("openrouter", "image")) == 0 || len(SpecializedModels("openrouter", "video")) == 0 || len(SpecializedModels("openrouter", "decision")) == 0 {
+		t.Fatal("recorded catalog lost OpenRouter image, video, or decision choices")
 	}
 }

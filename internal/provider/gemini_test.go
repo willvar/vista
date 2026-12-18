@@ -135,28 +135,19 @@ func TestGeminiSendsThinkingLevelForGeminiThree(t *testing.T) {
 }
 
 func TestGeminiXHighAndGemma4Toggle(t *testing.T) {
-	original := CurrentOMPCatalog()
+	original := CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	file := ompCatalogFile{
-		Source: "oh-my-pi", Revision: "fixture", ModelCount: 2,
-		Providers: map[string]map[string]OMPModel{
-			"google": {
-				"gemini-4-neon":     {Name: "Gemini 4 Neon", API: "google-generative-ai", Reasoning: true, Input: []string{"text"}},
-				"gemma-4-26b-a4b-it": {Name: "Gemma 4 26B", API: "google-generative-ai", Reasoning: true, Input: []string{"text"}},
-			},
-		},
-	}
-	file.ModelsDev = testModelsDevCatalog(t, `{"google":{"id":"google","models":{
+	dev := testModelsDevCatalog(t, `{"google":{"id":"google","models":{
 		"gemini-4-neon":{"id":"gemini-4-neon","name":"Gemini 4 Neon","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"reasoning_options":[{"type":"effort","values":["low","medium","high","xhigh"]}]},
 		"gemma-4-26b-a4b-it":{"id":"gemma-4-26b-a4b-it","name":"Gemma 4 26B","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"reasoning_options":[{"type":"toggle"}]}
 	}},"google-vertex":{"id":"google-vertex","models":{
 		"gemini-4-neon":{"id":"gemini-4-neon","name":"Gemini 4 Neon","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"reasoning_options":[{"type":"effort","values":["low","medium","high","xhigh"]}]}
 	}}}`)
-	data, err := json.Marshal(file)
+	data, err := json.Marshal(modelCatalogFileFromModelsDev(dev, "", nil, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := decodeOMPCatalog(data)
+	catalog, err := decodeModelCatalog(data)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,6 @@
 import { streamSSE } from './sse.js'
 import type { VistaClient } from './vista.js'
-import type { AgentSettingsSnapshot, ServerStatus, SessionListSnapshot, SessionWindowInterest, SessionWindowSnapshot, ModelCatalog, ModelDiagnosticSummary, NetworkConfiguration, OMPCatalogInfo, LoginUpdate, MCPState, ResourceStorageStatus, ScheduleSnapshot, ServerConfig, WorkspaceEntry } from './types.js'
+import type { AgentSettingsSnapshot, ServerStatus, SessionListSnapshot, SessionWindowInterest, SessionWindowSnapshot, ModelCatalog, ModelDiagnosticSummary, NetworkConfiguration, ModelCatalogInfo, LoginUpdate, MCPState, ResourceStorageStatus, ScheduleSnapshot, ServerConfig, WorkspaceEntry } from './types.js'
 
 export const stateTopics = ['sessions', 'status', 'models', 'catalog', 'provider-login', 'mcp', 'storage', 'diagnostics', 'statistics', 'skills', 'connection-statistics', 'server-config', 'network', 'workspaces', 'drafts', 'schedules', 'agent-settings'] as const
 export type StateTopic = typeof stateTopics[number]
@@ -8,7 +8,7 @@ export type StateConnection = { phase: 'connecting' | 'ready' | 'error' | 'stopp
 export type WorkspaceSnapshots = {
   activity?: boolean // Activity in any loaded workspace on this service.
   sessionWindow?: SessionWindowSnapshot
-  sessions?: SessionListSnapshot; status?: ServerStatus; models?: ModelCatalog; catalog?: OMPCatalogInfo
+  sessions?: SessionListSnapshot; status?: ServerStatus; models?: ModelCatalog; catalog?: ModelCatalogInfo
   providerLogins?: LoginUpdate[]; mcp?: MCPState; storage?: ResourceStorageStatus
   network?: NetworkConfiguration
   serverConfig?: ServerConfig

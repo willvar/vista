@@ -41,7 +41,7 @@ func testModelsDevMirrors(t *testing.T, sources map[string]string, calls *[]stri
 			bodies[url] = encoder.EncodeAll([]byte(source), nil)
 		}
 	}
-	return &http.Client{Transport: ompTestTransport(func(r *http.Request) (*http.Response, error) {
+	return &http.Client{Transport: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
 		if err := r.Context().Err(); err != nil {
 			return nil, err
 		}
@@ -74,16 +74,17 @@ func TestModelsDevOrdinaryChangesNeedOnlyOneAvailableMirror(t *testing.T) {
 }
 
 func TestModelsDevHistorySurvivesReloadAndExpiresWithoutAnUpdateCooldown(t *testing.T) {
-	original := CurrentOMPCatalog()
+	original := CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	base, err := FetchModelCatalog(context.Background(), modelsDevDownloadClient(t, original.Info().Revision, "unused", modelsDevTestSource))
+	emptyModelCatalog.Activate()
+	base, err := FetchModelCatalog(context.Background(), modelsDevDownloadClient(t, modelsDevTestSource))
 	if err != nil {
 		t.Fatal(err)
 	}
 	base.Activate()
 	updated := strings.Replace(modelsDevTestSource, "Big Pickle", "Renamed Pickle", 1)
-	next, err := FetchModelCatalog(context.Background(), modelsDevDownloadClient(t, base.Info().Revision, "unused", updated))
-	if err != nil || next.Info().ModelsDevRevision == base.Info().ModelsDevRevision {
+	next, err := FetchModelCatalog(context.Background(), modelsDevDownloadClient(t, updated))
+	if err != nil || next.Info().Revision == base.Info().Revision {
 		t.Fatalf("small update was delayed: %v", err)
 	}
 	dir := t.TempDir()
@@ -91,11 +92,11 @@ func TestModelsDevHistorySurvivesReloadAndExpiresWithoutAnUpdateCooldown(t *test
 		t.Fatal(err)
 	}
 	original.Activate()
-	if err := LoadOMPCatalog(dir); err != nil {
+	if err := LoadModelCatalog(dir); err != nil {
 		t.Fatal(err)
 	}
-	installed := CurrentOMPCatalog().data.ModelsDev
-	if len(installed.History) != 1 || installed.History[0].Revision != base.Info().ModelsDevRevision {
+	installed := CurrentModelCatalog().data.modelsDevCatalog()
+	if len(installed.History) != 1 || installed.History[0].Revision != base.Info().Revision {
 		t.Fatal("replaced digest disappeared after restart")
 	}
 	now := time.Now()
@@ -113,7 +114,7 @@ func TestModelsDevHistorySurvivesReloadAndExpiresWithoutAnUpdateCooldown(t *test
 	// Expiration is based on replacement time. A successful unchanged check
 	// must not extend it, and an unseen small change has no 72-hour cooldown.
 	expired, err := fetchModelsDevMirrors(context.Background(), client, []string{modelsDevCatalogURL}, kept, now.Add(modelsDevHistoryWindow+time.Second))
-	if err != nil || expired.Revision != base.Info().ModelsDevRevision {
+	if err != nil || expired.Revision != base.Info().Revision {
 		t.Fatalf("expired digest was treated as permanently forbidden: %v", err)
 	}
 }
@@ -170,15 +171,14 @@ func TestModelsDevConditionalRequestsAndUnchangedCheckKeepContentAge(t *testing.
 	current.History = []modelsDevRevision{{strings.Repeat("a", 64), time.Now().Add(-time.Hour)}}
 	// Conditional requests must still work after persisting and reloading the
 	// accepted metadata; validators never refer to an uninstalled response.
-	original := CurrentOMPCatalog()
+	original := CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	file := original.data
-	file.ModelsDev = current
+	file := modelCatalogFileFromModelsDev(current, "", nil, "")
 	data, err := json.Marshal(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := decodeOMPCatalog(data)
+	snapshot, err := decodeModelCatalog(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,11 +186,11 @@ func TestModelsDevConditionalRequestsAndUnchangedCheckKeepContentAge(t *testing.
 	if err := snapshot.Save(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := LoadOMPCatalog(dir); err != nil {
+	if err := LoadModelCatalog(dir); err != nil {
 		t.Fatal(err)
 	}
-	current = CurrentOMPCatalog().data.ModelsDev
-	client.Transport = ompTestTransport(func(r *http.Request) (*http.Response, error) {
+	current = CurrentModelCatalog().data.modelsDevCatalog()
+	client.Transport = catalogTestTransport(func(r *http.Request) (*http.Response, error) {
 		if r.Header.Get("If-None-Match") != `"fixture-etag"` {
 			t.Fatal("conditional request did not use the accepted source validator")
 		}
@@ -201,7 +201,7 @@ func TestModelsDevConditionalRequestsAndUnchangedCheckKeepContentAge(t *testing.
 		t.Fatalf("304 changed metadata or extended history: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	client.Transport = ompTestTransport(func(*http.Request) (*http.Response, error) {
+	client.Transport = catalogTestTransport(func(*http.Request) (*http.Response, error) {
 		cancel()
 		return &http.Response{StatusCode: http.StatusNotModified, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})
@@ -222,10 +222,10 @@ func TestModelsDevBulkChangeConfirmationExcludesAdditions(t *testing.T) {
 		{"small proportion", 100, 10, 0, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			before, after := map[string]OMPModel{}, map[string]OMPModel{}
+			before, after := map[string]CatalogModel{}, map[string]CatalogModel{}
 			for i := range test.existing + test.added {
 				id := fmt.Sprint(i)
-				model := OMPModel{Name: "Original", API: "openai-completions", Input: []string{"text"}}
+				model := CatalogModel{Name: "Original", API: "openai-completions", Input: []string{"text"}}
 				if i < test.existing {
 					before[id] = model
 				}
@@ -234,8 +234,8 @@ func TestModelsDevBulkChangeConfirmationExcludesAdditions(t *testing.T) {
 				}
 				after[id] = model
 			}
-			current := &modelsDevCatalog{ModelCount: test.existing, Providers: map[string]map[string]OMPModel{"custom": before}}
-			candidate := &modelsDevCatalog{ModelCount: len(after), Providers: map[string]map[string]OMPModel{"custom": after}}
+			current := &modelsDevCatalog{ModelCount: test.existing, Providers: map[string]map[string]CatalogModel{"custom": before}}
+			candidate := &modelsDevCatalog{ModelCount: len(after), Providers: map[string]map[string]CatalogModel{"custom": after}}
 			if changes := modelsDevChangesToConfirm(current, candidate); (len(changes) != 0) != test.confirm {
 				t.Fatalf("bulk-change decision: %+v", changes)
 			}
@@ -252,31 +252,31 @@ func TestModelsDevRiskChecksAllowCorrectionsAndConfirmLosses(t *testing.T) {
 	}{
 		{"unchanged", func(*modelsDevCatalog) {}, false},
 		{"ordinary correction", func(c *modelsDevCatalog) {
-			m := c.Providers["opencode-zen"]["big-pickle"]
+			m := c.Providers["opencode"]["big-pickle"]
 			m.ContextWindow = 180000
-			c.Providers["opencode-zen"]["big-pickle"] = m
+			c.Providers["opencode"]["big-pickle"] = m
 		}, false},
 		{"provider removed", func(c *modelsDevCatalog) { delete(c.Providers, "opencode-go") }, true},
-		{"model removed", func(c *modelsDevCatalog) { delete(c.Providers["opencode-zen"], "big-pickle") }, true},
+		{"model removed", func(c *modelsDevCatalog) { delete(c.Providers["opencode"], "big-pickle") }, true},
 		{"capability lost", func(c *modelsDevCatalog) {
-			m := c.Providers["opencode-zen"]["big-pickle"]
+			m := c.Providers["opencode"]["big-pickle"]
 			m.Reasoning = false
-			c.Providers["opencode-zen"]["big-pickle"] = m
+			c.Providers["opencode"]["big-pickle"] = m
 		}, true},
 		{"tools unknown", func(c *modelsDevCatalog) {
-			m := c.Providers["opencode-zen"]["big-pickle"]
+			m := c.Providers["opencode"]["big-pickle"]
 			m.SupportsTools = nil
-			c.Providers["opencode-zen"]["big-pickle"] = m
+			c.Providers["opencode"]["big-pickle"] = m
 		}, true},
 		{"limit missing", func(c *modelsDevCatalog) {
-			m := c.Providers["opencode-zen"]["big-pickle"]
+			m := c.Providers["opencode"]["big-pickle"]
 			m.ContextWindow = 0
-			c.Providers["opencode-zen"]["big-pickle"] = m
+			c.Providers["opencode"]["big-pickle"] = m
 		}, true},
 		{"limit doubled", func(c *modelsDevCatalog) {
-			m := c.Providers["opencode-zen"]["big-pickle"]
+			m := c.Providers["opencode"]["big-pickle"]
 			m.ContextWindow *= 2
-			c.Providers["opencode-zen"]["big-pickle"] = m
+			c.Providers["opencode"]["big-pickle"] = m
 		}, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -296,7 +296,7 @@ func TestModelsDevRiskChecksAllowCorrectionsAndConfirmLosses(t *testing.T) {
 func TestModelsDevFiltersSpecializedTextModels(t *testing.T) {
 	source := strings.Replace(modelsDevTestSource, `"id":"big-pickle","name":`, `"id":"big-pickle","type":"decision","name":`, 1)
 	catalog := testModelsDevCatalog(t, source)
-	if _, ok := catalog.Providers["opencode-zen"]["big-pickle"]; ok {
+	if _, ok := catalog.Providers["opencode"]["big-pickle"]; ok {
 		t.Fatal("a specialized decision model entered the chat catalog")
 	}
 }

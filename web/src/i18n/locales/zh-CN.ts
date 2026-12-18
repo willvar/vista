@@ -705,7 +705,7 @@ export default {
   "modelCatalog": "模型目录",
   "modelCatalogCount": "{count} 个模型",
   "modelCatalogMetadataCount": "{count} 个模型元数据",
-  "modelCatalogHint": "同时更新 OMP 和 models.dev 的模型名称、能力及推理档位，新执行自动使用，无需重启 Vista。",
+  "modelCatalogHint": "更新 models.dev 的模型名称、能力及推理档位，新执行自动使用，无需重启 Vista。",
   "modelCatalogEmpty": "尚未下载模型目录",
   "modelCatalogUpdatedAt": "更新于 {time}",
   "modelCatalogCheckedAt": "上次检查 {time}",

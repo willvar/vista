@@ -32,11 +32,13 @@ type catalogUpdateStatus struct {
 }
 
 type catalogCheckRecord struct {
-	provider.OMPCatalogInfo
-	CheckedAt time.Time `json:"checkedAt"`
-	Automatic bool      `json:"automatic"`
-	Changed   bool      `json:"changed"`
-	Error     string    `json:"error,omitempty"`
+	provider.ModelCatalogInfo
+	// Retained only to read pre-migration history records from disk.
+	LegacyModelsDevRevision string    `json:"modelsDevRevision,omitempty"`
+	CheckedAt               time.Time `json:"checkedAt"`
+	Automatic               bool      `json:"automatic"`
+	Changed                 bool      `json:"changed"`
+	Error                   string    `json:"error,omitempty"`
 }
 
 func recentCatalogChecks(history []catalogCheckRecord, now time.Time) []catalogCheckRecord {
@@ -98,26 +100,26 @@ func (a *App) initCatalogUpdates() {
 		log.Printf("model catalog check status unavailable: %v", err)
 		status = catalogUpdateStatus{}
 	}
-	a.ompCatalogStatus = status
-	a.ompCatalogWake = make(chan struct{}, 1)
+	a.modelCatalogStatus = status
+	a.modelCatalogWake = make(chan struct{}, 1)
 }
 
 func (a *App) catalogUpdateStatus() catalogUpdateStatus {
-	a.ompCatalogStatusMu.Lock()
-	defer a.ompCatalogStatusMu.Unlock()
-	status := a.ompCatalogStatus
+	a.modelCatalogStatusMu.Lock()
+	defer a.modelCatalogStatusMu.Unlock()
+	status := a.modelCatalogStatus
 	status.History = recentCatalogChecks(status.History, time.Now())
 	return status
 }
 
 func (a *App) finishCatalogCheck(automatic, changed bool, checkErr error) {
 	defer a.updates.notify("catalog")
-	a.ompCatalogStatusMu.Lock()
-	defer a.ompCatalogStatusMu.Unlock()
+	a.modelCatalogStatusMu.Lock()
+	defer a.modelCatalogStatusMu.Unlock()
 	// Interrupted shutdowns leave the previous deadline on disk so startup can
 	// retry an overdue check, rather than delaying it for another six hours.
 	if a.ctx != nil && a.ctx.Err() != nil {
-		a.ompCatalogStatus.Updating = false
+		a.modelCatalogStatus.Updating = false
 		return
 	}
 	now := time.Now().UTC()
@@ -128,15 +130,15 @@ func (a *App) finishCatalogCheck(automatic, changed bool, checkErr error) {
 		status.NextCheckAt = now.Add(catalogRetryInterval)
 		status.LastCheckChanged = false
 	}
-	record := catalogCheckRecord{OMPCatalogInfo: provider.CurrentOMPCatalog().Info(), CheckedAt: now,
+	record := catalogCheckRecord{ModelCatalogInfo: provider.CurrentModelCatalog().Info(), CheckedAt: now,
 		Automatic: automatic, Changed: status.LastCheckChanged, Error: status.CheckError}
-	status.History = append([]catalogCheckRecord{record}, recentCatalogChecks(a.ompCatalogStatus.History, now)...)
-	a.ompCatalogStatus = status
+	status.History = append([]catalogCheckRecord{record}, recentCatalogChecks(a.modelCatalogStatus.History, now)...)
+	a.modelCatalogStatus = status
 	if err := saveCatalogUpdateStatus(a.configDir, status); err != nil {
 		log.Printf("save model catalog check status: %v", err)
 	}
 	select {
-	case a.ompCatalogWake <- struct{}{}:
+	case a.modelCatalogWake <- struct{}{}:
 	default:
 	}
 }
@@ -158,7 +160,7 @@ func (a *App) pollModelCatalog(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-		case <-a.ompCatalogWake:
+		case <-a.modelCatalogWake:
 		}
 	}
 }

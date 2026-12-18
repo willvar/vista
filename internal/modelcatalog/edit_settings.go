@@ -74,7 +74,7 @@ func SelectDefault(raw, live Catalog, key string) (Catalog, error) {
 		}
 	}
 	for _, model := range live.Models {
-		if model.Key != key || model.Info().DiscoverySource != "provider" && model.Info().DiscoverySource != "github-copilot" {
+		if model.Key != key || model.Info().DiscoverySource != "provider" && model.Info().DiscoverySource != "github-copilot" && model.Info().DiscoverySource != "openai-codex" {
 			continue
 		}
 		if model.Disabled {
@@ -86,8 +86,8 @@ func SelectDefault(raw, live Catalog, key string) (Catalog, error) {
 			}
 			persisted := anchor
 			persisted.Key, persisted.ID = key, model.ID
-			if LocalProvider(model.ProviderID) || model.ProviderID == "github-copilot" {
-				persisted.Provider, persisted.BaseURL = model.Provider, model.BaseURL
+			if LocalProvider(model.ProviderID) || model.ProviderID == "github-copilot" || model.ProviderID == "openai-codex" {
+				persisted.Provider, persisted.BaseURL, persisted.ResponsesRoute = model.Provider, model.BaseURL, model.ResponsesRoute
 				persisted.Tools, persisted.Context = model.Tools, model.Context
 			}
 			raw.Models = append(raw.Models, persisted)

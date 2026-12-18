@@ -8,7 +8,7 @@ export function prepareVistaTestConfig(state, { catalog = false } = {}) {
   const directory = join(state, 'vista')
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   if (catalog) {
-    writeFileSync(join(directory, 'omp-models.json'), readFileSync(new URL('../internal/testcatalog/testdata/omp-models.json', import.meta.url)), { mode: 0o600 })
+    writeFileSync(join(directory, 'model-catalog.json'), readFileSync(new URL('../internal/testcatalog/testdata/model-catalog.json', import.meta.url)), { mode: 0o600 })
   }
   writeFileSync(join(directory, 'model-catalog-status.json'), JSON.stringify({
     nextCheckAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),

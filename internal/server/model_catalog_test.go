@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/sha1"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,36 +30,19 @@ func catalogTestTransport(f func(*http.Request) (*http.Response, error)) http.Ro
 	return network.Transport{Base: catalogTestTransportFunc(f)}
 }
 
-const updatedCatalogSource = `{
- "version":1,
- "keys":["api","provider","contextWindow","input","maxTokens","name","reasoning","thinking","efforts","mode"],
- "booleanShapes":[[],[6]],
- "nodes":[
-  [0,[0,"openai-responses",1,"openai"],0,[]],
-  [1,["text","image"]],
-  [1,["low","max"]],
-  [0,[8,[2],9,"effort"],0,[]],
-  [0,[2,2000000,3,[1],4,128000,5,"Updated Luna",7,[3]],1,[1]],
-  [1,["text"]],
-  [0,[2,100000,3,[5],4,8192,5,"New Model"],0,[]]
- ],
- "compat":[],
- "providers":[["openai",[0],[["gpt-6-luna",[4]],["vista-new-model",[6]]]]]
-}`
-
 const updatedModelsDevSource = `{"openai":{"id":"openai","models":{
  "vista-models-dev-model":{"id":"vista-models-dev-model","name":"models.dev model","reasoning":true,"reasoning_options":[{"type":"effort","values":["low","high","max"]}],"tool_call":true,"limit":{"context":200000,"output":32000},"modalities":{"input":["text","image"],"output":["text"]}},
-	"gpt-6-luna":{"id":"gpt-6-luna","name":"Updated Luna","reasoning":true,"reasoning_options":[{"type":"effort","values":["low","max"]}],"tool_call":true,"limit":{"context":2000000,"output":128000},"modalities":{"input":["text","image"],"output":["text"]}}
+ "gpt-6-luna":{"id":"gpt-6-luna","name":"Updated Luna","reasoning":true,"reasoning_options":[{"type":"effort","values":["low","max"]}],"tool_call":true,"limit":{"context":2000000,"output":128000},"modalities":{"input":["text","image"],"output":["text"]}},
+ "vista-new-model":{"id":"vista-new-model","name":"New Model","reasoning":false,"tool_call":true,"limit":{"context":100000,"output":8192},"modalities":{"input":["text"],"output":["text"]}}
 }}}`
 
-func catalogTestClient(source string) *http.Client {
-	return catalogTestClientWithModelsDev(source, updatedModelsDevSource)
-}
-
-func catalogTestClientWithModelsDev(source, modelsDev string) *http.Client {
+func catalogTestClient(modelsDev string) *http.Client {
 	return &http.Client{Transport: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
 		if r.Header.Get("Authorization") != "" {
 			return nil, fmt.Errorf("catalog fetch included a credential")
+		}
+		if r.URL.Host == "openrouter.ai" {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":[]}`)), Header: make(http.Header)}, nil
 		}
 		if r.URL.Host == "models.dev" || r.URL.Host == "models.opencode.ai" {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(modelsDev)), Header: make(http.Header)}, nil
@@ -73,12 +55,7 @@ func catalogTestClientWithModelsDev(source, modelsDev string) *http.Client {
 			defer encoder.Close()
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(encoder.EncodeAll([]byte(modelsDev), nil))), Header: make(http.Header)}, nil
 		}
-		data := source
-		if r.URL.Host == "api.github.com" {
-			hash := sha1.Sum([]byte(fmt.Sprintf("blob %d\x00%s", len(source), source)))
-			data = fmt.Sprintf(`{"sha":"%x"}`, hash)
-		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data)), Header: make(http.Header)}, nil
+		return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("unexpected host")), Header: make(http.Header)}, nil
 	})}
 }
 
@@ -94,17 +71,17 @@ func catalogUpdateTestApp(t *testing.T) *App {
 		t.Fatal(err)
 	}
 	app.baseModels, app.models = resolved, resolved
-	app.ompCatalogClient = catalogTestClient(updatedCatalogSource)
-	original := provider.CurrentOMPCatalog()
+	app.modelCatalogClient = catalogTestClient(updatedModelsDevSource)
+	original := provider.CurrentModelCatalog()
 	t.Cleanup(original.Activate)
 	return app
 }
 
 func TestFirstCatalogDownloadRestoresSavedModel(t *testing.T) {
 	app := directoryTestApp(t)
-	original := provider.CurrentOMPCatalog()
+	original := provider.CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	if err := provider.LoadOMPCatalog(app.configDir); err != nil {
+	if err := provider.LoadModelCatalog(app.configDir); err != nil {
 		t.Fatal(err)
 	}
 	// Older saved pins have no connection ID, but must still load before there
@@ -118,35 +95,34 @@ func TestFirstCatalogDownloadRestoresSavedModel(t *testing.T) {
 		t.Fatalf("empty catalog could not retain the saved model: %+v (%v)", resolved, err)
 	}
 	app.baseModels, app.models = resolved, resolved
-	app.ompCatalogClient = &http.Client{Transport: catalogTestTransport(func(*http.Request) (*http.Response, error) {
+	app.modelCatalogClient = &http.Client{Transport: catalogTestTransport(func(*http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("offline test")
 	})}
 	if changed, err := app.checkModelCatalog(context.Background(), true); changed || err == nil {
 		t.Fatalf("offline first check: changed=%v err=%v", changed, err)
 	}
-	if info := app.modelCatalogInfo(); info.OMPCatalogInfo != (provider.OMPCatalogInfo{}) || info.CheckError == "" {
+	if info := app.modelCatalogInfo(); info.ModelCatalogInfo != (provider.ModelCatalogInfo{}) || info.CheckError == "" {
 		t.Fatalf("failed first check should leave an empty catalog: %+v", info)
 	}
-	if _, err := os.Stat(provider.OMPCatalogPath(app.configDir)); !os.IsNotExist(err) {
+	if _, err := os.Stat(provider.ModelCatalogPath(app.configDir)); !os.IsNotExist(err) {
 		t.Fatalf("failed first check created a catalog: %v", err)
 	}
-	app.ompCatalogClient = catalogTestClient(updatedCatalogSource)
+	app.modelCatalogClient = catalogTestClient(updatedModelsDevSource)
 	if changed, err := app.checkModelCatalog(context.Background(), false); !changed || err != nil {
 		t.Fatalf("first successful download: changed=%v err=%v", changed, err)
 	}
-	if info := app.modelCatalogInfo(); info.ModelCount != 3 || info.Revision == "" || info.ModelsDevRevision == "" || info.UpdatedAt == "" || info.CheckError != "" {
-		t.Fatalf("first successful download did not install both sources: %+v", info)
+	if info := app.modelCatalogInfo(); info.ModelCount != 3 || info.Revision == "" || info.UpdatedAt == "" || info.CheckError != "" {
+		t.Fatalf("first successful download did not install models.dev: %+v", info)
 	}
 	if current := app.modelsSnapshot(); current.Default != "saved" || current.DefaultMissing() {
 		t.Fatalf("download did not restore the saved choice: %+v", current)
 	}
 }
 
-func TestOMPCatalogAPIUpdatesLiveModelsAndPersistsWithoutChangingConnections(t *testing.T) {
+func TestModelCatalogAPIUpdatesLiveModelsAndPersistsWithoutChangingConnections(t *testing.T) {
 	app := catalogUpdateTestApp(t)
-	omp := strings.Replace(updatedCatalogSource, `"low","max"`, `"persistent"`, 1)
 	modelsDev := strings.Replace(updatedModelsDevSource, `"low","max"`, `"low","max","persistent"`, 1)
-	app.ompCatalogClient = catalogTestClientWithModelsDev(omp, modelsDev)
+	app.modelCatalogClient = catalogTestClient(modelsDev)
 	before := map[string][]byte{}
 	for _, name := range []string{configstore.Filename, configstore.KeyFilename} {
 		data, err := os.ReadFile(filepath.Join(app.configDir, name))
@@ -156,12 +132,12 @@ func TestOMPCatalogAPIUpdatesLiveModelsAndPersistsWithoutChangingConnections(t *
 		before[name] = data
 	}
 	response := httptest.NewRecorder()
-	app.ompCatalog(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
+	app.modelCatalogHandler(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
 	var result struct {
 		modelCatalogInfo
 		Changed bool `json:"changed"`
 	}
-	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != 200 || !result.Changed || result.ModelCount != 3 || result.UpdatedAt == "" || result.ModelsDevRevision == "" || result.CheckError != "" {
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != 200 || !result.Changed || result.ModelCount != 3 || result.UpdatedAt == "" || result.Revision == "" || result.CheckError != "" {
 		t.Fatalf("update result: %d %s (%v)", response.Code, response.Body, err)
 	}
 	models := app.modelsSnapshot().Public()
@@ -179,48 +155,44 @@ func TestOMPCatalogAPIUpdatesLiveModelsAndPersistsWithoutChangingConnections(t *
 			t.Fatal("catalog update rewrote model connections")
 		}
 	}
-	cache, err := os.ReadFile(provider.OMPCatalogPath(app.configDir))
+	cache, err := os.ReadFile(provider.ModelCatalogPath(app.configDir))
 	if err != nil || strings.Contains(string(cache), "private-model-credential") {
 		t.Fatalf("invalid persisted metadata: %v", err)
 	}
 	response = httptest.NewRecorder()
-	app.ompCatalog(response, httptest.NewRequest(http.MethodGet, "/api/model-catalog", nil))
+	app.modelCatalogHandler(response, httptest.NewRequest(http.MethodGet, "/api/model-catalog", nil))
 	if response.Code != 200 || !strings.Contains(response.Body.String(), result.Revision) || response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("catalog status: %d %s", response.Code, response.Body)
 	}
 	response = httptest.NewRecorder()
-	app.ompCatalog(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
+	app.modelCatalogHandler(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
 	if response.Code != 200 || !strings.Contains(response.Body.String(), `"changed":false`) {
 		t.Fatalf("unchanged update: %d %s", response.Code, response.Body)
 	}
-	// models.dev can change independently of OMP. Its version must participate in
-	// activation, persistence and refreshing an existing connection's inventory.
-	app.ompCatalogClient = catalogTestClientWithModelsDev(omp, strings.Replace(modelsDev, `"context":200000`, `"context":300000`, 1))
+	app.modelCatalogClient = catalogTestClient(strings.Replace(modelsDev, `"context":200000`, `"context":300000`, 1))
 	response = httptest.NewRecorder()
-	app.ompCatalog(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
-	if response.Code != 200 || !strings.Contains(response.Body.String(), `"changed":true`) || provider.CurrentOMPCatalog().Info().Revision != result.Revision || provider.CurrentOMPCatalog().Info().ModelsDevRevision == result.ModelsDevRevision {
-		t.Fatalf("models.dev-only update: %d %s", response.Code, response.Body)
+	app.modelCatalogHandler(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
+	if response.Code != 200 || !strings.Contains(response.Body.String(), `"changed":true`) || provider.CurrentModelCatalog().Info().Revision == result.Revision {
+		t.Fatalf("models.dev update: %d %s", response.Code, response.Body)
 	}
 	for _, model := range app.modelsSnapshot().Public() {
 		if model.ID == "vista-models-dev-model" && model.Context != 300000 {
-			t.Fatalf("models.dev-only update left stale model metadata: %+v", model)
+			t.Fatalf("models.dev update left stale model metadata: %+v", model)
 		}
 	}
 }
 
-func TestOMPCatalogRetiresModelWithoutRetiringConnection(t *testing.T) {
+func TestModelCatalogRetiresModelWithoutRetiringConnection(t *testing.T) {
 	for _, tc := range []struct{ provider, retired string }{
 		{"openrouter", "ai21/jamba-large-1.7"},
 		{"openai", "gpt-6-luna"},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			app := catalogUpdateTestApp(t)
-			original := provider.CurrentOMPCatalog()
-			source := strings.ReplaceAll(updatedCatalogSource, `"openai"`, `"`+tc.provider+`"`)
+			original := provider.CurrentModelCatalog()
 			metadata := strings.ReplaceAll(updatedModelsDevSource, `"openai"`, `"`+tc.provider+`"`)
-			source = strings.ReplaceAll(source, "gpt-6-luna", tc.retired)
 			metadata = strings.ReplaceAll(metadata, "gpt-6-luna", tc.retired)
-			initial, err := provider.FetchModelCatalog(context.Background(), catalogTestClientWithModelsDev(source, metadata))
+			initial, err := provider.FetchModelCatalog(context.Background(), catalogTestClient(metadata))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -229,14 +201,14 @@ func TestOMPCatalogRetiresModelWithoutRetiringConnection(t *testing.T) {
 			if err := configstore.Write(app.configDir, configstore.Models, raw); err != nil {
 				t.Fatal(err)
 			}
-			app.ompCatalogClient = catalogTestClientWithModelsDev(strings.ReplaceAll(source, tc.retired, "replacement"), strings.ReplaceAll(metadata, tc.retired, "replacement"))
+			app.modelCatalogClient = catalogTestClient(strings.ReplaceAll(metadata, tc.retired, "replacement"))
 			response := httptest.NewRecorder()
-			app.ompCatalog(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
+			app.modelCatalogHandler(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
 			if response.Code != 200 {
 				t.Fatalf("valid directory update rejected: %d %s", response.Code, response.Body)
 			}
 			original.Activate()
-			if err := provider.LoadOMPCatalog(app.configDir); err != nil {
+			if err := provider.LoadModelCatalog(app.configDir); err != nil {
 				t.Fatal(err)
 			}
 			reloaded, err := modelcatalog.Load(app.configDir)
@@ -275,58 +247,49 @@ func TestOMPCatalogRetiresModelWithoutRetiringConnection(t *testing.T) {
 	}
 }
 
-func TestOMPCatalogFailurePreservesActiveDirectoryAndCache(t *testing.T) {
-	for _, failure := range []string{"download", "models-dev-download", "models-dev-compression", "models-dev-metadata", "invalid-metadata", "unsupported-omp-format", "legacy-omp-format", "save"} {
+func TestModelCatalogFailurePreservesActiveDirectoryAndCache(t *testing.T) {
+	for _, failure := range []string{"download", "compression", "empty-metadata", "invalid-metadata", "save"} {
 		t.Run(failure, func(t *testing.T) {
 			app := catalogUpdateTestApp(t)
-			original := provider.CurrentOMPCatalog()
+			original := provider.CurrentModelCatalog()
 			if err := original.Save(app.configDir); err != nil {
 				t.Fatal(err)
 			}
-			before, _ := os.ReadFile(provider.OMPCatalogPath(app.configDir))
+			before, _ := os.ReadFile(provider.ModelCatalogPath(app.configDir))
 			switch failure {
 			case "download":
-				app.ompCatalogClient = &http.Client{Transport: catalogTestTransport(func(*http.Request) (*http.Response, error) {
+				app.modelCatalogClient = &http.Client{Transport: catalogTestTransport(func(*http.Request) (*http.Response, error) {
 					return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader("offline"))}, nil
 				})}
 			case "invalid-metadata":
-				app.ompCatalogClient = catalogTestClient(`{"openai":`)
-			case "unsupported-omp-format":
-				app.ompCatalogClient = catalogTestClient(`{"version":2}`)
-			case "legacy-omp-format":
-				app.ompCatalogClient = catalogTestClient(`{"openai":{}}`)
-			case "models-dev-metadata":
-				app.ompCatalogClient = catalogTestClientWithModelsDev(updatedCatalogSource, `{}`)
-			case "models-dev-download", "models-dev-compression":
-				good := app.ompCatalogClient.Transport
-				app.ompCatalogClient = &http.Client{Transport: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
-					if r.URL.Host != "catalog.stencil.so" && r.URL.Host != "models.dev" && r.URL.Host != "models.opencode.ai" {
-						return good.RoundTrip(r)
+				app.modelCatalogClient = catalogTestClient(`{"openai":`)
+			case "empty-metadata":
+				app.modelCatalogClient = catalogTestClient(`{}`)
+			case "compression":
+				app.modelCatalogClient = &http.Client{Transport: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
+					if r.URL.Host == "openrouter.ai" {
+						return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":[]}`)), Header: make(http.Header)}, nil
 					}
-					status := http.StatusOK
-					if failure == "models-dev-download" {
-						status = http.StatusServiceUnavailable
-					}
-					return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("bad response"))}, nil
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("bad response"))}, nil
 				})}
 			case "save":
-				if err := os.Remove(provider.OMPCatalogPath(app.configDir)); err != nil {
+				if err := os.Remove(provider.ModelCatalogPath(app.configDir)); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Mkdir(provider.OMPCatalogPath(app.configDir), 0700); err != nil {
+				if err := os.Mkdir(provider.ModelCatalogPath(app.configDir), 0700); err != nil {
 					t.Fatal(err)
 				}
 			}
 			response := httptest.NewRecorder()
-			app.ompCatalog(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
-			if response.Code < 400 || provider.CurrentOMPCatalog() != original || app.modelRevision != 0 {
+			app.modelCatalogHandler(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
+			if response.Code < 400 || provider.CurrentModelCatalog() != original || app.modelRevision != 0 {
 				t.Fatalf("failed update was published: %d %s", response.Code, response.Body)
 			}
 			if strings.Contains(response.Body.String(), "private-model-credential") {
 				t.Fatal("update error exposed a credential")
 			}
 			if failure != "save" {
-				after, _ := os.ReadFile(provider.OMPCatalogPath(app.configDir))
+				after, _ := os.ReadFile(provider.ModelCatalogPath(app.configDir))
 				if string(after) != string(before) {
 					t.Fatal("failed update replaced the saved catalog")
 				}
@@ -335,11 +298,11 @@ func TestOMPCatalogFailurePreservesActiveDirectoryAndCache(t *testing.T) {
 	}
 }
 
-func TestOMPCatalogConcurrentUpdateAndCancellation(t *testing.T) {
+func TestModelCatalogConcurrentUpdateAndCancellation(t *testing.T) {
 	app := catalogUpdateTestApp(t)
 	entered := make(chan struct{})
 	var enter sync.Once
-	app.ompCatalogClient = &http.Client{Transport: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
+	app.modelCatalogClient = &http.Client{Transport: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
 		enter.Do(func() { close(entered) })
 		<-r.Context().Done()
 		return nil, r.Context().Err()
@@ -350,7 +313,7 @@ func TestOMPCatalogConcurrentUpdateAndCancellation(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		app.ompCatalog(first, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil).WithContext(ctx))
+		app.modelCatalogHandler(first, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil).WithContext(ctx))
 	}()
 	select {
 	case <-entered:
@@ -358,12 +321,12 @@ func TestOMPCatalogConcurrentUpdateAndCancellation(t *testing.T) {
 		t.Fatal("update did not start")
 	}
 	second := httptest.NewRecorder()
-	app.ompCatalog(second, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
+	app.modelCatalogHandler(second, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
 	if second.Code != 409 {
 		t.Fatalf("overlapping update accepted: %d", second.Code)
 	}
 	status := httptest.NewRecorder()
-	app.ompCatalog(status, httptest.NewRequest(http.MethodGet, "/api/model-catalog", nil))
+	app.modelCatalogHandler(status, httptest.NewRequest(http.MethodGet, "/api/model-catalog", nil))
 	if status.Code != 200 || len(app.modelsSnapshot().Models) == 0 {
 		t.Fatal("download blocked catalog reads")
 	}
@@ -381,7 +344,7 @@ func TestOMPCatalogConcurrentUpdateAndCancellation(t *testing.T) {
 func TestModelsDevZenDiscoverySelectionAndRestart(t *testing.T) {
 	const freeID = "deepseek-v4.1-flash-free"
 	const anchor = "deepseek-v4-flash"
-	original := provider.CurrentOMPCatalog()
+	original := provider.CurrentModelCatalog()
 	t.Cleanup(original.Activate)
 	transport := http.DefaultTransport
 	http.DefaultTransport = catalogTestTransport(func(r *http.Request) (*http.Response, error) {
@@ -411,23 +374,18 @@ func TestModelsDevZenDiscoverySelectionAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.models, app.baseModels = base, base
-	zenSource := fmt.Sprintf(`{
- "version":1,
- "keys":["api","contextWindow","maxTokens","name","provider","input"],
- "booleanShapes":[[]],
- "nodes":[
-  [0,[0,"openai-completions",1,1000000,2,128000,3,"Anchor",4,"opencode-go"],0,[]],
-  [1,["text"]],
-  [0,[5,[1]],0,[]],
-  [0,[0,"openai-completions",1,1000000,2,128000,3,"Anchor",4,"opencode-zen"],0,[]]
- ],
- "compat":[],
- "providers":[["opencode-go",[0],[[%q,[2]]]],["opencode-zen",[3],[[%q,[2]]]]]
-}`, anchor, anchor)
-	modelsDevSource := strings.ReplaceAll(strings.ReplaceAll(updatedModelsDevSource, `"openai"`, `"opencode"`), "vista-models-dev-model", freeID)
-	app.ompCatalogClient = catalogTestClientWithModelsDev(zenSource, modelsDevSource)
+	modelsDevSource := fmt.Sprintf(`{
+		"opencode":{"id":"opencode","models":{
+			%q:{"id":%q,"name":"Anchor","tool_call":true,"limit":{"context":1000000,"output":128000},"modalities":{"input":["text"],"output":["text"]}},
+			%q:{"id":%q,"name":"models.dev model","reasoning":true,"reasoning_options":[{"type":"effort","values":["low","high","max"]}],"tool_call":true,"limit":{"context":200000,"output":32000},"modalities":{"input":["text","image"],"output":["text"]}}
+		}},
+		"opencode-go":{"id":"opencode-go","models":{
+			%q:{"id":%q,"name":"Anchor","tool_call":true,"limit":{"context":1000000,"output":128000},"modalities":{"input":["text"],"output":["text"]}}
+		}}
+	}`, anchor, anchor, freeID, freeID, anchor, anchor)
+	app.modelCatalogClient = catalogTestClient(modelsDevSource)
 	response := httptest.NewRecorder()
-	app.ompCatalog(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
+	app.modelCatalogHandler(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
 	if response.Code != http.StatusOK {
 		t.Fatalf("Zen catalog update: %d %s", response.Code, response.Body)
 	}
@@ -450,7 +408,7 @@ func TestModelsDevZenDiscoverySelectionAndRestart(t *testing.T) {
 	}
 	write(saved)
 	original.Activate()
-	if err := provider.LoadOMPCatalog(app.configDir); err != nil {
+	if err := provider.LoadModelCatalog(app.configDir); err != nil {
 		t.Fatal(err)
 	}
 	reloaded, err := modelcatalog.Load(app.configDir)
@@ -459,11 +417,11 @@ func TestModelsDevZenDiscoverySelectionAndRestart(t *testing.T) {
 	}
 	request, _, err := reloaded.Resolve("")
 	if err != nil || request.ID != freeID || request.Provider != "openai-chat" || request.OutputLimit != 32000 {
-		t.Fatalf("saved models.dev-only selection cannot run after restart: id=%s provider=%s output=%d error=%v", request.ID, request.Provider, request.OutputLimit, err)
+		t.Fatalf("saved models.dev selection cannot run after restart: id=%s provider=%s output=%d error=%v", request.ID, request.Provider, request.OutputLimit, err)
 	}
 	_, err = modelcatalog.ChangeConnection(context.Background(), modelCatalog{}, false, http.MethodPost,
 		modelcatalog.ConnectionInput{Provider: "catalog", ProviderID: "opencode", APIKey: "new-fixture-key", IDs: []string{freeID}})
 	if err != nil {
-		t.Fatalf("a new Zen connection cannot select a models.dev-only model: %v", err)
+		t.Fatalf("a new Zen connection cannot select a models.dev model: %v", err)
 	}
 }

@@ -5,16 +5,17 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"vista/internal/codexauth"
 	"vista/internal/modelcatalog"
-	"vista/internal/provider"
 )
 
 func codexTestApp(t *testing.T, ready <-chan struct{}) *App {
@@ -38,6 +39,19 @@ func codexTestApp(t *testing.T, ready <-chan struct{}) *App {
 		}
 	}))
 	t.Cleanup(upstream.Close)
+	transport := http.DefaultTransport
+	http.DefaultTransport = catalogTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "chatgpt.com" && r.URL.Path == "/backend-api/codex/models" {
+			body := `{"models":[
+				{"slug":"gpt-5.4","display_name":"GPT-5.4 Codex","visibility":"list","context_window":272000,"supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"}],"service_tiers":["priority"]},
+				{"slug":"gpt-6-luna","display_name":"GPT-6 Luna","visibility":"list","context_window":1050000,"supported_reasoning_levels":["low","high","max"]},
+				{"slug":"hidden-codex","visibility":"hide"}
+			]}`
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{"Content-Type": {"application/json"}}}, nil
+		}
+		return transport.RoundTrip(r)
+	})
+	t.Cleanup(func() { http.DefaultTransport = transport })
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -109,26 +123,24 @@ func TestCodexLoginConnectReloadReauthenticateAndDisconnect(t *testing.T) {
 	if strings.Contains(w.Body.String(), "signature") || strings.Contains(w.Body.String(), "secret-refresh") || !strings.Contains(w.Body.String(), `"credentialMode":"oauth"`) {
 		t.Fatalf("incorrect public settings: %s", w.Body.String())
 	}
-	loaded, err := modelcatalog.Load(app.configDir)
-	if err != nil {
-		t.Fatal(err)
+	app.refreshCodexModels(ctx)
+	live := app.modelsSnapshot()
+	if len(live.Public()) != 2 || !anchor.ConnectionOnly() {
+		t.Fatalf("Codex live models not discovered: %+v", live.Public())
 	}
-	if len(loaded.Public()) != len(provider.CatalogTextModelIDs("openai-codex")) || len(loaded.Public()) < 2 || !anchor.ConnectionOnly() {
-		t.Fatal("Codex models not restored")
-	}
-	for _, configured := range loaded.Public() {
-		model, _, err := loaded.Resolve(configured.Key)
+	for _, configured := range live.Public() {
+		model, _, err := live.Resolve(configured.Key)
 		if err != nil || model.CodexCredentialPath != path || model.ResponsesRoute != "codex" || model.Provider != "openai-responses" || model.APIKey != "" {
 			t.Fatalf("incorrect executable Codex model: %s %v", configured.ID, err)
 		}
-		if configured.ID == "gpt-image-2" {
-			t.Fatal("non-text model in conversation picker")
+		if configured.ID == "hidden-codex" {
+			t.Fatal("hidden Codex model entered conversation picker")
 		}
-		if len(configured.ReasoningOptions) != 0 || model.ReasoningEffort != "" {
-			t.Fatalf("configured an effort for an OMP-only Codex model: %v", configured.ReasoningOptions)
+		if configured.ID == "gpt-5.4" && !slices.Equal(configured.ReasoningOptions, []string{"low", "medium", "high", "xhigh"}) {
+			t.Fatalf("live Codex reasoning options missing: %v", configured.ReasoningOptions)
 		}
 	}
-	selected := loaded.Models[1]
+	selected := live.Models[1]
 	if err := app.selectDefaultModel(ctx, selected.Key); err != nil {
 		t.Fatal(err)
 	}
@@ -136,9 +148,10 @@ func TestCodexLoginConnectReloadReauthenticateAndDisconnect(t *testing.T) {
 	if result := awaitTestCodexLogin(t, app, login.ID); result.Status != "connected" {
 		t.Fatalf("reconnect failed: %+v", result)
 	}
-	reloaded, err := modelcatalog.Load(app.configDir)
-	if err != nil || reloaded.Default != selected.Key || len(reloaded.Models) != len(loaded.Models) || reloaded.Models[0].ConnectionID != anchor.ConnectionID {
-		t.Fatalf("reconnect changed default or connection: %v", err)
+	app.refreshCodexModels(ctx)
+	reloaded := app.modelsSnapshot()
+	if reloaded.Default != selected.Key || len(reloaded.Public()) != 2 || reloaded.Models[0].ConnectionID != anchor.ConnectionID {
+		t.Fatalf("reconnect changed default or connection: default=%q want=%q models=%+v", reloaded.Default, selected.Key, reloaded.Public())
 	}
 	if err := app.changeProviderSettings(ctx, http.MethodPut, providerSettingsInput{Key: anchor.Key, Name: "Final name", Provider: "catalog", ProviderID: "openai-codex", CredentialMode: "oauth"}); err != nil {
 		t.Fatal(err)

@@ -17,7 +17,7 @@ var catalogData embed.FS
 
 type CatalogProvider struct {
 	ID string
-	// Model metadata comes from the active OMP + models.dev catalog.
+	// Model metadata comes from the active models.dev catalog.
 	Name             string
 	Package          string
 	BaseURL          string
@@ -45,10 +45,10 @@ var catalogError error
 // CatalogTextModelIDs lists models with an implemented text route. The setup
 // picker uses this inventory; it does not imply account access to every model.
 func CatalogTextModelIDs(providerID string) []string {
-	return CurrentOMPCatalog().TextModelIDs(providerID)
+	return CurrentModelCatalog().TextModelIDs(providerID)
 }
 
-func (catalog *OMPCatalogSnapshot) TextModelIDs(providerID string) []string {
+func (catalog *ModelCatalogSnapshot) TextModelIDs(providerID string) []string {
 	catalogOnce.Do(loadCatalogProviders)
 	if catalogError != nil {
 		return nil
@@ -96,51 +96,51 @@ func LookupCatalogProvider(id string) (CatalogProvider, error) {
 }
 
 // HasModel reports membership in this snapshot, without resolving a route.
-func (catalog *OMPCatalogSnapshot) HasModel(providerID, modelID string) bool {
+func (catalog *ModelCatalogSnapshot) HasModel(providerID, modelID string) bool {
 	_, ok := catalog.model(providerID, modelID)
 	return ok
 }
 
 func ResolveCatalogModel(providerID, modelID string) (CatalogProvider, error) {
-	return CurrentOMPCatalog().resolveModel(providerID, modelID)
+	return CurrentModelCatalog().resolveModel(providerID, modelID)
 }
 
-func (catalog *OMPCatalogSnapshot) resolveModel(providerID, modelID string) (CatalogProvider, error) {
+func (catalog *ModelCatalogSnapshot) resolveModel(providerID, modelID string) (CatalogProvider, error) {
 	item, err := LookupCatalogProvider(providerID)
 	if err != nil {
 		return CatalogProvider{}, err
 	}
-	omp, ok := catalog.model(providerID, modelID)
+	row, ok := catalog.model(providerID, modelID)
 	if !ok {
 		return CatalogProvider{}, fmt.Errorf("model %q is absent from the catalog for Provider %q; use a custom provider for unlisted models", modelID, providerID)
 	}
-	if !ompTextModel(omp) {
-		return CatalogProvider{}, fmt.Errorf("OMP model %q cannot provide a supported text conversation", modelID)
+	if !catalogTextModel(row) {
+		return CatalogProvider{}, fmt.Errorf("catalog model %q cannot provide a supported text conversation", modelID)
 	}
-	item.Name = omp.Name
-	item.Tools = omp.SupportsTools == nil || *omp.SupportsTools
-	item.Reasoning = omp.Reasoning
-	item.InputModalities = append([]string(nil), omp.Input...)
-	item.OutputModalities = omp.Output
+	item.Name = row.Name
+	item.Tools = row.SupportsTools == nil || *row.SupportsTools
+	item.Reasoning = row.Reasoning
+	item.InputModalities = append([]string(nil), row.Input...)
+	item.OutputModalities = row.Output
 	if len(item.OutputModalities) == 0 {
 		item.OutputModalities = []string{"text"}
 	}
-	item.ContextLimit = omp.ContextWindow
-	item.OutputLimit = omp.MaxTokens
+	item.ContextLimit = row.ContextWindow
+	item.OutputLimit = row.MaxTokens
 	item.Status = "active"
-	item.ResponsesRoute = ompResponsesRoute(omp.API)
-	for _, option := range omp.ReasoningOptions {
+	item.ResponsesRoute = catalogResponsesRoute(row.API)
+	for _, option := range row.ReasoningOptions {
 		if option.Type == "effort" {
 			item.ReasoningEfforts = append([]string(nil), option.Values...)
 		}
 	}
-	if len(omp.ReasoningOptions) == 0 && omp.Thinking != nil {
-		item.ReasoningEfforts = append([]string(nil), omp.Thinking.Efforts...)
+	if len(row.ReasoningOptions) == 0 && row.Thinking != nil {
+		item.ReasoningEfforts = append([]string(nil), row.Thinking.Efforts...)
 	}
-	// Gateways with several wire APIs use OMP's discriminator. Native service
-	// adapters still own their endpoint, credentials and request shape.
+	// Gateways with several wire APIs use the published API discriminator.
+	// Native service adapters still own their endpoint, credentials and request shape.
 	if ZenCatalogProvider(providerID) || providerID == "openai-codex" {
-		item.Package = ompPackage(omp.API, item.Package)
+		item.Package = catalogPackageForAPI(row.API, item.Package)
 	}
 	if override, ok := catalogOverrides[providerID+"\x00"+modelID]; ok {
 		item.Package = override.Package
@@ -155,12 +155,12 @@ func (catalog *OMPCatalogSnapshot) resolveModel(providerID, modelID string) (Cat
 	if providerID == "github-copilot" {
 		item.Protocol = copilotProtocol(modelID)
 	}
-	if providerID == "amazon-bedrock" && omp.API == "openai-responses" {
+	if providerID == "amazon-bedrock" && row.API == "openai-responses" {
 		item.Package = "@ai-sdk/amazon-bedrock/mantle"
 		item.BaseURL = "https://bedrock-mantle.${AWS_REGION}.api.aws/openai/v1"
 	}
 	if providerID == "google-vertex" {
-		switch omp.API {
+		switch row.API {
 		case "anthropic-messages":
 			item.Package = "@ai-sdk/google-vertex/anthropic"
 		case "google-vertex":
@@ -196,7 +196,7 @@ func (catalog *OMPCatalogSnapshot) resolveModel(providerID, modelID string) (Cat
 	return item, nil
 }
 
-func ompResponsesRoute(api string) modelcfg.ResponsesRoute {
+func catalogResponsesRoute(api string) modelcfg.ResponsesRoute {
 	if api == "openai-codex-responses" {
 		return modelcfg.ResponsesRouteCodex
 	}
@@ -207,7 +207,7 @@ func ZenCatalogProvider(providerID string) bool {
 	return providerID == "opencode" || providerID == "opencode-go"
 }
 
-func ompPackage(api, fallback string) string {
+func catalogPackageForAPI(api, fallback string) string {
 	switch api {
 	case "openai-completions", "openrouter":
 		return "@ai-sdk/openai-compatible"

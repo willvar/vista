@@ -88,7 +88,7 @@ func TestModelsDevConfirmsEachChangedFieldDespiteUnrelatedMirrorDifferences(t *t
 			if next.Revision != testModelsDevCatalog(t, candidate).Revision || len(calls) != 2 {
 				t.Fatalf("did not install the whole selected candidate: calls=%v", calls)
 			}
-			if _, ok := next.Providers["opencode-zen"]["extra-chat-model"]; ok {
+			if _, ok := next.Providers["opencode"]["extra-chat-model"]; ok {
 				t.Fatal("unrelated witness rows were merged into the selected candidate")
 			}
 		})
@@ -114,7 +114,7 @@ func TestModelsDevRejectsConflictingFieldsAndReportsExactModelAndValues(t *testi
 	if err == nil || next != nil {
 		t.Fatalf("a partially confirmed update was accepted: %v", err)
 	}
-	for _, fragment := range []string{"update rejected", "downloaded catalog", "opencode-zen/big-pickle maxTokens", "32000 -> 8000", "has 16000"} {
+	for _, fragment := range []string{"update rejected", "downloaded catalog", "opencode/big-pickle maxTokens", "32000 -> 8000", "has 16000"} {
 		if !strings.Contains(err.Error(), fragment) {
 			t.Errorf("missing diagnostic %q: %v", fragment, err)
 		}
@@ -162,7 +162,7 @@ func TestModelsDevMissingTypesUseExplicitEvidenceInEitherMirrorOrder(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, ok := next.Providers["opencode-zen"]["embedding-model"]; ok || next.Types["opencode-zen"]["embedding-model"] != "embedding" {
+			if _, ok := next.Providers["opencode"]["embedding-model"]; ok || next.Types["opencode"]["embedding-model"] != "embedding" {
 				t.Fatal("missing mirror type reintroduced a non-conversation model or discarded its classification")
 			}
 			if _, ok := next.Providers["opencode-go"]["embedding-model"]; !ok {
@@ -174,10 +174,9 @@ func TestModelsDevMissingTypesUseExplicitEvidenceInEitherMirrorOrder(t *testing.
 			}
 			// Type knowledge survives disk reload and remains useful when only
 			// the mirror with a missing type can be reached on the next check.
-			file := CurrentOMPCatalog().data
-			file.ModelsDev = next
+			file := modelCatalogFileFromModelsDev(next, "", nil, "")
 			data, _ := json.Marshal(file)
-			snapshot, err := decodeOMPCatalog(data)
+			snapshot, err := decodeModelCatalog(data)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -185,20 +184,20 @@ func TestModelsDevMissingTypesUseExplicitEvidenceInEitherMirrorOrder(t *testing.
 			if err := snapshot.Save(dir); err != nil {
 				t.Fatal(err)
 			}
-			data, err = os.ReadFile(OMPCatalogPath(dir))
+			data, err = os.ReadFile(ModelCatalogPath(dir))
 			if err != nil {
 				t.Fatal(err)
 			}
-			reloaded, err := decodeOMPCatalog(data)
+			reloaded, err := decodeModelCatalog(data)
 			if err != nil {
 				t.Fatal(err)
 			}
 			calls = nil
-			next, err = fetchModelsDevMirrors(context.Background(), client, []string{stencilCatalogURL}, reloaded.data.ModelsDev, time.Now())
-			if err != nil || next.Types["opencode-zen"]["embedding-model"] != "embedding" {
+			next, err = fetchModelsDevMirrors(context.Background(), client, []string{stencilCatalogURL}, reloaded.data.modelsDevCatalog(), time.Now())
+			if err != nil || next.Types["opencode"]["embedding-model"] != "embedding" {
 				t.Fatalf("saved type knowledge was lost: %v", err)
 			}
-			if _, ok := next.Providers["opencode-zen"]["embedding-model"]; ok {
+			if _, ok := next.Providers["opencode"]["embedding-model"]; ok {
 				t.Fatal("mirror-only check reintroduced an embedding model")
 			}
 		})
@@ -219,7 +218,7 @@ func TestModelsDevExplicitTypeConflictDoesNotConfirmRemoval(t *testing.T) {
 	})
 	var calls []string
 	client := testModelsDevMirrors(t, map[string]string{modelsDevCatalogURL: classified, stencilCatalogURL: chat}, &calls)
-	if _, err := fetchModelsDevMirrors(context.Background(), client, []string{modelsDevCatalogURL, stencilCatalogURL}, current, time.Now()); err == nil || !strings.Contains(err.Error(), "opencode-zen/big-pickle presence") {
+	if _, err := fetchModelsDevMirrors(context.Background(), client, []string{modelsDevCatalogURL, stencilCatalogURL}, current, time.Now()); err == nil || !strings.Contains(err.Error(), "opencode/big-pickle presence") {
 		t.Fatalf("contradictory explicit classification accepted: %v", err)
 	}
 }
@@ -258,10 +257,10 @@ func TestModelsDevRecentlyReplacedMirrorCannotConfirmAFieldRollback(t *testing.T
 }
 
 func TestModelsDevBulkConfirmationComparesOnlyTheAffectedFields(t *testing.T) {
-	before, after, witness := map[string]OMPModel{}, map[string]OMPModel{}, map[string]OMPModel{}
+	before, after, witness := map[string]CatalogModel{}, map[string]CatalogModel{}, map[string]CatalogModel{}
 	for i := range 40 {
 		id := strings.Repeat("x", i+1)
-		row := OMPModel{Name: "Original", API: "openai-completions", Input: []string{"text"}}
+		row := CatalogModel{Name: "Original", API: "openai-completions", Input: []string{"text"}}
 		before[id] = row
 		if i < 10 {
 			row.Name = "Updated"
@@ -272,9 +271,9 @@ func TestModelsDevBulkConfirmationComparesOnlyTheAffectedFields(t *testing.T) {
 			witness[id] = row
 		}
 	}
-	current := &modelsDevCatalog{ModelCount: 40, Providers: map[string]map[string]OMPModel{"custom": before}}
-	candidate := &modelsDevCatalog{ModelCount: 40, Providers: map[string]map[string]OMPModel{"custom": after}}
-	other := &modelsDevCatalog{ModelCount: 40, Providers: map[string]map[string]OMPModel{"custom": witness}}
+	current := &modelsDevCatalog{ModelCount: 40, Providers: map[string]map[string]CatalogModel{"custom": before}}
+	candidate := &modelsDevCatalog{ModelCount: 40, Providers: map[string]map[string]CatalogModel{"custom": after}}
+	other := &modelsDevCatalog{ModelCount: 40, Providers: map[string]map[string]CatalogModel{"custom": witness}}
 	changes := modelsDevChangesToConfirm(current, candidate)
 	if len(changes) != 10 {
 		t.Fatalf("bulk changes were not individually identified: %v", changes)

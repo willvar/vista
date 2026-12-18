@@ -36,7 +36,7 @@ const selected = (kind: GenerationKind) => {
 let rosterRevision = ''
 const stop = props.stateSync.subscribe(['models', 'catalog'], async (topics, signal, snapshots) => {
   const catalog = snapshots.catalog
-  const catalogRevision = catalog && !catalog.updating ? `${catalog.revision}:${catalog.modelsDevRevision || ''}` : ''
+  const catalogRevision = catalog && !catalog.updating ? `${catalog.revision}:${catalog.mediaRevision || ''}` : ''
   if (candidates.value && !topics.includes('models') && (!catalogRevision || catalogRevision === rosterRevision)) return
   try {
     const result = await props.client.request<{ options: GenerationOption[]; pending: GenerationKind[] }>('/generation-roster', { signal })

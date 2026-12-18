@@ -107,10 +107,10 @@ func modelsDevLimitChanged(before, after int) bool {
 	return before > 0 && (after == 0 || float64(after) >= 2*float64(before) || float64(after) <= float64(before)/2)
 }
 
-func modelsDevModelFields(model OMPModel) map[string]any {
+func modelsDevModelFields(model CatalogModel) map[string]any {
 	thinking := model.Thinking
 	if thinking == nil {
-		thinking = &OMPThinking{}
+		thinking = &CatalogThinking{}
 	}
 	var tools any
 	if model.SupportsTools != nil {

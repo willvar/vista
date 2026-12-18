@@ -510,7 +510,7 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
     if (unsubscribeModels) return
     unsubscribeModels = stateSync.subscribe(['models', 'catalog'], async (topics, signal, snapshots) => {
       const catalog = snapshots.catalog
-      const nextRevision = catalog ? `${catalog.revision}:${catalog.modelsDevRevision || ''}` : ''
+      const nextRevision = catalog ? `${catalog.revision}:${catalog.mediaRevision || ''}` : ''
       const settingsRevision = snapshots.models?.settingsRevision
       try {
         await Promise.all([

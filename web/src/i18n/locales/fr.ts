@@ -705,7 +705,7 @@ export default {
   "modelCatalog": "Catalogue des modèles",
   "modelCatalogCount": "{count} modèles",
   "modelCatalogMetadataCount": "Entrées de métadonnées de modèles : {count}",
-  "modelCatalogHint": "Actualise OMP et models.dev : noms, capacités et niveaux de raisonnement. Les nouvelles exécutions l’utilisent sans redémarrage.",
+  "modelCatalogHint": "Actualise models.dev : noms, capacités et niveaux de raisonnement. Les nouvelles exécutions l’utilisent sans redémarrage.",
   "modelCatalogEmpty": "Aucun catalogue de modèles n’a encore été téléchargé",
   "modelCatalogUpdatedAt": "Mis à jour le {time}",
   "modelCatalogCheckedAt": "Dernière vérification {time}",

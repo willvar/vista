@@ -134,7 +134,7 @@ func TestProviderSetupReadbackMasksCredentials(t *testing.T) {
 	}
 	base := modelCatalog{}
 	app := &App{configDir: dir, models: base, baseModels: base}
-	input := providerSettingsInput{Provider: "catalog", ProviderID: "google-vertex", Project: "test-project", Location: "us-central1", CredentialMode: "accessToken", AccessToken: "private-google-token", IDs: []string{"gemini-2.5-flash"}}
+	input := providerSettingsInput{Provider: "catalog", ProviderID: "google-vertex", Project: "test-project", Location: "us-central1", CredentialMode: "accessToken", AccessToken: "private-google-token", IDs: []string{"gemini-3.5-flash"}}
 	if err := app.changeProviderSettings(context.Background(), http.MethodPost, input); err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestProviderAccountsAtSameEndpointStayIndependent(t *testing.T) {
 }
 
 func TestZenAccountsStayIndependent(t *testing.T) {
-	stubZenModelList(t, "opencode-go", "zen-key", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp")
+	stubZenModelList(t, "opencode-go", "zen-key", "deepseek-v4.1-flash", "deepseek-v4-pro")
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -387,7 +387,7 @@ func TestZenAccountsStayIndependent(t *testing.T) {
 }
 
 func TestZenConnectionAutomaticallyIncludesSupportedModels(t *testing.T) {
-	stubZenModelList(t, "opencode-go", "zen-key", "deepseek-v4-flash-vision-exp", "deepseek-v4-flash", "unknown-model")
+	stubZenModelList(t, "opencode-go", "zen-key", "deepseek-v4-pro", "deepseek-v4.1-flash", "unknown-model")
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)

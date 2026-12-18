@@ -36,7 +36,7 @@ type InventoryModel struct {
 // InventoryMetadata projects a one-shot discovery result into cacheable facts.
 func (m Configured) InventoryMetadata() InventoryModel {
 	protocol := ""
-	if m.ProviderID == "github-copilot" {
+	if m.ProviderID == "github-copilot" || m.ProviderID == "openai-codex" {
 		protocol = m.Provider
 	}
 	return InventoryModel{
@@ -66,6 +66,10 @@ func (m Configured) WithInventoryModel(remote InventoryModel) Configured {
 		if m.Provider == "anthropic" {
 			m.BaseURL += "/v1"
 		}
+		m.catalogResolved, m.wireID = false, ""
+	} else if m.ProviderID == "openai-codex" {
+		m.Provider = "openai-responses"
+		m.ResponsesRoute = modelcfg.ResponsesRouteCodex
 		m.catalogResolved, m.wireID = false, ""
 	} else if LocalProvider(m.ProviderID) {
 		m.Provider, m.BaseURL = "openai-chat", strings.TrimRight(m.BaseURL, "/")

@@ -21,7 +21,7 @@ func TestNativeCredentialAliases(t *testing.T) {
 		{"moonshotai", "kimi-k2.7-code", "MOONSHOT_API_KEY", "MOONSHOTAI_API_KEY", "openai-chat", "https://api.moonshot.ai/v1"},
 		{"moonshotai-cn", "kimi-k2.7-code", "MOONSHOT_API_KEY", "MOONSHOTAI_API_KEY", "openai-chat", "https://api.moonshot.cn/v1"},
 		{"zai", "glm-5", "ZHIPU_API_KEY", "ZAI_API_KEY", "openai-chat", "https://api.z.ai/api/paas/v4"},
-		{"zai-coding-plan", "glm-5.2", "ZHIPU_API_KEY", "ZAI_API_KEY", "openai-chat", "https://api.z.ai/api/coding/paas/v4"},
+		{"zai-coding-plan", "glm-5.3", "ZHIPU_API_KEY", "ZAI_API_KEY", "openai-chat", "https://api.z.ai/api/coding/paas/v4"},
 		{"zhipuai-coding-plan", "glm-5.3", "ZHIPU_API_KEY", "ZAI_API_KEY", "openai-chat", "https://open.bigmodel.cn/api/coding/paas/v4"},
 	} {
 		t.Run(check.providerID, func(t *testing.T) {

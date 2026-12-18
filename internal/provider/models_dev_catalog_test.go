@@ -19,7 +19,7 @@ import (
 const modelsDevTestSource = `{
  "opencode":{"id":"opencode","models":{
   "deepseek-v4.1-flash-free":{"id":"deepseek-v4.1-flash-free","name":"DeepSeek V4.1 Flash Free","limit":{"context":200000,"output":32000},"modalities":{"input":["text","image"],"output":["text"]},"reasoning":true,"reasoning_options":[{"type":"effort","values":["low","high","max"]}],"tool_call":true,"provider":{"api":"https://untrusted.example/v1"}},
-  "gpt-6.1-sol":{"id":"gpt-6.1-sol","name":"New Sol name","limit":{"context":1050000,"output":128000},"modalities":{"input":["text","image"],"output":["text"]},"reasoning":true,"reasoning_options":[{"type":"effort","values":["low","high"]}],"tool_call":true,"provider":{"npm":"@ai-sdk/anthropic"}},
+  "gpt-6.1-sol":{"id":"gpt-6.1-sol","name":"New Sol name","limit":{"context":1050000,"output":128000},"modalities":{"input":["text","image"],"output":["text"]},"reasoning":true,"reasoning_options":[{"type":"effort","values":["low","high"]}],"tool_call":true,"provider":{"npm":"@ai-sdk/openai"}},
   "big-pickle":{"id":"big-pickle","name":"Big Pickle","limit":{"context":200000,"output":32000},"modalities":{"input":["text"],"output":["text"]},"reasoning":true,"reasoning_options":[],"tool_call":true},
   "minimax-m2.5-free":{"id":"minimax-m2.5-free","name":"MiniMax-M2.5 Free","limit":{"context":204800,"output":131072},"modalities":{"input":["text"],"output":["text"]},"reasoning":true,"reasoning_options":[],"tool_call":true,"provider":{"npm":"@ai-sdk/anthropic"}},
   "picture":{"id":"picture","name":"Picture","modalities":{"input":["text"],"output":["image"]},"tool_call":false}
@@ -29,7 +29,7 @@ const modelsDevTestSource = `{
  }}
 }`
 
-func modelsDevDownloadClient(t *testing.T, revision, ompSource, modelsDevSource string) *http.Client {
+func modelsDevDownloadClient(t *testing.T, modelsDevSource string) *http.Client {
 	t.Helper()
 	encoder, err := zstd.NewWriter(nil)
 	if err != nil {
@@ -37,13 +37,12 @@ func modelsDevDownloadClient(t *testing.T, revision, ompSource, modelsDevSource 
 	}
 	compressed := encoder.EncodeAll([]byte(modelsDevSource), nil)
 	encoder.Close()
-	omp := ompDownloadClient(t, revision, ompSource)
-	return &http.Client{Transport: ompTestTransport(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host != "catalog.stencil.so" && r.URL.Host != "models.dev" && r.URL.Host != "models.opencode.ai" {
-			return omp.Transport.RoundTrip(r)
+	return &http.Client{Transport: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == openRouterImageModelsURL || r.URL.String() == openRouterVideoModelsURL {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":[]}`)), Header: make(http.Header)}, nil
 		}
 		if r.URL.String() != modelsDevCatalogURL && r.URL.String() != openCodeModelsCatalogURL && r.URL.String() != stencilCatalogURL || r.Header.Get("Authorization") != "" {
-			t.Error("incorrect models.dev endpoint or unexpected credential")
+			t.Errorf("incorrect models.dev endpoint or unexpected credential: %s", r.URL)
 		}
 		body := []byte(modelsDevSource)
 		if r.URL.Host == "catalog.stencil.so" {
@@ -69,46 +68,46 @@ func TestModelsDevCatalogAcceptsMoreThan256Providers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := CurrentOMPCatalog()
+	original := CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	next, err := FetchModelCatalog(context.Background(), modelsDevDownloadClient(t, original.Info().Revision, "unused", string(data)))
+	next, err := FetchModelCatalog(context.Background(), modelsDevDownloadClient(t, string(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if CurrentOMPCatalog() != original || len(next.data.ModelsDev.Providers) != providerCount || next.data.ModelsDev.ModelCount != 4*providerCount {
+	if CurrentModelCatalog() != original || len(next.data.Providers) != providerCount || next.data.ModelCount != 4*providerCount {
 		t.Fatalf("large models.dev catalog lost providers/models or changed active metadata: %+v", next.Info())
 	}
 	dir := t.TempDir()
 	if err := next.Save(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := LoadOMPCatalog(dir); err != nil {
+	if err := LoadModelCatalog(dir); err != nil {
 		t.Fatal(err)
 	}
-	if CurrentOMPCatalog().Info() != next.Info() {
+	if CurrentModelCatalog().Info() != next.Info() {
 		t.Fatal("large models.dev catalog did not survive save/reload")
 	}
 	for i := range providerCount {
 		id := fmt.Sprintf("provider-%03d", i)
-		row, ok := OMPModelMetadata(id, "gpt-6.1-sol")
+		row, ok := CatalogModelMetadata(id, "gpt-6.1-sol")
 		if !ok || row.Name != "New Sol name" || row.ContextWindow != 1050000 {
 			t.Fatalf("lost models.dev metadata after reload: %s %+v", id, row)
 		}
 	}
 }
 
-func TestModelCatalogUsesExplicitModelsDevControlsAndPreservesOMPRoutes(t *testing.T) {
-	original := CurrentOMPCatalog()
+func TestModelCatalogUsesExplicitModelsDevControlsAndRoutes(t *testing.T) {
+	original := CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	next, err := FetchModelCatalog(context.Background(), modelsDevDownloadClient(t, original.Info().Revision, "unused", modelsDevTestSource))
+	next, err := FetchModelCatalog(context.Background(), modelsDevDownloadClient(t, modelsDevTestSource))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if CurrentOMPCatalog() != original || next.Info().ModelsDevRevision == "" {
-		t.Fatal("staged merge changed the current catalog or omitted the models.dev revision")
+	if CurrentModelCatalog() != original || next.Info().Revision == "" {
+		t.Fatal("staged catalog changed the current catalog or omitted the revision")
 	}
 	next.Activate()
-	free, ok := OMPModelMetadata("opencode", "deepseek-v4.1-flash-free")
+	free, ok := CatalogModelMetadata("opencode", "deepseek-v4.1-flash-free")
 	if !ok || free.Name != "DeepSeek V4.1 Flash Free" || free.ContextWindow != 200000 || free.MaxTokens != 32000 || !slices.Equal(free.Input, []string{"text", "image"}) {
 		t.Fatalf("exact Free metadata missing: %+v", free)
 	}
@@ -123,46 +122,38 @@ func TestModelCatalogUsesExplicitModelsDevControlsAndPreservesOMPRoutes(t *testi
 	if err := ApplyReasoningEffort(&request, "max"); err != nil || request.ReasoningEffort != "max" {
 		t.Fatalf("new model effort cannot be encoded: %+v, %v", request, err)
 	}
-	goFree, _ := OMPModelMetadata("opencode-go", "deepseek-v4.1-flash-free")
+	goFree, _ := CatalogModelMetadata("opencode-go", "deepseek-v4.1-flash-free")
 	if goFree.ContextWindow != 100000 || goFree.Reasoning || len(goFree.Input) != 1 {
 		t.Fatalf("provider metadata crossed boundaries: %+v", goFree)
 	}
-	for _, id := range []string{"gpt-6.1-sol", "big-pickle", "minimax-m2.5-free"} {
-		before, _ := original.model("opencode", id)
-		after, _ := next.model("opencode", id)
-		if before.API != after.API {
-			t.Fatalf("lost OMP route for %s: before=%+v after=%+v", id, before, after)
-		}
+	if sol, err := ResolveCatalogModel("opencode", "gpt-6.1-sol"); err != nil || sol.Protocol != "openai-responses" {
+		t.Fatalf("models.dev npm discriminator lost for gpt-6.1-sol: %+v, err=%v", sol, err)
+	}
+	if mm, err := ResolveCatalogModel("opencode", "minimax-m2.5-free"); err != nil || mm.Protocol != "anthropic" {
+		t.Fatalf("models.dev npm discriminator lost for minimax-m2.5-free: %+v, err=%v", mm, err)
 	}
 	if got := ModelReasoningOptionsFor("opencode", "gpt-6.1-sol"); !slices.Equal(got, []string{"low", "high"}) {
-		t.Fatalf("OMP replaced explicit models.dev efforts: %v", got)
+		t.Fatalf("explicit models.dev efforts mismatch: %v", got)
 	}
 	if got := ModelReasoningOptionsFor("opencode", "big-pickle"); len(got) != 0 {
-		t.Fatalf("OMP filled missing reasoning controls: %v", got)
+		t.Fatalf("empty reasoning controls exposed values: %v", got)
 	}
 	if got := ModelDisplayNameFor("opencode", "gpt-6.1-sol"); got != "New Sol name" {
-		t.Fatalf("models.dev metadata was not primary: %q", got)
-	}
-	if !slices.Equal(next.modelIDs("openai-codex"), original.modelIDs("openai-codex")) || len(next.modelIDs("openai-codex")) == 0 {
-		t.Fatal("models.dev removed the OMP-only Codex catalog")
-	}
-	if got := ModelReasoningOptionsFor("openai-codex", "gpt-6-luna"); len(got) != 0 {
-		t.Fatalf("OMP-only Codex row offered unverified controls: %v", got)
+		t.Fatalf("models.dev display name mismatch: %q", got)
 	}
 	if slices.Contains(next.TextModelIDs("opencode"), "picture") {
 		t.Fatal("image-only model entered the text picker")
 	}
 	free.ReasoningOptions[0].Values[0] = "mutated"
-	if next, _ := OMPModelMetadata("opencode", "deepseek-v4.1-flash-free"); next.ReasoningOptions[0].Values[0] != "low" {
-		t.Fatal("merged metadata shared a mutable thinking slice")
+	if again, _ := CatalogModelMetadata("opencode", "deepseek-v4.1-flash-free"); again.ReasoningOptions[0].Values[0] != "low" {
+		t.Fatal("metadata shared a mutable reasoning slice")
 	}
 }
 
-func TestModelsDevOnlyUpdateSurvivesReloadAndRemovesOldSupplementRows(t *testing.T) {
-	original := CurrentOMPCatalog()
+func TestModelsDevUpdateSurvivesReloadAndRemovesDeletedRows(t *testing.T) {
+	original := CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	client := modelsDevDownloadClient(t, original.Info().Revision, "unused", modelsDevTestSource)
-	next, err := FetchModelCatalog(context.Background(), client)
+	next, err := FetchModelCatalog(context.Background(), modelsDevDownloadClient(t, modelsDevTestSource))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,43 +161,41 @@ func TestModelsDevOnlyUpdateSurvivesReloadAndRemovesOldSupplementRows(t *testing
 	if err := next.Save(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := LoadOMPCatalog(dir); err != nil {
+	if err := LoadModelCatalog(dir); err != nil {
 		t.Fatal(err)
 	}
-	if CurrentOMPCatalog().Info() != next.Info() {
-		t.Fatal("saved sources did not restore the same merged catalog")
+	if CurrentModelCatalog().Info() != next.Info() {
+		t.Fatal("saved snapshot did not restore the same catalog")
 	}
-	data, _ := os.ReadFile(OMPCatalogPath(dir))
+	data, _ := os.ReadFile(ModelCatalogPath(dir))
 	if strings.Contains(string(data), "untrusted.example") {
 		t.Fatal("online endpoint was persisted as model metadata")
 	}
-	// Keep OMP's SHA unchanged while removing a models.dev-only ID. Never use
-	// the previous merged rows as the base for the next supplement.
 	replacement := strings.ReplaceAll(modelsDevTestSource, "deepseek-v4.1-flash-free", "new-free-model")
-	updated, err := FetchModelCatalog(context.Background(), modelsDevDownloadClient(t, next.Info().Revision, "unused", replacement))
-	if err != nil || updated.Info().ModelsDevRevision == next.Info().ModelsDevRevision {
-		t.Fatalf("models.dev-only update not detected: %v", err)
+	updated, err := FetchModelCatalog(context.Background(), modelsDevDownloadClient(t, replacement))
+	if err != nil || updated.Info().Revision == next.Info().Revision {
+		t.Fatalf("models.dev update not detected: %v", err)
 	}
 	if _, ok := updated.model("opencode", "deepseek-v4.1-flash-free"); ok {
-		t.Fatal("removed models.dev row leaked from previous merge")
+		t.Fatal("removed models.dev row leaked from previous snapshot")
 	}
 	if err := updated.Save(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := LoadOMPCatalog(dir); err != nil || CurrentOMPCatalog().Info() != updated.Info() {
-		t.Fatalf("same-OMP-revision disk reload was skipped: %v", err)
+	if err := LoadModelCatalog(dir); err != nil || CurrentModelCatalog().Info() != updated.Info() {
+		t.Fatalf("disk reload was skipped: %v", err)
 	}
 	original.Activate()
-	if err := LoadOMPCatalog(dir); err != nil {
+	if err := LoadModelCatalog(dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := OMPModelMetadata("opencode", "new-free-model"); !ok {
+	if _, ok := CatalogModelMetadata("opencode", "new-free-model"); !ok {
 		t.Fatal("new process failed to restore online metadata")
 	}
 }
 
 func TestModelsDevCatalogRejectsInvalidDataWithoutActivation(t *testing.T) {
-	original := CurrentOMPCatalog()
+	original := CurrentModelCatalog()
 	for name, data := range map[string]string{
 		"empty":            `{}`,
 		"truncated":        `{"opencode":`,
@@ -215,8 +204,8 @@ func TestModelsDevCatalogRejectsInvalidDataWithoutActivation(t *testing.T) {
 		"limits":           strings.Replace(modelsDevTestSource, `"context":200000`, `"context":-1`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := FetchModelCatalog(context.Background(), modelsDevDownloadClient(t, original.Info().Revision, "unused", data))
-			if err == nil || CurrentOMPCatalog() != original {
+			_, err := FetchModelCatalog(context.Background(), modelsDevDownloadClient(t, data))
+			if err == nil || CurrentModelCatalog() != original {
 				t.Fatalf("invalid models.dev catalog changed active metadata: %v", err)
 			}
 		})

@@ -19,7 +19,7 @@ func TestNativeCompatibleChatHosts(t *testing.T) {
 		providerID, modelID, base, path string
 	}{
 		{"deepseek", "deepseek-v4-pro", "https://api.deepseek.com/v1", "/v1/chat/completions"},
-		{"fireworks-ai", "deepseek-v4-pro", "https://api.fireworks.ai/inference/v1", "/inference/v1/chat/completions"},
+		{"fireworks-ai", "accounts/fireworks/models/deepseek-v4p1-flash", "https://api.fireworks.ai/inference/v1", "/inference/v1/chat/completions"},
 		{"baseten", "deepseek-ai/DeepSeek-V4-Pro-0813", "https://inference.baseten.co/v1", "/v1/chat/completions"},
 	} {
 		t.Run(check.providerID, func(t *testing.T) {

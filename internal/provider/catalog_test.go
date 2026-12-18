@@ -15,7 +15,7 @@ func TestZenReasoningEffortsFollowCatalogSourcePriority(t *testing.T) {
 		{"opencode", "claude-sonnet-4-6", []string{"low", "medium", "high", "max"}},
 		{"opencode", "gemini-3-flash", []string{"minimal", "low", "medium", "high"}},
 		{"opencode", "deepseek-v4-flash", []string{"low", "high", "max"}},
-		{"opencode", "big-pickle", []string{"high", "max"}},
+		{"opencode", "big-pickle", nil},
 	}
 	for _, check := range tests {
 		entry, err := ResolveCatalogModel(check.provider, check.model)
@@ -25,40 +25,39 @@ func TestZenReasoningEffortsFollowCatalogSourcePriority(t *testing.T) {
 	}
 }
 
-// Every selectable model must resolve from OMP metadata and a Vista route.
-func TestEveryOMPTextModelHasAProtocolRoute(t *testing.T) {
+// Every selectable model must resolve from catalog metadata and a Vista route.
+func TestEveryCatalogTextModelHasAProtocolRoute(t *testing.T) {
 	if _, err := LookupCatalogProvider("openai"); err != nil {
 		t.Fatal(err)
 	}
 	count := 0
 	for providerID := range catalogProviders {
 		for _, id := range CatalogTextModelIDs(providerID) {
-			metadata, ok := OMPModelMetadata(providerID, id)
+			metadata, ok := CatalogModelMetadata(providerID, id)
 			entry, err := ResolveCatalogModel(providerID, id)
 			if !ok || err != nil || entry.Protocol == "" || entry.Name != metadata.Name || entry.ContextLimit != metadata.ContextWindow || entry.OutputLimit != metadata.MaxTokens || entry.InputLimit != 0 || entry.Reasoning != metadata.Reasoning {
-				t.Fatalf("OMP model %s/%s: %+v, metadata=%+v, err=%v", providerID, id, entry, metadata, err)
+				t.Fatalf("catalog model %s/%s: %+v, metadata=%+v, err=%v", providerID, id, entry, metadata, err)
 			}
 			count++
 		}
 	}
 	if count == 0 {
-		t.Fatal("empty OMP route inventory")
+		t.Fatal("empty catalog route inventory")
 	}
 }
 
-func TestOMPCatalogPreservesNativeRoutes(t *testing.T) {
+func TestModelCatalogPreservesNativeRoutes(t *testing.T) {
 	for _, check := range []struct{ provider, id, protocol, base string }{
-		{"openai", "gpt-4.1-mini", "openai-responses", ""},
+		{"openai", "gpt-5.4", "openai-responses", ""},
 		{"mistral", "mistral-small-latest", "mistral", ""},
 		{"deepseek", "deepseek-flash", "openai-chat", "https://api.deepseek.com/v1"},
-		{"google-vertex", "gemini-2.5-flash", "vertex-gemini", ""},
+		{"google-vertex", "gemini-3.5-flash", "vertex-gemini", ""},
 		{"google-vertex", "claude-haiku-4-5@20251001", "vertex-anthropic", ""},
 		{"google-vertex", "xai/grok-4.6", "openai-chat", ""},
-		{"amazon-bedrock", "anthropic.claude-3-5-haiku-20241022-v1:0", "bedrock", ""},
+		{"amazon-bedrock", "anthropic.claude-sonnet-4-6", "bedrock", ""},
 		{"amazon-bedrock", "openai.gpt-5.5", "bedrock-mantle-responses", "https://bedrock-mantle.${AWS_REGION}.api.aws/openai/v1"},
-		{"azure", "gpt-4.1-mini", "openai-responses", ""},
+		{"azure", "gpt-5.4", "openai-responses", ""},
 		{"github-copilot", "claude-sonnet-4.6", "anthropic", "https://api.githubcopilot.com"},
-		{"github-copilot", "gpt-5-mini", "openai-chat", "https://api.githubcopilot.com"},
 		{"github-copilot", "gpt-6.1-sol", "openai-responses", "https://api.githubcopilot.com"},
 	} {
 		t.Run(check.provider+"/"+check.id, func(t *testing.T) {
@@ -70,23 +69,23 @@ func TestOMPCatalogPreservesNativeRoutes(t *testing.T) {
 	}
 }
 
-func TestOMPCatalogHasNoVistaMetadataFallback(t *testing.T) {
+func TestModelCatalogHasNoVistaMetadataFallback(t *testing.T) {
 	for _, check := range []struct{ provider, id string }{
-		{"cohere", "command-a-03-2025"},
+		{"cohere", "not-a-cohere-model"},
 		{"opencode-go", "omen-alpha"},
-		{"openai", "not-an-omp-model"},
-		{"does-not-exist", "gpt-4.1-mini"},
+		{"openai", "not-a-catalog-model"},
+		{"does-not-exist", "gpt-5.4"},
 	} {
 		if _, err := ResolveCatalogModel(check.provider, check.id); err == nil {
-			t.Fatalf("model absent from OMP was accepted: %s/%s", check.provider, check.id)
+			t.Fatalf("model absent from catalog was accepted: %s/%s", check.provider, check.id)
 		}
 		if name := ModelDisplayNameFor(check.provider, check.id); name != "" {
-			t.Fatalf("model absent from OMP borrowed a label: %q", name)
+			t.Fatalf("model absent from catalog borrowed a label: %q", name)
 		}
 	}
 }
 
-func TestOMPCatalogExcludesNonConversationModels(t *testing.T) {
+func TestModelCatalogExcludesNonConversationModels(t *testing.T) {
 	for _, id := range []string{"chatgpt-image-latest", "gpt-image-1.5", "gpt-image-2", "text-embedding-3-small", "whisper-1"} {
 		if slices.Contains(CatalogTextModelIDs("openai"), id) {
 			t.Fatalf("non-conversation model is selectable: %s", id)
@@ -95,7 +94,7 @@ func TestOMPCatalogExcludesNonConversationModels(t *testing.T) {
 			t.Fatalf("non-conversation model has a conversation route: %s", id)
 		}
 	}
-	if !ompTextModel(OMPModel{API: "openai-completions", Input: []string{"text"}}) {
+	if !catalogTextModel(CatalogModel{API: "openai-completions", Input: []string{"text"}}) {
 		t.Fatal("unknown limits were treated as no text support")
 	}
 }

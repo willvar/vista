@@ -134,7 +134,7 @@ test('regional wording and formatting choices survive manual selection and reloa
       year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
     }).format(new Date('2026-10-20T03:15:42Z')), selected)
     await openSettingsSection(page, 'about')
-    await expect(page.locator('.omp-catalog-updated')).toContainText(expected)
+    await expect(page.locator('.model-catalog-updated')).toContainText(expected)
     await openSettingsSection(page, 'general')
     await page.screenshot({ path: testInfo.outputPath(`${selected}-manual.png`), animations: 'disabled' })
   }

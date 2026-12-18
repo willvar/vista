@@ -99,8 +99,8 @@ func TestGeminiThinkingBudgetConfiguration(t *testing.T) {
 	for _, entry := range []string{
 		`{"key":"gemini","provider":"gemini","id":"gemini-2.5-flash","apiKey":"key","thinkingBudget":1024}`,
 		`{"key":"gemini","provider":"catalog","providerId":"google","id":"gemini-2.5-flash","apiKey":"key","thinkingBudget":1024}`,
-		`{"key":"gemini","provider":"catalog","providerId":"google-vertex","id":"gemini-flash-latest","accessToken":"token","project":"test-project","location":"us-central1","thinkingBudget":1024}`,
-		`{"key":"gemini","provider":"catalog","providerId":"google-vertex","id":"gemini-2.5-flash","accessToken":"token","project":"test-project","location":"us-central1","thinkingBudget":1024}`,
+		`{"key":"gemini","provider":"catalog","providerId":"google-vertex","id":"gemini-3-flash-preview","accessToken":"token","project":"test-project","location":"us-central1","thinkingLevel":"low"}`,
+		`{"key":"gemini","provider":"catalog","providerId":"google-vertex","id":"gemini-4-neon","accessToken":"token","project":"test-project","location":"us-central1","thinkingLevel":"low"}`,
 		`{"key":"gemini","provider":"gemini","id":"gemini-3-flash-preview","apiKey":"key","thinkingLevel":"low"}`,
 		`{"key":"gemini","provider":"catalog","providerId":"google","id":"gemini-3-flash-preview","apiKey":"key","thinkingLevel":"low"}`,
 	} {
@@ -147,8 +147,8 @@ func TestDirectAnthropicAuthTokenConfiguration(t *testing.T) {
 		return Load(root)
 	}
 	for _, entry := range []string{
-		`{"key":"claude","provider":"anthropic","id":"claude-sonnet-4-5","authToken":"private-token"}`,
-		`{"key":"claude","provider":"catalog","providerId":"anthropic","id":"claude-sonnet-4-5","authToken":"private-token"}`,
+		`{"key":"claude","provider":"anthropic","id":"claude-sonnet-4-6","authToken":"private-token"}`,
+		`{"key":"claude","provider":"catalog","providerId":"anthropic","id":"claude-sonnet-4-6","authToken":"private-token"}`,
 	} {
 		catalog, err := write(entry)
 		if err != nil {
@@ -163,7 +163,7 @@ func TestDirectAnthropicAuthTokenConfiguration(t *testing.T) {
 		}
 	}
 	for _, entry := range []string{
-		`{"key":"claude","provider":"anthropic","id":"claude-sonnet-4-5","authToken":"private-token","apiKey":"private-key"}`,
+		`{"key":"claude","provider":"anthropic","id":"claude-sonnet-4-6","authToken":"private-token","apiKey":"private-key"}`,
 		`{"key":"claude","provider":"catalog","providerId":"minimax","id":"MiniMax-M2.7","authToken":"private-token"}`,
 		`{"key":"claude","provider":"openai-chat","id":"test","authToken":"private-token"}`,
 	} {
@@ -362,7 +362,7 @@ func TestCatalogOpenAIChatVendorRoutes(t *testing.T) {
 		{"deepinfra", "Qwen/Qwen3-32B", "https://api.deepinfra.com/v1/openai", "http://127.0.0.1:1234/v1/openai"},
 		{"groq", "llama-3.3-70b-versatile", "https://api.groq.com/openai/v1", "http://127.0.0.1:1234/v1"},
 		{"openrouter", "deepseek/deepseek-chat", "https://openrouter.ai/api/v1", "http://127.0.0.1:1234/v1"},
-		{"togetherai", "MiniMaxAI/MiniMax-M2.7", "https://api.together.xyz/v1", "http://127.0.0.1:1234/v1"},
+		{"togetherai", "MiniMaxAI/MiniMax-M3.1-Flash", "https://api.together.xyz/v1", "http://127.0.0.1:1234/v1"},
 	} {
 		t.Run(check.provider, func(t *testing.T) {
 			root := t.TempDir()
@@ -424,8 +424,9 @@ func TestCatalogPackageOverridesKeepProviderEndpoint(t *testing.T) {
 		{"opencode", "claude-opus-4-5", "anthropic", "https://opencode.ai/zen/v1", "/zen/v1/messages", "x-api-key", anthropic},
 		{"opencode", "gemini-3-flash", "gemini", "https://opencode.ai/zen/v1", "/zen/v1/models/gemini-3-flash:streamGenerateContent", "x-goog-api-key", gemini},
 		{"opencode", "gpt-5", "openai-responses", "https://opencode.ai/zen/v1", "/zen/v1/responses", "Authorization", responses},
-		{"opencode-go", "minimax-m2.5", "anthropic", "https://opencode.ai/zen/go/v1", "/zen/go/v1/messages", "x-api-key", anthropic},
-		{"opencode-go", "deepseek-v4-flash", "openai-responses", "https://opencode.ai/zen/go/v1", "/zen/go/v1/responses", "Authorization", responses},
+		{"opencode-go", "minimax-m2.7", "anthropic", "https://opencode.ai/zen/go/v1", "/zen/go/v1/messages", "x-api-key", anthropic},
+		{"opencode-go", "deepseek-v4.1-flash", "openai-chat", "https://opencode.ai/zen/go/v1", "/zen/go/v1/chat/completions", "Authorization", chat},
+		{"opencode-go", "gemini-4-argon", "gemini", "https://opencode.ai/zen/go/v1", "/zen/go/v1/models/gemini-4-argon:streamGenerateContent", "x-goog-api-key", gemini},
 		{"opencode-go", "gpt-5.6-luna", "openai-responses", "https://opencode.ai/zen/go/v1", "/zen/go/v1/responses", "Authorization", responses},
 	} {
 		t.Run(check.provider+"/"+check.id, func(t *testing.T) {
@@ -585,7 +586,7 @@ func TestCloudflareGatewayRequiresAccountOrBaseURL(t *testing.T) {
 	if _, err := Load(root); err == nil || !strings.Contains(err.Error(), "accountId") {
 		t.Fatalf("missing Cloudflare account was accepted: %v", err)
 	}
-	data = `{"default":"chat","models":[{"key":"chat","provider":"catalog","providerId":"cloudflare-ai-gateway","id":"alibaba/qwen3-max","baseUrl":"http://127.0.0.1:1234/ai/v1","gatewayId":"alternate","apiKey":"key"}]}`
+	data = `{"default":"chat","models":[{"key":"chat","provider":"catalog","providerId":"cloudflare-ai-gateway","id":"alibaba/qwen3.8-max","baseUrl":"http://127.0.0.1:1234/ai/v1","gatewayId":"alternate","apiKey":"key"}]}`
 	if err := configstore.Write(root, configstore.Models, []byte(data)); err != nil {
 		t.Fatal(err)
 	}
@@ -705,11 +706,11 @@ func TestPinnedCatalogModelResolvesProtocolAndRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	public := catalog.Public()
-	if len(public) != 1 || public[0].Tools == nil || !*public[0].Tools || public[0].Context != 1000000 || public[0].OutputLimit != 384000 || !public[0].CatalogReasoning || public[0].Status != "active" {
+	if len(public) != 1 || public[0].Tools == nil || !*public[0].Tools || public[0].Context != 1048576 || public[0].OutputLimit != 393216 || !public[0].CatalogReasoning || public[0].Status != "active" {
 		t.Fatalf("pinned model capabilities: %+v", public)
 	}
 	model, _, err := catalog.Resolve("")
-	if err != nil || model.Provider != "openai-chat" || model.ProviderID != "deepseek" || model.BaseURL != "https://api.deepseek.com/v1" || model.APIKey != "private-key" || model.Context != 1000000 || model.InputLimit != 0 {
+	if err != nil || model.Provider != "openai-chat" || model.ProviderID != "deepseek" || model.BaseURL != "https://api.deepseek.com/v1" || model.APIKey != "private-key" || model.Context != 1048576 || model.InputLimit != 0 {
 		t.Fatalf("catalog route: %+v %v", model, err)
 	}
 	if err := configstore.Write(root, configstore.Models, []byte(`{"default":"bad","models":[{"key":"bad","provider":"catalog","providerId":"amazon-bedrock","id":"x","apiKey":"key"}]}`)); err != nil {

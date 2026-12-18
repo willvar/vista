@@ -94,8 +94,8 @@ func assertRequestSubset(t *testing.T, got, want map[string]any) {
 
 func TestUnsupportedReasoningControlsUseProviderDefaults(t *testing.T) {
 	for _, model := range []modelcfg.Model{
-		{Provider: "openai-chat", ProviderID: "zai", ID: "glm-4.5"},
-		{Provider: "mistral", ProviderID: "mistral", ID: "magistral-medium-latest"},
+		{Provider: "bedrock", ProviderID: "amazon-bedrock", ID: "deepseek.r1-v1:0"},
+		{Provider: "openai-chat", ProviderID: "opencode", ID: "big-pickle"},
 		{Provider: "gemini", ProviderID: "google", ID: "gemini-2.0-flash"},
 	} {
 		if len(SessionReasoningOptions(model)) != 0 {
@@ -108,15 +108,9 @@ func TestUnsupportedReasoningControlsUseProviderDefaults(t *testing.T) {
 }
 
 func TestSection1And2ProtocolsEncodeReasoningControls(t *testing.T) {
-	original := CurrentOMPCatalog()
+	original := CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	file := ompCatalogFile{
-		Source: "oh-my-pi", Revision: "fixture", ModelCount: 1,
-		Providers: map[string]map[string]OMPModel{
-			"mistral": {"magistral-medium-latest": {Name: "Magistral", API: "openai-completions", Reasoning: true, Input: []string{"text"}}},
-		},
-	}
-	file.ModelsDev = testModelsDevCatalog(t, `{
+	dev := testModelsDevCatalog(t, `{
 		"standardcompute":{"id":"standardcompute","models":{
 			"openai/gpt-6-luna":{"id":"openai/gpt-6-luna","name":"GPT-6 Luna","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"limit":{"context":400000,"output":50000},"reasoning_options":[{"type":"effort","values":["none","low","medium","high","xhigh","max"]}]},
 			"qwen/qwen3.7-flash":{"id":"qwen/qwen3.7-flash","name":"Qwen 3.7 Flash","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"limit":{"context":400000,"output":50000},"reasoning_options":[{"type":"toggle"},{"type":"budget_tokens","max":262144}]}
@@ -156,11 +150,11 @@ func TestSection1And2ProtocolsEncodeReasoningControls(t *testing.T) {
 			"zai/glm-5":{"id":"zai/glm-5","name":"GLM-5","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"reasoning_options":[{"type":"toggle"}]}
 		}}
 	}`)
-	data, err := json.Marshal(file)
+	data, err := json.Marshal(modelCatalogFileFromModelsDev(dev, "", nil, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := decodeOMPCatalog(data)
+	catalog, err := decodeModelCatalog(data)
 	if err != nil {
 		t.Fatal(err)
 	}

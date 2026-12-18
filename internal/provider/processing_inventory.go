@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"vista/internal/codexauth"
 	modelcfg "vista/internal/model"
 	"vista/internal/network"
 )
@@ -53,28 +52,12 @@ func DiscoverProcessingTiers(ctx context.Context, m modelcfg.Model) (map[string]
 	}
 	switch m.ProviderID {
 	case "openai-codex":
-		auth, err := codexauth.NewClient().Token(ctx, m.CodexCredentialPath, "")
+		rows, err := fetchCodexCatalogRows(ctx, m)
 		if err != nil {
 			return nil, err
 		}
-		m.APIKey = auth.AccessToken
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, codexBaseURL+"/codex/models?client_version="+url.QueryEscape(codexClientVersion), nil)
-		if err != nil {
-			return nil, err
-		}
-		setCodexHeaders(request, m)
-		request.Header.Set("chatgpt-account-id", auth.AccountID)
-		var catalog struct {
-			Models []struct {
-				Slug  string            `json:"slug"`
-				Tiers []json.RawMessage `json:"service_tiers"`
-			} `json:"models"`
-		}
-		if err = readProcessingInventory(request, m.APIKey, &catalog); err != nil {
-			return nil, err
-		}
-		result := make(map[string][]string, len(catalog.Models))
-		for _, row := range catalog.Models {
+		result := make(map[string][]string, len(rows))
+		for _, row := range rows {
 			if row.Slug != "" && len(row.Slug) <= 512 {
 				result[row.Slug] = parseAdvertisedTiers(row.Tiers)
 			}

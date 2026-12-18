@@ -136,11 +136,11 @@ type Info struct {
 }
 
 func Load(dir string) (Catalog, error) {
-	return LoadWithOMPCatalog(dir, provider.CurrentOMPCatalog())
+	return LoadWithModelCatalog(dir, provider.CurrentModelCatalog())
 }
 
-// LoadWithOMPCatalog projects saved connections and model choices against a staged directory.
-func LoadWithOMPCatalog(dir string, snapshot *provider.OMPCatalogSnapshot) (Catalog, error) {
+// LoadWithModelCatalog projects saved connections and model choices against a staged directory.
+func LoadWithModelCatalog(dir string, snapshot *provider.ModelCatalogSnapshot) (Catalog, error) {
 	catalog, exists, err := Read(dir)
 	if err != nil {
 		return Catalog{}, err
@@ -176,7 +176,7 @@ func (c Catalog) DefaultMissing() bool {
 
 // Construct the executable inventory separately from the durable connection
 // data. A saved model reference can have no match; it is not a connection error.
-func projectSavedCatalog(dir string, raw Catalog, snapshot *provider.OMPCatalogSnapshot) (Catalog, error) {
+func projectSavedCatalog(dir string, raw Catalog, snapshot *provider.ModelCatalogSnapshot) (Catalog, error) {
 	resolved := raw
 	resolved.Models = slices.Clone(raw.Models)
 	noCatalog := snapshot.Info().Revision == ""
@@ -184,7 +184,7 @@ func projectSavedCatalog(dir string, raw Catalog, snapshot *provider.OMPCatalogS
 		item := &resolved.Models[i]
 		// Legacy pins without a connection ID must also survive startup before
 		// the first download; keep the saved selection until metadata arrives.
-		if item.Provider == "catalog" && item.ID != "" && (noCatalog || item.ConnectionID != "" && (item.catalogInventoryReference() || !snapshot.HasModel(item.ProviderID, item.ID))) {
+		if item.Provider == "catalog" && item.ID != "" && (noCatalog || item.ProviderID == "openai-codex" || item.ConnectionID != "" && (item.catalogInventoryReference() || !snapshot.HasModel(item.ProviderID, item.ID))) {
 			item.status = missingModelStatus
 		}
 		if item.Provider == "catalog" && (item.ConnectionOnly() || item.ModelUnavailable()) {
@@ -196,13 +196,13 @@ func projectSavedCatalog(dir string, raw Catalog, snapshot *provider.OMPCatalogS
 			resolved.credentialEnv = append(resolved.credentialEnv, env...)
 		}
 	}
-	if err := resolveWithOMPCatalog(&resolved, snapshot); err != nil {
+	if err := resolveWithModelCatalog(&resolved, snapshot); err != nil {
 		return Catalog{}, err
 	}
 	if err := Validate(resolved); err != nil {
 		return Catalog{}, err
 	}
-	return bindCodexCredentials(dir, expandInventoriesWithOMPCatalog(raw, resolved, snapshot)), nil
+	return bindCodexCredentials(dir, expandInventoriesWithModelCatalog(raw, resolved, snapshot)), nil
 }
 
 // Read leaves catalog routes and credentials in their original form,
@@ -234,10 +234,10 @@ func Read(dir string) (Catalog, bool, error) {
 }
 
 func ResolveCatalog(catalog *Catalog) error {
-	return resolveWithOMPCatalog(catalog, provider.CurrentOMPCatalog())
+	return resolveWithModelCatalog(catalog, provider.CurrentModelCatalog())
 }
 
-func resolveWithOMPCatalog(catalog *Catalog, snapshot *provider.OMPCatalogSnapshot) error {
+func resolveWithModelCatalog(catalog *Catalog, snapshot *provider.ModelCatalogSnapshot) error {
 	for index := range catalog.Models {
 		item := &catalog.Models[index]
 		if item.Generation != nil || item.generationOnly() || item.ConnectionOnly() || item.ModelUnavailable() {

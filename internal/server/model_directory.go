@@ -115,6 +115,7 @@ func (a *App) commitModelSettingsWithResetLocked(ctx context.Context, snapshot m
 	if a.ctx != nil {
 		a.background.Go(func() { a.refreshCustomModels(a.ctx) })
 		a.background.Go(func() { a.refreshCopilotModels(a.ctx) })
+		a.background.Go(func() { a.refreshCodexModels(a.ctx) })
 	}
 	return a.removeDisconnectedCodex(snapshot.raw, raw)
 }
@@ -181,6 +182,15 @@ func (a *App) publishBaseModelsLocked(resolved modelCatalog) {
 	for identity := range a.copilotInventories {
 		if !active[identity] {
 			delete(a.copilotInventories, identity)
+		}
+	}
+	active = make(map[string]bool)
+	for _, source := range codexSources(resolved) {
+		active[modelcatalog.CodexSourceID(source)] = true
+	}
+	for identity := range a.codexInventories {
+		if !active[identity] {
+			delete(a.codexInventories, identity)
 		}
 	}
 	a.rebuildModelsLocked()

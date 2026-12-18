@@ -84,6 +84,15 @@ func (a *App) rebuildModelsLocked() bool {
 				}
 			}
 		}
+		if model.ProviderID == "openai-codex" {
+			if inventory, ready := a.codexInventories[modelcatalog.CodexSourceID(model)]; ready {
+				if remote, ok := inventoryModel(inventory, model.ID); ok {
+					model = model.WithInventoryModel(remote)
+				} else {
+					continue
+				}
+			}
+		}
 		if source, ok := customSourceFor(model); ok && model.Provider != "generation" {
 			if inventory, ready := a.customInventories[source.identity()]; ready {
 				// A successful inventory replaces saved anchors, even when empty.
@@ -145,6 +154,18 @@ func (a *App) rebuildModelsLocked() bool {
 	}
 	for _, source := range copilotSources(a.baseModels) {
 		for _, remote := range a.copilotInventories[modelcatalog.CopilotSourceID(source)] {
+			model := source.DiscoveryTemplate().WithInventoryModel(remote)
+			identity := modelcatalog.Identity(model)
+			if seenKeys[model.Key] || seenModels[identity] {
+				continue
+			}
+			catalog.Models = append(catalog.Models, model)
+			seenKeys[model.Key] = true
+			seenModels[identity] = true
+		}
+	}
+	for _, source := range codexSources(a.baseModels) {
+		for _, remote := range a.codexInventories[modelcatalog.CodexSourceID(source)] {
 			model := source.DiscoveryTemplate().WithInventoryModel(remote)
 			identity := modelcatalog.Identity(model)
 			if seenKeys[model.Key] || seenModels[identity] {

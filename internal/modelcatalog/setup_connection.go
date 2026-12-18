@@ -52,7 +52,7 @@ func replaceConnection(ctx context.Context, raw Catalog, previous *Configured, s
 		return Catalog{}, errors.New("choose between 1 and 16 models")
 	}
 	discovered := map[string]Configured{}
-	if len(input.IDs) != 0 && (LocalProvider(setup.ID) || setup.ID == "github-copilot") {
+	if len(input.IDs) != 0 && (LocalProvider(setup.ID) || setup.ID == "github-copilot" || setup.ID == "openai-codex") {
 		models, err := DiscoverModels(ctx, prototype)
 		if err != nil {
 			return Catalog{}, errors.New("could not load this provider's models: " + err.Error())
@@ -79,15 +79,15 @@ func replaceConnection(ctx context.Context, raw Catalog, previous *Configured, s
 		model := prototype
 		model.ID, model.ConnectionID = id, connectionID
 		if standalone {
-			if saved, ok := old[id]; ok && id != "" && (LocalProvider(setup.ID) || setup.ID == "github-copilot") {
-				model.Provider, model.Tools, model.Context = saved.Provider, saved.Tools, saved.Context
+			if saved, ok := old[id]; ok && id != "" && (LocalProvider(setup.ID) || setup.ID == "github-copilot" || setup.ID == "openai-codex") {
+				model.Provider, model.ResponsesRoute, model.Tools, model.Context = saved.Provider, saved.ResponsesRoute, saved.Tools, saved.Context
 			}
-		} else if LocalProvider(setup.ID) || setup.ID == "github-copilot" {
+		} else if LocalProvider(setup.ID) || setup.ID == "github-copilot" || setup.ID == "openai-codex" {
 			remote, ok := discovered[id]
 			if !ok {
 				return Catalog{}, errors.New("selected model is absent from the provider's model list")
 			}
-			model.Provider, model.BaseURL = remote.Provider, remote.BaseURL
+			model.Provider, model.BaseURL, model.ResponsesRoute = remote.Provider, remote.BaseURL, remote.ResponsesRoute
 			model.Tools, model.Context = remote.Tools, remote.Context
 		} else if model.Provider == "catalog" {
 			_, err := provider.ResolveCatalogConfig(model.providerConfig())

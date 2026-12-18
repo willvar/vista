@@ -18,10 +18,10 @@ func TestCatalogServiceAdapterOwnsRouteEndpointAndCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalogProviders[service] = CatalogProvider{ID: service, Package: "@ai-sdk/openai-compatible", BaseURL: "https://default.invalid/v1"}
-	original := CurrentOMPCatalog()
+	original := CurrentModelCatalog()
 	fixture := *original
 	fixture.data.Providers = maps.Clone(original.data.Providers)
-	fixture.data.Providers[service] = map[string]OMPModel{id: {Name: "Fixture", API: "openai-completions", ContextWindow: 100000, MaxTokens: 4096, Input: []string{"text"}}}
+	fixture.data.Providers[service] = map[string]CatalogModel{id: {Name: "Fixture", API: "openai-completions", ContextWindow: 100000, MaxTokens: 4096, Input: []string{"text"}}}
 	fixture.models = fixture.data.Providers
 	fixture.Activate()
 	catalogAdapters[service] = catalogAdapter{

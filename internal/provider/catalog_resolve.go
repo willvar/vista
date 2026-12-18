@@ -16,11 +16,11 @@ type catalogResolveState struct {
 // ResolveCatalogConfig applies provider routes, endpoints and credential defaults.
 // The caller retains the raw input for persistence; only this result is executable.
 func ResolveCatalogConfig(config CatalogConfig) (CatalogResolution, error) {
-	return CurrentOMPCatalog().ResolveConfig(config)
+	return CurrentModelCatalog().ResolveConfig(config)
 }
 
 // ResolveConfig prepares a model using this snapshot, without activating it.
-func (catalog *OMPCatalogSnapshot) ResolveConfig(config CatalogConfig) (CatalogResolution, error) {
+func (catalog *ModelCatalogSnapshot) ResolveConfig(config CatalogConfig) (CatalogResolution, error) {
 	state := catalogResolveState{config: config}
 	if err := catalog.resolveConfig(&state); err != nil {
 		return CatalogResolution{}, err
@@ -28,7 +28,7 @@ func (catalog *OMPCatalogSnapshot) ResolveConfig(config CatalogConfig) (CatalogR
 	return CatalogResolution{Config: state.config, Metadata: state.metadata, CredentialEnvironment: state.credentialEnv}, nil
 }
 
-func (catalog *OMPCatalogSnapshot) resolveConfig(state *catalogResolveState) error {
+func (catalog *ModelCatalogSnapshot) resolveConfig(state *catalogResolveState) error {
 	model := &state.config
 	state.metadata.BaseURLExplicit = model.BaseURL != ""
 	if model.Provider != "catalog" {

@@ -131,8 +131,10 @@ def main(argv=None):
         args.model_key = selected["default"]
         search = profile_section(args.profile, "search", source_paths=source_paths)
         profile_files = {relative: source for source, relative in credentials}
-        if (args.profile / "omp-models.json").is_file():
-            profile_files["omp-models.json"] = args.profile / "omp-models.json"
+        for name in ("model-catalog.json", "omp-models.json"):
+            if (args.profile / name).is_file():
+                profile_files[name] = args.profile / name
+                break
         source_paths.extend(profile_files.values())
         source_hashes = {str(path): digest(path) for path in source_paths}
         candidates = {label: {"path": str(args.output / "binary" / label), "sha256": value["sha256"]}

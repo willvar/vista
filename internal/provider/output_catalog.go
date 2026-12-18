@@ -33,23 +33,21 @@ func (c *modelsDevCatalog) revision() (string, error) {
 }
 
 func DeclaredModelKind(providerID, id string) string {
-	c := CurrentOMPCatalog()
+	c := CurrentModelCatalog()
 	if c == nil {
 		return ""
 	}
 	for _, p := range catalogProviderCandidates(providerID) {
-		if c.data.ModelsDev != nil {
-			if kind := c.data.ModelsDev.Types[p][id]; kind != "" {
+		if row, ok := c.data.Media[p][id]; ok {
+			if kind := outputKind(row); kind != "" {
 				return kind
-			}
-			if row, ok := c.data.ModelsDev.Specialized[p][id]; ok {
-				return outputKind(row)
 			}
 		}
-		if row, ok := c.data.Providers[p][id]; ok {
-			if kind := outputKind(ompOutput(id, row)); kind != "" {
-				return kind
-			}
+		if kind := c.data.Types[p][id]; kind != "" {
+			return kind
+		}
+		if row, ok := c.data.Specialized[p][id]; ok {
+			return outputKind(row)
 		}
 	}
 	return ""
@@ -84,11 +82,11 @@ func outputKind(row OutputMetadata) string {
 // SpecializedModels returns catalog candidates and any explicitly supported
 // adapter IDs. Name lookup does not decide membership or routing capabilities.
 func SpecializedModels(providerID, kind string, adapterIDs ...string) []OutputMetadata {
-	return CurrentOMPCatalog().specializedModels(providerID, kind, adapterIDs...)
+	return CurrentModelCatalog().specializedModels(providerID, kind, adapterIDs...)
 }
 
-func (c *OMPCatalogSnapshot) specializedModels(providerID, kind string, adapterIDs ...string) []OutputMetadata {
-	var data ompCatalogFile
+func (c *ModelCatalogSnapshot) specializedModels(providerID, kind string, adapterIDs ...string) []OutputMetadata {
+	var data modelCatalogFile
 	if c != nil {
 		data = c.data
 	}
@@ -103,26 +101,17 @@ func (c *OMPCatalogSnapshot) specializedModels(providerID, kind string, adapterI
 		}
 	}
 	for _, p := range providers {
-		if data.ModelsDev != nil {
-			for _, row := range data.ModelsDev.Specialized[p] {
-				add(row)
-			}
+		for _, row := range data.Media[p] {
+			add(row)
 		}
-		for id, m := range data.Providers[p] {
-			if data.ModelsDev != nil {
-				if declared := ConversationCategory(data.ModelsDev.Types[p][id]); declared != "" && declared != kind {
-					continue
-				}
-			}
-			add(ompOutput(id, m))
+		for _, row := range data.Specialized[p] {
+			add(row)
 		}
 		// Older mirrors retained type declarations even when they didn't
 		// serialize the full non-chat rows or display names.
-		if data.ModelsDev != nil {
-			for id, declared := range data.ModelsDev.Types[p] {
-				if _, richer := data.ModelsDev.Specialized[p][id]; !richer {
-					add(OutputMetadata{ID: id, Kind: declared})
-				}
+		for id, declared := range data.Types[p] {
+			if _, richer := data.Specialized[p][id]; !richer {
+				add(OutputMetadata{ID: id, Kind: declared})
 			}
 		}
 	}
@@ -136,20 +125,14 @@ func (c *OMPCatalogSnapshot) specializedModels(providerID, kind string, adapterI
 	return rows
 }
 
-// Select only the name field. A legacy type-only entry can still use its OMP
-// name even if OMP does not identify the model as a specialized output.
-func (data ompCatalogFile) outputDisplayName(providers []string, id string) string {
-	if dev := data.ModelsDev; dev != nil {
-		for _, p := range providers {
-			if name := strings.TrimSpace(dev.Specialized[p][id].Name); name != "" && name != id {
-				return name
-			}
-			if name := strings.TrimSpace(dev.Providers[p][id].Name); name != "" && name != id {
-				return name
-			}
-		}
-	}
+func (data modelCatalogFile) outputDisplayName(providers []string, id string) string {
 	for _, p := range providers {
+		if name := strings.TrimSpace(data.Media[p][id].Name); name != "" && name != id {
+			return name
+		}
+		if name := strings.TrimSpace(data.Specialized[p][id].Name); name != "" && name != id {
+			return name
+		}
 		if name := strings.TrimSpace(data.Providers[p][id].Name); name != "" && name != id {
 			return name
 		}
@@ -180,47 +163,22 @@ func ConversationCategory(kind string) string {
 
 // SpecializedModel looks up an exact route without materializing the roster.
 func SpecializedModel(providerID, id, kind string) (OutputMetadata, bool) {
-	c := CurrentOMPCatalog()
+	c := CurrentModelCatalog()
 	if c == nil {
 		return OutputMetadata{}, false
 	}
 	for _, p := range catalogProviderCandidates(providerID) {
-		if c.data.ModelsDev != nil {
-			if row, ok := c.data.ModelsDev.Specialized[p][id]; ok {
-				return row, outputKind(row) == kind
-			}
-		}
-		if m, ok := c.data.Providers[p][id]; ok {
-			if c.data.ModelsDev != nil {
-				if declared := ConversationCategory(c.data.ModelsDev.Types[p][id]); declared != "" && declared != kind {
-					continue
-				}
-			}
-			row := ompOutput(id, m)
+		if row, ok := c.data.Media[p][id]; ok {
 			if outputKind(row) == kind {
 				return row, true
 			}
 		}
-		if c.data.ModelsDev != nil && ConversationCategory(c.data.ModelsDev.Types[p][id]) == kind {
+		if row, ok := c.data.Specialized[p][id]; ok {
+			return row, outputKind(row) == kind
+		}
+		if ConversationCategory(c.data.Types[p][id]) == kind {
 			return OutputMetadata{ID: id, Kind: kind}, true
 		}
 	}
 	return OutputMetadata{}, false
-}
-
-// Old persisted OMP catalogs omitted kind/output but retained explicit wire
-// APIs. Recover those declarations without interpreting model ID spelling.
-func ompOutput(id string, m OMPModel) OutputMetadata {
-	row := OutputMetadata{ID: id, Name: m.Name, Kind: m.Kind, Input: m.Input, Output: m.Output}
-	if row.Kind == "" {
-		switch m.API {
-		case "openai-images", "openrouter-images":
-			row.Kind = "image"
-		case "openrouter-video":
-			row.Kind = "video"
-		case "openrouter-decisions":
-			row.Kind = "decision"
-		}
-	}
-	return row
 }

@@ -17,7 +17,7 @@ import (
 	"vista/internal/provider"
 )
 
-func TestOMPCatalogCheckPersistsScheduleAndSeparatesCheckFromUpdate(t *testing.T) {
+func TestModelCatalogCheckPersistsScheduleAndSeparatesCheckFromUpdate(t *testing.T) {
 	app := catalogUpdateTestApp(t)
 	app.initCatalogUpdates()
 	assertStatus := func(changed bool, failed bool) catalogUpdateStatus {
@@ -29,7 +29,7 @@ func TestOMPCatalogCheckPersistsScheduleAndSeparatesCheckFromUpdate(t *testing.T
 		if len(status.History) == 0 || !status.History[0].CheckedAt.Equal(status.CheckedAt) || status.History[0].Changed != changed || status.History[0].Error != status.CheckError || status.History[0].Automatic {
 			t.Fatalf("manual check missing from history: %+v", status.History)
 		}
-		if status.History[0].OMPCatalogInfo != provider.CurrentOMPCatalog().Info() {
+		if status.History[0].ModelCatalogInfo != provider.CurrentModelCatalog().Info() {
 			t.Fatal("history did not capture the installed catalog at check completion")
 		}
 		delay := status.NextCheckAt.Sub(status.CheckedAt)
@@ -48,7 +48,7 @@ func TestOMPCatalogCheckPersistsScheduleAndSeparatesCheckFromUpdate(t *testing.T
 		t.Fatalf("initial check: changed=%v err=%v", changed, err)
 	}
 	first := assertStatus(true, false)
-	updatedAt := provider.CurrentOMPCatalog().Info().UpdatedAt
+	updatedAt := provider.CurrentModelCatalog().Info().UpdatedAt
 	if changed, err := app.checkModelCatalog(context.Background(), false); err != nil || changed {
 		t.Fatalf("unchanged check: changed=%v err=%v", changed, err)
 	}
@@ -56,15 +56,15 @@ func TestOMPCatalogCheckPersistsScheduleAndSeparatesCheckFromUpdate(t *testing.T
 	if len(second.History) != 2 || !second.History[1].Changed || second.History[1].CheckedAt != first.CheckedAt {
 		t.Fatal("unchanged check replaced the earlier update record")
 	}
-	if !second.CheckedAt.After(first.CheckedAt) || provider.CurrentOMPCatalog().Info().UpdatedAt != updatedAt {
+	if !second.CheckedAt.After(first.CheckedAt) || provider.CurrentModelCatalog().Info().UpdatedAt != updatedAt {
 		t.Fatal("unchanged check failed to advance check time or changed the actual update time")
 	}
-	current := provider.CurrentOMPCatalog()
-	before, err := os.ReadFile(provider.OMPCatalogPath(app.configDir))
+	current := provider.CurrentModelCatalog()
+	before, err := os.ReadFile(provider.ModelCatalogPath(app.configDir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.ompCatalogClient = &http.Client{Transport: catalogTestTransport(func(*http.Request) (*http.Response, error) {
+	app.modelCatalogClient = &http.Client{Transport: catalogTestTransport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("offline"))}, nil
 	})}
 	if changed, err := app.checkModelCatalog(context.Background(), false); err == nil || changed {
@@ -74,14 +74,14 @@ func TestOMPCatalogCheckPersistsScheduleAndSeparatesCheckFromUpdate(t *testing.T
 	if len(failed.History) != 3 || failed.History[0].Error == "" {
 		t.Fatal("failed check did not retain its outcome alongside earlier records")
 	}
-	after, err := os.ReadFile(provider.OMPCatalogPath(app.configDir))
-	if err != nil || !bytes.Equal(before, after) || provider.CurrentOMPCatalog() != current {
+	after, err := os.ReadFile(provider.ModelCatalogPath(app.configDir))
+	if err != nil || !bytes.Equal(before, after) || provider.CurrentModelCatalog() != current {
 		t.Fatal("failed scheduled check replaced installed metadata")
 	}
 	// Manual checks are allowed before the retry deadline and clear old errors.
-	app.ompCatalogClient = catalogTestClient(updatedCatalogSource)
+	app.modelCatalogClient = catalogTestClient(updatedModelsDevSource)
 	response := httptest.NewRecorder()
-	app.ompCatalog(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
+	app.modelCatalogHandler(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
 	if response.Code != http.StatusOK {
 		t.Fatalf("manual retry: %d %s", response.Code, response.Body)
 	}
@@ -90,29 +90,29 @@ func TestOMPCatalogCheckPersistsScheduleAndSeparatesCheckFromUpdate(t *testing.T
 	}
 }
 
-func TestOMPCatalogFieldConflictIsReturnedAndPersistedWithoutReplacingData(t *testing.T) {
+func TestModelCatalogFieldConflictIsReturnedAndPersistedWithoutReplacingData(t *testing.T) {
 	app := catalogUpdateTestApp(t)
 	app.initCatalogUpdates()
 	if _, err := app.checkModelCatalog(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(provider.OMPCatalogPath(app.configDir))
+	before, err := os.ReadFile(provider.ModelCatalogPath(app.configDir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	current := provider.CurrentOMPCatalog()
+	current := provider.CurrentModelCatalog()
 	candidate := strings.Replace(updatedModelsDevSource, `"context":200000`, `"context":50000`, 1)
 	witness := strings.Replace(updatedModelsDevSource, `"context":200000`, `"context":64000`, 1)
-	standard := catalogTestClientWithModelsDev(updatedCatalogSource, candidate)
-	independent := catalogTestClientWithModelsDev(updatedCatalogSource, witness)
-	app.ompCatalogClient = &http.Client{Transport: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
+	standard := catalogTestClient(candidate)
+	independent := catalogTestClient(witness)
+	app.modelCatalogClient = &http.Client{Transport: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == "catalog.stencil.so" {
 			return independent.Transport.RoundTrip(r)
 		}
 		return standard.Transport.RoundTrip(r)
 	})}
 	response := httptest.NewRecorder()
-	app.ompCatalog(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
+	app.modelCatalogHandler(response, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
 	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "contextWindow") || !strings.Contains(response.Body.String(), "50000") || !strings.Contains(response.Body.String(), "64000") {
 		t.Fatalf("missing model-field conflict in API error: %d %s", response.Code, response.Body)
 	}
@@ -120,17 +120,17 @@ func TestOMPCatalogFieldConflictIsReturnedAndPersistedWithoutReplacingData(t *te
 	if err != nil || !strings.Contains(status.CheckError, "contextWindow") || len(status.History) != 2 || status.History[0].Error != status.CheckError {
 		t.Fatalf("conflict details did not survive reload: %+v %v", status, err)
 	}
-	after, err := os.ReadFile(provider.OMPCatalogPath(app.configDir))
-	if err != nil || !bytes.Equal(before, after) || provider.CurrentOMPCatalog() != current {
+	after, err := os.ReadFile(provider.ModelCatalogPath(app.configDir))
+	if err != nil || !bytes.Equal(before, after) || provider.CurrentModelCatalog() != current {
 		t.Fatal("conflict replaced the installed snapshot")
 	}
 }
 
-func TestOMPCatalogHistoryExpiresAfterSevenDaysOnReadReloadAndSave(t *testing.T) {
+func TestModelCatalogHistoryExpiresAfterSevenDaysOnReadReloadAndSave(t *testing.T) {
 	app := directoryTestApp(t)
 	now := time.Now().UTC()
-	expired := catalogCheckRecord{CheckedAt: now.Add(-catalogHistoryWindow - time.Second), OMPCatalogInfo: provider.OMPCatalogInfo{Revision: "expired"}}
-	recent := catalogCheckRecord{CheckedAt: now.Add(-catalogHistoryWindow + time.Hour), OMPCatalogInfo: provider.OMPCatalogInfo{Revision: "recent"}, Automatic: true}
+	expired := catalogCheckRecord{CheckedAt: now.Add(-catalogHistoryWindow - time.Second), ModelCatalogInfo: provider.ModelCatalogInfo{Revision: "expired"}}
+	recent := catalogCheckRecord{CheckedAt: now.Add(-catalogHistoryWindow + time.Hour), ModelCatalogInfo: provider.ModelCatalogInfo{Revision: "recent"}, Automatic: true}
 	data, err := json.Marshal(catalogUpdateStatus{History: []catalogCheckRecord{recent, expired}})
 	if err != nil {
 		t.Fatal(err)
@@ -145,13 +145,13 @@ func TestOMPCatalogHistoryExpiresAfterSevenDaysOnReadReloadAndSave(t *testing.T)
 	}
 	// Reads prune by time too, even without another check, and return an isolated
 	// slice so HTTP serialization cannot race with the next completed check.
-	app.ompCatalogStatus.History = append(app.ompCatalogStatus.History, expired)
+	app.modelCatalogStatus.History = append(app.modelCatalogStatus.History, expired)
 	status := app.catalogUpdateStatus()
 	if len(status.History) != 1 {
 		t.Fatal("read exposed expired history")
 	}
 	status.History[0].Error = "changed returned copy"
-	if app.ompCatalogStatus.History[0].Error != "" {
+	if app.modelCatalogStatus.History[0].Error != "" {
 		t.Fatal("status read exposed mutable stored records")
 	}
 	app.finishCatalogCheck(false, false, nil)
@@ -160,14 +160,14 @@ func TestOMPCatalogHistoryExpiresAfterSevenDaysOnReadReloadAndSave(t *testing.T)
 		t.Fatalf("saved history retained expired or externally changed records: %s %v", data, err)
 	}
 	response := httptest.NewRecorder()
-	app.ompCatalog(response, httptest.NewRequest(http.MethodGet, "/api/model-catalog", nil))
+	app.modelCatalogHandler(response, httptest.NewRequest(http.MethodGet, "/api/model-catalog", nil))
 	var info modelCatalogInfo
 	if err := json.Unmarshal(response.Body.Bytes(), &info); err != nil || len(info.History) != 2 || info.History[1].Revision != "recent" || !info.History[1].Automatic {
 		t.Fatalf("history API: %s %v", response.Body, err)
 	}
 }
 
-func TestOMPCatalogPollRestoresDeadlineSerializesAndStopsOnShutdown(t *testing.T) {
+func TestModelCatalogPollRestoresDeadlineSerializesAndStopsOnShutdown(t *testing.T) {
 	for _, start := range []string{"first startup", "overdue", "future"} {
 		t.Run(start, func(t *testing.T) {
 			app := catalogUpdateTestApp(t)
@@ -184,7 +184,7 @@ func TestOMPCatalogPollRestoresDeadlineSerializesAndStopsOnShutdown(t *testing.T
 			app.initCatalogUpdates()
 			entered := make(chan struct{})
 			var once sync.Once
-			app.ompCatalogClient = &http.Client{Transport: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
+			app.modelCatalogClient = &http.Client{Transport: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
 				once.Do(func() { close(entered) })
 				<-r.Context().Done()
 				return nil, r.Context().Err()
@@ -207,10 +207,10 @@ func TestOMPCatalogPollRestoresDeadlineSerializesAndStopsOnShutdown(t *testing.T
 					t.Fatal("restart checked upstream before its saved deadline")
 				case <-time.After(50 * time.Millisecond):
 				}
-				app.ompCatalogStatusMu.Lock()
-				app.ompCatalogStatus.NextCheckAt = time.Now().Add(-time.Minute)
-				app.ompCatalogStatusMu.Unlock()
-				app.ompCatalogWake <- struct{}{}
+				app.modelCatalogStatusMu.Lock()
+				app.modelCatalogStatus.NextCheckAt = time.Now().Add(-time.Minute)
+				app.modelCatalogStatusMu.Unlock()
+				app.modelCatalogWake <- struct{}{}
 			}
 			select {
 			case <-entered:
@@ -218,12 +218,12 @@ func TestOMPCatalogPollRestoresDeadlineSerializesAndStopsOnShutdown(t *testing.T
 				t.Fatal("due automatic check did not start")
 			}
 			get := httptest.NewRecorder()
-			app.ompCatalog(get, httptest.NewRequest(http.MethodGet, "/api/model-catalog", nil))
+			app.modelCatalogHandler(get, httptest.NewRequest(http.MethodGet, "/api/model-catalog", nil))
 			if get.Code != http.StatusOK || !strings.Contains(get.Body.String(), `"updating":true`) {
 				t.Fatalf("automatic progress unavailable: %d %s", get.Code, get.Body)
 			}
 			post := httptest.NewRecorder()
-			app.ompCatalog(post, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
+			app.modelCatalogHandler(post, httptest.NewRequest(http.MethodPost, "/api/model-catalog", nil))
 			if post.Code != http.StatusConflict {
 				t.Fatalf("manual check overlapped automatic download: %d", post.Code)
 			}
@@ -244,7 +244,7 @@ func TestOMPCatalogPollRestoresDeadlineSerializesAndStopsOnShutdown(t *testing.T
 	}
 }
 
-func TestOMPCatalogPollReschedulesAfterAutomaticSuccess(t *testing.T) {
+func TestModelCatalogPollReschedulesAfterAutomaticSuccess(t *testing.T) {
 	app := catalogUpdateTestApp(t)
 	app.initCatalogUpdates()
 	ctx, cancel := context.WithCancel(context.Background())

@@ -9,7 +9,7 @@ import (
 
 func useExplicitReasoningCatalog(t *testing.T) {
 	t.Helper()
-	original := provider.CurrentOMPCatalog()
+	original := provider.CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	testcatalog.Install(t, provider.LoadOMPCatalog)
+	testcatalog.Install(t, provider.LoadModelCatalog)
 }

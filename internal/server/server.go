@@ -110,11 +110,11 @@ type App struct {
 	updates                stateHub
 	hub                    eventHub
 	modelMu                sync.RWMutex
-	ompCatalogUpdateMu     sync.Mutex
-	ompCatalogClient       *http.Client
-	ompCatalogStatusMu     sync.Mutex
-	ompCatalogStatus       catalogUpdateStatus
-	ompCatalogWake         chan struct{}
+	modelCatalogUpdateMu   sync.Mutex
+	modelCatalogClient     *http.Client
+	modelCatalogStatusMu   sync.Mutex
+	modelCatalogStatus     catalogUpdateStatus
+	modelCatalogWake       chan struct{}
 	providerLoginMu        sync.Mutex
 	providerLogins         map[string]*providerLogin
 	codexAuthClient        *codexauth.Client
@@ -127,6 +127,7 @@ type App struct {
 	localModels            map[string][]modelcatalog.InventoryModel
 	customInventories      map[string][]modelcatalog.InventoryModel
 	copilotInventories     map[string][]modelcatalog.InventoryModel
+	codexInventories       map[string][]modelcatalog.InventoryModel
 	mcpMu                  sync.Mutex
 	mcpServers             []workerproto.MCPServer
 	mcpChecks              map[string]mcpCheck
@@ -362,7 +363,7 @@ func loadApp(parent context.Context, cancel context.CancelFunc, configDir, dir s
 		}
 	}()
 	if len(scoped) == 0 {
-		if err := provider.LoadOMPCatalog(configDir); err != nil {
+		if err := provider.LoadModelCatalog(configDir); err != nil {
 			log.Printf("local model catalog unavailable: %v", err)
 		}
 	}
@@ -430,6 +431,8 @@ func (a *App) start() error {
 	a.background.Go(func() { a.pollCustomModels(a.ctx) })
 	a.background.Go(func() { a.refreshCopilotModels(a.ctx) })
 	a.background.Go(func() { a.pollCopilotModels(a.ctx) })
+	a.background.Go(func() { a.refreshCodexModels(a.ctx) })
+	a.background.Go(func() { a.pollCodexModels(a.ctx) })
 	for _, item := range items {
 		if item.Open {
 			if err := a.startWorker(item.ID); err != nil {
@@ -479,7 +482,7 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("/api/memory-config", a.memorySettingsHTTP)
 	mux.HandleFunc("/api/resource-storage", a.resourceStorage)
 	mux.HandleFunc("/api/models", a.modelList)
-	mux.HandleFunc("/api/model-catalog", a.ompCatalog)
+	mux.HandleFunc("/api/model-catalog", a.modelCatalogHandler)
 	mux.HandleFunc("/api/user-agent", a.userAgentSettings)
 	mux.HandleFunc("/api/model-config", a.modelSettings)
 	mux.HandleFunc("/api/generation-models", a.generationCandidates)

@@ -66,9 +66,9 @@ func TestSaveKeepsRawConfigurationSeparateFromResolvedCatalog(t *testing.T) {
 }
 
 func TestCustomConfigurationRetainsCapabilitiesAndReasoningAcrossBoundary(t *testing.T) {
-	original := provider.CurrentOMPCatalog()
+	original := provider.CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	testcatalog.Install(t, provider.LoadOMPCatalog)
+	testcatalog.Install(t, provider.LoadModelCatalog)
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)

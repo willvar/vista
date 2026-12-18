@@ -16,7 +16,7 @@ func (m Configured) catalogInventoryReference() bool {
 	return m.Provider == "catalog" && m.ConnectionID != "" && catalogInventorySetup(m.ProviderID) && Editable(m)
 }
 
-func expandInventoriesWithOMPCatalog(raw, resolved Catalog, snapshot *provider.OMPCatalogSnapshot) Catalog {
+func expandInventoriesWithModelCatalog(raw, resolved Catalog, snapshot *provider.ModelCatalogSnapshot) Catalog {
 	seenModels := map[string]bool{}
 	seenConnections := map[string]bool{}
 	references := map[string][]int{}
@@ -30,7 +30,7 @@ func expandInventoriesWithOMPCatalog(raw, resolved Catalog, snapshot *provider.O
 	}
 	addModel := func(model Configured, index int) {
 		candidate := Catalog{Default: model.Key, Models: []Configured{model}}
-		if err := resolveWithOMPCatalog(&candidate, snapshot); err != nil {
+		if err := resolveWithModelCatalog(&candidate, snapshot); err != nil {
 			return // This account's auth/route may not support this model.
 		}
 		if err := Validate(candidate); err != nil {

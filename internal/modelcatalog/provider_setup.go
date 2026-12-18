@@ -112,7 +112,7 @@ func LocalProvider(id string) bool {
 }
 
 func automaticSetup(id string) bool {
-	return id == "custom" || ZenProvider(id) || LocalProvider(id) || id == "github-copilot"
+	return id == "custom" || ZenProvider(id) || LocalProvider(id) || id == "github-copilot" || id == "openai-codex"
 }
 
 func catalogInventorySetup(id string) bool {
@@ -157,7 +157,7 @@ func SetupID(model Configured) string {
 	if model.generationOnly() {
 		return generationSetupPrefix + model.ProviderID
 	}
-	if model.Provider == "catalog" || LocalProvider(model.ProviderID) || model.ProviderID == "github-copilot" {
+	if model.Provider == "catalog" || LocalProvider(model.ProviderID) || model.ProviderID == "github-copilot" || model.ProviderID == "openai-codex" {
 		if _, ok := setupFor(model.ProviderID); ok {
 			return model.ProviderID
 		}
@@ -194,7 +194,7 @@ func prepareSetup(input *ConnectionInput, previous *Configured) (ProviderSetup, 
 	id := "custom"
 	if input.Provider == generationProvider {
 		id = generationSetupPrefix + input.ProviderID
-	} else if input.Provider == "catalog" || LocalProvider(input.ProviderID) || input.ProviderID == "github-copilot" {
+	} else if input.Provider == "catalog" || LocalProvider(input.ProviderID) || input.ProviderID == "github-copilot" || input.ProviderID == "openai-codex" {
 		id = input.ProviderID
 	}
 	setup, ok := setupFor(id)
@@ -317,7 +317,7 @@ func prepareSetup(input *ConnectionInput, previous *Configured) (ProviderSetup, 
 	if input.PromptCaching == nil && sameDestination && (id != "custom" || previous.Provider == input.Provider) {
 		input.PromptCaching = previous.PromptCaching
 	}
-	if input.ResponsesRoute == nil && sameDestination && previous.Provider == input.Provider {
+	if input.ResponsesRoute == nil && sameDestination && previous.Provider == input.Provider && id != "openai-codex" {
 		route := previous.ResponsesRoute
 		input.ResponsesRoute = &route
 	}

@@ -23,7 +23,7 @@ func TestBuiltInSetupsRequireImplementedRoutes(t *testing.T) {
 	}
 	for _, id := range []string{"cohere", "alibaba", "alibaba-cn", "zhipuai", "siliconflow", "alibaba-coding-plan-cn"} {
 		if _, ok := setupFor(id); ok {
-			t.Fatalf("provider without OMP metadata has a built-in entry: %s", id)
+			t.Fatalf("removed provider still has a built-in entry: %s", id)
 		}
 		if _, err := ChangeConnection(context.Background(), Catalog{}, false, http.MethodPost, ConnectionInput{Provider: "catalog", ProviderID: id, APIKey: "test-key"}); err == nil {
 			t.Fatalf("removed built-in entry is still accepted: %s", id)
@@ -120,7 +120,7 @@ func TestCatalogProviderSetupLifecycle(t *testing.T) {
 
 func TestSetupCredentialsStayWithinDestinationAndMode(t *testing.T) {
 	ctx := context.Background()
-	input := ConnectionInput{Provider: "catalog", ProviderID: "google-vertex", CredentialMode: "accessToken", AccessToken: "saved-token", Project: "first-project", Location: "us-central1", IDs: []string{"gemini-2.5-flash"}}
+	input := ConnectionInput{Provider: "catalog", ProviderID: "google-vertex", CredentialMode: "accessToken", AccessToken: "saved-token", Project: "first-project", Location: "us-central1", IDs: []string{"gemini-3.5-flash"}}
 	raw, err := ChangeConnection(ctx, Catalog{}, false, http.MethodPost, input)
 	if err != nil {
 		t.Fatal(err)

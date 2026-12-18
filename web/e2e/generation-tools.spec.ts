@@ -452,20 +452,26 @@ test.describe('without an existing provider', () => {
     expect(settings.models).toHaveLength(1)
     expect((await vista.api('/models')).models).toEqual([])
     await expect(empty).toHaveCount(0)
+    const video = page.locator('[data-generation-purpose="video"]')
     await expect(purposes.locator('[data-generation-purpose="chat"]').getByRole('combobox')).toBeDisabled()
     await expect(image.getByRole('combobox')).toBeEnabled()
+    const imageID = 'black-forest-labs/FLUX-1-schnell'
     await image.getByRole('combobox').click()
-    await page.locator('.ui-select-dropdown:visible').getByRole('option', { name: 'FLUX.2 Pro', exact: true }).click()
-    await expect(image.locator('.ui-select-selection-item')).toHaveText('DeepInfra · FLUX.2 Pro')
+    await page.locator('.ui-select-dropdown:visible').getByRole('option', { name: imageID, exact: true }).click()
+    await expect(image.locator('.ui-select-selection-item')).toHaveText(`DeepInfra · ${imageID}`)
     const saved = await vista.api('/model-config')
-    expect(saved.generation).toMatchObject([{ kind: 'image', connection: settings.models[0].connectionId, model: 'black-forest-labs/FLUX-2-pro' }])
+    expect(saved.generation).toMatchObject([{ kind: 'image', connection: settings.models[0].connectionId, model: imageID }])
     expect(JSON.stringify(saved)).not.toContain(testKey)
 
-    const fallbackID = 'black-forest-labs/FLUX-1-schnell'
-    await image.getByRole('combobox').click()
-    await page.locator('.ui-select-dropdown:visible').getByRole('option', { name: fallbackID, exact: true }).click()
-    await expect(image.locator('.ui-select-selection-item')).toHaveText(`DeepInfra · ${fallbackID}`)
-    expect((await vista.api('/model-config')).generation).toMatchObject([{ kind: 'image', connection: settings.models[0].connectionId, model: fallbackID }])
+    const videoID = 'Pixverse/Pixverse-T2V'
+    await expect(video.getByRole('combobox')).toBeEnabled()
+    await video.getByRole('combobox').click()
+    await page.locator('.ui-select-dropdown:visible').getByRole('option', { name: videoID, exact: true }).click()
+    await expect(video.locator('.ui-select-selection-item')).toHaveText(`DeepInfra · ${videoID}`)
+    expect((await vista.api('/model-config')).generation).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'image', connection: settings.models[0].connectionId, model: imageID }),
+      expect.objectContaining({ kind: 'video', connection: settings.models[0].connectionId, model: videoID }),
+    ]))
 
     // A deletion from another client still updates this view over shared state.
     const key = settings.models[0].connectionKey

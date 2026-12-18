@@ -54,11 +54,13 @@ func Editable(model Configured) bool {
 		switch name {
 		case "disabled", "promptCaching", "proxyId", "key", "connectionId", "name", "provider", "providerId", "id", "baseUrl", "apiKey", "authentication", "headers", "accessToken", "auth", "resourceName", "deploymentId", "apiVersion", "region", "project", "location":
 		case "responsesRoute":
-			if model.ProviderID != "custom" || model.Provider != "openai-responses" || string(model.ResponsesRoute) != "codex-compatible" {
+			codexCompatible := model.ProviderID == "custom" && model.Provider == "openai-responses" && string(model.ResponsesRoute) == "codex-compatible"
+			codexNative := model.ProviderID == "openai-codex" && model.Provider == "openai-responses" && string(model.ResponsesRoute) == "codex"
+			if !codexCompatible && !codexNative {
 				return false
 			}
 		case "tools", "context":
-			if model.ConnectionID == "" || !LocalProvider(model.ProviderID) && model.ProviderID != "github-copilot" {
+			if model.ConnectionID == "" || !LocalProvider(model.ProviderID) && model.ProviderID != "github-copilot" && model.ProviderID != "openai-codex" {
 				return false
 			}
 		case "copilotAuth":
@@ -234,7 +236,7 @@ func SameConnection(first, second Configured) bool {
 func Save(dir string, raw Catalog) (Catalog, error) {
 	raw.Models = slices.Clone(raw.Models)
 	raw.promoteLegacyGenerationConnections()
-	resolved, err := projectSavedCatalog(dir, raw, provider.CurrentOMPCatalog())
+	resolved, err := projectSavedCatalog(dir, raw, provider.CurrentModelCatalog())
 	if err != nil {
 		return Catalog{}, err
 	}

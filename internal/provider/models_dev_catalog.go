@@ -24,7 +24,7 @@ type modelsDevCatalog struct {
 	Schema      int                                  `json:"schema,omitempty"`
 	Revision    string                               `json:"revision"`
 	ModelCount  int                                  `json:"modelCount"`
-	Providers   map[string]map[string]OMPModel       `json:"providers"`
+	Providers   map[string]map[string]CatalogModel   `json:"providers"`
 	Types       map[string]map[string]string         `json:"types,omitempty"`
 	Specialized map[string]map[string]OutputMetadata `json:"specialized,omitempty"`
 	History     []modelsDevRevision                  `json:"history,omitempty"`
@@ -62,10 +62,10 @@ type modelsDevModel struct {
 func fetchModelsDevCatalog(ctx context.Context, client *http.Client) (*modelsDevCatalog, error) {
 	urls := []string{modelsDevCatalogURL, openCodeModelsCatalogURL, stencilCatalogURL}
 	rand.Shuffle(len(urls), func(i, j int) { urls[i], urls[j] = urls[j], urls[i] })
-	return fetchModelsDevMirrors(ctx, client, urls, CurrentOMPCatalog().data.ModelsDev, time.Now())
+	return fetchModelsDevMirrors(ctx, client, urls, CurrentModelCatalog().data.modelsDevCatalog(), time.Now())
 }
 
-// Unlike OMP's file SHA, an unversioned mirror's digest has no chronological
+// Unlike a Git blob SHA, an unversioned mirror's digest has no chronological
 // order. Reject recently replaced contents and confirm suspicious changes with
 // another publisher. Ordinary additions and small corrections need one download.
 func fetchModelsDevMirrors(ctx context.Context, client *http.Client, urls []string, current *modelsDevCatalog, now time.Time) (*modelsDevCatalog, error) {
@@ -149,6 +149,19 @@ func fetchModelsDevMirrors(ctx context.Context, client *http.Client, urls []stri
 		if modelsDevRecentlyReplaced(current, result.catalog.Revision, now) {
 			failures = append(failures, fmt.Errorf("%s: downloaded recently replaced models.dev metadata", url))
 			continue
+		}
+		// Some mirrors (e.g. Stencil) omit explicit non-chat type declarations.
+		// On a fresh install with no cached type knowledge yet, consult another
+		// publisher once so non-chat models (embeddings, decisions) stay excluded.
+		if current == nil && len(result.catalog.Types) == 0 {
+			for _, otherURL := range urls {
+				if modelsDevPublisher(url) == modelsDevPublisher(otherURL) {
+					continue
+				}
+				if other := read(otherURL); other.err == nil && len(other.catalog.Types) > 0 {
+					break
+				}
+			}
 		}
 		candidate, err := normalize(result.catalog)
 		if err != nil {
@@ -272,17 +285,14 @@ func decodeModelsDevCatalog(data []byte) (*modelsDevCatalog, error) {
 	if err := json.Unmarshal(data, &source); err != nil {
 		return nil, fmt.Errorf("decode models.dev model data: %w", err)
 	}
-	catalog := &modelsDevCatalog{Schema: modelsDevSchema, Providers: map[string]map[string]OMPModel{}, Types: map[string]map[string]string{}, Specialized: map[string]map[string]OutputMetadata{}}
+	catalog := &modelsDevCatalog{Schema: modelsDevSchema, Providers: map[string]map[string]CatalogModel{}, Types: map[string]map[string]string{}, Specialized: map[string]map[string]OutputMetadata{}}
 	for providerID, entry := range source {
 		if entry.ID != providerID {
 			return nil, errors.New("models.dev provider identity does not match its catalog entry")
 		}
 		// Keep explicit types even for excluded rows: another mirror may omit
 		// this field while still publishing the same non-conversation model.
-		if providerID == "opencode" {
-			providerID = "opencode-zen"
-		}
-		rows := map[string]OMPModel{}
+		rows := map[string]CatalogModel{}
 		for id, raw := range entry.Models {
 			if raw.ID != id {
 				return nil, errors.New("models.dev model identity does not match its catalog entry")
@@ -302,7 +312,7 @@ func decodeModelsDevCatalog(data []byte) (*modelsDevCatalog, error) {
 				continue
 			}
 			api := modelsDevModelAPI(providerID, raw.Provider.Package)
-			model := OMPModel{Name: raw.Name, API: api, Input: raw.Modalities.Input, Reasoning: raw.Reasoning,
+			model := CatalogModel{Name: raw.Name, API: api, Input: raw.Modalities.Input, Reasoning: raw.Reasoning,
 				ContextWindow: raw.Limit.Context, MaxTokens: raw.Limit.Output, SupportsTools: raw.Tools, Output: raw.Modalities.Output}
 			if model.Reasoning {
 				options, err := modelsDevReasoningOptions(raw.ReasoningOptions)
@@ -328,7 +338,7 @@ func decodeModelsDevCatalog(data []byte) (*modelsDevCatalog, error) {
 					case "google-generative-ai", "google-vertex":
 						mode = "google-level"
 					}
-					model.Thinking = &OMPThinking{Mode: mode, Efforts: efforts}
+					model.Thinking = &CatalogThinking{Mode: mode, Efforts: efforts}
 				}
 			}
 			rows[id] = model
@@ -356,10 +366,14 @@ func completeModelsDevTypes(catalog, current *modelsDevCatalog, hints []*modelsD
 	for providerID, types := range catalog.Types {
 		staged.Types[providerID] = maps.Clone(types)
 	}
+	staged.Specialized = map[string]map[string]OutputMetadata{}
+	for providerID, rows := range catalog.Specialized {
+		staged.Specialized[providerID] = maps.Clone(rows)
+	}
 	staged.ModelCount = 0
 	for providerID, models := range catalog.Providers {
 		rows := maps.Clone(models)
-		for id := range rows {
+		for id, model := range rows {
 			kind := catalog.Types[providerID][id]
 			if kind == "" {
 				for _, hint := range hints {
@@ -382,6 +396,12 @@ func completeModelsDevTypes(catalog, current *modelsDevCatalog, hints []*modelsD
 			}
 			if kind != "" && kind != "chat" {
 				delete(rows, id)
+				if _, exists := staged.Specialized[providerID][id]; !exists {
+					if staged.Specialized[providerID] == nil {
+						staged.Specialized[providerID] = map[string]OutputMetadata{}
+					}
+					staged.Specialized[providerID][id] = OutputMetadata{ID: id, Name: model.Name, Kind: kind, Input: model.Input, Output: model.Output}
+				}
 			}
 		}
 		if len(rows) == 0 {
@@ -400,8 +420,8 @@ func completeModelsDevTypes(catalog, current *modelsDevCatalog, hints []*modelsD
 }
 
 // models.dev supplies metadata, never endpoints, credentials or new transports.
-// Existing OMP rows keep their API; new rows use Vista's provider adapter and
-// the published API package discriminator for multi-API services such as Zen.
+// Vista uses its provider adapter and the published API package discriminator
+// for multi-API services such as Zen and Bedrock Mantle.
 func modelsDevModelAPI(providerID, pkg string) string {
 	if pkg == "" {
 		if provider, err := LookupCatalogProvider(providerID); err == nil {
@@ -422,46 +442,4 @@ func modelsDevModelAPI(providerID, pkg string) string {
 	default:
 		return "openai-completions"
 	}
-}
-
-func mergeModelsDevCatalog(omp, modelsDev map[string]map[string]OMPModel) map[string]map[string]OMPModel {
-	merged := make(map[string]map[string]OMPModel, len(omp))
-	for providerID, models := range omp {
-		rows := maps.Clone(models)
-		for id, model := range rows {
-			// OMP-only models retain descriptive metadata, not request controls.
-			model.ReasoningOptions = nil
-			rows[id] = model
-		}
-		merged[providerID] = rows
-	}
-	base := &OMPCatalogSnapshot{models: omp}
-	for providerID, models := range modelsDev {
-		rows := merged[providerID]
-		if rows == nil {
-			rows = map[string]OMPModel{}
-		}
-		for id, model := range models {
-			// Older installed snapshots only retained explicit effort entries in
-			// models.dev's Thinking field. Recover those without consulting OMP.
-			if len(model.ReasoningOptions) == 0 && model.Thinking != nil {
-				model.ReasoningOptions = []ReasoningOption{{Type: "effort", Values: slices.Clone(model.Thinking.Efforts)}}
-			}
-			if original, ok := base.model(providerID, id); ok {
-				model.API = original.API
-				if model.ContextWindow == 0 {
-					model.ContextWindow = original.ContextWindow
-				}
-				if model.MaxTokens == 0 {
-					model.MaxTokens = original.MaxTokens
-				}
-				if model.SupportsTools == nil {
-					model.SupportsTools = original.SupportsTools
-				}
-			}
-			rows[id] = model
-		}
-		merged[providerID] = rows
-	}
-	return merged
 }

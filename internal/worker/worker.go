@@ -404,12 +404,12 @@ func runIO(parent context.Context, configDir string, commands io.Reader, results
 				catalogDir := configDir
 				// A workspace without its own download uses the device catalog.
 				if configDir != deviceDir {
-					if _, err := os.Stat(provider.OMPCatalogPath(configDir)); errors.Is(err, os.ErrNotExist) {
+					if !provider.HasModelCatalogFile(configDir) {
 						catalogDir = deviceDir
 					}
 				}
-				if err := provider.LoadOMPCatalog(catalogDir); err != nil {
-					log.Printf("Worker retaining current OMP catalog: %v", err)
+				if err := provider.LoadModelCatalog(catalogDir); err != nil {
+					log.Printf("Worker retaining current model catalog: %v", err)
 				}
 			}
 			var fullTurn int32

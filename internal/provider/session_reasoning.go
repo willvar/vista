@@ -30,7 +30,8 @@ func ApplyReasoningEffort(model *modelcfg.Model, effort string) error {
 	if effort == "default" {
 		return nil
 	}
-	if (effort == "off" || effort == "on") && !slices.Contains(controlsFor(*model).efforts, effort) {
+	controls := controlsFor(*model)
+	if (effort == "off" || effort == "on") && ((controls.toggle && supportsToggleControl(*model, controls)) || !slices.Contains(controls.efforts, effort)) {
 		applyToggleControl(model, effort == "on")
 		return nil
 	}
@@ -59,17 +60,29 @@ func SessionReasoningOptions(model modelcfg.Model) []string {
 	}
 	controls := controlsFor(model)
 	var choices []string
-	if controls.toggle && supportsToggleControl(model, controls) {
+	hasToggle := controls.toggle && supportsToggleControl(model, controls)
+	if hasToggle {
 		choices = append(choices, "off", "on")
 	}
 	if controls.budget != nil && supportsBudgetControl(model) {
-		choices = append(choices, budgetChoices(model, *controls.budget)...)
+		for _, choice := range budgetChoices(model, *controls.budget) {
+			if hasToggle && choice == "budget:0" {
+				continue
+			}
+			choices = append(choices, choice)
+		}
+	}
+	efforts := controls.efforts
+	if hasToggle {
+		efforts = slices.DeleteFunc(slices.Clone(efforts), func(effort string) bool {
+			return effort == "off" || effort == "none"
+		})
 	}
 	switch model.Provider {
 	case "anthropic", "vertex-anthropic":
-		return append(choices, slices.DeleteFunc(controls.efforts, func(effort string) bool { return effort == "off" })...)
+		return append(choices, slices.DeleteFunc(slices.Clone(efforts), func(effort string) bool { return effort == "off" })...)
 	case "gemini", "vertex-gemini":
-		for _, effort := range controls.efforts {
+		for _, effort := range efforts {
 			if slices.Contains([]string{"minimal", "low", "medium", "high", "xhigh", "default"}, effort) {
 				choices = append(choices, effort)
 			}
@@ -87,11 +100,11 @@ func SessionReasoningOptions(model modelcfg.Model) []string {
 				return choices
 			}
 		}
-		return append(choices, controls.efforts...)
+		return append(choices, efforts...)
 	case "vercel-gateway":
 		switch vercelGatewayCreator(model.ID) {
 		case "anthropic":
-			return append(choices, slices.DeleteFunc(controls.efforts, func(effort string) bool { return effort == "off" })...)
+			return append(choices, slices.DeleteFunc(slices.Clone(efforts), func(effort string) bool { return effort == "off" })...)
 		case "google":
 			if !vercelGatewayGeminiModel(model.ID) {
 				return nil
@@ -99,19 +112,19 @@ func SessionReasoningOptions(model modelcfg.Model) []string {
 			if controls.budget != nil {
 				return choices
 			}
-			for _, effort := range controls.efforts {
+			for _, effort := range efforts {
 				if slices.Contains([]string{"minimal", "low", "medium", "high", "xhigh", "default"}, effort) {
 					choices = append(choices, effort)
 				}
 			}
 			return choices
 		case "openai", "alibaba", "xai", "spacexai", "mistral", "amazon":
-			return append(choices, controls.efforts...)
+			return append(choices, efforts...)
 		default:
 			return nil
 		}
 	}
-	return append(choices, controls.efforts...)
+	return append(choices, efforts...)
 }
 
 func applyResponsesReasoning(model *modelcfg.Model, effort string) {

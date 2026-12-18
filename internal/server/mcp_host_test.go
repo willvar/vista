@@ -20,7 +20,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	if err := testcatalog.LoadBaseline(provider.LoadOMPCatalog); err != nil {
+	if err := testcatalog.LoadBaseline(provider.LoadModelCatalog); err != nil {
 		panic(err)
 	}
 	os.Exit(m.Run())

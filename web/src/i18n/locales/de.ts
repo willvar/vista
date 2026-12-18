@@ -705,7 +705,7 @@ export default {
   "modelCatalog": "Modellkatalog",
   "modelCatalogCount": "{count} Modelle",
   "modelCatalogMetadataCount": "Modell-Metadateneinträge: {count}",
-  "modelCatalogHint": "Aktualisiert OMP und models.dev für Modellnamen, Fähigkeiten und Denkstufen. Neue Läufe nutzen das Update ohne Neustart.",
+  "modelCatalogHint": "Aktualisiert models.dev für Modellnamen, Fähigkeiten und Denkstufen. Neue Läufe nutzen das Update ohne Neustart.",
   "modelCatalogEmpty": "Noch kein Modellkatalog heruntergeladen",
   "modelCatalogUpdatedAt": "Aktualisiert {time}",
   "modelCatalogCheckedAt": "Zuletzt geprüft {time}",

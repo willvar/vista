@@ -18,9 +18,9 @@ func TestZAICodingPlanRouteSelectionAndToolContinuation(t *testing.T) {
 	for _, check := range []struct {
 		providerID, modelID, route, protocol, base, path, options string
 	}{
-		{"zai-coding-plan", "glm-5.2", "chat", "openai-chat", "https://api.z.ai/api/coding/paas/v4", "/api/coding/paas/v4/chat/completions", `,"thinking":{"type":"enabled","clear_thinking":false},"reasoningEffort":"high"`},
-		{"zai-coding-plan", "glm-5.2", "messages", "anthropic", "https://api.z.ai/api/anthropic/v1", "/api/anthropic/v1/messages", `,"thinking":{"type":"adaptive"},"effort":"high"`},
-		{"zai-coding-plan", "glm-5.2", "responses", "openai-responses", "https://api.z.ai/api/v1", "/api/v1/responses", `,"reasoningEffort":"medium"`},
+		{"zai-coding-plan", "glm-5.3", "chat", "openai-chat", "https://api.z.ai/api/coding/paas/v4", "/api/coding/paas/v4/chat/completions", `,"thinking":{"type":"enabled","clear_thinking":false},"reasoningEffort":"high"`},
+		{"zai-coding-plan", "glm-5.3", "messages", "anthropic", "https://api.z.ai/api/anthropic/v1", "/api/anthropic/v1/messages", `,"thinking":{"type":"adaptive"},"effort":"high"`},
+		{"zai-coding-plan", "glm-5.3", "responses", "openai-responses", "https://api.z.ai/api/v1", "/api/v1/responses", `,"reasoningEffort":"medium"`},
 		{"zhipuai-coding-plan", "glm-5.3", "messages", "anthropic", "https://api.z.ai/api/anthropic/v1", "/api/anthropic/v1/messages", `,"thinking":{"type":"adaptive"},"effort":"high"`},
 		{"zhipuai-coding-plan", "glm-5.3", "responses", "openai-responses", "https://api.z.ai/api/v1", "/api/v1/responses", `,"reasoningEffort":"medium"`},
 	} {
@@ -156,23 +156,23 @@ func TestZAICodingPlanRejectsUnsupportedRouteSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, data := range []string{
-		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.2","route":"unknown","apiKey":"key"}]}`,
+		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.3","route":"unknown","apiKey":"key"}]}`,
 		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai","id":"glm-5","route":"messages","apiKey":"key"}]}`,
-		`{"default":"glm","models":[{"key":"glm","provider":"anthropic","id":"glm-5.2","route":"messages","apiKey":"key"}]}`,
-		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.2","route":"chat","thinking":{"type":"adaptive"},"apiKey":"key"}]}`,
-		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.2","route":"messages","thinking":{"type":"enabled","clear_thinking":false},"apiKey":"key"}]}`,
-		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.2","route":"responses","thinking":{"type":"enabled"},"apiKey":"key"}]}`,
-		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.2","route":"messages","reasoningEffort":"high","apiKey":"key"}]}`,
-		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.2","route":"chat","effort":"high","apiKey":"key"}]}`,
+		`{"default":"glm","models":[{"key":"glm","provider":"anthropic","id":"glm-5.3","route":"messages","apiKey":"key"}]}`,
+		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.3","route":"chat","thinking":{"type":"adaptive"},"apiKey":"key"}]}`,
+		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.3","route":"messages","thinking":{"type":"enabled","clear_thinking":false},"apiKey":"key"}]}`,
+		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.3","route":"responses","thinking":{"type":"enabled"},"apiKey":"key"}]}`,
+		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.3","route":"messages","reasoningEffort":"high","apiKey":"key"}]}`,
+		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.3","route":"chat","effort":"high","apiKey":"key"}]}`,
 		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zhipuai-coding-plan","id":"glm-5.3","route":"responses","effort":"high","apiKey":"key"}]}`,
-		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.2","route":"messages","effort":"invalid","apiKey":"key"}]}`,
-		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.2","route":"responses","reasoningEffort":"wrong","apiKey":"key"}]}`,
-		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.2","route":"messages","toolStream":true,"apiKey":"key"}]}`,
-		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.2","route":"responses","doSample":false,"apiKey":"key"}]}`,
+		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.3","route":"messages","effort":"invalid","apiKey":"key"}]}`,
+		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.3","route":"responses","reasoningEffort":"wrong","apiKey":"key"}]}`,
+		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.3","route":"messages","toolStream":true,"apiKey":"key"}]}`,
+		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai-coding-plan","id":"glm-5.3","route":"responses","doSample":false,"apiKey":"key"}]}`,
 		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai","id":"glm-5","responseFormat":{"type":"xml"},"apiKey":"key"}]}`,
 		`{"default":"glm","models":[{"key":"glm","provider":"catalog","providerId":"zai","id":"glm-5","requestID":" leading","apiKey":"key"}]}`,
 		`{"default":"glm","models":[{"key":"glm","provider":"openai-chat","providerId":"zai","id":"glm-5","toolStream":true,"apiKey":"key"}]}`,
-		`{"default":"glm","models":[{"key":"glm","provider":"anthropic","providerId":"zai-coding-plan","id":"glm-5.2","thinking":{"type":"enabled"},"apiKey":"key"}]}`,
+		`{"default":"glm","models":[{"key":"glm","provider":"anthropic","providerId":"zai-coding-plan","id":"glm-5.3","thinking":{"type":"enabled"},"apiKey":"key"}]}`,
 	} {
 		if err := configstore.Write(root, configstore.Models, []byte(data)); err != nil {
 			t.Fatal(err)
@@ -186,7 +186,7 @@ func TestZAICodingPlanRejectsUnsupportedRouteSelection(t *testing.T) {
 func TestZAIChatOptionsAcrossCatalogProviderIDs(t *testing.T) {
 	for _, check := range []struct{ providerID, modelID string }{
 		{"zai", "glm-5"},
-		{"zai-coding-plan", "glm-5.2"},
+		{"zai-coding-plan", "glm-5.3"},
 		{"zhipuai-coding-plan", "glm-5.3"},
 	} {
 		t.Run(check.providerID, func(t *testing.T) {

@@ -702,7 +702,7 @@ export default {
   "modelCatalog": "Model catalog",
   "modelCatalogCount": "{count} models",
   "modelCatalogMetadataCount": "{count} model metadata entry | {count} model metadata entries",
-  "modelCatalogHint": "Update OMP and models.dev together for model names, capabilities and reasoning options. New runs use the update without restarting Vista.",
+  "modelCatalogHint": "Updates models.dev for model names, capabilities and reasoning options. New runs use the update without restarting Vista.",
   "modelCatalogEmpty": "No model catalog downloaded yet",
   "modelCatalogUpdatedAt": "Updated {time}",
   "modelCatalogCheckedAt": "Last checked {time}",

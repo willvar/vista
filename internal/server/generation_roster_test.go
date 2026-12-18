@@ -74,9 +74,9 @@ func TestGenerationPendingKeepsAvailableSavedModel(t *testing.T) {
 }
 
 func TestGenerationRosterReportsPendingSavedPurposeWithoutClearing(t *testing.T) {
-	original := provider.CurrentOMPCatalog()
+	original := provider.CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	if err := provider.LoadOMPCatalog(t.TempDir()); err != nil {
+	if err := provider.LoadModelCatalog(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	app := directoryTestApp(t)

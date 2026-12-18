@@ -85,8 +85,10 @@ def main():
         profile_files = []
         selected, credentials = selected_profile(args.profile, args.model, args.model_key, source_paths=profile_files)
         profile_files.extend(path for path, _ in credentials)
-        if (args.profile / "omp-models.json").is_file():
-            profile_files.append(args.profile / "omp-models.json")
+        for name in ("model-catalog.json", "omp-models.json"):
+            if (args.profile / name).is_file():
+                profile_files.append(args.profile / name)
+                break
         profile_hashes = {str(path): digest(path) for path in profile_files}
         tasks = list(dict.fromkeys(args.task or MANIFEST["tasks"]))
         entries = schedule(list(candidates), tasks, args.rounds)

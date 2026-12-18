@@ -17,26 +17,18 @@ import (
 
 func useExplicitReasoningCatalog(t *testing.T) {
 	t.Helper()
-	original := CurrentOMPCatalog()
+	original := CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	testcatalog.Install(t, LoadOMPCatalog)
+	testcatalog.Install(t, LoadModelCatalog)
 }
 
-func TestExplicitReasoningControlsReachWireWithoutOMPFallback(t *testing.T) {
+func TestExplicitReasoningControlsReachWire(t *testing.T) {
 	useExplicitReasoningCatalog(t)
-	beam := modelcfg.Model{Provider: "openai-chat", ProviderID: "opencode-go", ID: "beam-free"}
-	if got := SessionReasoningOptions(beam); !slices.Equal(got, []string{"low", "medium", "high", "xhigh", "max"}) {
-		t.Fatalf("Beam controls: %v", got)
-	}
-	if err := ApplyReasoningEffort(&beam, "minimal"); err == nil {
-		t.Fatal("OMP's inferred minimal effort was accepted")
-	}
 	cases := []struct {
 		provider, protocol, id, choice string
 		want                           string
 		absent                         []string
 	}{
-		{"opencode-go", "openai-chat", "beam-free", "max", `{"reasoning_effort":"max"}`, []string{"thinking_budget", "enable_thinking"}},
 		{"anthropic", "anthropic", "claude-haiku-4-5", "budget:8192", `{"thinking":{"type":"enabled","budget_tokens":8192}}`, []string{"reasoning_effort", "output_config"}},
 		{"google", "gemini", "gemini-2.5-flash", "budget:24576", `{"generationConfig":{"thinkingConfig":{"thinkingBudget":24576}}}`, []string{"reasoning_effort"}},
 		{"google", "gemini", "gemini-2.5-flash", "off", `{"generationConfig":{"thinkingConfig":{"thinkingBudget":0}}}`, []string{"reasoning_effort"}},
@@ -117,11 +109,11 @@ func TestModelsDevReasoningDecodePreservesControlsAndExplicitDefaults(t *testing
 	// A null entry is the source's explicit provider-default option.
 	source = strings.Replace(source, `"values":["none","","low","max","persistent"]`, `"values":["none",null,"low","max","persistent"]`, 1)
 	catalog := testModelsDevCatalog(t, source)
-	row := catalog.Providers["opencode-zen"]["deepseek-v4.1-flash-free"]
+	row := catalog.Providers["opencode"]["deepseek-v4.1-flash-free"]
 	if len(row.ReasoningOptions) != 3 || !slices.Equal(row.ReasoningOptions[0].Values, []string{"none", "default", "low", "max"}) || *row.ReasoningOptions[2].Min != 0 || *row.ReasoningOptions[2].Max != 24576 {
 		t.Fatalf("lost published controls: %+v", row.ReasoningOptions)
 	}
-	row = catalog.Providers["opencode-zen"]["big-pickle"]
+	row = catalog.Providers["opencode"]["big-pickle"]
 	if !row.Reasoning || row.Thinking != nil || len(row.ReasoningOptions) != 1 || row.ReasoningOptions[0].Type != "toggle" {
 		t.Fatalf("unsupported efforts suppressed the model or its other controls: %+v", row)
 	}
@@ -140,7 +132,7 @@ func TestLegacyModelsDevCacheRefreshesControlsDespiteSavedETag(t *testing.T) {
 	current := testModelsDevCatalog(t, modelsDevTestSource)
 	current.Schema = 0
 	current.ETags = map[string]string{modelsDevCatalogURL: `"old-shape"`}
-	client := &http.Client{Transport: ompTestTransport(func(r *http.Request) (*http.Response, error) {
+	client := &http.Client{Transport: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
 		if r.Header.Get("If-None-Match") != "" {
 			t.Error("legacy cache reused an ETag for incompletely parsed metadata")
 		}
@@ -154,35 +146,34 @@ func TestLegacyModelsDevCacheRefreshesControlsDespiteSavedETag(t *testing.T) {
 
 func TestReasoningControlsSurviveSaveAndReload(t *testing.T) {
 	useExplicitReasoningCatalog(t)
-	before, _ := OMPModelMetadata("google", "gemini-2.5-flash")
+	before, _ := CatalogModelMetadata("google", "gemini-2.5-flash")
 	dir := t.TempDir()
-	if err := CurrentOMPCatalog().Save(dir); err != nil {
+	if err := CurrentModelCatalog().Save(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := LoadOMPCatalog(t.TempDir()); err != nil {
+	if err := LoadModelCatalog(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	if err := LoadOMPCatalog(dir); err != nil {
+	if err := LoadModelCatalog(dir); err != nil {
 		t.Fatal(err)
 	}
-	after, _ := OMPModelMetadata("google", "gemini-2.5-flash")
+	after, _ := CatalogModelMetadata("google", "gemini-2.5-flash")
 	if !reflect.DeepEqual(before.ReasoningOptions, after.ReasoningOptions) || *after.ReasoningOptions[1].Min != 0 || *after.ReasoningOptions[1].Max != 24576 {
 		t.Fatalf("lost persisted controls: %+v", after.ReasoningOptions)
 	}
 	*after.ReasoningOptions[1].Max = 1
-	fresh, _ := OMPModelMetadata("google", "gemini-2.5-flash")
+	fresh, _ := CatalogModelMetadata("google", "gemini-2.5-flash")
 	if *fresh.ReasoningOptions[1].Max != 24576 {
 		t.Fatal("returned reasoning bounds mutated the installed snapshot")
 	}
 }
 
 func TestDefaultReasoningClearsPreviousRequestControls(t *testing.T) {
-	original := CurrentOMPCatalog()
+	original := CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	file := original.data
-	file.ModelsDev = testModelsDevCatalog(t, strings.Replace(modelsDevTestSource, `"low","high","max"`, `"max","low",null,"none"`, 1))
-	data, _ := json.Marshal(file)
-	catalog, err := decodeOMPCatalog(data)
+	dev := testModelsDevCatalog(t, strings.Replace(modelsDevTestSource, `"low","high","max"`, `"max","low",null,"none"`, 1))
+	data, _ := json.Marshal(modelCatalogFileFromModelsDev(dev, "", nil, ""))
+	catalog, err := decodeModelCatalog(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,67 +197,97 @@ func TestDefaultReasoningClearsPreviousRequestControls(t *testing.T) {
 	}
 }
 
-func TestOMPAliasesAreFilteredWithoutOfferingUnverifiedLevels(t *testing.T) {
-	source := `{
- "version":1,
- "keys":["api","contextWindow","maxTokens","name","provider","reasoning","input","reasoningOptions","type","values","thinking","efforts","mode","effortMap","medium","high"],
- "booleanShapes":[[5],[]],
- "nodes":[
-  [0,[0,"openai-completions",1,10000,2,4000,3,"Legacy",4,"fixture"],0,[1]],
-  [1,["text"]],
-  [1,["max"]],
-  [0,[8,"effort",9,[2]],1,[]],
-  [1,[[3]]],
-  [1,["minimal","low","high"]],
-  [0,[11,[5],12,"effort",13,[8]],1,[]],
-  [0,[6,[1],7,[4],10,[6]],1,[]],
-  [0,[14,"high",15,"high"],1,[]]
- ],
- "compat":[],
- "providers":[["fixture",[0],[["legacy",[7]]]]]
-}`
-	catalog, err := decodeOMPSourceCatalog([]byte(source), "fixture")
+func TestSection4DeduplicatesRedundantDisableControls(t *testing.T) {
+	original := CurrentModelCatalog()
+	t.Cleanup(original.Activate)
+	dev := testModelsDevCatalog(t, `{
+		"google":{"id":"google","models":{
+			"gemini-2.5-flash":{"id":"gemini-2.5-flash","name":"Gemini 2.5 Flash","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"limit":{"context":1048576,"output":65536},"reasoning_options":[{"type":"toggle"},{"type":"budget_tokens","min":0,"max":24576}]},
+			"gemini-budget-only":{"id":"gemini-budget-only","name":"Budget Only","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"limit":{"context":1048576,"output":65536},"reasoning_options":[{"type":"budget_tokens","min":0,"max":24576}]}
+		}},
+		"alibaba":{"id":"alibaba","models":{
+			"qwen3.8-max":{"id":"qwen3.8-max","name":"Qwen 3.8 Max","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"limit":{"context":256000,"output":65536},"reasoning_options":[{"type":"toggle"},{"type":"budget_tokens","min":0,"max":262144},{"type":"effort","values":["none","off","low","high"]}]}
+		}},
+		"openrouter":{"id":"openrouter","models":{
+			"test/toggle-and-none":{"id":"test/toggle-and-none","name":"Toggle And None","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"reasoning_options":[{"type":"toggle"},{"type":"effort","values":["none","off","low","high"]}]}
+		}},
+		"merge-gateway":{"id":"merge-gateway","models":{
+			"test/no-toggle-transport":{"id":"test/no-toggle-transport","name":"No Toggle Transport","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"reasoning_options":[{"type":"toggle"},{"type":"effort","values":["none","low","high"]}]}
+		}}
+	}`)
+	data, _ := json.Marshal(modelCatalogFileFromModelsDev(dev, "", nil, ""))
+	catalog, err := decodeModelCatalog(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	metadata, ok := catalog.model("fixture", "legacy")
-	if !ok || metadata.ContextWindow != 10000 || metadata.Thinking == nil || len(metadata.ReasoningOptions) != 0 {
-		t.Fatalf("OMP source lost its policy or supplied models.dev-only controls: %+v", metadata)
-	}
-	original := CurrentOMPCatalog()
-	t.Cleanup(original.Activate)
 	catalog.Activate()
-	model := modelcfg.Model{Provider: "openai-chat", ProviderID: "fixture", ID: "legacy"}
-	if _, ok := metadata.Thinking.EffortMap["medium"]; ok || metadata.Thinking.EffortMap["high"] != "high" {
-		t.Fatalf("invalid alias projection: %v", metadata.Thinking.EffortMap)
+
+	// Gemini 2.5 Flash: toggle emits "off"/"on", so redundant "budget:0" is omitted.
+	gem := modelcfg.Model{Provider: "gemini", ProviderID: "google", ID: "gemini-2.5-flash", OutputLimit: 65536}
+	gemOpts := SessionReasoningOptions(gem)
+	if slices.Contains(gemOpts, "budget:0") || !slices.Contains(gemOpts, "off") || !slices.Contains(gemOpts, "budget:1024") {
+		t.Fatalf("gemini-2.5-flash retained duplicate budget:0 or lost controls: %v", gemOpts)
 	}
-	if got := SessionReasoningOptions(model); len(got) != 0 {
-		t.Fatalf("OMP-only row offered unverified controls: %v", got)
+	if err := ApplyReasoningEffort(&gem, "off"); err != nil || gem.ThinkingBudget == nil || *gem.ThinkingBudget != 0 {
+		t.Fatalf("gemini-2.5-flash off did not set thinkingBudget=0: %+v err=%v", gem, err)
 	}
-	if err := ApplyReasoningEffort(&model, "high"); err == nil {
-		t.Fatal("accepted a level sourced only from OMP")
+
+	// Without toggle, budget:0 remains available as the only disable path.
+	gemBudgetOnly := modelcfg.Model{Provider: "gemini", ProviderID: "google", ID: "gemini-budget-only", OutputLimit: 65536}
+	if opts := SessionReasoningOptions(gemBudgetOnly); !slices.Contains(opts, "budget:0") {
+		t.Fatalf("budget-only model lost budget:0: %v", opts)
+	}
+
+	// Alibaba with toggle + budget(min:0) + effort(none,off,low,high):
+	// single "off", no "budget:0", no "none", no duplicate "off"; "off" sets enable_thinking=false.
+	ali := modelcfg.Model{Provider: "openai-chat", ProviderID: "alibaba", ID: "qwen3.8-max", OutputLimit: 65536}
+	aliOpts := SessionReasoningOptions(ali)
+	if slices.Contains(aliOpts, "budget:0") || slices.Contains(aliOpts, "none") {
+		t.Fatalf("alibaba retained redundant disable choices: %v", aliOpts)
+	}
+	offCount := 0
+	for _, opt := range aliOpts {
+		if opt == "off" {
+			offCount++
+		}
+	}
+	if offCount != 1 {
+		t.Fatalf("expected exactly one off choice on alibaba, got %v", aliOpts)
+	}
+	if err := ApplyReasoningEffort(&ali, "off"); err != nil || ali.EnableThinking == nil || *ali.EnableThinking {
+		t.Fatalf("alibaba off did not apply toggle disable: %+v err=%v", ali, err)
+	}
+
+	// OpenRouter with toggle + effort(none,off,low,high): single "off" routes through toggle.
+	or := modelcfg.Model{Provider: "openai-chat", ProviderID: "openrouter", ID: "test/toggle-and-none"}
+	orOpts := SessionReasoningOptions(or)
+	if !slices.Equal(orOpts, []string{"off", "on", "low", "high"}) {
+		t.Fatalf("openrouter toggle+effort choices = %v, want [off on low high]", orOpts)
+	}
+	if err := ApplyReasoningEffort(&or, "off"); err != nil || or.OpenRouter == nil || or.OpenRouter.Reasoning == nil || or.OpenRouter.Reasoning.Enabled == nil || *or.OpenRouter.Reasoning.Enabled {
+		t.Fatalf("openrouter off did not apply toggle disable: %+v err=%v", or, err)
+	}
+
+	// Provider without toggle transport keeps effort "none".
+	mg := modelcfg.Model{Provider: "openai-chat", ProviderID: "merge-gateway", ID: "test/no-toggle-transport"}
+	if opts := SessionReasoningOptions(mg); !slices.Equal(opts, []string{"none", "low", "high"}) {
+		t.Fatalf("non-toggle transport dropped effort none: %v", opts)
 	}
 }
 
-func TestModelsDevReplacesReasoningPolicyByModel(t *testing.T) {
-	original := CurrentOMPCatalog()
+func TestModelsDevControlsApplyByModel(t *testing.T) {
+	original := CurrentModelCatalog()
 	t.Cleanup(original.Activate)
-	rows := map[string]OMPModel{}
-	for _, id := range []string{"native", "empty", "disabled", "omp-only"} {
-		rows[id] = OMPModel{Name: id, API: "openai-completions", Reasoning: true, Input: []string{"text"},
-			Thinking: &OMPThinking{Mode: "effort", Efforts: []string{"minimal", "low", "high"}, EffortMap: map[string]string{"high": "max"}}}
-	}
-	file := ompCatalogFile{Source: "oh-my-pi", Revision: "fixture", ModelCount: len(rows), Providers: map[string]map[string]OMPModel{"fixture": rows}}
-	file.ModelsDev = testModelsDevCatalog(t, `{"fixture":{"id":"fixture","models":{
+	dev := testModelsDevCatalog(t, `{"fixture":{"id":"fixture","models":{
 		"native":{"id":"native","name":"Native","reasoning":true,"modalities":{"input":["text"],"output":["text"]},"reasoning_options":[{"type":"effort","values":["low","high"]}]},
 		"empty":{"id":"empty","name":"Empty","reasoning":true,"modalities":{"input":["text"],"output":["text"]}},
 		"disabled":{"id":"disabled","name":"Disabled","reasoning":false,"modalities":{"input":["text"],"output":["text"]}}
 	}}}`)
-	data, err := json.Marshal(file)
+	data, err := json.Marshal(modelCatalogFileFromModelsDev(dev, "", nil, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := decodeOMPCatalog(data)
+	catalog, err := decodeModelCatalog(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +302,6 @@ func TestModelsDevReplacesReasoningPolicyByModel(t *testing.T) {
 			{"native", []string{"low", "high"}, "high"},
 			{"empty", nil, ""},
 			{"disabled", nil, ""},
-			{"omp-only", nil, ""},
 			{"native-free", nil, ""},
 		} {
 			for _, providerID := range []string{"fixture", "custom", ""} {
@@ -304,13 +324,13 @@ func TestModelsDevReplacesReasoningPolicyByModel(t *testing.T) {
 			}
 		}
 	}
-	t.Run("merged", check)
+	t.Run("active", check)
 	dir := t.TempDir()
 	if err := catalog.Save(dir); err != nil {
 		t.Fatal(err)
 	}
 	original.Activate()
-	if err := LoadOMPCatalog(dir); err != nil {
+	if err := LoadModelCatalog(dir); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("reloaded", check)
@@ -359,29 +379,29 @@ func TestDiscoveredReasoningLevelsReachProviderLiterally(t *testing.T) {
 func TestModelsDevParserUpgradeDoesNotRequireMassChangeConfirmation(t *testing.T) {
 	current := testModelsDevCatalog(t, modelsDevTestSource)
 	current.Schema = 0
-	base := current.Providers["opencode-zen"]["gpt-6.1-sol"]
-	current.Providers = map[string]map[string]OMPModel{"opencode-zen": {}}
-	candidate := &modelsDevCatalog{Schema: modelsDevSchema, Providers: map[string]map[string]OMPModel{"opencode-zen": {}}}
+	base := current.Providers["opencode"]["gpt-6.1-sol"]
+	current.Providers = map[string]map[string]CatalogModel{"opencode": {}}
+	candidate := &modelsDevCatalog{Schema: modelsDevSchema, Providers: map[string]map[string]CatalogModel{"opencode": {}}}
 	for i := range 12 {
 		id := string(rune('a' + i))
 		row := base
 		row.ReasoningOptions = nil
-		current.Providers["opencode-zen"][id] = row
-		candidate.Providers["opencode-zen"][id] = base
+		current.Providers["opencode"][id] = row
+		candidate.Providers["opencode"][id] = base
 	}
 	current.ModelCount, candidate.ModelCount = 12, 12
 	if changes := modelsDevChangesToConfirm(current, candidate); len(changes) != 0 {
 		t.Fatalf("parser upgrade counted new fields as upstream mass edits: %v", changes)
 	}
 	current.Schema = modelsDevSchema
-	for id, row := range candidate.Providers["opencode-zen"] {
-		current.Providers["opencode-zen"][id] = row
+	for id, row := range candidate.Providers["opencode"] {
+		current.Providers["opencode"][id] = row
 	}
 	row := base
 	row.ReasoningOptions = []ReasoningOption{{Type: "toggle"}, {Type: "budget_tokens", Min: new(128), Max: new(24576)}}
-	current.Providers["opencode-zen"]["b"] = row
+	current.Providers["opencode"]["b"] = row
 	row.ReasoningOptions = []ReasoningOption{{Type: "budget_tokens", Min: new(128), Max: new(8192)}}
-	candidate.Providers["opencode-zen"]["b"] = row
+	candidate.Providers["opencode"]["b"] = row
 	if changes := modelsDevChangesToConfirm(current, candidate); len(changes) != 1 || changes[0].ModelID != "b" || changes[0].Field != "reasoningOptions" {
 		t.Fatalf("budget/toggle loss escaped confirmation: %v", changes)
 	}

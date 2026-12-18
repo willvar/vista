@@ -17,7 +17,7 @@ import SkillsSettings from '../SkillsSettings.vue'
 import ResourceStorageSettings from '../ResourceStorageSettings.vue'
 import ProviderLogin from '../ProviderLogin.vue'
 import ConfigurationImport from '../ConfigurationImport.vue'
-import OMPCatalogSettings from '../OMPCatalogSettings.vue'
+import ModelCatalogSettings from '../ModelCatalogSettings.vue'
 import AboutAdvancedSettings from '../AboutAdvancedSettings.vue'
 import EnvironmentCheckSettings from '../EnvironmentCheckSettings.vue'
 import ResetVistaSettings from '../ResetVistaSettings.vue'
@@ -541,7 +541,7 @@ watch([() => route.name, () => route.query.session], () => {
             <h3>Vista<small v-if="serverStatus?.version" class="about-version">{{ serverStatus.version }}</small></h3>
             <p class="about-tagline">{{ t('vistaTagline') }}</p>
           </div>
-          <OMPCatalogSettings ref="sectionActions" :client="workspace.client" />
+          <ModelCatalogSettings ref="sectionActions" :client="workspace.client" />
           <ResetVistaSettings v-if="debugMode" @modal-open="resetModalOpen = $event" />
           <RestartVistaSettings v-if="(!fixedListener && !canRestartFromTray) || restartModalOpen" @modal-open="restartModalOpen = $event" />
           <dl class="about-build-info">

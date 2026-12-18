@@ -394,31 +394,32 @@ func TestOpenAIResponsesRequestsEncryptedReasoningOnInheritedRoutes(t *testing.T
 func TestOpenAIResponsesReasoningDefaultsAndOverrides(t *testing.T) {
 	for _, check := range []struct {
 		name, providerID, id, effort, summary, wantEffort, wantSummary string
+		discovered                                                     *modelcfg.ReasoningCapabilities
 	}{
-		{"OpenAI GPT-5", "openai", "gpt-5", "", "", "", "auto"},
-		{"OpenAI GPT-5.1", "openai", "gpt-5.1", "", "", "", "auto"},
-		{"OpenAI GPT-5.4", "openai", "gpt-5.4", "", "", "", "auto"},
-		{"Azure GPT-5", "azure", "gpt-5.4", "", "", "", "auto"},
-		{"Codex unlisted GPT-5", "openai-codex", "gpt-5.4", "", "", "", ""},
-		{"custom GPT-5", "custom", "gpt-5.4", "", "", "", "auto"},
-		{"GPT-5 Chat", "openai", "gpt-5-chat-latest", "", "", "", ""},
-		{"GPT-5 Pro", "openai", "gpt-5-pro", "", "", "", "auto"},
-		{"explicit overrides", "openai", "gpt-5.4", "high", "concise", "high", "concise"},
-		{"OpenAI Sol", "openai", "gpt-6.1-sol", "max", "", "max", "auto"},
-		{"Codex Sol", "openai-codex", "gpt-6.1-sol", "max", "", "max", "auto"},
-		{"Codex Sol default effort", "openai-codex", "gpt-6.1-sol", "", "", "", "auto"},
-		{"custom Sol", "custom", "gpt-6.1-sol", "max", "", "max", "auto"},
-		{"OpenCode Sol", "opencode", "gpt-6.1-sol", "max", "", "max", "auto"},
-		{"OpenCode default effort", "opencode", "gpt-6.1-sol", "", "", "", "auto"},
-		{"OpenCode Go reasoning", "opencode-go", "gpt-5.6-luna", "high", "", "high", "auto"},
-		{"unlisted service explicit reasoning", "private-gateway", "private-model", "high", "", "high", "auto"},
-		{"Sol default effort", "custom", "gpt-6.1-sol", "", "", "", "auto"},
-		{"unlisted reasoning model", "custom", "private-reasoning-model", "high", "", "high", "auto"},
-		{"unlisted default model", "custom", "private-model", "", "", "", ""},
-		{"unlisted GPT-5 name", "custom", "private-gpt-5-compatible", "", "", "", ""},
-		{"nonreasoning model", "openai", "gpt-4.1-mini", "", "", "", ""},
-		{"disabled effort", "custom", "gpt-6.1-sol", "none", "", "none", ""},
-		{"Sol summary override", "custom", "gpt-6.1-sol", "max", "detailed", "max", "detailed"},
+		{"OpenAI GPT-5.2", "openai", "gpt-5.2", "", "", "", "auto", nil},
+		{"OpenAI GPT-5.1", "openai", "gpt-5.1", "", "", "", "auto", nil},
+		{"OpenAI GPT-5.4", "openai", "gpt-5.4", "", "", "", "auto", nil},
+		{"Azure GPT-5", "azure", "gpt-5.4", "", "", "", "auto", nil},
+		{"Codex unlisted GPT-5", "openai-codex", "gpt-5.4", "", "", "", "", nil},
+		{"custom GPT-5", "custom", "gpt-5.4", "", "", "", "auto", nil},
+		{"GPT-5 Chat", "openai", "gpt-5-chat-latest", "", "", "", "", nil},
+		{"GPT-5.4 Pro", "openai", "gpt-5.4-pro", "", "", "", "auto", nil},
+		{"explicit overrides", "openai", "gpt-5.4", "high", "concise", "high", "concise", nil},
+		{"OpenAI Sol", "openai", "gpt-6.1-sol", "max", "", "max", "auto", nil},
+		{"Codex Sol", "openai-codex", "gpt-6.1-sol", "max", "", "max", "auto", nil},
+		{"Codex Sol default effort", "openai-codex", "gpt-6.1-sol", "", "", "", "auto", &modelcfg.ReasoningCapabilities{Supported: true, Options: []modelcfg.ReasoningOption{{Type: "effort", Values: []string{"low", "medium", "high", "xhigh", "max"}}}}},
+		{"custom Sol", "custom", "gpt-6.1-sol", "max", "", "max", "auto", nil},
+		{"OpenCode Sol", "opencode", "gpt-6.1-sol", "max", "", "max", "auto", nil},
+		{"OpenCode default effort", "opencode", "gpt-6.1-sol", "", "", "", "auto", nil},
+		{"OpenCode Go reasoning", "opencode-go", "gpt-5.6-luna", "high", "", "high", "auto", nil},
+		{"unlisted service explicit reasoning", "private-gateway", "private-model", "high", "", "high", "auto", nil},
+		{"Sol default effort", "custom", "gpt-6.1-sol", "", "", "", "auto", nil},
+		{"unlisted reasoning model", "custom", "private-reasoning-model", "high", "", "high", "auto", nil},
+		{"unlisted default model", "custom", "private-model", "", "", "", "", nil},
+		{"unlisted GPT-5 name", "custom", "private-gpt-5-compatible", "", "", "", "", nil},
+		{"nonreasoning model", "openai", "gpt-4.1-mini", "", "", "", "", nil},
+		{"disabled effort", "custom", "gpt-6.1-sol", "none", "", "none", "", nil},
+		{"Sol summary override", "custom", "gpt-6.1-sol", "max", "detailed", "max", "detailed", nil},
 	} {
 		t.Run(check.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -436,7 +437,7 @@ func TestOpenAIResponsesReasoningDefaultsAndOverrides(t *testing.T) {
 				fmt.Fprint(w, `data: {"type":"response.completed","response":{"status":"completed","output":[]}}`+"\n\n")
 			}))
 			defer server.Close()
-			model := modelcfg.Model{Provider: "openai-responses", ProviderID: check.providerID, ID: check.id, BaseURL: server.URL, APIKey: "key", AzureNative: check.providerID == "azure", ReasoningEffort: check.effort, ReasoningSummary: check.summary}
+			model := modelcfg.Model{Provider: "openai-responses", ProviderID: check.providerID, ID: check.id, BaseURL: server.URL, APIKey: "key", AzureNative: check.providerID == "azure", ReasoningEffort: check.effort, ReasoningSummary: check.summary, DiscoveredReasoning: check.discovered}
 			if _, err := OpenAIResponsesTurn(context.Background(), model, []ChatMessage{{Role: "user", Content: "hello"}}, nil); err != nil {
 				t.Fatal(err)
 			}

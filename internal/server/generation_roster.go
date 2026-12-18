@@ -61,7 +61,7 @@ func (a *App) generationRosterState() (generationRoster, error) {
 		for _, kind := range []string{model.ImageOutput, model.VideoOutput, model.DecisionOutput} {
 			result.Options = append(result.Options, generationOptions(base, inventories, kind)...)
 		}
-		result.Pending = generationPendingPurposes(base, inventories, result.Options, provider.OMPCatalogRevision() != "")
+		result.Pending = generationPendingPurposes(base, inventories, result.Options, provider.ModelCatalogRevision() != "")
 		a.modelMu.RUnlock()
 	}
 	return result, nil
