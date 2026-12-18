@@ -239,3 +239,21 @@ test('the optional display seed is only requested on opening and cannot advance 
   assert.deepEqual(f.rebuilt, [5, 2000])
   assert.deepEqual(f.applied, [])
 })
+
+for (const anchors of [
+  null,
+  [{ id: '', sequence: 1, preview: 'x', createdAt: '' }],
+  [{ id: 'a', sequence: 0, preview: 'x', createdAt: '' }],
+  [{ id: 'a', sequence: 99, preview: 'x', createdAt: '' }],
+  [{ id: 'a', sequence: 2, preview: 'x', createdAt: '' }, { id: 'b', sequence: 2, preview: 'y', createdAt: '' }],
+  [{ id: 'a', sequence: 1, preview: 'x', createdAt: '' }, { id: 'a', sequence: 2, preview: 'y', createdAt: '' }],
+]) {
+  test(`invalid anchor snapshot ${JSON.stringify(anchors)} is rejected`, async t => {
+    const f = fixture(t, () => Promise.resolve({ ...snapshot(5), anchors }))
+    await f.sync.start()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(f.cursor, 0)
+    assert.equal(f.status.phase, 'error')
+    assert.match(f.status.error || '', /Invalid conversation snapshot/)
+  })
+}

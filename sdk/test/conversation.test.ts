@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { appendMessage, createConversationState, messageResults, runResults, reduceConversationEvent, replyTraceSegments, restoreConversationSnapshot, trailingTraceSegment } from '../dist/state/conversation.js'
+import { appendMessage, createConversationState, formatAnchorPreview, messageResults, replaceConversationWindow, runResults, reduceConversationEvent, replyTraceSegments, restoreConversationSnapshot, trailingTraceSegment } from '../dist/state/conversation.js'
 import type { Message, Session, StreamEvent } from '../dist/types.js'
 
 const session: Session = { id: 'session-a', title: 'Example', modelKey: '', open: true, running: true, executing: true, createdAt: '' }
@@ -543,4 +543,49 @@ test('a completed task report does not cut the main text stream into two spans',
   assert.deepEqual(output?.spans.map(span => [span.sequence, span.lastSequence]), [[2, 5]])
   assert.equal(state.processEvents.some(item => item.kind === 'agent_task' && item.sequence === 4), true)
   assert.deepEqual(state.messages.map(item => item.role), ['user'])
+})
+
+test('anchor previews strip leading quote blocks, collapse whitespace, and truncate by code point', () => {
+  assert.equal(formatAnchorPreview('Quote 1\n> quoted text\n\nFollow-up   question\nline 2'), 'Follow-up question line 2')
+  assert.equal(formatAnchorPreview('引用2\n> 第一行\n> 第二行\n\n真正的提问'), '真正的提问')
+  assert.equal(formatAnchorPreview('长'.repeat(130)), '长'.repeat(120) + '…')
+  assert.equal(formatAnchorPreview('   '), '')
+})
+
+test('anchors track live user messages while browsing an older window and reset cleanly on rollback', () => {
+  let state = restoreConversationSnapshot(createConversationState(session), {
+    session, throughSequence: 10,
+    messages: [message('u-2', 5, 'r-2'), message('a-2', 6, 'r-2', 'assistant')],
+    anchors: [
+      { id: 'u-1', sequence: 1, preview: 'First', createdAt: '2026-12-01T00:00:00Z' },
+      { id: 'u-2', sequence: 5, preview: 'Second', createdAt: '2026-12-01T00:01:00Z' },
+    ],
+    events: [], queuedInputs: [], hasOlder: true, hasOlderEvents: true,
+  })
+  assert.deepEqual(state.anchors.map(anchor => anchor.id), ['u-1', 'u-2'])
+
+  // Jumping to an earlier anchor window replaces loaded messages, sets hasNewer, and keeps the full anchor index.
+  state = replaceConversationWindow(state, {
+    messages: [message('u-1', 1, 'r-1'), message('a-1', 2, 'r-1', 'assistant')],
+    hasOlder: false, hasNewer: true,
+  })
+  assert.deepEqual(state.messages.map(item => item.id), ['u-1', 'a-1'])
+  assert.equal(state.hasOlder, false)
+  assert.equal(state.hasNewer, true)
+  assert.deepEqual(state.anchors.map(anchor => anchor.id), ['u-1', 'u-2'])
+
+  // A new live user message updates anchors even when hasNewer pins the loaded message window.
+  state = reduceConversationEvent(state, event(12, 'message', { ...message('u-3', 12, 'r-3'), content: 'Third turn', createdAt: '2026-12-01T00:02:00Z' }))
+  assert.deepEqual(state.messages.map(item => item.id), ['u-1', 'a-1'])
+  assert.deepEqual(state.anchors.map(anchor => [anchor.id, anchor.preview]), [['u-1', 'First'], ['u-2', 'Second'], ['u-3', 'Third turn']])
+
+  // Rollback snapshot replaces anchors authoritatively.
+  state = restoreConversationSnapshot(state, {
+    session, throughSequence: 20, revertedSequence: 19,
+    messages: [message('u-1', 1, 'r-1'), message('a-1', 2, 'r-1', 'assistant')],
+    anchors: [{ id: 'u-1', sequence: 1, preview: 'First', createdAt: '2026-12-01T00:00:00Z' }],
+    events: [], queuedInputs: [], hasOlder: false, hasOlderEvents: false,
+  })
+  assert.deepEqual(state.anchors.map(anchor => anchor.id), ['u-1'])
+  assert.equal(state.hasNewer, false)
 })

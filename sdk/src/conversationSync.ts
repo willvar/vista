@@ -64,6 +64,13 @@ export function createConversationSync(options: Options) {
       || snapshot.events.some(event => !Number.isSafeInteger(event.sequence) || event.sequence <= 0 || event.sequence > snapshot.throughSequence || typeof event.kind !== 'string' || !event.data || typeof event.data !== 'object')) {
       throw new Error('Invalid conversation snapshot')
     }
+    const anchors = snapshot.anchors
+    if (anchors !== undefined && (!Array.isArray(anchors)
+      || new Set(anchors.map(anchor => anchor?.id)).size !== anchors.length
+      || anchors.some((anchor, index) => !anchor?.id || typeof anchor.preview !== 'string' || typeof anchor.createdAt !== 'string'
+        || !Number.isSafeInteger(anchor.sequence) || anchor.sequence <= (anchors[index - 1]?.sequence ?? 0) || anchor.sequence > snapshot.throughSequence))) {
+      throw new Error('Invalid conversation snapshot')
+    }
     const runs = snapshot.openingRuns
     if (runs !== undefined && (!Array.isArray(runs) || runs.length > 2 || new Set(runs.map(run => run?.runId)).size !== runs.length
       || runs.some(run => typeof run?.runId !== 'string' || !run.runId || !Array.isArray(run.events) || !run.events.length || run.events.some((event, index) =>

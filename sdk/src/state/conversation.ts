@@ -1,4 +1,4 @@
-import type { Artifact, ConversationSnapshot, Job, Message, ModelDraft, ModelInfo, ModelResultView, OutputView, QueuedInput, RunClock, RunProgress, Session, StreamEvent } from '../types.js'
+import type { Artifact, ConversationAnchor, ConversationMessageWindow, ConversationSnapshot, Job, Message, ModelDraft, ModelInfo, ModelResultView, OutputView, QueuedInput, RunClock, RunProgress, Session, StreamEvent } from '../types.js'
 import { reduceMainOutputEvent, type MainOutputRecord } from './mainOutputs.js'
 import { isInputQueueEvent, projectInputQueue, reduceInputQueue } from './inputQueue.js'
 import { agentFailureReason, isTimelineEvent } from './events.js'
@@ -83,6 +83,7 @@ export function trailingTraceSegment(segments: ReadonlyMap<string, ReplyTraceSeg
 export type ConversationState = {
   selected: Session | null
   messages: Message[]
+  anchors: ConversationAnchor[]
   processEvents: StreamEvent[]
   modelDrafts: ModelDraft[]
   mainOutputs: MainOutputRecord[]
@@ -108,11 +109,88 @@ export type ConversationState = {
 
 export function createConversationState(selected: Session | null = null): ConversationState {
   return {
-    selected, messages: [], processEvents: [], modelDrafts: [], mainOutputs: [], modelResults: [], modelOutput: {},
+    selected, messages: [], anchors: [], processEvents: [], modelDrafts: [], mainOutputs: [], modelResults: [], modelOutput: {},
     queuedInputs: [], inputQueuePaused: !!selected?.inputQueuePaused, inputConfirmations: [], activeRunID: '', activeRunSequence: 0,
     runProgress: null, runClock: null, summaryStart: null, jobs: [], artifacts: [], modelByRun: {},
     lastEvent: 0, latestMessageSequence: 0, hasOlder: false, hasNewer: false, finishedRuns: {},
   }
+}
+
+const maxAnchorPreviewRunes = 120
+const quoteBlockHeaderPrefixes = ['引用', 'Quote ', 'Zitat ', 'Cita ', 'Citation ', '인용 ', 'Citação ', 'Цитата ']
+
+function isQuoteBlockHeader(header: string) {
+  return quoteBlockHeaderPrefixes.some(prefix => header.startsWith(prefix) && /^[1-9]\d*$/.test(header.slice(prefix.length)))
+}
+
+function stripLeadingQuoteBlocks(content: string) {
+  let body = content.replace(/\r\n?/g, '\n')
+  let stripped = false
+  while (body) {
+    const end = body.indexOf('\n\n')
+    if (end < 0) break
+    const lines = body.slice(0, end).split('\n')
+    if (!lines.length) break
+    const header = lines[0]!
+    let quoted = lines
+    if (!header.startsWith('> ')) {
+      if (lines.length < 2 || !isQuoteBlockHeader(header)) break
+      quoted = lines.slice(1)
+    }
+    if (!quoted.length || !quoted.every(line => line.startsWith('> '))) break
+    body = body.slice(end + 2)
+    stripped = true
+  }
+  return stripped ? body : content
+}
+
+export function formatAnchorPreview(content: string): string {
+  const collapsed = stripLeadingQuoteBlocks(content).replace(/\s+/g, ' ').trim() || content.replace(/\s+/g, ' ').trim()
+  const runes = Array.from(collapsed)
+  return runes.length <= maxAnchorPreviewRunes ? collapsed : runes.slice(0, maxAnchorPreviewRunes).join('') + '…'
+}
+
+function upsertAnchor(anchors: readonly ConversationAnchor[], item: ConversationAnchor): ConversationAnchor[] {
+  const existing = anchors.findIndex(anchor => anchor.id === item.id)
+  if (existing >= 0) {
+    const current = anchors[existing]!
+    if (current.sequence === item.sequence && current.preview === item.preview && current.createdAt === item.createdAt) {
+      return anchors as ConversationAnchor[]
+    }
+    return anchors.map((anchor, index) => index === existing ? item : anchor).sort((a, b) => a.sequence - b.sequence)
+  }
+  if (!anchors.length || anchors.at(-1)!.sequence < item.sequence) return [...anchors, item]
+  return [...anchors, item].sort((a, b) => a.sequence - b.sequence)
+}
+
+function messageAnchor(message: Message): ConversationAnchor {
+  return { id: message.id, sequence: message.sequence, preview: formatAnchorPreview(message.content), createdAt: message.createdAt }
+}
+
+// Replace the loaded display window when jumping to an anchor or returning to
+// the live tail, freeing caches outside the new bounded slice while keeping the
+// session's lightweight anchor index intact.
+export function replaceConversationWindow(state: ConversationState, window: ConversationMessageWindow): ConversationState {
+  const messages = [...window.messages]
+    .sort((a, b) => a.sequence - b.sequence)
+    .map(message => message.role === 'assistant' && !message.modelResults?.length
+      ? { ...message, modelResults: messageResults(message, state.modelResults) }
+      : message)
+  let anchors = state.anchors
+  for (const message of messages) {
+    if (message.role === 'user' && !anchors.some(anchor => anchor.id === message.id)) {
+      anchors = upsertAnchor(anchors, messageAnchor(message))
+    }
+  }
+  const lastSequence = messages.at(-1)?.sequence || 0
+  return pruneConversationWindow({
+    ...state,
+    messages,
+    anchors,
+    latestMessageSequence: Math.max(state.latestMessageSequence, lastSequence),
+    hasOlder: window.hasOlder,
+    hasNewer: window.hasNewer,
+  })
 }
 
 // The database owns history. Keep loaded message indexes at both ends;
@@ -139,6 +217,7 @@ export function pruneConversationWindow(state: ConversationState): ConversationS
 export function appendMessage(state: ConversationState, message: Message | null | undefined): ConversationState {
   if (!message) return state
   const next = { ...state, latestMessageSequence: Math.max(state.latestMessageSequence, message.sequence) }
+  if (message.role === 'user') next.anchors = upsertAnchor(next.anchors, messageAnchor(message))
   if (message.role === 'assistant' && !message.contextSummary && next.selected) next.selected = { ...next.selected,
     latestReplySequence: Math.max(next.selected.latestReplySequence || 0, message.sequence) }
   if (message.role === 'assistant' && message.outputTurn) {
@@ -278,6 +357,16 @@ export function restoreConversationSnapshot(old: ConversationState, snapshot: Co
   if (snapshot.throughSequence < old.lastEvent) return old
   let next = createConversationState(session)
   next.messages = snapshot.messages
+  const rollback = (snapshot.revertedSequence || 0) > old.lastEvent
+  if (snapshot.anchors !== undefined) {
+    next.anchors = [...snapshot.anchors]
+  } else {
+    let anchors = rollback ? [] : old.anchors.filter(anchor => anchor.sequence <= snapshot.throughSequence)
+    for (const message of snapshot.messages) {
+      if (message.role === 'user') anchors = upsertAnchor(anchors, messageAnchor(message))
+    }
+    next.anchors = anchors
+  }
   const latestUser = snapshot.messages.filter(message => message.role === 'user').at(-1)
   next.activeRunID = snapshot.currentRun?.id || latestUser?.runId || snapshot.messages.at(-1)?.runId || ''
   next.activeRunSequence = latestUser?.sequence || 0
@@ -306,7 +395,6 @@ export function restoreConversationSnapshot(old: ConversationState, snapshot: Co
     next.finishedRuns = { ...next.finishedRuns, [next.activeRunID]: true }
     next.runProgress = { runId: next.activeRunID, phase: 'finished' }
   }
-  const rollback = (snapshot.revertedSequence || 0) > old.lastEvent
   if (old.hasNewer && !rollback) {
     const durations = new Map(next.messages.map(message => [message.id, message.runDurationMs]))
     next.messages = old.messages.map(message => {
@@ -327,6 +415,7 @@ export function restoreConversationSnapshot(old: ConversationState, snapshot: Co
     if (event.kind === 'run_finished' && event.data?.runId) next.messages = applyReplyTiming(next.messages, event.data.runId, event.data.replyTiming)
   }
   // A POST acknowledgement can finish after the snapshot's read boundary.
+  for (const anchor of old.anchors.filter(item => item.sequence > snapshot.throughSequence)) next.anchors = upsertAnchor(next.anchors, anchor)
   for (const message of old.messages.filter(message => message.sequence > snapshot.throughSequence)) next = appendMessage(next, message)
   if (old.activeRunSequence > snapshot.throughSequence) {
     next.activeRunID = old.activeRunID; next.activeRunSequence = old.activeRunSequence
