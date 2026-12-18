@@ -1161,6 +1161,9 @@ func (a *App) session(w http.ResponseWriter, r *http.Request) {
 			case "messages":
 				a.messages(w, r, item.ID)
 				return
+			case "message-window":
+				a.messageWindow(w, r, item.ID)
+				return
 			case "inputs":
 				inputs, err := a.store.RecentInputs(r.Context(), item.ID)
 				if err != nil {

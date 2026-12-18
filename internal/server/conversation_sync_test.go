@@ -426,3 +426,70 @@ func TestRenameFromBranchPublishesRootTitleToItsGroup(t *testing.T) {
 		t.Fatalf("rename did not publish one committed group summary: %+v", workspace)
 	}
 }
+
+func TestSnapshotAnchorsAndMessageWindowHTTP(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "vista.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	id := uuid.NewString()
+	if _, err := st.Create(ctx, id, "Anchor HTTP"); err != nil {
+		t.Fatal(err)
+	}
+	var userSeqs []int64
+	for i := 1; i <= 12; i++ {
+		userMsg, _, err := st.BeginRun(ctx, id, fmt.Sprintf("r-%d", i), fmt.Sprintf("u-%d", i), fmt.Sprintf("Prompt %d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		userSeqs = append(userSeqs, userMsg.Sequence)
+		if _, err := st.FinishRun(ctx, id, fmt.Sprintf("r-%d", i), fmt.Sprintf("a-%d", i), "succeeded", fmt.Sprintf("Reply %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := &App{store: st, ctx: ctx}
+
+	w := httptest.NewRecorder()
+	app.session(w, httptest.NewRequest(http.MethodGet, "/api/sessions/"+id+"/snapshot?limit=6", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("snapshot: %d %s", w.Code, w.Body.String())
+	}
+	var snap struct {
+		Messages []messageWithResults       `json:"messages"`
+		Anchors  []store.ConversationAnchor `json:"anchors"`
+		HasOlder bool                       `json:"hasOlder"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Messages) != 6 || !snap.HasOlder || len(snap.Anchors) != 12 || snap.Anchors[0].Preview != "Prompt 1" || snap.Anchors[11].Preview != "Prompt 12" {
+		t.Fatalf("snapshot anchors/window mismatch: msgs=%d hasOlder=%v anchors=%d", len(snap.Messages), snap.HasOlder, len(snap.Anchors))
+	}
+
+	w = httptest.NewRecorder()
+	app.session(w, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/sessions/%s/message-window?around=%d&limit=8", id, userSeqs[3]), nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("message-window: %d %s", w.Code, w.Body.String())
+	}
+	var win struct {
+		Messages []messageWithResults `json:"messages"`
+		HasOlder bool                 `json:"hasOlder"`
+		HasNewer bool                 `json:"hasNewer"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &win); err != nil {
+		t.Fatal(err)
+	}
+	if len(win.Messages) != 8 || !win.HasOlder || !win.HasNewer || win.Messages[2].ID != "u-4" || win.Messages[3].ID != "a-4" {
+		t.Fatalf("message-window content: len=%d hasOlder=%v hasNewer=%v first4=%v", len(win.Messages), win.HasOlder, win.HasNewer, []string{win.Messages[0].ID, win.Messages[1].ID, win.Messages[2].ID, win.Messages[3].ID})
+	}
+
+	for _, bad := range []string{"/message-window", "/message-window?around=0", "/message-window?around=1&limit=0", "/message-window?around=1&limit=101"} {
+		w := httptest.NewRecorder()
+		app.session(w, httptest.NewRequest(http.MethodGet, "/api/sessions/"+id+bad, nil))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: expected 400, got %d", bad, w.Code)
+		}
+	}
+}

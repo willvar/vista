@@ -260,6 +260,40 @@ func (a *App) messages(w http.ResponseWriter, r *http.Request, id string) {
 	jsonOut(w, withResults)
 }
 
+func (a *App) messageWindow(w http.ResponseWriter, r *http.Request, id string) {
+	aroundRaw := r.URL.Query().Get("around")
+	around, err := strconv.ParseInt(aroundRaw, 10, 64)
+	if aroundRaw == "" || err != nil || around <= 0 {
+		http.Error(w, "invalid around sequence", http.StatusBadRequest)
+		return
+	}
+	limit := 20
+	if values := r.URL.Query()["limit"]; len(values) != 0 {
+		n, err := strconv.Atoi(values[0])
+		if len(values) != 1 || err != nil || n < 1 || n > store.MaxConversationSnapshotLimit {
+			http.Error(w, "invalid message window limit", http.StatusBadRequest)
+			return
+		}
+		limit = n
+	}
+	window, err := a.store.DisplayMessagesAround(r.Context(), id, around, limit)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	withResults, err := a.messagesWithResults(r, id, window.Messages)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	jsonOut(w, struct {
+		Messages []messageWithResults `json:"messages"`
+		HasOlder bool                 `json:"hasOlder"`
+		HasNewer bool                 `json:"hasNewer"`
+	}{withResults, window.HasOlder, window.HasNewer})
+}
+
 // Summary bodies stay in durable events for canonical output reads. Automatic
 // delivery keeps each event's sequence and output coordinates without its body.
 func summaryOutputEvent(event store.Event) store.Event {

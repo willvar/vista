@@ -21,6 +21,7 @@ type SyncCheckpoint struct {
 type ConversationSnapshot struct {
 	SyncCheckpoint
 	Messages       []Message                `json:"messages"`
+	Anchors        []ConversationAnchor     `json:"anchors"`
 	Events         []Event                  `json:"events"`
 	QueuedInputs   []PendingInput           `json:"queuedInputs"`
 	HasOlder       bool                     `json:"hasOlder"`
@@ -144,6 +145,9 @@ func (s *Store) conversationSnapshot(ctx context.Context, id string, limit int, 
 			return err
 		}
 		if snapshot.Messages, err = view.DisplayMessagesBefore(ctx, id, 0, limit+1); err != nil {
+			return err
+		}
+		if snapshot.Anchors, err = view.UserMessageAnchors(ctx, id); err != nil {
 			return err
 		}
 		if snapshot.Events, err = view.EventsBefore(ctx, id, 0, limit+1); err != nil {
