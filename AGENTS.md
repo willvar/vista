@@ -117,8 +117,8 @@ The formal remote is [willvar/vista](https://github.com/willvar/vista).
 
 Use a temporary branch for iterative CI and cross-platform runner investigations. After validation, consolidate exploratory commits into focused, signed commits before merging into `main`; retain regression tests and diagnostics with lasting value.
 
-After merging a task into `main` and verifying the integrated result, remove that task's temporary worktree as part of the handoff. Confirm its tip is reachable from `main`, its working tree is clean (including untracked files), and no process or running instance depends on it. Check ignored files and move any data or verification records that must be kept outside the worktree before using `git worktree remove` without `--force`. If cleanup is not safe or the worktree was requested to be kept, retain it and report why. Do not remove another task's worktree without authorization.
+After merging a task into `main` and verifying the integrated result, remove that task's temporary worktree and delete its merged local branch as part of the handoff. Confirm its tip is reachable from `main`, its working tree is clean (including untracked files), and no process or running instance depends on it. Check ignored files and move any data or verification records that must be kept outside the worktree before using `git worktree remove` without `--force` and `git branch -d` without `--force`. If cleanup is not safe or the worktree or branch was requested to be kept, retain it and report why. Do not remove another task's worktree or branch without authorization.
 
-Removing a worktree does not authorize deleting its branch. Deleting a remote branch requires separate user confirmation.
+Deleting a remote branch requires separate user confirmation.
 
 Commit or push only when the user explicitly requests that operation. Authorization to edit, build, or test does not authorize a commit or push. Keep all Git operations within the requested scope.
