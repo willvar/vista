@@ -104,6 +104,7 @@ func vercelGatewayTurn(ctx context.Context, model modelcfg.Model, messages []Cha
 	if err != nil {
 		return Turn{}, err
 	}
+	applyVercelGatewayReasoningBody(model, body)
 	applyProcessingBody(model, body)
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -130,6 +131,114 @@ func vercelGatewayTurn(ctx context.Context, model modelcfg.Model, messages []Cha
 		return Turn{}, errors.New("unexpected Vercel AI Gateway content type")
 	}
 	return parseVercelGatewayStreamWithReasoning(response.Body, onText, onReasoning)
+}
+
+func vercelGatewayCreator(id string) string {
+	creator, _, ok := strings.Cut(strings.ToLower(strings.TrimPrefix(id, "~")), "/")
+	if !ok {
+		return ""
+	}
+	return creator
+}
+
+func vercelGatewayGeminiModel(id string) bool {
+	creator, name, ok := strings.Cut(strings.ToLower(strings.TrimPrefix(id, "~")), "/")
+	return ok && creator == "google" && strings.HasPrefix(name, "gemini-")
+}
+
+func setVercelGatewayProviderOption(body map[string]any, namespace, key string, value any) {
+	options, _ := body["providerOptions"].(map[string]any)
+	if options == nil {
+		options = map[string]any{}
+		body["providerOptions"] = options
+	}
+	entry, _ := options[namespace].(map[string]any)
+	if entry == nil {
+		entry = map[string]any{}
+		options[namespace] = entry
+	}
+	entry[key] = value
+}
+
+func applyVercelGatewayReasoningBody(model modelcfg.Model, body map[string]any) {
+	if model.ReasoningDisabled {
+		return
+	}
+	switch vercelGatewayCreator(model.ID) {
+	case "openai":
+		if model.ReasoningEffort != "" {
+			setVercelGatewayProviderOption(body, "openai", "reasoningEffort", model.ReasoningEffort)
+		}
+	case "anthropic":
+		if model.Thinking == nil && model.Effort == "" {
+			return
+		}
+		var budget *int
+		if model.Thinking != nil {
+			budget = model.Thinking.BudgetTokens
+			if budget == nil {
+				budget = model.Thinking.BudgetAlias
+			}
+			thinking := map[string]any{"type": model.Thinking.Type}
+			if model.Thinking.Type == "enabled" && budget != nil {
+				thinking["budgetTokens"] = *budget
+			}
+			setVercelGatewayProviderOption(body, "anthropic", "thinking", thinking)
+		}
+		if model.Effort != "" {
+			setVercelGatewayProviderOption(body, "anthropic", "effort", model.Effort)
+		}
+		bedrock := map[string]any{}
+		if model.Thinking != nil {
+			bedrock["type"] = model.Thinking.Type
+			if model.Thinking.Type == "enabled" && budget != nil {
+				bedrock["budgetTokens"] = *budget
+			}
+		}
+		if model.Effort != "" {
+			bedrock["maxReasoningEffort"] = model.Effort
+		}
+		if len(bedrock) > 0 {
+			setVercelGatewayProviderOption(body, "bedrock", "reasoningConfig", bedrock)
+		}
+	case "google":
+		if model.ThinkingBudget == nil && model.ThinkingLevel == "" {
+			return
+		}
+		config := func() map[string]any {
+			cfg := map[string]any{"includeThoughts": true}
+			if model.ThinkingBudget != nil {
+				cfg["thinkingBudget"] = *model.ThinkingBudget
+			} else {
+				cfg["thinkingLevel"] = model.ThinkingLevel
+			}
+			return cfg
+		}
+		setVercelGatewayProviderOption(body, "google", "thinkingConfig", config())
+		setVercelGatewayProviderOption(body, "vertex", "thinkingConfig", config())
+	case "alibaba":
+		if model.EnableThinking != nil {
+			setVercelGatewayProviderOption(body, "alibaba", "enableThinking", *model.EnableThinking)
+		}
+		if model.ThinkingBudget != nil {
+			setVercelGatewayProviderOption(body, "alibaba", "thinkingBudget", *model.ThinkingBudget)
+		}
+		if model.ReasoningEffort != "" {
+			setVercelGatewayProviderOption(body, "alibaba", "reasoningEffort", model.ReasoningEffort)
+		}
+	case "xai", "spacexai":
+		if model.ReasoningEffort != "" {
+			setVercelGatewayProviderOption(body, "xai", "reasoningEffort", model.ReasoningEffort)
+		}
+	case "mistral":
+		if model.ReasoningEffort != "" {
+			setVercelGatewayProviderOption(body, "mistral", "reasoningEffort", model.ReasoningEffort)
+		}
+	case "amazon":
+		if model.ReasoningEffort != "" {
+			setVercelGatewayProviderOption(body, "bedrock", "reasoningConfig", map[string]any{"type": "enabled", "maxReasoningEffort": model.ReasoningEffort})
+		}
+	}
 }
 
 func parseVercelGatewayStream(body io.Reader, onText func(string) error) (Turn, error) {

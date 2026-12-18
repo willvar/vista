@@ -188,6 +188,9 @@ func mistralTurnWithReasoning(ctx context.Context, model modelcfg.Model, message
 		return Turn{}, err
 	}
 	body := map[string]any{"model": model.ID, "stream": true, "messages": converted}
+	if !model.ReasoningDisabled && model.ReasoningEffort != "" {
+		body["reasoning_effort"] = model.ReasoningEffort
+	}
 	if len(tools) > 0 {
 		body["tools"] = tools
 	}

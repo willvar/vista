@@ -152,10 +152,19 @@ func modelReasoningSupported(model modelcfg.Model) bool {
 
 func supportsBudgetControl(model modelcfg.Model) bool {
 	switch model.Provider {
-	case "anthropic", "vertex-anthropic", "gemini", "vertex-gemini":
+	case "anthropic", "vertex-anthropic", "gemini", "vertex-gemini", "cohere":
 		return true
 	case "bedrock":
 		return strings.Contains(model.ID, "anthropic.")
+	case "sap-ai-core":
+		return strings.HasPrefix(strings.ToLower(model.ID), "anthropic--")
+	case "vercel-gateway":
+		switch vercelGatewayCreator(model.ID) {
+		case "anthropic", "alibaba":
+			return true
+		case "google":
+			return vercelGatewayGeminiModel(model.ID)
+		}
 	case "openai-chat":
 		return openRouterStyleProvider(model.ProviderID) || alibabaProvider(model.ProviderID)
 	}
@@ -164,7 +173,7 @@ func supportsBudgetControl(model modelcfg.Model) bool {
 
 func supportsToggleControl(model modelcfg.Model, controls reasoningControls) bool {
 	switch model.Provider {
-	case "anthropic", "vertex-anthropic":
+	case "anthropic", "vertex-anthropic", "cohere":
 		return true
 	case "bedrock":
 		return supportsBudgetControl(model) || strings.Contains(model.ID, "amazon.nova-2-lite")
@@ -173,6 +182,13 @@ func supportsToggleControl(model modelcfg.Model, controls reasoningControls) boo
 		// toggle-only models use thinkingLevel MINIMAL/HIGH; don't invent a
 		// mapping for other toggle-only models.
 		return controls.budget != nil || (controls.toggle && len(controls.efforts) == 0 && isGemma4Model(model.ID))
+	case "vercel-gateway":
+		switch vercelGatewayCreator(model.ID) {
+		case "anthropic", "alibaba":
+			return true
+		case "google":
+			return vercelGatewayGeminiModel(model.ID) && controls.budget != nil
+		}
 	case "openai-chat":
 		return openRouterStyleProvider(model.ProviderID) || alibabaProvider(model.ProviderID) || moonshotProvider(model.ProviderID) || zaiChatProvider(model.ProviderID) || minimaxProvider(model.ProviderID) || model.ProviderID == "deepseek"
 	case "openai-responses":
@@ -193,7 +209,7 @@ func budgetBounds(model modelcfg.Model, option ReasoningOption) (int, int) {
 		maximum = *option.Max
 	}
 	switch model.Provider {
-	case "anthropic", "vertex-anthropic":
+	case "anthropic", "vertex-anthropic", "sap-ai-core":
 		output := 32000
 		if model.OutputLimit > 0 {
 			output = min(output, model.OutputLimit)
@@ -206,8 +222,28 @@ func budgetBounds(model modelcfg.Model, option ReasoningOption) (int, int) {
 			output = 4096
 		}
 		maximum = min(maximum, min(output, 64000)/2)
+	case "cohere":
+		minimum = max(1, minimum)
+		if model.OutputLimit > 0 {
+			maximum = min(maximum, model.OutputLimit/2)
+		}
 	case "gemini", "vertex-gemini":
 		maximum = min(maximum, 32768)
+	case "vercel-gateway":
+		switch vercelGatewayCreator(model.ID) {
+		case "anthropic":
+			output := 32000
+			if model.OutputLimit > 0 {
+				output = min(output, model.OutputLimit)
+			}
+			minimum, maximum = max(1024, minimum), min(maximum, output/2)
+		case "google":
+			maximum = min(maximum, 32768)
+		case "alibaba":
+			if model.OutputLimit > 0 {
+				maximum = min(maximum, model.OutputLimit/2)
+			}
+		}
 	case "openai-chat":
 		if openRouterStyleProvider(model.ProviderID) && model.OutputLimit > 0 {
 			maximum = min(maximum, model.OutputLimit/2)
@@ -241,10 +277,20 @@ func budgetChoices(model modelcfg.Model, option ReasoningOption) []string {
 
 func applyBudgetControl(model *modelcfg.Model, budget int) {
 	switch model.Provider {
-	case "anthropic", "vertex-anthropic", "bedrock":
+	case "anthropic", "vertex-anthropic", "bedrock", "cohere", "sap-ai-core":
 		model.Thinking = &modelcfg.ThinkingOption{Type: "enabled", BudgetTokens: &budget}
 	case "gemini", "vertex-gemini":
 		model.ThinkingBudget = &budget
+	case "vercel-gateway":
+		switch vercelGatewayCreator(model.ID) {
+		case "anthropic":
+			model.Thinking = &modelcfg.ThinkingOption{Type: "enabled", BudgetTokens: &budget}
+		case "google":
+			model.ThinkingBudget = &budget
+		case "alibaba":
+			enabled := true
+			model.EnableThinking, model.ThinkingBudget = &enabled, &budget
+		}
 	case "openai-chat":
 		if openRouterStyleProvider(model.ProviderID) {
 			options := modelcfg.OpenRouterOptions{}
@@ -289,6 +335,29 @@ func applyToggleControl(model *modelcfg.Model, enabled bool) {
 			model.Thinking = &modelcfg.ThinkingOption{Type: "disabled"}
 		} else {
 			applyAnthropicThinking(model)
+		}
+	case "cohere":
+		kind := "disabled"
+		if enabled {
+			kind = "enabled"
+		}
+		model.Thinking = &modelcfg.ThinkingOption{Type: kind}
+	case "vercel-gateway":
+		switch vercelGatewayCreator(model.ID) {
+		case "anthropic":
+			if !enabled {
+				model.Thinking = &modelcfg.ThinkingOption{Type: "disabled"}
+			} else {
+				applyAnthropicThinking(model)
+			}
+		case "google":
+			budget := 0
+			if enabled {
+				budget = -1
+			}
+			model.ThinkingBudget = &budget
+		case "alibaba":
+			model.EnableThinking = &enabled
 		}
 	case "openai-chat", "openai-responses":
 		switch {

@@ -91,6 +91,17 @@ func cohereTurnWithReasoning(ctx context.Context, model modelcfg.Model, messages
 		tools = append(tools, map[string]any{"type": "function", "function": entry})
 	}
 	body := map[string]any{"model": model.ID, "messages": prompt, "stream": true}
+	if !model.ReasoningDisabled && model.Thinking != nil {
+		thinking := map[string]any{"type": model.Thinking.Type}
+		budget := model.Thinking.BudgetTokens
+		if budget == nil {
+			budget = model.Thinking.BudgetAlias
+		}
+		if model.Thinking.Type == "enabled" && budget != nil {
+			thinking["token_budget"] = *budget
+		}
+		body["thinking"] = thinking
+	}
 	if len(tools) > 0 {
 		body["tools"] = tools
 	}

@@ -79,6 +79,37 @@ func SessionReasoningOptions(model modelcfg.Model) []string {
 		if !strings.Contains(model.ID, "anthropic.") && !strings.Contains(model.ID, "openai.") && !strings.Contains(model.ID, "amazon.nova-2-lite") && !strings.Contains(model.ID, "amazon.ergo") {
 			return nil
 		}
+	case "cohere":
+		// Cohere /v2/chat only encodes thinking enabled/disabled (plus optional
+		// token_budget), so only binary effort lists (none/high) map cleanly.
+		for _, effort := range controls.efforts {
+			if !slices.Contains([]string{"default", "none", "high"}, effort) {
+				return choices
+			}
+		}
+		return append(choices, controls.efforts...)
+	case "vercel-gateway":
+		switch vercelGatewayCreator(model.ID) {
+		case "anthropic":
+			return append(choices, slices.DeleteFunc(controls.efforts, func(effort string) bool { return effort == "off" })...)
+		case "google":
+			if !vercelGatewayGeminiModel(model.ID) {
+				return nil
+			}
+			if controls.budget != nil {
+				return choices
+			}
+			for _, effort := range controls.efforts {
+				if slices.Contains([]string{"minimal", "low", "medium", "high", "xhigh", "default"}, effort) {
+					choices = append(choices, effort)
+				}
+			}
+			return choices
+		case "openai", "alibaba", "xai", "spacexai", "mistral", "amazon":
+			return append(choices, controls.efforts...)
+		default:
+			return nil
+		}
 	}
 	return append(choices, controls.efforts...)
 }
@@ -143,6 +174,25 @@ func applyBedrockReasoning(model *modelcfg.Model, effort string) {
 		applyAnthropicReasoning(model, effort)
 		model.ReasoningEffort, model.Effort = model.Effort, ""
 	} else {
+		applyResponsesReasoning(model, effort)
+	}
+}
+
+func applyCohereReasoning(model *modelcfg.Model, effort string) {
+	kind := "enabled"
+	if effort == "none" {
+		kind = "disabled"
+	}
+	model.Thinking = &modelcfg.ThinkingOption{Type: kind}
+}
+
+func applyVercelGatewayReasoning(model *modelcfg.Model, effort string) {
+	switch vercelGatewayCreator(model.ID) {
+	case "anthropic":
+		applyAnthropicReasoning(model, effort)
+	case "google":
+		applyGeminiReasoning(model, effort)
+	default:
 		applyResponsesReasoning(model, effort)
 	}
 }

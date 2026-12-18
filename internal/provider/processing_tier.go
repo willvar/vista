@@ -194,16 +194,11 @@ func applyProcessingBody(m modelcfg.Model, body map[string]any) {
 	case "gemini":
 		body["serviceTier"] = tier
 	case "vercel-gateway":
-		options, _ := body["providerOptions"].(map[string]any)
-		if options == nil {
-			options = map[string]any{}
-			body["providerOptions"] = options
-		}
 		if tier == "ultrafast" {
-			options["openai"] = map[string]any{"serviceTier": tier}
-			options["gateway"] = map[string]any{"only": []string{"openai"}}
+			setVercelGatewayProviderOption(body, "openai", "serviceTier", tier)
+			setVercelGatewayProviderOption(body, "gateway", "only", []string{"openai"})
 		} else {
-			options["gateway"] = map[string]any{"serviceTier": tier}
+			setVercelGatewayProviderOption(body, "gateway", "serviceTier", tier)
 		}
 	default:
 		if m.ProviderID == "fireworks-ai" {

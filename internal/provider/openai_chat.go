@@ -177,13 +177,41 @@ func openAIChatTurnWithReasoning(ctx context.Context, model modelcfg.Model, mess
 	}
 	if watsonx {
 		body = map[string]any{"model_id": requestModelID(model), "project_id": model.ProjectID, "messages": wireMessages}
+		if !model.ReasoningDisabled && model.ReasoningEffort != "" {
+			body["reasoning_effort"] = model.ReasoningEffort
+		}
 	}
 	if sapAI {
 		prompt := map[string]any{"template": wireMessages}
 		if len(schemas) > 0 {
 			prompt["tools"] = schemas
 		}
-		body = map[string]any{"config": map[string]any{"stream": map[string]any{"enabled": true}, "modules": map[string]any{"prompt_templating": map[string]any{"model": map[string]any{"name": requestModelID(model), "params": map[string]any{"stream_options": map[string]any{"include_usage": true}}}, "prompt": prompt}}}}
+		params := map[string]any{"stream_options": map[string]any{"include_usage": true}}
+		if !model.ReasoningDisabled {
+			if model.ReasoningEffort != "" {
+				params["reasoning_effort"] = model.ReasoningEffort
+			}
+			if model.Thinking != nil && strings.HasPrefix(strings.ToLower(model.ID), "anthropic--") {
+				thinking := map[string]any{"type": model.Thinking.Type}
+				budget := model.Thinking.BudgetTokens
+				if budget == nil {
+					budget = model.Thinking.BudgetAlias
+				}
+				if model.Thinking.Type == "enabled" {
+					maxTokens := 32000
+					if model.OutputLimit > 0 {
+						maxTokens = min(maxTokens, model.OutputLimit)
+					}
+					if budget == nil || maxTokens < 2048 {
+						return Turn{}, errors.New("SAP AI Core thinking needs a valid output budget")
+					}
+					params["max_tokens"] = maxTokens
+					thinking["budget_tokens"] = min(*budget, maxTokens/2)
+				}
+				params["thinking"] = thinking
+			}
+		}
+		body = map[string]any{"config": map[string]any{"stream": map[string]any{"enabled": true}, "modules": map[string]any{"prompt_templating": map[string]any{"model": map[string]any{"name": requestModelID(model), "params": params}, "prompt": prompt}}}}
 	}
 	if openRouterStyleProvider(model.ProviderID) {
 		includeUsage := true
