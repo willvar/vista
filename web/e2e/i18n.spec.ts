@@ -256,7 +256,7 @@ for (const { browser, locale, reply } of cases) {
         ['models', text.modelConnections, text.connectProvider],
         ['mcp', text.mcpSettings, text.mcpAdd],
         ['skills', text.skillsSettings, undefined],
-        ['storage', text.storageSettings, undefined],
+        ['storage', text.storageSettings, text.storageAdd],
         ['about', text.aboutSettings, text.modelCatalogCheck],
       ]) {
         await openSettingsSection(page, path!)
