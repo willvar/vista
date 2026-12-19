@@ -16,9 +16,9 @@ const props = withDefaults(defineProps<{
   value?: string | number | (string | number)[] | null
   options?: (SelectOption | SelectGroup)[]; disabled?: boolean; placeholder?: string; showSearch?: boolean
   optionFilterProp?: 'searchText' | 'label'; optionLabelProp?: 'fullLabel'; allowClear?: boolean
-  mode?: 'tags'; variant?: 'borderless'; placement?: string; virtual?: boolean; id?: string; sameWidth?: boolean; wideDropdown?: boolean
+  mode?: 'tags'; variant?: 'borderless'; placement?: string; virtual?: boolean; id?: string; sameWidth?: boolean; wideDropdown?: boolean; dropdown?: boolean
   styles?: { content?: CSSProperties }
-}>(), { options: () => [], optionFilterProp: 'label', virtual: true, sameWidth: true })
+}>(), { options: () => [], optionFilterProp: 'label', virtual: true, sameWidth: true, dropdown: true })
 const emit = defineEmits<{ 'update:value': [value: string | number | (string | number)[] | undefined]; change: [value: string | number | (string | number)[] | undefined] }>()
 const attrs = useAttrs()
 const { t } = useI18n()
@@ -79,8 +79,8 @@ function update(values: string[]) {
   emit('update:value', value); emit('change', value)
 }
 function openChange(value: boolean) {
-  open.value = value
-  if (!value) { search.value = ''; text.value = '' }
+  open.value = props.dropdown ? value : false
+  if (!open.value) { search.value = ''; if (props.dropdown) text.value = '' }
 }
 useBackSurface(() => open.value ? scrolling.value : undefined, () => { openChange(false); return true })
 // Initialize the controlled highlight with the opening gesture. Zag's native
@@ -92,13 +92,18 @@ function openWithSelection(direction?: 'ArrowDown' | 'ArrowUp') {
   openChange(true)
 }
 function openOnClick(event: MouseEvent, trigger = false) {
-  if (open.value || props.disabled || event.defaultPrevented || event.button !== 0) return
+  if (!props.dropdown || open.value || props.disabled || event.defaultPrevented || event.button !== 0) return
   // Only the trigger still has a built-in opening action. Preserve native input focus.
   if (trigger) event.preventDefault()
   openWithSelection()
 }
 function handleKeydown(event: KeyboardEvent) {
   if (event.defaultPrevented || props.disabled || event.isComposing || event.keyCode === 229) return
+  if (!props.dropdown) {
+    if (event.key === 'Escape' && text.value) { event.preventDefault(); event.stopPropagation(); text.value = ''; search.value = ''; return }
+    addTag(event)
+    return
+  }
   if (!open.value && !event.altKey && !event.ctrlKey && !event.shiftKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
     event.preventDefault(); openWithSelection(event.key); return
   }
@@ -122,7 +127,11 @@ function requestDismiss(event: CustomEvent<{ targetLayer?: HTMLElement }>) {
 function addTag(event: KeyboardEvent) {
   if (!multiple.value || event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
   const value = text.value.trim()
-  if (!value || filtered.value.some(item => String(item.value) === value)) return
+  if (!value) return
+  if (!props.dropdown && selected.value.includes(value)) {
+    event.preventDefault(); event.stopPropagation(); text.value = ''; search.value = ''; return
+  }
+  if (filtered.value.some(item => String(item.value) === value)) return
   event.preventDefault(); event.stopPropagation()
   update([...new Set([...selected.value, value])]); text.value = ''; search.value = ''
 }
@@ -145,9 +154,9 @@ function addTag(event: KeyboardEvent) {
       <ComboboxInput v-bind="{ ...attrs, class: undefined, style: undefined }" class="ui-select-input" :style="!multiple && (!open || !editable) ? { color: 'transparent', caretColor: 'transparent' } : undefined"
         :readonly="!editable" :aria-autocomplete="editable ? 'list' : 'none'" :placeholder="multiple ? placeholder : open && editable ? selectedLabel || placeholder : undefined" @click="openOnClick($event)" @keydown.capture="handleKeydown" />
       <ComboboxClearTrigger v-if="allowClear && selected.length" class="ui-select-clear"><IconX /></ComboboxClearTrigger>
-      <ComboboxTrigger class="ui-select-arrow" tabindex="-1" @click.capture="openOnClick($event, true)"><IconChevronDown /></ComboboxTrigger>
+      <ComboboxTrigger v-if="dropdown" class="ui-select-arrow" tabindex="-1" @click.capture="openOnClick($event, true)"><IconChevronDown /></ComboboxTrigger>
     </ComboboxControl>
-    <Teleport to="body"><ComboboxPositioner style="z-index: 1500"><ComboboxContent :ref="setScrolling" class="ui-select-dropdown" :class="{ 'ui-select-dropdown-wide': wideDropdown }" :data-virtualized="virtualized || undefined" @layer:request-dismiss="requestDismiss">
+    <Teleport v-if="dropdown" to="body"><ComboboxPositioner style="z-index: 1500"><ComboboxContent :ref="setScrolling" class="ui-select-dropdown" :class="{ 'ui-select-dropdown-wide': wideDropdown }" :data-virtualized="virtualized || undefined" @layer:request-dismiss="requestDismiss">
       <ComboboxEmpty class="ui-select-empty">{{ t('traceNoMatches') }}</ComboboxEmpty>
       <div :style="virtualized ? { height: `${virtualizer.getTotalSize()}px`, position: 'relative' } : undefined">
         <component :is="group.label ? ComboboxItemGroup : 'div'" v-for="group in groups" :key="group.key" class="ui-select-item-group">

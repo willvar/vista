@@ -1393,12 +1393,33 @@ button.settings-directory-row:focus-visible { outline: var(--focus-outline, 2px 
   display: grid;
   gap: 12px;
   min-width: 0;
+  padding: .75rem;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+}
+.model-discovery-toggle {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.model-discovery-toggle > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.model-discovery-toggle label {
+  font-weight: 500;
+  cursor: pointer;
+}
+.model-discovery-toggle > .ui-switch {
+  flex: none;
+  margin-top: 2px;
 }
 .model-discovery-fallback .provider-help {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
+  font-size: var(--font-size-small);
+  line-height: 1.5;
 }
 .appearance-settings-content,.personalization-settings-content {
   display: flex;

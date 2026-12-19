@@ -339,3 +339,43 @@ func TestVertexAuthenticationChangeLeavesModelChoiceUnavailable(t *testing.T) {
 		t.Fatal("unsupported model still executable")
 	}
 }
+
+func TestCustomProviderClearManualModelsRestoresAutomaticDiscovery(t *testing.T) {
+	ctx := context.Background()
+	input := ConnectionInput{
+		Provider: "openai-chat", ProviderID: "custom", Name: "Custom Gateway",
+		BaseURL: "http://127.0.0.1:1/v1", CredentialMode: "bearer", APIKey: "secret",
+		IDs: []string{"manual-a", "manual-b"},
+	}
+	raw, err := ChangeConnection(ctx, Catalog{}, false, http.MethodPost, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw.Models) != 2 || raw.Models[0].ID != "manual-a" || raw.Models[1].ID != "manual-b" {
+		t.Fatalf("unexpected initial manual models: %+v", raw.Models)
+	}
+	connID := raw.Models[0].ConnectionID
+	edit := input
+	edit.Key = raw.Models[0].Key
+	edit.IDs = nil
+	// Without ClearManualModels, an edit that omits IDs preserves existing manual models.
+	kept, err := ChangeConnection(ctx, raw, true, http.MethodPut, edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kept.Models) != 2 || kept.Models[0].ConnectionID != connID || kept.Models[0].ID != "manual-a" {
+		t.Fatalf("expected existing manual models to stay intact without ClearManualModels: %+v", kept.Models)
+	}
+	// With ClearManualModels, editing back to automatic discovery clears manual IDs into a standalone connection.
+	edit.ClearManualModels = true
+	cleared, err := ChangeConnection(ctx, kept, true, http.MethodPut, edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cleared.Models) != 1 || cleared.Models[0].ConnectionID != connID || cleared.Models[0].ID != "" {
+		t.Fatalf("expected standalone automatic connection after ClearManualModels, got %+v", cleared.Models)
+	}
+	if cleared.Default != "" {
+		t.Fatalf("expected removed manual default to clear, got %q", cleared.Default)
+	}
+}

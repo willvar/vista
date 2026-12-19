@@ -31,6 +31,7 @@ type ConnectionInput struct {
 	Headers               map[string]string        `json:"headers"`
 	CopilotAuth           *copilotauth.Options     `json:"copilotAuth"`
 	IDs                   []string                 `json:"ids"`
+	ClearManualModels     bool                     `json:"clearManualModels,omitempty"`
 	CredentialMode        string                   `json:"credentialMode"`
 	AccessToken           string                   `json:"accessToken"`
 	Region                string                   `json:"region"`

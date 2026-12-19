@@ -204,7 +204,7 @@ const {
   modelCredentials, modelCredentialsSchema, modelCredentialsUISchema, modelCredentialsValid, showModelCredentials,
   updateSelectedModels, changeProvider,
   startProviderConnection, cancelModelForm, loadModelSettings, editProvider, providerGroups,
-  saveProvider, clearCustomModels, setDefaultModel, setDefaultReasoning, enableProvider, changingProvider,
+  saveProvider, setManualModelIDs, setDefaultModel, setDefaultReasoning, enableProvider, changingProvider,
 } = useProviderSettings(workspace, () => route.name === 'settings-personalization')
 const hasModelConfiguration = computed(() => !!(settings.value.models.length || settings.value.default || settings.value.generation?.length))
 const modelSettingsProblem = computed(() => modelSettingsLoadError.value || (
@@ -608,7 +608,7 @@ watch([() => route.name, () => route.query.session], () => {
       <template v-if="providerConflict"><v-alert type="warning" role="alert" :message="t('networkConflict')" /><v-button type="button" @click="reloadProviderDraft">{{ t('networkReload') }}</v-button></template>
       <div v-if="editingProvider" class="provider-kind-field"><span>{{ t('provider') }}</span><span class="provider-kind-value">{{ providerTypeLabel(modelDraft.kind, editingProvider.provider) }}</span></div>
       <SchemaForm v-else id="provider-choice" class="provider-kind-select" v-model="providerChoice" :schema="providerChoiceSchema" :uischema="providerChoiceUISchema" :disabled="settingsBusy" />
-      <p v-if="modelDraft.kind && modelDraft.credentialMode !== 'oauth' && !manualModelIDs" class="provider-help">{{ t(deploymentModelSelection ? 'azureModelHint' : 'providerModelsAutomatic') }}</p>
+      <p v-if="modelDraft.kind && modelDraft.kind !== 'custom' && modelDraft.credentialMode !== 'oauth'" class="provider-help">{{ t(deploymentModelSelection ? 'azureModelHint' : 'providerModelsAutomatic') }}</p>
       <SchemaForm v-if="modelDraft.kind" id="model-connection-config" class="provider-public-config" v-model="modelConfig"
         :schema="modelConfigSchema" :uischema="modelConfigUISchema" :disabled="settingsBusy || loginBusy" :reset-key="modelConfigResetKey" :normalize-draft="normalizeModelConfigDraft"
         @validity="modelConfigValid = $event" @dirty="modelConfigDirty = $event" />
@@ -637,10 +637,20 @@ watch([() => route.name, () => route.query.session], () => {
       <SchemaForm v-if="showModelCredentials" id="model-credentials" class="provider-public-config" v-model="modelCredentials" :schema="modelCredentialsSchema" :uischema="modelCredentialsUISchema"
         :disabled="settingsBusy || loginBusy" :reset-key="`${modelConfigResetKey}:${modelDraft.credentialMode}`" @validity="modelCredentialsValid = $event" @dirty="providerCredentialDirty = $event" />
       <label v-if="deploymentModelSelection" class="catalog-model-field">{{ t('model') }}<v-select :value="chosenModels[0]" :options="providerModelOptions" show-search option-filter-prop="searchText" allow-clear :placeholder="t('chooseModel')" @update:value="updateSelectedModels($event ? [String($event)] : [])" /></label>
-      <v-button v-if="modelDraft.kind === 'custom' && !manualModelIDs" type="button" variant="link" :disabled="settingsBusy" @click="manualModelIDs = true">{{ t('manualModelIds') }}</v-button>
-      <div v-if="manualModelIDs && modelDraft.kind === 'custom'" class="model-discovery-fallback">
-        <label class="model-list-field">{{ t('manualModelIds') }}<v-select :value="chosenModels" :options="chosenModels.map(id => ({ label: modelNameById(id), searchText: `${id} ${modelNameById(id)}`, value: id }))" mode="tags" show-search option-filter-prop="searchText" allow-clear :placeholder="t('selectOrTypeModel')" :disabled="settingsBusy" @update:value="updateSelectedModels(Array.isArray($event) ? $event.map(String) : [])" /><small>{{ t('manualModelIdsHint') }}</small></label>
-        <v-button type="button" variant="link" :disabled="settingsBusy" @click="clearCustomModels">{{ t('autoMode') }}</v-button>
+      <div v-if="modelDraft.kind === 'custom'" class="model-discovery-fallback">
+        <div class="model-discovery-toggle">
+          <div>
+            <label for="custom-manual-models">{{ t('manualModelIds') }}</label>
+            <p id="custom-manual-models-hint" class="provider-help">{{ t(manualModelIDs ? 'manualModelIdsHint' : 'manualModelIdsAutoHint') }}</p>
+          </div>
+          <v-switch id="custom-manual-models" :checked="manualModelIDs" :disabled="settingsBusy" :aria-label="t('manualModelIds')" aria-describedby="custom-manual-models-hint" @update:checked="setManualModelIDs" />
+        </div>
+        <div v-if="manualModelIDs" class="model-list-field">
+          <v-select :value="chosenModels" :options="chosenModels.map(id => ({ label: modelNameById(id), searchText: `${id} ${modelNameById(id)}`, value: id }))"
+            mode="tags" :dropdown="false" show-search option-filter-prop="searchText" allow-clear :aria-label="t('manualModelIds')"
+            :placeholder="t('selectOrTypeModel')" :disabled="settingsBusy"
+            @update:value="updateSelectedModels(Array.isArray($event) ? $event.map(String) : [])" />
+        </div>
       </div>
       <small v-if="editingProvider && modelDraft.kind === 'custom'">{{ t('changeAddressHint') }}</small>
       <div class="actions"><v-button type="button" :disabled="settingsBusy" @click="providerLayer.close">{{ t('cancel') }}</v-button><v-button v-if="modelDraft.kind && (modelDraft.credentialMode !== 'oauth' || editingProvider)" type="submit" variant="primary" :loading="settingsBusy" :disabled="settingsBusy || loginBusy || !canSaveProvider || !providerProxyValid || !networkConfigData.value.value">{{ editingProvider ? t('saveChanges') : t('connectProvider') }}</v-button></div>

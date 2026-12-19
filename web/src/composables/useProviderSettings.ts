@@ -456,6 +456,10 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
   })
   function updateSelectedModels(ids: string[]) { chosenModels.value = [...new Set(ids.map(id => id.trim()).filter(Boolean))] }
   function clearCustomModels() { manualModelIDs.value = false; chosenModels.value = []; settingsError.value = '' }
+  function setManualModelIDs(enabled: boolean) {
+    if (enabled) { manualModelIDs.value = true; return }
+    clearCustomModels()
+  }
   function changeProvider(kind: string) {
     const setup = providerSetups.value.find(item => item.id === kind)
     modelDraft.value = { ...emptyDraft(), kind, baseUrl: setup?.baseUrl || '', credentialMode: setup?.credentialModes?.[0] || 'apiKey', region: kind === 'amazon-bedrock' ? 'us-east-1' : '', location: kind === 'google-vertex' ? 'us-central1' : '' }
@@ -531,6 +535,7 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
     clearCustomModels()
     modelDraft.value = { ...emptyDraft(), promptCaching: JSON.parse(JSON.stringify(model.promptCaching || {})) as PromptCaching, proxyId: model.proxyId || '', key: model.key, kind: model.kind || '', apiFormat: model.provider, headers: (model.headerNames || []).map(name => ({ name, value: '' })), copilotAuth: { enterpriseUrl: model.copilotAuth?.enterpriseUrl || '', clientId: model.copilotAuth?.clientId || '' }, name: model.name || '', providerId: model.providerId || '', baseUrl: model.baseUrl || '', credentialMode: model.credentialMode || 'apiKey', region: model.region || '', project: model.project || '', location: model.location || '', resourceName: model.resourceName || '', deploymentId: model.deploymentId || '', apiVersion: model.apiVersion || '' }
     chosenModels.value = settings.value.models.filter(item => model.connectionId ? item.connectionId === model.connectionId : item.key === model.key).map(item => item.id).filter(Boolean)
+    manualModelIDs.value = modelDraft.value.kind === 'custom' && chosenModels.value.length > 0
     settingsError.value = ''
     resetModelConfigEditor()
     showModelForm()
@@ -579,6 +584,7 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
         region: form.region.trim(), project: form.project.trim(), location: form.location.trim(),
         resourceName: form.resourceName.trim(), deploymentId: form.deploymentId.trim(), apiVersion: form.apiVersion.trim(),
         ids: manualModelIDs.value || deploymentModelSelection.value ? chosenModels.value : [],
+        clearManualModels: form.kind === 'custom' && editingProvider.value && !manualModelIDs.value ? true : undefined,
       }) })
       if (request.signal.aborted) return
       acceptModelSettings(saved)
@@ -703,7 +709,7 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
     selectedSetup, deploymentModelSelection, providerModelOptions, usesAPIKey, authenticationHeader,
     modelConfig, modelConfigSchema, modelConfigUISchema, modelConfigValid, modelConfigDirty, modelConfigResetKey, normalizeModelConfigDraft,
     modelCredentials, modelCredentialsSchema, modelCredentialsUISchema, modelCredentialsValid, showModelCredentials,
-    updateSelectedModels, changeProvider, clearCustomModels,
+    updateSelectedModels, changeProvider, clearCustomModels, setManualModelIDs,
     startProviderConnection, cancelModelForm, loadModelSettings, editProvider, providerGroups,
     saveProvider, setDefaultModel, setDefaultReasoning, enableProvider, changingProvider,
   }

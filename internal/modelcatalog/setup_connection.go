@@ -36,7 +36,7 @@ func replaceConnection(ctx context.Context, raw Catalog, previous *Configured, s
 	}
 	ids := input.IDs
 	standalone := len(ids) == 0 && setup.ID != "azure"
-	if len(ids) == 0 && previous != nil {
+	if len(ids) == 0 && previous != nil && !(setup.ID == "custom" && input.ClearManualModels) {
 		// Keep saved model keys/choices on edits, even if a model has been
 		// withdrawn. They are not needed to connect or to discover models.
 		for _, model := range raw.Models {
