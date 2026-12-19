@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { IconPhoto, IconVideo } from '@tabler/icons-vue'
+import { Collapsible as VCollapsible } from './ui'
 import { resourceImageKey, useMessageImageRoute } from './composables/useMessageImageRoute'
 import MessageFile from './MessageFile.vue'
 import { useWorkspace } from './composables/useWorkspace'
@@ -37,7 +38,7 @@ const statusKey = computed(() => ({ started: props.card.kind === 'video' ? 'gene
         :image="{ key: imageKey, label: t('zoomImage', { index: 1 }), alt: t('generationImage') }" @open-image="openImage" />
       <MessageFile v-else :href="url" :name="card.file?.name || t('generationOpenVideo')"
         :media-type="card.file?.mediaType || 'video/mp4'" :bytes="card.file?.bytes" play />
-      <details><summary>{{ t('generationResourceID') }}</summary><code>{{ card.hash }}</code></details>
+      <v-collapsible class="generation-resource-id" :title="t('generationResourceID')"><code>{{ card.hash }}</code></v-collapsible>
     </template>
   </div>
 </template>

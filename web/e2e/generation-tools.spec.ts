@@ -141,6 +141,11 @@ test('chooses classified media and decision models by name from saved connection
     const imageURL = await image.locator('img.message-file-thumbnail').getAttribute('src')
     const hash = imageURL?.split('/').at(-1)
     expect(hash).toMatch(/^[a-f0-9]{64}$/)
+    await expect(image.locator('details')).toHaveCount(0)
+    const resourceIdTrigger = image.getByRole('button', { name: 'Resource ID', exact: true })
+    await resourceIdTrigger.click()
+    await expect(image.locator('.ui-collapsible-content code')).toHaveText(hash!)
+    await resourceIdTrigger.click()
     const sessionId = new URL(page.url()).pathname.split('/').at(-1)!
     const original = await page.request.get(vista.origin + imageURL)
     expect(original.status()).toBe(200)
@@ -530,7 +535,7 @@ test('discovers a running ONNX model only in classifications and reuses its loca
   }
 })
 
-test('ComfyUI workflow modal detects nodes and fields, rejects UI-format JSON, and randomizes seeds', async ({ page, vista }) => {
+test('ComfyUI workflow modal detects nodes and fields, rejects UI-format JSON, and randomizes seeds', { tag: '@responsive' }, async ({ page, vista }) => {
   const submittedPrompts: Record<string, any>[] = []
   const fixture = createServer(async (request, response) => {
     const url = new URL(request.url || '/', 'http://127.0.0.1')
@@ -571,6 +576,7 @@ test('ComfyUI workflow modal detects nodes and fields, rejects UI-format JSON, a
 
     const modal = page.getByRole('dialog', { name: 'Generate images', exact: true })
     await expect(modal).toBeVisible()
+    await expect(modal.getByRole('button', { name: 'Import ComfyUI API workflow', exact: true })).toBeVisible()
     const fileInput = modal.locator('input[type="file"]')
     const save = modal.getByRole('button', { name: 'Save changes', exact: true })
     await expect(save).toBeDisabled()
@@ -600,7 +606,8 @@ test('ComfyUI workflow modal detects nodes and fields, rejects UI-format JSON, a
     await expect(modal.getByRole('combobox', { name: 'Prompt node ID', exact: true }).locator('..')).toContainText('#6 · Positive Prompt')
     await expect(modal.getByRole('combobox', { name: 'Prompt field', exact: true }).locator('..')).toContainText('t5xxl')
     await expect(modal.getByRole('combobox', { name: 'Output node ID', exact: true }).locator('..')).toContainText('#9 · Save Image')
-    await expect(modal.getByRole('checkbox', { name: 'Randomize sampler seed on each run', exact: true })).toBeChecked()
+    await expect(modal.getByRole('switch', { name: 'Randomize sampler seed on each run', exact: true })).toBeChecked()
+    await expect(modal.getByRole('switch', { name: 'Comfy Cloud', exact: true })).not.toBeChecked()
     await expect(save).toBeEnabled()
     await save.click()
     await expect(modal).toBeHidden()
@@ -619,8 +626,11 @@ test('ComfyUI workflow modal detects nodes and fields, rejects UI-format JSON, a
     await imageRow.getByRole('button', { name: 'Edit', exact: true }).click()
     await expect(modal).toBeVisible()
     await expect(modal).toContainText('Using the previously saved workflow.')
+    await expect(modal.getByLabel('Prompt node ID', { exact: true })).toHaveClass(/\bui-input\b/)
     await expect(modal.getByLabel('Prompt node ID', { exact: true })).toHaveValue('6')
+    await expect(modal.getByLabel('Prompt field', { exact: true })).toHaveClass(/\bui-input\b/)
     await expect(modal.getByLabel('Prompt field', { exact: true })).toHaveValue('t5xxl')
+    await expect(modal.getByLabel('Output node ID', { exact: true })).toHaveClass(/\bui-input\b/)
     await expect(modal.getByLabel('Output node ID', { exact: true })).toHaveValue('9')
     await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(modal).toBeHidden()

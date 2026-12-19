@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Button as VButton, Modal as VModal, Alert as VAlert, Select as VSelect } from './ui'
+import { IconUpload } from '@tabler/icons-vue'
+import { Alert as VAlert, Button as VButton, Input as VInput, Modal as VModal, Select as VSelect, Switch as VSwitch } from './ui'
 import type { VistaClient, createWorkspaceSync, GenerationKind, GenerationOption, ModelSettings } from '@vista/client'
 import { displayModelName, modelPickerOptions } from './composables/usePresentation'
 import { MAX_COMFY_WORKFLOW_BYTES, parseComfyWorkflow, pickImageField, pickPromptField, type ComfyWorkflowNode } from './state/comfyWorkflow'
@@ -18,6 +19,7 @@ const candidateError = ref('')
 const saveError = ref('')
 const busy = ref(false)
 const workflowChoice = ref<GenerationOption>()
+const workflowFileInput = ref<HTMLInputElement | null>(null)
 const revision = ref('')
 const workflowName = ref('')
 const parsedNodes = ref<ComfyWorkflowNode[]>([])
@@ -112,7 +114,9 @@ function selectImageNode(id: unknown) {
   }
 }
 async function loadWorkflow(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0], current = workflowChoice.value
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0], current = workflowChoice.value
+  input.value = ''
   if (!file || !current) return
   try {
     if (file.size > MAX_COMFY_WORKFLOW_BYTES) throw new Error(t('generationWorkflowInvalid'))
@@ -245,39 +249,58 @@ const keepsWorkflow = computed(() => !!workflowChoice.value && !!saved(workflowC
       </div>
     </div>
     <v-alert v-if="candidateError || saveError && !workflowChoice" type="error" role="alert" :message="candidateError || saveError" />
-    <v-modal v-if="workflowChoice" :open="true" centered :width="520" :title="t(labels[workflowChoice.kind])"
-      :ok-text="t('saveChanges')" :cancel-text="t('cancel')" :confirm-loading="busy" :closable="!busy" :keyboard="!busy" :mask-closable="!busy"
+    <v-modal v-if="workflowChoice" :open="true" centered :z-index="1200" width="min(520px, calc(100vw - 2rem))" destroy-on-hidden
+      :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }"
+      :title="t(labels[workflowChoice.kind])" :ok-text="t('saveChanges')" :cancel-text="t('cancel')"
+      :confirm-loading="busy" :closable="!busy" :close-disabled="busy" :keyboard="!busy" :mask-closable="!busy"
+      :cancel-button-props="{ disabled: busy }"
       :ok-button-props="{ disabled: conflict || (!keepsWorkflow && !workflow.workflow) || !(workflow.promptNode || '').trim() || !(workflow.outputNode || '').trim() }"
       @cancel="closeWorkflow" @ok="persist(workflowChoice.kind, workflowChoice)">
       <v-alert v-if="saveError || conflict" type="error" role="alert" :message="saveError || t('generationSettingsChanged')" />
       <div class="generation-fields">
-        <label>{{ t('generationWorkflow') }}<input type="file" accept=".json,application/json" @change="loadWorkflow" /></label>
-        <small v-if="workflowName" class="generation-note">{{ workflowName }}</small>
-        <small v-else-if="keepsWorkflow" class="generation-note">{{ t('generationWorkflowSaved') }}</small>
-        <label>{{ t('generationPromptNode') }}
-          <v-select v-if="promptNodeOptions.length" :aria-label="t('generationPromptNode')" :value="workflow.promptNode || undefined" :options="promptNodeOptions" show-search option-filter-prop="searchText" @update:value="selectPromptNode" />
-          <input v-else v-model="workflow.promptNode" />
-        </label>
-        <label>{{ t('generationPromptField') }}
-          <v-select v-if="selectedPromptFields.length" :aria-label="t('generationPromptField')" :value="workflow.promptField || undefined" :options="selectedPromptFields" @update:value="workflow.promptField = String($event || '')" />
-          <input v-else v-model="workflow.promptField" placeholder="text" />
-        </label>
-        <label>{{ t('generationOutputNode') }}
-          <v-select v-if="outputNodeOptions.length" :aria-label="t('generationOutputNode')" :value="workflow.outputNode || undefined" :options="outputNodeOptions" show-search option-filter-prop="searchText" @update:value="workflow.outputNode = String($event || '')" />
-          <input v-else v-model="workflow.outputNode" />
-        </label>
+        <div class="workflow-file-field">
+          <input ref="workflowFileInput" class="visually-hidden" type="file" accept=".json,application/json" tabindex="-1" aria-hidden="true" :disabled="busy" @change="loadWorkflow" />
+          <div class="workflow-file-control">
+            <v-button type="button" :disabled="busy" @click="workflowFileInput?.click()"><IconUpload aria-hidden="true" />{{ t('generationWorkflow') }}</v-button>
+            <span v-if="workflowName" class="generation-note workflow-file-name">{{ workflowName }}</span>
+          </div>
+          <small v-if="!workflowName && keepsWorkflow" class="generation-note">{{ t('generationWorkflowSaved') }}</small>
+        </div>
+        <div class="generation-field">
+          <label for="generation-prompt-node">{{ t('generationPromptNode') }}</label>
+          <v-select v-if="promptNodeOptions.length" id="generation-prompt-node" :aria-label="t('generationPromptNode')" :value="workflow.promptNode || undefined" :options="promptNodeOptions" show-search option-filter-prop="searchText" :disabled="busy" @update:value="selectPromptNode" />
+          <v-input v-else id="generation-prompt-node" v-model:value="workflow.promptNode" :disabled="busy" />
+        </div>
+        <div class="generation-field">
+          <label for="generation-prompt-field">{{ t('generationPromptField') }}</label>
+          <v-select v-if="selectedPromptFields.length" id="generation-prompt-field" :aria-label="t('generationPromptField')" :value="workflow.promptField || undefined" :options="selectedPromptFields" :disabled="busy" @update:value="workflow.promptField = String($event || '')" />
+          <v-input v-else id="generation-prompt-field" v-model:value="workflow.promptField" placeholder="text" :disabled="busy" />
+        </div>
+        <div class="generation-field">
+          <label for="generation-output-node">{{ t('generationOutputNode') }}</label>
+          <v-select v-if="outputNodeOptions.length" id="generation-output-node" :aria-label="t('generationOutputNode')" :value="workflow.outputNode || undefined" :options="outputNodeOptions" show-search option-filter-prop="searchText" :disabled="busy" @update:value="workflow.outputNode = String($event || '')" />
+          <v-input v-else id="generation-output-node" v-model:value="workflow.outputNode" :disabled="busy" />
+        </div>
         <template v-if="workflowChoice.kind === 'video'">
-          <label>{{ t('generationImageNode') }}
-            <v-select v-if="promptNodeOptions.length" :aria-label="t('generationImageNode')" :value="workflow.imageNode || undefined" :options="promptNodeOptions" show-search allow-clear option-filter-prop="searchText" @update:value="selectImageNode" />
-            <input v-else v-model="workflow.imageNode" />
-          </label>
-          <label v-if="(workflow.imageNode || '').trim()">{{ t('generationImageField') }}
-            <v-select v-if="selectedImageFields.length" :aria-label="t('generationImageField')" :value="workflow.imageField || undefined" :options="selectedImageFields" @update:value="workflow.imageField = String($event || '')" />
-            <input v-else v-model="workflow.imageField" placeholder="image" />
-          </label>
+          <div class="generation-field">
+            <label for="generation-image-node">{{ t('generationImageNode') }}</label>
+            <v-select v-if="promptNodeOptions.length" id="generation-image-node" :aria-label="t('generationImageNode')" :value="workflow.imageNode || undefined" :options="promptNodeOptions" show-search allow-clear option-filter-prop="searchText" :disabled="busy" @update:value="selectImageNode" />
+            <v-input v-else id="generation-image-node" v-model:value="workflow.imageNode" :disabled="busy" />
+          </div>
+          <div v-if="(workflow.imageNode || '').trim()" class="generation-field">
+            <label for="generation-image-field">{{ t('generationImageField') }}</label>
+            <v-select v-if="selectedImageFields.length" id="generation-image-field" :aria-label="t('generationImageField')" :value="workflow.imageField || undefined" :options="selectedImageFields" :disabled="busy" @update:value="workflow.imageField = String($event || '')" />
+            <v-input v-else id="generation-image-field" v-model:value="workflow.imageField" placeholder="image" :disabled="busy" />
+          </div>
         </template>
-        <label class="workflow-option"><input v-model="workflow.randomizeSeed" type="checkbox" /> {{ t('generationRandomizeSeed') }}</label>
-        <label class="workflow-option"><input v-model="workflow.cloud" type="checkbox" /> Comfy Cloud</label>
+        <div class="workflow-option">
+          <label for="generation-randomize-seed">{{ t('generationRandomizeSeed') }}</label>
+          <v-switch id="generation-randomize-seed" :checked="workflow.randomizeSeed !== false" :disabled="busy" :aria-label="t('generationRandomizeSeed')" @update:checked="workflow.randomizeSeed = $event" />
+        </div>
+        <div class="workflow-option">
+          <label for="generation-comfy-cloud">Comfy Cloud</label>
+          <v-switch id="generation-comfy-cloud" :checked="!!workflow.cloud" :disabled="busy" aria-label="Comfy Cloud" @update:checked="workflow.cloud = $event" />
+        </div>
       </div>
     </v-modal>
   </section>
@@ -290,9 +313,12 @@ const keepsWorkflow = computed(() => !!workflowChoice.value && !!saved(workflowC
 .generation-selection{display:grid;gap:5px;min-width:0}
 .generation-selection .ui-select{width:100%}
 .generation-note{color:var(--muted)}
-.generation-fields{display:grid;gap:12px;margin-block:12px}
-.generation-fields label:not(.workflow-option){display:grid;gap:4px}
-.generation-fields .ui-select{width:100%}
-.generation-fields input:not([type=checkbox]){width:100%;min-height:34px;padding:4px 8px;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:6px}
-.workflow-option{display:flex;align-items:center;gap:8px}
+.generation-fields{display:grid;gap:14px;margin-block:12px}
+.generation-field,.workflow-file-field{display:grid;gap:6px;min-width:0}
+.generation-field>label,.workflow-option>label{font-weight:500}
+.generation-field .ui-select,.generation-field .ui-input{width:100%}
+.workflow-file-control{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.workflow-file-name{min-width:0;overflow-wrap:anywhere}
+.workflow-option{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-block:2px}
+.workflow-option>label{cursor:pointer}
 </style>
