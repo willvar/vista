@@ -39,11 +39,11 @@ test('local coverage includes consumers, staged/new specs and core smoke', () =>
 })
 test('the entry document and brand marks select startup and cross-workspace activity checks', () => {
   const art = ['appearance.spec.ts', 'state-sync.spec.ts', 'workspaces.spec.ts']
-  const imports = ['extension-import.spec.ts', 'layer-navigation.spec.ts', 'provider-import.spec.ts']
+  const host = ['layer-navigation.spec.ts']
   for (const path of ['web/src/VistaMark.vue', 'web/src/VistaStartupMark.vue']) {
-    assert.deepEqual(browserScope([path], [...art, ...imports]), { full: false, files: art })
+    assert.deepEqual(browserScope([path], [...art, ...host]), { full: false, files: art })
   }
-  assert.deepEqual(browserScope(['web/index.html'], [...art, ...imports]), { full: false, files: [...art, ...imports].sort() })
+  assert.deepEqual(browserScope(['web/index.html'], [...art, ...host]), { full: false, files: [...art, ...host].sort() })
 })
 
 test('shared name ordering covers both session lists and connected providers', () => {

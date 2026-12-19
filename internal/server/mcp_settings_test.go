@@ -68,8 +68,6 @@ func TestIOSRejectsMCPActionsWithoutChangingSavedSettings(t *testing.T) {
 		{"POST", "/mcp-servers/saved/check", ""},
 		{"POST", "/mcp-servers/saved/login", ""},
 		{"POST", "/mcp-auth/saved", `{"callbackUrl":"https://example.invalid/callback"}`},
-		{"POST", "/extension-import", `{"source":"opencode","kind":"mcp","action":"preview"}`},
-		{"POST", "/extension-import", `{"source":"opencode","kind":"mcp","action":"import"}`},
 	} {
 		w := httptest.NewRecorder()
 		a.handler().ServeHTTP(w, httptest.NewRequest(tc.method, "/api"+tc.path, strings.NewReader(tc.body)))

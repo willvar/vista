@@ -464,7 +464,7 @@ export const nativeFixture = {
       await new Promise<void>((done, reject) => reservation.close(error => error ? reject(error) : done()))
       return String(address.port)
     }
-    const env: NodeJS.ProcessEnv = { ...process.env, XDG_CONFIG_HOME: state, XDG_DATA_HOME: join(state, 'data'), OPENCODE_CONFIG: '', OPENCODE_CONFIG_DIR: '', APPDATA: state, VISTA_NO_BROWSER: '1', VISTA_PORT: await reservePort() }
+    const env: NodeJS.ProcessEnv = { ...process.env, XDG_CONFIG_HOME: state, XDG_DATA_HOME: join(state, 'data'), APPDATA: state, VISTA_NO_BROWSER: '1', VISTA_PORT: await reservePort() }
     // Browser fixtures must not register tray icons on the developer's panel.
     // The separate native test suite supplies its own graphical session.
     for (const key of ['DISPLAY', 'WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'DBUS_SESSION_BUS_ADDRESS']) delete env[key]

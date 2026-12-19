@@ -489,8 +489,6 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("/api/generation-roster", a.generationRosterAPI)
 	mux.HandleFunc("/api/provider-config", a.providerSettings)
 	mux.HandleFunc("/api/provider-config/impact", a.providerRemovalImpact)
-	mux.HandleFunc("/api/provider-import", a.importProviders)
-	mux.HandleFunc("/api/extension-import", a.importExtensions)
 	mux.HandleFunc("/api/provider-auth/codex", a.startProviderLogin)
 	mux.HandleFunc("/api/provider-auth/codex/", a.providerLoginStatus)
 	mux.HandleFunc("/api/provider-auth/copilot", a.startProviderLogin)

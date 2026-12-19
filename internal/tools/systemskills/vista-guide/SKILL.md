@@ -1,6 +1,6 @@
 ---
 name: vista-guide
-description: Configure and troubleshoot Vista itself using its settings APIs and official project sources. Use for model connections, MCP services, skills, personalization, version checks, or configuration imports from another agent.
+description: Configure and troubleshoot Vista itself using its settings APIs and official project sources. Use for model connections, MCP services, skills, personalization, or version checks.
 ---
 
 # Vista guide
@@ -18,9 +18,9 @@ The runtime context identifies Vista's configuration directory. Read `state/inst
 
 To identify a build, read `GET /api/status`: `sourceCommit`, `sourceModified`, and `binaryHash` identify the source and executable; `version` is a build label and `hostOS` identifies the service platform. Check documentation and source at the recorded commit. The default branch may describe newer behavior. Modified builds can differ from the recorded commit; report missing metadata rather than guessing. Do not assume the service host has a Vista checkout or that the checkout matches the running executable.
 
-Read [settings contracts](./references/settings.md) with `read_skill` when changing a connection, importing configuration, or managing personalization. Relative links in this system skill resolve under `skill://system/vista-guide/`; these are embedded documents, not filesystem paths.
+Read [settings contracts](./references/settings.md) with `read_skill` when changing a connection, MCP service, skill, or personalization setting. Relative links in this system skill resolve under `skill://system/vista-guide/`; these are embedded documents, not filesystem paths.
 
-For another agent's configuration, prefer Vista's preview/confirm import API when supported. Plugin-generated connections require inspecting the plugin's actual configuration and deriving an equivalent Vista connection. Do not execute a source plugin to discover credentials or assume that a provider name establishes its protocol. Keep keys and tokens out of chat, logs, command arguments, and saved diagnostic artifacts; resolve them from the source inside the configuration request.
+When migrating another agent's configuration, inspect its actual configuration and derive equivalent Vista settings through Vista's settings APIs. Do not execute third-party plugins to discover credentials or assume that a provider name establishes its protocol. Keep keys and tokens out of chat, logs, command arguments, and saved diagnostic artifacts; resolve them from the source inside the configuration request.
 
 For failures, distinguish reading configuration, saving it, model discovery, and an actual model request. A successful save does not prove live inference compatibility. Use the returned HTTP status, upstream error code and explanation; a 401 alone does not establish whether the key is expired, revoked, or the authentication format is wrong.
 

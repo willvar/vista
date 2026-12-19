@@ -4,5 +4,4 @@ const host = document.documentElement.dataset.vistaHost || 'service'
 export const hostCapabilities = {
   iosApp: host === 'ios-app',
   androidApp: host === 'android-app',
-  openCodeImport: host === 'service',
 } as const

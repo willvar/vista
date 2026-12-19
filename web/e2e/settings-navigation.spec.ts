@@ -164,8 +164,8 @@ test('a directly opened settings layer has an in-app parent after refresh', asyn
 test('restored settings dialogs own focus and pointer input on first load and refresh', async ({ page, vista }) => {
   for (const [path, token, title] of [
     ['/settings/search', 'search-key:exa', 'Edit Exa API key'],
-    ['/settings/models', 'import:', 'Import connections'],
-    ['/settings/mcp', 'import:', 'Import MCP services'],
+    ['/settings/models', 'connection:', 'Connect provider'],
+    ['/settings/mcp', 'mcp-editor:', 'Add MCP server'],
     ['/settings/about', 'catalog-history:', 'Update history'],
   ]) {
     const parent = vista.origin + path

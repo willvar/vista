@@ -29,7 +29,6 @@ export const regionalOverrides = {
     fetchPreviewLength: 'Anfängliche Grösse des Seiteninhalts',
     webPreviewLength: 'Anfängliche Inhaltsgrösse',
     webPreviewLonger: 'Grösser',
-    extensionImportFileCount: '{count} Dateien einschliesslich Hilfsdateien',
     resetVistaAfter: 'Vista wird neu gestartet und diese Seite öffnet die neue Adresse. Dateien und externe Dienste ausserhalb von Vista bleiben unverändert.',
     mcpOAuthHint: 'Server speichern und anschliessend im Browser autorisieren.',
     mcpLoginHint: 'Öffne oder kopiere den Autorisierungslink und autorisiere den Zugriff im Browser. Ein Verbindungsfehler danach ist zu erwarten. Kopiere die vollständige Callback-URL aus der Adressleiste, füge sie hier ein und sende sie an Vista. 5 Minuten gültig; das Schliessen dieses Dialogs bricht den Versuch ab. Füge die URL nicht in Chats oder Protokolle ein.',
