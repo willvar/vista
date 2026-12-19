@@ -11,6 +11,7 @@ const { t } = useI18n({ useScope: 'global' })
 const settings = ref<UserAgentSettings>()
 const preset = ref('vista'), custom = ref('')
 const loading = ref(true), saving = ref(false), error = ref(''), editorValid = ref(false), editorDirty = ref(false), editorEpoch = ref(0)
+const configForm = ref<InstanceType<typeof SchemaForm>>()
 watch(saving, value => emit('busy', value), { flush: 'sync' })
 onUnmounted(() => emit('busy', false))
 const controller = new AbortController()
@@ -45,7 +46,7 @@ async function save() {
   } catch (cause) { if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : String(cause); return false }
   finally { saving.value = false }
 }
-defineExpose({ dirty, valid: computed(() => !!settings.value && editorValid.value), ready: computed(() => !!settings.value && !loading.value), save })
+defineExpose({ dirty, valid: computed(() => !!settings.value && editorValid.value), ready: computed(() => !!settings.value && !loading.value), save, revealErrors: () => configForm.value?.revealErrors() })
 onMounted(load)
 </script>
 <template>
@@ -54,7 +55,7 @@ onMounted(load)
     <p>{{ t('userAgentHint') }}</p>
     <p v-if="loading" role="status">{{ t('userAgentLoading') }}</p>
     <form v-else-if="settings" @submit.prevent="emit('submit')">
-      <SchemaForm id="user-agent-config" v-model="document" :schema="schema" :uischema="uischema" :disabled="saving || disabled" :reset-key="editorEpoch" @validity="editorValid = $event" @dirty="editorDirty = $event" />
+      <SchemaForm id="user-agent-config" ref="configForm" v-model="document" :schema="schema" :uischema="uischema" :disabled="saving || disabled" :reset-key="editorEpoch" @validity="editorValid = $event" @dirty="editorDirty = $event" />
       <div class="user-agent-preview"><span>{{ t('userAgentPreview') }}</span><code aria-live="polite">User-Agent: {{ preview }}</code></div>
     </form>
     <v-alert v-if="error" type="error" role="alert" :message="error" />

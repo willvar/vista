@@ -435,8 +435,8 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
     const elements: ControlElement[] = []
     if (usesAPIKey.value) elements.push({ type: 'Control', scope: '#/properties/apiKey', options: { placeholder: editingProvider.value?.hasApiKey ? t('reuseSavedKey') : t('enterApiKey') } })
     if (modelDraft.value.credentialMode === 'accessToken') elements.push({ type: 'Control', scope: '#/properties/accessToken', options: { placeholder: editingProvider.value?.hasAccessToken ? t('reuseSavedKey') : t('enterAccessToken') } })
-    if (modelDraft.value.kind === 'custom') elements.push({ type: 'Control', scope: '#/properties/headers', options: { showErrorsOnBlur: true, detail: {
-      type: 'HorizontalLayout', elements: ['name', 'value'].map(name => ({ type: 'Control', scope: `#/properties/${name}`, options: { showErrorsOnBlur: true, hideLabel: true, placeholder: name === 'name' ? `${t('headerName')} *` : t('headerValue') } })),
+    if (modelDraft.value.kind === 'custom') elements.push({ type: 'Control', scope: '#/properties/headers', options: { detail: {
+      type: 'HorizontalLayout', elements: ['name', 'value'].map(name => ({ type: 'Control', scope: `#/properties/${name}`, options: { hideLabel: true, placeholder: name === 'name' ? `${t('headerName')} *` : t('headerValue') } })),
     } } })
     return { type: 'VerticalLayout', elements }
   })

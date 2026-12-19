@@ -22,6 +22,7 @@ const preset = ref<number | string>(2048)
 const saved = ref<MemoryConfig>()
 const draft = ref<MemoryConfig>({ budgetMiB: 2048, workerMiB: 1024, concurrentRuns: 4, backgroundJobsPerSession: 4 })
 const busy = ref(false), error = ref(''), editorValid = ref(false), editorDirty = ref(false), editorEpoch = ref(0)
+const configForm = ref<InstanceType<typeof SchemaForm>>()
 watch(busy, value => emit('busy', value), { flush: 'sync' })
 onUnmounted(() => emit('busy', false))
 const fields = processLimits ? ['budgetMiB', 'workerMiB', 'concurrentRuns', 'backgroundJobsPerSession'] as const : ['budgetMiB', 'concurrentRuns'] as const
@@ -33,7 +34,7 @@ const schema = computed<JsonSchema>(() => ({ type: 'object', additionalPropertie
   concurrentRuns: { type: 'integer', title: t('memoryConcurrentRuns'), description: t('memoryConcurrentRunsHint'), minimum: 1, maximum: 128 },
   ...(processLimits ? { backgroundJobsPerSession: { type: 'integer', title: t('backgroundJobsPerSession'), description: t('backgroundJobsPerSessionHint'), minimum: 1, maximum: 1024 } } : {}),
 } }))
-const uischema: VerticalLayout = { type: 'VerticalLayout', elements: fields.map(field => ({ type: 'Control', scope: `#/properties/${field}` })) }
+const uischema: VerticalLayout = { type: 'VerticalLayout', elements: fields.map(field => ({ type: 'Control', scope: `#/properties/${field}`, options: { showErrorsOnBlur: false } })) }
 function validLimits(value: Record<string, unknown>): FormIssue[] { return processLimits && typeof value.workerMiB === 'number' && typeof value.budgetMiB === 'number' && value.workerMiB > value.budgetMiB ? [{ path: '/workerMiB', message: t('configWorkerBudget') }] : [] }
 const document = computed<Record<string, unknown>>({
   get: () => Object.fromEntries(fields.map(field => [field, draft.value[field]])),
@@ -67,7 +68,7 @@ async function save() {
   catch (cause) { error.value = String(cause); return false }
   finally { busy.value = false }
 }
-defineExpose({ dirty, valid: editorValid, ready: computed(() => !!saved.value), save })
+defineExpose({ dirty, valid: editorValid, ready: computed(() => !!saved.value), save, revealErrors: () => configForm.value?.revealErrors() })
 </script>
 <template>
   <section class="memory-settings" aria-labelledby="memory-settings-heading">
@@ -76,7 +77,7 @@ defineExpose({ dirty, valid: editorValid, ready: computed(() => !!saved.value), 
     <div v-if="status?.capacity" class="memory-usage" role="status">{{ t('memoryUsage', { used: Math.ceil(status.capacity.residentBytes / 1048576), limit: status.capacity.config.budgetMiB }) }}</div>
     <form @submit.prevent="emit('submit')">
       <SchemaForm v-if="saved" id="capacity-preset" v-model="presetDocument" :schema="presetSchema" :uischema="presetUISchema" :disabled="busy || disabled" :reset-key="editorEpoch" />
-      <SchemaForm v-if="saved" id="capacity-config" v-model="document" :schema="schema" :uischema="uischema" :validate="validLimits" :disabled="busy || disabled" :reset-key="editorEpoch"
+      <SchemaForm v-if="saved" id="capacity-config" ref="configForm" v-model="document" :schema="schema" :uischema="uischema" :validate="validLimits" :disabled="busy || disabled" :reset-key="editorEpoch"
         @validity="editorValid = $event" @dirty="editorDirty = $event" />
       <v-alert v-if="error" type="error" :message="error" role="alert" />
     </form>

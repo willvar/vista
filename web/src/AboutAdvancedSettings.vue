@@ -83,11 +83,11 @@ async function focusTab(key: string) {
 async function save() {
   if (!dirty.value || !ready.value || busy.value) return
   let invalid = editors.value.find(({ editor }) => !editor?.valid)
-  if (invalid) { await focusTab(invalid.key); return }
+  if (invalid) { invalid.editor?.revealErrors?.(); await focusTab(invalid.key); return }
   if (server.value?.dirty && !await server.value.confirmSave()) return
   if (!props.open) return
   invalid = editors.value.find(({ editor }) => !editor?.valid)
-  if (invalid) { await focusTab(invalid.key); return }
+  if (invalid) { invalid.editor?.revealErrors?.(); await focusTab(invalid.key); return }
   saving.value = true
   let failedKey: string | undefined
   try {

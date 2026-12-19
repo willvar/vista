@@ -20,6 +20,7 @@ const loading = ref(true), saving = ref(false), error = ref(''), discardOpen = r
 watch(saving, value => emit('busy', value), { flush: 'sync' })
 onUnmounted(() => emit('busy', false))
 const editorValid = ref(false), editorDirty = ref(false), editorEpoch = ref(0)
+const configForm = ref<InstanceType<typeof SchemaForm>>()
 const phase = ref<'editing' | 'waiting' | 'ready' | 'unconfirmed'>('editing')
 const targetAddress = ref('')
 const lifetime = new AbortController()
@@ -117,7 +118,7 @@ async function save() {
     return false
   } finally { saving.value = false; confirmOpen.value = false; emit('modal-open', false) }
 }
-defineExpose({ dirty, valid: computed(() => editorValid.value && !conflict.value), ready: computed(() => !!settings.value && !loading.value && phase.value === 'editing'), save, confirmSave })
+defineExpose({ dirty, valid: computed(() => editorValid.value && !conflict.value), ready: computed(() => !!settings.value && !loading.value && phase.value === 'editing'), save, confirmSave, revealErrors: () => configForm.value?.revealErrors() })
 </script>
 <template>
   <section class="server-config-setting" aria-labelledby="server-config-heading" :aria-busy="loading || saving">
@@ -131,7 +132,7 @@ defineExpose({ dirty, valid: computed(() => editorValid.value && !conflict.value
     <template v-else>
       <p v-if="loading && !settings" role="status">{{ t('serverConfigLoading') }}</p>
       <form v-if="settings" @submit.prevent="emit('submit')">
-        <SchemaForm id="server-config" v-model="draft" :schema="settings.schema" :uischema="uischema" :disabled="saving || loading || props.disabled" :reset-key="editorEpoch" @validity="editorValid = $event" @dirty="editorDirty = $event" />
+        <SchemaForm id="server-config" ref="configForm" v-model="draft" :schema="settings.schema" :uischema="uischema" :disabled="saving || loading || props.disabled" :reset-key="editorEpoch" @validity="editorValid = $event" @dirty="editorDirty = $event" />
         <v-alert v-if="conflict" type="warning" role="alert" :message="t('configEditorChanged')" />
         <div v-if="dirty || conflict" class="server-config-actions">
           <ConfirmPopover :show="discardOpen" :message="t('configEditorDiscard')" :cancel-text="t('cancel')" :confirm-text="t('configEditorReload')" :busy="saving" popover-class="server-config-discard" @update:show="discardOpen = $event" @confirm="discard"><template #trigger><v-button type="button" :disabled="saving || props.disabled">{{ t('configEditorReload') }}</v-button></template></ConfirmPopover>

@@ -80,9 +80,11 @@ test('UA presets preview exact headers and custom changes reach a resident Worke
   await region.getByRole('combobox', { name: 'Preset', exact: true }).click()
   await page.locator('.ui-select-dropdown:visible .ui-select-item-option').filter({ hasText: /^Custom$/ }).click()
   await expect(save).toBeEnabled()
+  await expect(region.locator('[data-field-path=custom] .schema-error')).toHaveCount(0)
   const input = region.getByRole('textbox', { name: 'Custom UA', exact: true })
   await input.fill('客户端/1')
   await expect(save).toBeEnabled()
+  await save.click()
   await expect(region.locator('[data-field-path=custom] .schema-error')).toBeVisible()
   const custom = 'MyClient/2.0 (' + 'details; '.repeat(50) + 'test)'
   await input.fill(custom)

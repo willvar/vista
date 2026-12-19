@@ -119,7 +119,7 @@ const dofsSchema = computed(() => ({ type: 'object' as const, additionalProperti
   secretKey: { type: 'string' as const, title: t('storageSecretKey'), maxLength: 4096, writeOnly: true },
   sessionToken: { type: 'string' as const, title: t('storageSessionToken'), maxLength: 16384, writeOnly: true },
 } }))
-const dofsUI = computed(() => ({ type: 'VerticalLayout' as const, elements: fields.map(field => ({ type: 'Control', scope: `#/properties/${field}`, options: { showErrorsOnBlur: true, ...(locationLocked.value && locationFields.some(value => value === field) ? { readonly: true } : {}) } })) }))
+const dofsUI = computed(() => ({ type: 'VerticalLayout' as const, elements: fields.map(field => ({ type: 'Control', scope: `#/properties/${field}`, ...(locationLocked.value && locationFields.some(value => value === field) ? { options: { readonly: true } } : {}) })) }))
 function credentialIssues(value: Record<string, unknown>) {
   const existing = editor.value
   const reuse = existing?.hasCredentials && locationFields.every(field => value[field] === (existing[field] ?? ''))

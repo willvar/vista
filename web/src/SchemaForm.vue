@@ -15,6 +15,10 @@ const emit = defineEmits<{ 'update:modelValue': [value: Record<string, unknown>]
 const { t, locale } = useI18n({ useScope: 'global' })
 provide('vista-schema-editor-id', props.id)
 provide('vista-schema-form-slots', useSlots())
+const resetEpoch = ref(0)
+const showAllErrors = ref(false)
+provide('vista-schema-reset-epoch', resetEpoch)
+provide('vista-schema-show-errors', showAllErrors)
 const copy = (value: Record<string, unknown>) => JSON.parse(JSON.stringify(value)) as Record<string, unknown>
 // Key order is irrelevant to equality, but arrays keep their priority/order.
 const signature = (value: unknown) => JSON.stringify(value, (_, item: unknown) => item && typeof item === 'object' && !Array.isArray(item)
@@ -54,7 +58,9 @@ function formChange(event: JsonFormsChangeEvent) {
 function reset(value = props.modelValue) {
   pendingEchoes.length = 0
   data.value = copy(value); baseline.value = signature(value); conflict.value = false; discardOpen.value = false
+  showAllErrors.value = false; resetEpoch.value++
 }
+function revealErrors() { showAllErrors.value = true }
 watch(() => signature(props.modelValue), value => {
   // Vue can echo an earlier valid edit after the user has already entered the
   // next field. Acknowledge own updates rather than flagging a remote conflict.
@@ -67,7 +73,7 @@ watch(() => signature(props.modelValue), value => {
 watch(() => props.resetKey, () => reset())
 watch(valid, value => emit('validity', value), { immediate: true, flush: 'sync' })
 watch(dirty, value => emit('dirty', value), { immediate: true, flush: 'sync' })
-defineExpose({ reset, dirty, valid })
+defineExpose({ reset, revealErrors, dirty, valid })
 </script>
 <template>
   <div class="schema-form" :data-editor="id" :data-config-form="id">

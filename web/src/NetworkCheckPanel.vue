@@ -12,7 +12,7 @@ let pending: AbortController | undefined, generation = 0
 const schema = computed(() => ({ type: 'object' as const, additionalProperties: false, required: ['target'], properties: {
   target: { type: 'string' as const, title: t('networkCheckTarget'), minLength: 1, pattern: '^https?://[^/?#@]+(?:/[^?#]*)?$' },
 } }))
-const uischema = { type: 'VerticalLayout', elements: [{ type: 'Control', scope: '#/properties/target', options: { showErrorsOnBlur: true } }] }
+const uischema = { type: 'VerticalLayout', elements: [{ type: 'Control', scope: '#/properties/target' }] }
 async function check() {
   if (busy.value || props.disabled || !valid.value) return
   const ticket = ++generation, controller = pending = new AbortController()

@@ -38,7 +38,7 @@ const basicSchema = computed<JsonSchema7>(() => ({ type: 'object', additionalPro
   connectIp: { type: 'string', title: t('networkConnectIP'), description: t('networkConnectIPHint') },
   verifyCertificate: { type: 'boolean', title: t('networkVerifyCertificate'), description: t('networkVerifyCertificateHint'), enum: [true, false] },
 } }))
-const field = (name: string, options: Record<string, unknown> = {}): ControlElement => ({ type: 'Control', scope: `#/properties/${name}`, options: { showErrorsOnBlur: true, ...options } })
+const field = (name: string, options: Record<string, unknown> = {}): ControlElement => ({ type: 'Control', scope: `#/properties/${name}`, ...(Object.keys(options).length ? { options } : {}) })
 const basicUI = computed(() => ({ type: 'VerticalLayout' as const, elements: [
   { type: 'HorizontalLayout' as const, elements: [field('name'), field('protocol')] },
   { type: 'HorizontalLayout' as const, elements: [field('server'), field('port')] },

@@ -43,7 +43,7 @@ const requiresValue = computed(() => {
   if (!control.value.required) return false
   const schema = control.value.schema
   if (schema.type === 'boolean' || Array.isArray(schema.type) && schema.type.includes('null')) return false
-  if (schema.type === 'string') return (schema.minLength ?? 0) > 0 || !!schema.enum?.length && !schema.enum.includes('')
+  if (schema.type === 'string') return (schema.minLength ?? 0) > 0 || schema.pattern === '\\S' || !!schema.enum?.length && !schema.enum.includes('')
   return true
 })
 const numeric = computed(() => control.value.schema.type === 'integer' || control.value.schema.type === 'number')
