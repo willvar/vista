@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { continuationFooters, conversationTimeline, recentSentMessage } from './conversationTimeline.ts'
+import { continuationFooters, conversationTimeline } from './conversationTimeline.ts'
 import type { ConversationItem, Message } from '@vista/client'
 import { formatQuotedReply, readQuotedReply, sentMessageBody, type QuotedReply } from './quotedReply.ts'
 import { catalogs } from '../i18n/catalogs.ts'
@@ -39,18 +39,10 @@ test('messages and execution steps share event order and stable keys across prep
   assert.deepEqual(before.map(row => row.sequence), [2, 3, 6])
   assert.deepEqual(after.slice(1).map(row => row.key), before.map(row => row.key))
   assert.equal(conversationTimeline([message(6)], traces, 6).length, 1)
-  const sent = { ...message(2), role: 'user', content: 'The latest request' }
-  const rows = [{ ...message(1), role: 'user' }, sent, message(6)]
-  assert.equal(recentSentMessage(rows), undefined)
-  assert.equal(recentSentMessage(rows, 1, () => true), undefined, 'Reading earlier history must not pin the latest request')
-  assert.equal(recentSentMessage(rows, 2, () => false), undefined, 'Visible content does not need a duplicate reference')
-  assert.equal(recentSentMessage(rows, 2, item => item === sent), sent, 'An in-view footer is not readable content')
-  assert.equal(recentSentMessage(rows, 3), sent)
-  assert.equal(recentSentMessage([...rows, { ...message(8), role: 'user' }], 6), undefined)
-  const image = { ...sent, content: '', imageCount: 2 }
-  assert.equal(recentSentMessage([image, message(6)], 6), image)
-  assert.equal(recentSentMessage([{ ...sent, content: '' }, message(6)], 6), undefined)
-  assert.equal(recentSentMessage([message(6)], 6), undefined)
+  const sameSequence = conversationTimeline(
+    [{ ...message(4), id: 'z-user', displayKey: 'z-user', role: 'user' }, { ...message(4), id: 'a-reply', displayKey: 'a-reply', role: 'assistant' }],
+    { run: [{ key: '!status', sequence: 4, lastSequence: 4 }] }, 1)
+  assert.deepEqual(sameSequence.map(row => row.key), ['z-user', 'trace/run/!status', 'a-reply'])
   const sourceQuote = 'Quote 1 · Quoted reply · #5 · 2026-01-01T12:00:00.000Z\n> Earlier text\n> \n> More quoted text'
   const secondQuote = '引用2 · 引用消息 · #6\n> 另一段引用'
   const combined = [sourceQuote, secondQuote, 'Quote 3\n> New quote', 'My own question.\n\nKeep this paragraph.'].join('\n\n')
@@ -59,7 +51,6 @@ test('messages and execution steps share event order and stable keys across prep
   assert.equal(sentMessageBody('> Earlier single quote\n> \n> More context\n\nMy own question.'), 'My own question.')
   const ordinary = 'Phase 1\r\n> Ordinary Markdown\r\n\r\nMy question'
   assert.equal(sentMessageBody(ordinary), ordinary, 'Do not guess at unrecognized quote headers')
-  assert.equal(rows[1]!.content, 'The latest request', 'Reference selection never rewrites canonical messages')
 })
 
 test('restored source-less quotes keep their full text while previews show the question', ctx => {

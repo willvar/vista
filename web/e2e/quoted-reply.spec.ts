@@ -318,7 +318,7 @@ test('repeated text in one code block sends the cue from the actual selection', 
   }
 })
 
-test('restored legacy quote drafts show the new question in the recent sent preview', { tag: '@responsive' }, async ({ page, vista }) => {
+test('restored legacy quote drafts show the new question in the anchor preview', { tag: '@responsive' }, async ({ page, vista }) => {
   const session = await createConversation(page, vista)
   const text = Array.from({ length: 60 }, (_, i) => `Legacy quoted paragraph ${i + 1}.`).join('\n\n')
   await page.evaluate(({ key, text }) => localStorage.setItem(key, JSON.stringify({ role: 'assistant', text })), { key: quoteStoragePrefix + session.id, text })
@@ -328,16 +328,23 @@ test('restored legacy quote drafts show the new question in the recent sent prev
   await page.locator('.sender-card textarea').fill(question)
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect.poll(async () => (await vista.api(`/sessions/${session.id}/messages`) as Message[]).filter(message => message.role === 'assistant').length).toBe(2)
-  const recent = page.locator('.conversation-recent-message')
-  await expect(recent).toBeVisible()
-  await expect(recent.locator('.recent-sent-trigger')).toHaveAttribute('aria-description', question)
+  await expect(page.locator('.conversation-recent-message')).toHaveCount(0)
   const expected = 'Quote 1\n' + text.split('\n').map(line => '> ' + line).join('\n') + '\n\n' + question
   expect(vista.modelRequests.at(-1)?.messages?.filter(message => message.role === 'user').at(-1)?.content).toBe(expected)
   const messages = await vista.api(`/sessions/${session.id}/messages`) as Message[]
   expect(messages.filter(message => message.role === 'user').at(-1)?.content).toBe(expected)
   await expect(page.locator('.sender-quote')).toHaveCount(0)
+  const snapshot = await vista.api(`/sessions/${session.id}/snapshot`) as { anchors?: { preview: string }[] }
+  expect(snapshot.anchors?.at(-1)?.preview).toBe(question)
   await page.reload()
-  await expect(recent.locator('.recent-sent-trigger')).toHaveAttribute('aria-description', question)
+  await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
+  if (page.viewportSize()!.width > 830 && page.viewportSize()!.height > 520) {
+    await page.locator('.conversation-anchor-rail .anchor-dot-btn').last().hover()
+    await expect(page.locator('.anchor-preview-popover')).toContainText(question)
+  } else {
+    await page.locator('.mobile-anchors-trigger').click()
+    await expect(page.locator('.mobile-anchor-item').last()).toContainText(question)
+  }
 })
 
 test('quotes append, persist with their own session draft, and can be removed independently', { tag: '@responsive' }, async ({ page, vista, isMobile }) => {

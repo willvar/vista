@@ -59,6 +59,8 @@ test('left anchor dot rail jumps across distant history in one bounded window re
   await expect(list).toHaveAttribute('aria-busy', 'false')
   const targetUser = page.locator('.messages article.user .markdown').filter({ hasText: 'Anchor turn 2:' })
   await expect(targetUser).toBeInViewport()
+  await expect(page.locator('.quote-source-target')).toHaveCount(0)
+  await expect(page.locator('.conversation-recent-message')).toHaveCount(0)
   await expect(dots.nth(1)).toHaveAttribute('aria-current', 'location')
   expect(requests.filter(path => path.includes('/message-window?around='))).toHaveLength(1)
   expect(requests.filter(path => path.includes('/messages?before='))).toHaveLength(0)
@@ -68,12 +70,19 @@ test('left anchor dot rail jumps across distant history in one bounded window re
   const jumpLatest = page.getByRole('button', { name: 'Jump to latest', exact: true })
   await expect(jumpLatest).toBeVisible()
 
-  // Returning to latest restores the live tail cleanly and hides Jump to latest.
+  // Returning to latest restores the live tail cleanly, fills the viewport, and hides Jump to latest.
   await jumpLatest.click()
   await expect(list).toHaveAttribute('aria-busy', 'false')
   await expect(page.locator('.messages article.assistant .markdown').filter({ hasText: 'Anchor turn 16' })).toBeInViewport()
   await expect(jumpLatest).toBeHidden()
   await expect(dots.nth(15)).toHaveAttribute('aria-current', 'location')
+  await expect.poll(() => list.evaluate(element => {
+    const space = element.querySelector('.message-space')!
+    const last = space.querySelector<HTMLElement>('.message-row:last-of-type')
+    if (!last) return Infinity
+    return Math.abs(element.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom
+      - parseFloat(getComputedStyle(space).paddingBottom))
+  })).toBeLessThanOrEqual(4)
 
   // Sending a new message appends dot #17 live and highlights it.
   await page.locator('.sender-card textarea').fill('Anchor turn 17 live follow-up')
@@ -215,4 +224,46 @@ test('viewport expansion clamp while following does not break follow mode or fre
   await vista.api(`${base}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Post-clamp live turn 7' }) })
   await expect(page.locator('.messages article.assistant .markdown').filter({ hasText: 'Post-clamp live turn 7' })).toBeInViewport()
   await expect(page.getByRole('button', { name: 'Jump to latest', exact: true })).toBeHidden()
+})
+
+test('tall desktop viewport fills multiple messages on open and keeps latest flush at bottom after Jump to latest', { tag: '@desktop-only' }, async ({ page, vista }) => {
+  test.setTimeout(90_000)
+  await page.setViewportSize({ width: 1920, height: 1280 })
+  const session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Tall viewport short replies' }) })
+  const base = `/sessions/${session.id}`
+  for (let i = 1; i <= 14; i++) {
+    // Include an oversized (> 1.5x viewport) turn right before the short tail so
+    // fitViewport must include it instead of stopping early and leaving a bottom gap.
+    const content = i === 13
+      ? Array.from({ length: 85 }, (_, line) => `Tall predecessor paragraph ${line + 1}.`).join('\n\n')
+      : `Short turn ${i}`
+    await vista.api(`${base}/messages`, { method: 'POST', body: JSON.stringify({ content }) })
+    await expect.poll(async () => (await vista.api(`${base}/checkpoint`)).session.executing).toBe(false)
+  }
+
+  await page.goto(`${vista.origin}${base}`)
+  const list = page.locator('.messages')
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.conversation-recent-message')).toHaveCount(0)
+
+  const bottomInsetGap = () => list.evaluate(element => {
+    const space = element.querySelector('.message-space')!
+    const rows = space.querySelectorAll<HTMLElement>('.message-row')
+    const last = rows.item(rows.length - 1)
+    if (!last) return Infinity
+    return Math.abs(element.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom
+      - parseFloat(getComputedStyle(space).paddingBottom))
+  })
+  await expect.poll(() => page.locator('.messages article').count()).toBeGreaterThanOrEqual(3)
+  await expect.poll(bottomInsetGap).toBeLessThanOrEqual(4)
+
+  // Jump to Turn #2 via anchor rail (no blue quote-source highlight), then return via Jump to latest.
+  await page.locator('.conversation-anchor-rail .anchor-dot-btn').nth(1).click()
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.quote-source-target')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Jump to latest', exact: true }).click()
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect(page.getByRole('button', { name: 'Jump to latest', exact: true })).toBeHidden()
+  await expect.poll(() => page.locator('.messages article').count()).toBeGreaterThanOrEqual(3)
+  await expect.poll(bottomInsetGap).toBeLessThanOrEqual(4)
 })

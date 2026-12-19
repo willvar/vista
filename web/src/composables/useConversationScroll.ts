@@ -64,6 +64,21 @@ export function useConversationScroll(options: {
   })
   const pendingNewer = computed(() => range.value.end < available.value.length)
   const hasUnrenderedNewer = () => hasMoreNewer() || pendingNewer.value
+  function tailStartIndex(all: readonly TimelineEntry[], minMessages = 4, maxRows = 24) {
+    if (!all.length) return 0
+    let messages = 0
+    const floor = Math.max(0, all.length - maxRows)
+    let index = all.length - 1
+    for (; index > floor; index--) {
+      if (all[index]!.message && ++messages >= minMessages) break
+    }
+    return index
+  }
+  function messageRowCount(list: readonly TimelineEntry[]) {
+    let count = 0
+    for (const row of list) if (row.message) count++
+    return count
+  }
   function bound(edge: typeof first, row: TimelineEntry | undefined) {
     if (edge.value?.key !== row?.key || edge.value?.sequence !== row?.sequence) edge.value = row && { key: row.key, sequence: row.sequence }
   }
@@ -247,7 +262,7 @@ export function useConversationScroll(options: {
   }))
   windowing.value.shouldAdjustScrollPositionOnItemSizeChange = () => false
   const virtualHeight = computed(() => virtualized.value ? windowing.value.getTotalSize() : 0)
-  watch(() => !!options.viewportBudget && presented.value && rows.value.length > 32, enabled => {
+  watch(() => !!options.viewportBudget && presented.value && !refit && rows.value.length > 32, enabled => {
     if (enabled) virtualized.value = true
   }, { flush: 'sync' })
   watch(virtualized, enabled => {
@@ -421,6 +436,7 @@ export function useConversationScroll(options: {
     following.value = !hasUnrenderedNewer() && (pending.follow || atEnd.value)
     rememberPosition()
     if (!pending.locate) maybeEarlier()
+    if (refit && following.value && !earlierOpened.value) queueMeasure()
     return true
   }
   function updatePreparation() {
@@ -493,12 +509,16 @@ export function useConversationScroll(options: {
     // Arrival is a DOM fact, not follow intent or an earlier cached offset.
     if (viewport && !loading.value && jumpPhase.value === 'scrolling' && atEnd.value) {
       const range = rangeAt(viewport.scrollTop)
-      if (ready(range.start, range.end)) jumpPhase.value = null
+      if (ready(range.start, range.end)) {
+        jumpPhase.value = null
+        if (refit && following.value && !earlierOpened.value) queueMeasure()
+      }
     }
   }
   function syncEnd() {
     if (!paused.value && jumpPhase.value !== 'preparing' && (following.value && !loading.value || presented.value && readingFromEnd.value)) {
       scrollToEnd({ behavior: smoothCommand ? 'smooth' : 'auto' })
+      rememberPosition()
     }
   }
   const showJumpToLatest = computed(() => presented.value && !jumpPhase.value && (!atEnd.value || hasUnrenderedNewer()))
@@ -559,25 +579,28 @@ export function useConversationScroll(options: {
       const burst = all.length - end >= 8 && all.slice(end).filter(row => row.message).length >= 8
       if (!earlierOpened.value && (refit || burst)) {
         refit = true
-        bound(last, all.at(-1)); bound(first, all.at(-1))
+        bound(last, all.at(-1)); bound(first, presented.value ? all[tailStartIndex(all)] : all.at(-1))
       } else bound(last, all[Math.min(end + 3, all.length - 1)])
       queueMeasure()
       return
     }
     if (earlierOpened.value || !refit) { windowReady.value = true; return }
+    let skippedPendingTrace = false
     const fitted = (row: TimelineEntry | undefined) => {
       bound(first, row)
       windowReady.value = true
-      if (presented.value) refit = false
+      if (presented.value && !skippedPendingTrace) refit = false
     }
-    // Probe at most one previously unmeasured row. Keep a complete oversized
+    // Probe at most one batch of previously unmeasured rows. Keep a complete oversized
     // newest row instead of truncating it or inventing a scrollbar spacer.
     const space = view.firstElementChild
     const style = space && getComputedStyle(space)
     const padding = (parseFloat(style?.paddingTop || '0') || 0) + (parseFloat(style?.paddingBottom || '0') || 0)
     const screen = Math.max(1, view.clientHeight - padding)
     const budget = Math.max(0, view.clientHeight * 2 - padding)
-    let total = 0
+    const tail = all[end - 1]
+    const readableTail = !fittingSeed.value && !!tail && !!options.readableSavedReply?.(tail)
+    let total = 0, messages = 0
     for (let index = end - 1; index >= 0; index--) {
       const row = all[index]!
       const size = collapsedSizes.get(row.key)
@@ -589,28 +612,36 @@ export function useConversationScroll(options: {
         seedExhausted.value = true
       }
       if (!size || missing) {
+        // Do not let a pending trace loader block filling the viewport with
+        // already-loaded messages above it.
+        if (!missing && row.step === '!status' && index >= start && (presented.value || readableTail)) {
+          skippedPendingTrace = true
+          total += measurements.get(row.key)?.size || 40
+          continue
+        }
         if (!presented.value && fittingSeed.value && total >= screen) { fitted(all[index + 1]); return }
-        // A measured complete saved reply can be read before related trace
-        // rows are known. Older content remains reachable in the same order.
-        const tail = all[end - 1]
-        if (!presented.value && !fittingSeed.value && total > 0 && tail && options.readableSavedReply?.(tail)) {
+        // A measured complete saved reply that already fills the viewport can
+        // be read before related trace rows settle; shorter replies fill the screen first.
+        if (!presented.value && readableTail && total >= screen) {
           fitted(all[index + 1]); return
         }
         // A cold body above the first readable screen must not hold that
         // screen. It remains available at the native earlier edge.
-        if (!presented.value && missing && total >= Math.max(1, view.clientHeight - padding)) {
+        if (!presented.value && missing && total >= screen) {
           fitted(all[index + 1]); return
         }
         // Keep the existing range while a mounted body is pending. Rows that
         // are already outside it can be measured on the next frame.
-        if (index < start) bound(first, all[Math.max(0, index - (!presented.value && fittingSeed.value ? 4 : 0))])
+        if (index < start) bound(first, all[Math.max(0, index - 4)])
         return
       }
-      if (total > 0 && total + size > budget) {
+      const needSecondMessage = presented.value && messages < 2 && end - index <= 24
+      if (total >= screen && total + size > budget && !needSecondMessage) {
         fitted(all[index + 1]); return
       }
       total += size
-      if (total >= budget) {
+      if (row.message) messages++
+      if (total >= budget && !(presented.value && messages < 2 && end - index < 24)) {
         fitted(row); return
       }
     }
@@ -622,8 +653,15 @@ export function useConversationScroll(options: {
     // measured. Present only after fitting the new rows, not the old window.
     if (!presented.value) windowReady.value = false
     if (!last.value && available.value.length) bound(last, available.value.at(-1))
+    // If an output/trace index inserts many intermediate rows inside an
+    // unbrowsed tail window, re-anchor to the tail instead of swallowing them all.
+    if (following.value && !earlierOpened.value && !location.value && !preparation.value
+      && range.value.end - range.value.start > 24) {
+      bound(first, available.value[tailStartIndex(available.value)])
+      refit = true
+    }
     queueMeasure()
-  }, { flush: 'post' })
+  }, { flush: 'sync' })
   function measureVisible() {
     const view = element.value
     if (!view) return
@@ -924,6 +962,7 @@ export function useConversationScroll(options: {
     // Presentation may precede the opening layout's actual arrival at the end.
     // Stop keeping the end as soon as there is a real destination to prepare.
     const keepEndWhileReading = readingFromEnd.value || followedEnd && (opening || !presented.value || atEnd.value)
+    if (keepEndWhileReading) readingAnchor = anchorAt(element.value?.scrollTop || 0) ?? readingAnchor
     inspect()
     clearTimeout(idleTimer)
     input = false; motion.value = false; seeking.value = false
@@ -985,8 +1024,9 @@ export function useConversationScroll(options: {
     // smooth scrolling is only a short transition, not a backlog playback.
     const short = end - viewport.scrollTop <= viewport.clientHeight * 3
     const uninterrupted = ready(rangeAt(viewport.scrollTop).start, target.end)
-    follow(short && uninterrupted && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto')
+    follow(!refit && short && uninterrupted && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto')
     jumpPhase.value = 'scrolling'
+    updatePosition()
   }
   // Prepare the destination before moving. An early automatic scroll would
   // bypass the later smooth journey and make user interruption ineffective.
@@ -1028,7 +1068,7 @@ export function useConversationScroll(options: {
         bound(last, all.at(-1))
       }
     } else {
-      bound(first, all[Math.max(0, all.length - 6)])
+      bound(first, all[tailStartIndex(all)])
       bound(last, all.at(-1))
     }
     queueMeasure()
@@ -1042,9 +1082,12 @@ export function useConversationScroll(options: {
     await nextTick()
     if (current !== generation) return
     const reply = options.openingReply?.()
+    const replyIndex = reply ? knownOrder.value.get(reply) : undefined
+    const openingTail = available.value.at(-1)
     // Reuse the reader's destination path without requesting earlier history.
-    if (reply && !location.value && following.value && !input && !paused.value && !jumpPhase.value
-      && reply !== available.value.at(-1)?.key && knownOrder.value.has(reply)) {
+    if (reply && replyIndex !== undefined && openingTail && !location.value && following.value && !input && !paused.value && !jumpPhase.value
+      && reply !== openingTail.key && openingTail.sequence > available.value[replyIndex]!.sequence
+      && !(openingTail.step === '!status' && options.rowReady?.(openingTail) === false)) {
       const signal = beginLocation(true)
       if (!revealLocation(signal, reply, () => {})) restoreLocation(signal)
     }
@@ -1067,8 +1110,8 @@ export function useConversationScroll(options: {
     // may already be true, so there is no later transition to resume fitting.
     const view = element.value
     const space = view?.querySelector('.message-space')
-    refit = !!(options.viewportBudget && readable && !refitWhenOpeningReady && range.value.start > 0
-      && view && space && space.getBoundingClientRect().height < view.clientHeight - 1)
+    refit = !!(options.viewportBudget && !refitWhenOpeningReady && range.value.start > 0
+      && view && space && (space.getBoundingClientRect().height < view.clientHeight * 2 - 1 || messageRowCount(rows.value) < 2))
     presented.value = true
     if (refit) queueMeasure()
     readingAnchor = anchorAt(element.value?.scrollTop || 0)

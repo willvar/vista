@@ -14,7 +14,6 @@ import ConversationSender from '../ConversationSender.vue'
 import ConversationResponseOptions from '../ConversationResponseOptions.vue'
 import ContextCompaction from '../ContextCompaction.vue'
 import ConversationExecution from '../ConversationExecution.vue'
-import ConversationRecentMessage from '../ConversationRecentMessage.vue'
 import VistaMark from '../VistaMark.vue'
 import InlineSessionTitle from '../InlineSessionTitle.vue'
 import MessageBranchSwitch from '../MessageBranchSwitch.vue'
@@ -25,7 +24,7 @@ import { useReplyImageNames } from '../composables/useReplyImageNames'
 import RunTrace from '../RunTrace.vue'
 import RenderGuard from '../RenderGuard.vue'
 import MessageMarkdown from '../MessageMarkdown.vue'
-import { continuationFooters, conversationTimeline, recentSentMessage, type TimelineLayout, type TimelineEntry, type TraceTimelineEntry } from '../state/conversationTimeline'
+import { continuationFooters, conversationTimeline, type TimelineLayout, type TimelineEntry, type TraceTimelineEntry } from '../state/conversationTimeline'
 import { createRunTraceView, type RunTraceViewState } from '../state/runTraceView'
 import { displayOutputKey, needsFullDisplayText, needsFullMessageText, jobActive } from '@vista/client'
 import type { Message, ReplyTraceSegment, ConversationAnchor, ConversationItem, ConversationBranch, MessageDraft, StreamEvent } from '@vista/client'
@@ -316,7 +315,7 @@ function anchorPreviewText(anchor: ConversationAnchor, index: number) {
 async function jumpToAnchor(anchor: ConversationAnchor) {
   mobileAnchorsOpen.value = false
   selectedAnchorId.value = anchor.id
-  await locateSource({ key: anchor.id, sequence: anchor.sequence }, t('recentSentUnavailable'))
+  await locateSource({ key: anchor.id, sequence: anchor.sequence }, t('recentSentUnavailable'), false)
 }
 onUnmounted(setFollowLatest(() => scrolling.following.value))
 function retainHistoryWindow() {
@@ -330,31 +329,6 @@ watch(() => scrolling.presented.value && !scrolling.following.value && !scrollin
   retainHistoryWindow()
   browsingHistory.value = true
 })
-function sentContentAbove(message: ConversationItem) {
-  const view = messageList.value
-  if (!view?.clientHeight) return false
-  // Probe only the source at the viewport boundary. The content children
-  // include attachments, but exclude the bubble padding and the row footer.
-  const parts = view.querySelectorAll(`[data-display-key="${CSS.escape(message.displayKey)}"] article.user .ui-bubble-content > *`)
-  const top = view.getBoundingClientRect().top + view.clientTop
-  let measured = false
-  for (const part of parts) {
-    const box = part.getBoundingClientRect()
-    if (!box.height) continue
-    if (box.bottom > top) return false
-    measured = true
-  }
-  return measured
-}
-const recentSent = shallowRef<ConversationItem>()
-watchEffect(() => {
-  // Navigation preparation keeps the readable window; keep its header geometry too.
-  const hidden = !scrolling.presented.value || hasNewer.value || route.name !== 'session'
-    || pendingInputs.value.length || mobileSessionsOpen.value
-  if (hidden) { recentSent.value = undefined; return }
-  const first = scrolling.viewport.value[0]
-  recentSent.value = recentSentMessage(messages.value, first ? scrolling.rows.value[first.index]?.sequence : undefined, sentContentAbove)
-}, { flush: 'post' })
 const replyFooters = computed(() => continuationFooters(workspace.conversation.messages.value,
   agentWorking.value && !hasNewer.value ? activeRunID.value : ''))
 const visibleMessages = computed(() => scrolling.layouts.value.flatMap(layout => {
@@ -524,9 +498,6 @@ const quoteSourceKey = ref('')
 function locateQuote(quote: QuotedExcerpt) {
   if (quote.source) return locateSource(quote.source, t('quoteSourceUnavailable'))
 }
-function locateRecentSent(message: ConversationItem) {
-  return locateSource({ key: message.displayKey, sequence: message.displaySequence }, t('recentSentUnavailable'))
-}
 async function locateSource(source: Pick<QuoteSource, 'key' | 'sequence'>, unavailable: string, highlight = true) {
   if (!selected.value) return
   const opening = openingIndexes.value
@@ -621,7 +592,7 @@ onUnmounted(() => {
 
 <template>
       <section v-if="selected" class="workspace">
-        <div class="conversation-header" :class="{ 'has-recent-sent': !!recentSent }"><v-button variant="text" class="icon-button mobile-sessions-trigger" :aria-label="t('sessions')" :aria-expanded="mobileSessionsOpen" @click="workspace.openMobileSessions"><IconMenu2 /><span v-if="attentionCount" class="session-attention-dot" role="img" :aria-label="t('sessionsNeedAttention', { count: attentionCount })"></span></v-button><div class="conversation-heading"><InlineSessionTitle :key="selected.id" :session="selected" v-model:editing="renamingTitle"><div class="session-heading-title"><h2 :title="displaySessionTitle(selected)">{{ displaySessionTitle(selected) }}</h2><v-button class="icon-button" variant="text" :aria-label="t('editTitle')" @click="renamingTitle = true"><IconPencil /></v-button></div></InlineSessionTitle></div><div class="conversation-header-tools">
+        <div class="conversation-header"><v-button variant="text" class="icon-button mobile-sessions-trigger" :aria-label="t('sessions')" :aria-expanded="mobileSessionsOpen" @click="workspace.openMobileSessions"><IconMenu2 /><span v-if="attentionCount" class="session-attention-dot" role="img" :aria-label="t('sessionsNeedAttention', { count: attentionCount })"></span></v-button><div class="conversation-heading"><InlineSessionTitle :key="selected.id" :session="selected" v-model:editing="renamingTitle"><div class="session-heading-title"><h2 :title="displaySessionTitle(selected)">{{ displaySessionTitle(selected) }}</h2><v-button class="icon-button" variant="text" :aria-label="t('editTitle')" @click="renamingTitle = true"><IconPencil /></v-button></div></InlineSessionTitle></div><div class="conversation-header-tools">
           <WorkerStatus v-if="debugMode && selected.open" :key="selected.id" :memory="selectedWorkerMemory" :available="workerAvailable(selected.id)" />
           <ContextCompaction :key="selected.id" :usage="contextUsage" :disabled="!canCompact || !workerAvailable(selected.id)" @inspect="inspectContextUsage" @compact="compactSession" />
           <v-button v-if="showAnchors" variant="text" class="icon-button header-status-trigger mobile-anchors-trigger"
@@ -633,7 +604,6 @@ onUnmounted(() => {
             <IconSubtask aria-hidden="true" /><span class="background-processes-count">{{ runningJobs }}</span></v-button>
           <ConversationResponseOptions :key="selected.id" />
         </div>
-          <ConversationRecentMessage v-if="recentSent" :key="`${selected.id}/${recentSent.id}`" :session-id="selected.id" :message="recentSent" @locate="locateRecentSent" />
         </div>
         <v-alert v-if="needsProvider" class="session-setup-notice" type="warning" :message="t('noModelConfigured')" />
         <div v-if="synchronization.phase === 'error' || scrolling.presented.value && synchronization.phase !== 'ready' && synchronization.phase !== 'stopped' && !(openingRuns.length && synchronization.phase === 'connecting')" class="conversation-sync-notice" :role="synchronization.phase === 'error' ? 'alert' : 'status'">
@@ -785,8 +755,6 @@ onUnmounted(() => {
 
 <style scoped>
 .quote-source-target{border-inline-start:2px solid var(--accent);border-radius:2px}
-.conversation-header.has-recent-sent{flex-wrap:wrap;row-gap:6px}
-@media(max-height:520px){.conversation-header.has-recent-sent{flex-wrap:nowrap}}
 .background-processes-trigger.ui-btn{gap:.25rem;min-width:32px;width:auto}
 .mobile-anchors-trigger.ui-btn{display:none;gap:.25rem;min-width:32px;width:auto;padding-inline:6px}
 @media(max-width:830px),(max-height:520px){.mobile-anchors-trigger.ui-btn{display:inline-flex}}

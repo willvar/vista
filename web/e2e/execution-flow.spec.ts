@@ -673,67 +673,6 @@ test('the first live turn extends the published empty history', { tag: '@respons
   await expect(list.locator('.message-row')).toHaveCount(2)
 })
 
-for (const withImage of [false, true]) test(`recent sent appears above a visible first-message footer${withImage ? ' with an attachment' : ''}`, { tag: '@responsive' }, async ({ page, mockOrigin }) => {
-  const runId = 'first-sent', createdAt = '2026-01-01T12:00:00Z'
-  const sent: Message = { id: 'first-sent-user', sequence: 2, runId, role: 'user', content: 'Check this first request.', createdAt, ...(withImage ? { imageCount: 1 } : {}) }
-  const attachmentPath = `/sessions/execution-session/messages/${sent.id}`
-  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lN8AAAAASUVORK5CYII=', 'base64')
-  const fixture = await mockExecution(page, mockOrigin, [{ sequence: 1, kind: 'run_started', createdAt, data: { runId, runtime: true } }], { messages: [], ...(withImage ? {
-    imageContents: { [`${attachmentPath}/images/0`]: image },
-    attachmentRefs: { [`${attachmentPath}/attachments`]: [{ hash: 'a'.repeat(64), mediaType: 'image/png', name: 'fixture.png', bytes: image.length }] },
-  } : {}) })
-  const list = page.locator('.messages'), sentRow = list.locator('.message-row.user'), recent = page.locator('.conversation-recent-message')
-  const lastContent = sentRow.locator(withImage ? '.message-file' : '.markdown')
-  await expect(list).toHaveAttribute('aria-busy', 'false')
-  await expect.poll(() => fixture.sseRequests).toBe(1)
-  fixture.messages.push(sent)
-  fixture.append('message', sent)
-  await expect(lastContent).toBeInViewport()
-  await expect(recent).toHaveCount(0)
-
-  const reply: Message = { id: 'first-sent-reply', sequence: 3, runId, role: 'assistant', content: 'A paragraph of reply text.\n\n'.repeat(40), createdAt }
-  fixture.messages.push(reply)
-  fixture.session.executing = false
-  fixture.append('run_finished', { status: 'succeeded', message: reply })
-  await expect(list.locator('.message-row.assistant .markdown')).toContainText('A paragraph of reply text.')
-  await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
-  await expect(recent).toBeVisible()
-  await scrollConversationTo(page, 0)
-  await expect(sentRow.locator('.markdown')).toBeInViewport()
-  await expect(recent).toHaveCount(0)
-
-  async function scrollPast(content: Locator) {
-    const fraction = await content.evaluate(element => {
-      const view = element.closest('.messages')!
-      const end = view.scrollTop + element.getBoundingClientRect().bottom - view.getBoundingClientRect().top
-      return (end + 8) / (view.scrollHeight - view.clientHeight)
-    })
-    await scrollConversationTo(page, fraction)
-    await settleLayout(page)
-  }
-  if (withImage) {
-    const text = sentRow.locator('.markdown')
-    await scrollPast(text)
-    await expect(text).not.toBeInViewport()
-    await expect(lastContent).toBeInViewport()
-    await expect(recent).toHaveCount(0)
-  }
-  // Keep the row's end in the viewport, just after its last readable content.
-  await scrollPast(lastContent)
-  await expect(lastContent).not.toBeInViewport()
-  await expect(sentRow).toBeInViewport()
-  await expect(recent).toBeVisible()
-  const top = await list.evaluate(element => element.scrollTop)
-  await recent.getByRole('button', { name: 'View sent message', exact: true }).click()
-  await expect(page.locator('.recent-sent-original .markdown')).toHaveText(sent.content)
-  expect(await list.evaluate(element => element.scrollTop)).toBe(top)
-  await page.keyboard.press('Escape')
-  await scrollConversationTo(page, 0)
-  await expect(recent).toHaveCount(0)
-  await expect(sentRow.locator('.markdown')).toBeInViewport()
-  expect(fixture.unexpected).toEqual([])
-})
-
 test('runtime-only completion stays below an older reply @responsive', async ({ page, mockOrigin }) => {
   const runId = 'without-reply', createdAt = '2026-01-01T12:00:00Z'
   const oldReply: Message = { id: 'older-reply', sequence: 4, runId: 'older-run', role: 'assistant', content: 'Older reply.', createdAt }
@@ -2314,58 +2253,15 @@ test('historical full text is prepared before display and revisiting does not re
   })()
   await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
   await expect(page.getByText('Prepared historical reply ending — 完整输出 ✅.', { exact: true })).toBeVisible()
-  const recent = page.locator('.conversation-recent-message')
-  await expect(recent).toBeVisible()
-  await expect(recent.locator('.recent-sent-preview')).toContainText('Please compare these findings.')
-  await expect(recent.locator('.recent-sent-preview')).not.toContainText('Quoted context')
-  const referenceGeometry = await recent.evaluate(element => {
-    const box = element.getBoundingClientRect()
-    const heading = element.closest('.conversation-header')!.querySelector('.conversation-heading')!.getBoundingClientRect()
-    return { x: box.x, right: box.right, top: box.top, bottom: box.bottom, height: box.height, headingTop: heading.top, headingBottom: heading.bottom,
-      previewShown: getComputedStyle(element.querySelector('.recent-sent-preview')!).display !== 'none' }
-  })
-  expect(referenceGeometry.x).toBeGreaterThanOrEqual(0)
-  expect(referenceGeometry.right).toBeLessThanOrEqual(page.viewportSize()!.width + 1)
-  if (page.viewportSize()!.height <= 520) {
-    expect(referenceGeometry.previewShown).toBe(false)
-    expect(Math.abs(referenceGeometry.top - referenceGeometry.headingTop)).toBeLessThanOrEqual(16)
-  } else {
-    expect(referenceGeometry.previewShown).toBe(true)
-    expect(referenceGeometry.top).toBeGreaterThanOrEqual(referenceGeometry.headingBottom)
-    expect(referenceGeometry.height).toBeLessThanOrEqual(48)
-  }
   // The first readable reply can be shown before its trace index is ready.
-  // Set the no-extra-reads baseline after that initial demand, not on the first paint.
+  // Set the no-extra-reads baseline after visiting the earlier turn, not on the first paint.
   await expect.poll(() => fixture.historyPages.length).toBe(2)
   await expect.poll(() => fixture.overviewReads.length).toBe(1)
   await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
-  const originalReads = { history: fixture.historyPages.length, outputs: fixture.outputReads.length, overview: fixture.overviewReads.length }
-  const originalPosition = await page.locator('.messages').evaluate(element => element.scrollTop)
-  await recent.getByRole('button', { name: 'View sent message', exact: true }).click()
-  const detail = page.locator('.recent-sent-detail')
-  await expect(detail).toContainText('User message ending.')
-  await expect(detail).toContainText('Quoted context must not replace my question.')
-  expect(await detail.locator('.markdown').evaluate(element => element.textContent!.length)).toBeGreaterThan(8192)
-  const detailBox = (await detail.boundingBox())!
-  expect(detailBox.x).toBeGreaterThanOrEqual(-1)
-  expect(detailBox.x + detailBox.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1)
-  expect(detailBox.y + detailBox.height).toBeLessThanOrEqual(page.viewportSize()!.height + 1)
-  await detail.locator('.recent-sent-original').evaluate(element => { element.scrollTop = element.scrollHeight })
-  const image = detail.locator('.message-file[data-file-kind="image"] .message-file-thumbnail')
-  await expect(image).toHaveCount(1)
-  await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
-  expect(fixture.imageReads).toContain(imagePath)
-  await expect(page.locator('.medium-zoom-overlay')).toHaveCount(0)
-  expect(await page.locator('.messages').evaluate(element => element.scrollTop)).toBe(originalPosition)
-  expect({ history: fixture.historyPages.length, outputs: fixture.outputReads.length, overview: fixture.overviewReads.length }).toEqual(originalReads)
-  await page.keyboard.press('Escape')
-  await expect(detail).toHaveCount(0)
-  await recent.getByRole('button', { name: 'View sent message', exact: true }).click()
-  await detail.getByRole('button', { name: 'Go to sent message', exact: true }).click()
+  await scrollToMessage(page, events[0]!.sequence)
   await expect(page.locator('.message-row.user')).toBeVisible()
-  await expect(recent).toHaveCount(0)
   await page.getByRole('button', { name: 'Jump to latest', exact: true }).click()
-  await expect(recent).toBeVisible()
+  await expect.poll(() => distanceToLatest(page)).toBeLessThanOrEqual(3)
   const reads = { history: fixture.historyPages.length, outputs: fixture.outputReads.length, overview: fixture.overviewReads.length }
   const heights: number[] = []
   for (const fraction of [0, .25, .5, .75, 1, .5, 0, 1]) {
@@ -2376,16 +2272,8 @@ test('historical full text is prepared before display and revisiting does not re
     }, fraction))
     await page.waitForTimeout(60)
   }
-  await expect(recent).toBeVisible()
   expect(heights.every(height => height > 0)).toBe(true)
   expect({ history: fixture.historyPages.length, outputs: fixture.outputReads.length, overview: fixture.overviewReads.length }).toEqual(reads)
-  fixture.messages[0]!.content = ''
-  await page.reload()
-  await expect(recent).toBeVisible()
-  await expect(recent.locator('.recent-sent-preview')).toHaveText('Attached image × 1')
-  await recent.getByRole('button', { name: 'View sent message', exact: true }).click()
-  await expect(detail.locator('.message-file[data-file-kind="image"] .message-file-thumbnail')).toHaveCount(1)
-  await expect(detail.locator('.markdown')).toHaveCount(0)
   expect(fixture.unexpected).toEqual([])
 })
 
@@ -2436,12 +2324,7 @@ test('current action, timing and internal planning survive live work and reload'
   }
   fixture.append('model_request', { taskId: 'main', turn: 5, provider: 'openai-chat', id: 'gpt-6-astra' })
   await assertDock()
-  const original = page.locator('.conversation-recent-message')
-  await original.getByRole('button', { name: 'View sent message', exact: true }).click()
   fixture.append('tool', { taskId: 'main', status: 'started', tool: { callId: 'long-action', name: 'shell', summary: 'Build project', input: { command: 'make build' } } })
-  await expect(page.locator('.recent-sent-detail')).toBeVisible()
-  await expect(page.locator('.recent-sent-detail')).toContainText('Inspect synthetic source with independent delegated agents.')
-  await page.keyboard.press('Escape')
   expect(fixture.session.executing).toBe(true)
   await expect(dock).toContainText('make build')
   await expect(dock.locator('time')).toHaveAttribute('datetime', fixture.events.at(-1)!.createdAt!)

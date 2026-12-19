@@ -38,20 +38,6 @@ export function continuationFooters(messages: readonly Message[], activeRunId = 
   return footers
 }
 
-// Use the measured DOM viewport, not prefetch or bottom-follow intent.
-// The first row may still show only controls or padding below its content.
-export function recentSentMessage(messages: readonly ConversationItem[], firstVisibleSequence?: number,
-  contentAbove?: (message: ConversationItem) => boolean): ConversationItem | undefined {
-  if (firstVisibleSequence === undefined) return
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index]!
-    if (message.role !== 'user' || message.contextSummary) continue
-    if (!message.content.trim() && !message.imageCount) return
-    if (message.displaySequence < firstVisibleSequence || message.displaySequence === firstVisibleSequence && contentAbove?.(message)) return message
-    return
-  }
-}
-
 export function conversationTimeline(messages: readonly ConversationItem[], traces: Readonly<Record<string, readonly TraceTimelineEntry[]>>, start: number,
   generations: readonly GenerationCard[] = []): TimelineEntry[] {
   const rows: TimelineEntry[] = messages.map(message => ({ key: message.displayKey, sequence: message.displaySequence, message }))
@@ -62,5 +48,6 @@ export function conversationTimeline(messages: readonly ConversationItem[], trac
   for (const generation of generations) if (generation.sequence >= start) {
     rows.push({ key: `generation/${generation.key}`, sequence: generation.sequence, generation })
   }
-  return rows.sort((a, b) => a.sequence - b.sequence || a.key.localeCompare(b.key))
+  const kindOrder = (entry: TimelineEntry) => entry.message?.role === 'user' ? 0 : entry.message ? 2 : 1
+  return rows.sort((a, b) => a.sequence - b.sequence || kindOrder(a) - kindOrder(b) || a.key.localeCompare(b.key))
 }
