@@ -123,7 +123,7 @@ func (a *App) modelSettings(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		a.writeModelSettings(w)
 	case http.MethodPatch:
-		r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+		r.Body = http.MaxBytesReader(w, r.Body, 192<<10)
 		var input struct {
 			Key        string                       `json:"key"`
 			Revision   string                       `json:"revision,omitempty"`

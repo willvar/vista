@@ -49,7 +49,7 @@ type binding struct {
 var bindings = []binding{
 	{Server, "server.json", 4 << 10}, {Capacity, "capacity.json", 4 << 10},
 	{Agent, "agent-settings.json", 4 << 10}, {Search, "search.json", 256 << 10},
-	{UserAgent, "user-agent.json", 4 << 10}, {Models, "models.json", 128 << 10}, {MCP, "mcp.json", 8 << 10},
+	{UserAgent, "user-agent.json", 4 << 10}, {Models, "models.json", 512 << 10}, {MCP, "mcp.json", 8 << 10},
 	{Network, "", 128 << 10}, {Storage, "", 256 << 10}, {Workspaces, "", 256 << 10},
 }
 

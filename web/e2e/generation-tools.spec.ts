@@ -529,3 +529,116 @@ test('discovers a running ONNX model only in classifications and reuses its loca
     await new Promise<void>(done => fixture.close(() => done()))
   }
 })
+
+test('ComfyUI workflow modal detects nodes and fields, rejects UI-format JSON, and randomizes seeds', async ({ page, vista }) => {
+  const submittedPrompts: Record<string, any>[] = []
+  const fixture = createServer(async (request, response) => {
+    const url = new URL(request.url || '/', 'http://127.0.0.1')
+    if (request.method === 'POST' && url.pathname === '/prompt') {
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(Buffer.from(chunk as Uint8Array))
+      const payload = JSON.parse(Buffer.concat(chunks).toString())
+      submittedPrompts.push(payload.prompt)
+      response.setHeader('Content-Type', 'application/json')
+      return response.end(JSON.stringify({ prompt_id: 'comfy-job-1' }))
+    }
+    if (request.method === 'GET' && url.pathname === '/history/comfy-job-1') {
+      response.setHeader('Content-Type', 'application/json')
+      return response.end(JSON.stringify({ 'comfy-job-1': { outputs: { '9': { images: [{ filename: 'comfy.png', subfolder: '', type: 'output' }] } } } }))
+    }
+    if (request.method === 'GET' && url.pathname === '/view' && url.searchParams.get('filename') === 'comfy.png') {
+      response.setHeader('Content-Type', 'image/png')
+      return response.end(png)
+    }
+    response.writeHead(404).end()
+  })
+  try {
+    const baseUrl = await waitListening(fixture)
+    await page.goto(`${vista.origin}/settings/models`)
+    await page.getByRole('button', { name: 'Connect provider', exact: true }).click()
+    const editor = page.locator('.provider-connection-modal')
+    await editor.getByRole('combobox', { name: 'Provider', exact: true }).click()
+    await editor.getByRole('combobox', { name: 'Provider', exact: true }).fill('ComfyUI')
+    await page.getByRole('option', { name: 'ComfyUI', exact: true }).click()
+    await editor.getByLabel('Base URL', { exact: true }).fill(baseUrl)
+    await editor.getByRole('button', { name: 'Connect provider', exact: true }).click()
+    await expect(editor).toBeHidden()
+
+    const imageRow = page.locator('[data-generation-purpose="image"]')
+    await expect(imageRow.getByRole('combobox')).toBeEnabled()
+    await imageRow.getByRole('combobox').click()
+    await page.locator('.ui-select-dropdown:visible').getByRole('option', { name: 'workflow', exact: true }).click()
+
+    const modal = page.getByRole('dialog', { name: 'Generate images', exact: true })
+    await expect(modal).toBeVisible()
+    const fileInput = modal.locator('input[type="file"]')
+    const save = modal.getByRole('button', { name: 'Save changes', exact: true })
+    await expect(save).toBeDisabled()
+
+    // Rejects default ComfyUI UI-format workflow with a dedicated message.
+    await fileInput.setInputFiles({
+      name: 'ui-workflow.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ last_node_id: 9, nodes: [{ id: 6, type: 'CLIPTextEncode' }], links: [] })),
+    })
+    await expect(modal.getByRole('alert')).toContainText('Save (API Format)')
+    await expect(save).toBeDisabled()
+
+    // Accepts a >16 KiB API-format workflow and auto-fills positive prompt, Flux field, and SaveImage output.
+    const apiWorkflow = {
+      '3': { class_type: 'KSampler', inputs: { seed: 42, steps: 20, positive: ['6', 0], note: 'p'.repeat(24 * 1024) } },
+      '6': { class_type: 'CLIPTextEncodeFlux', _meta: { title: 'Positive Prompt' }, inputs: { clip_l: '', t5xxl: 'old' } },
+      '7': { class_type: 'CLIPTextEncode', _meta: { title: 'Negative Prompt' }, inputs: { text: 'bad' } },
+      '9': { class_type: 'SaveImage', _meta: { title: 'Save Image' }, inputs: { images: ['8', 0] } },
+    }
+    await fileInput.setInputFiles({
+      name: 'flux-api.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(apiWorkflow)),
+    })
+    await expect(modal.getByRole('alert')).toHaveCount(0)
+    await expect(modal.getByRole('combobox', { name: 'Prompt node ID', exact: true }).locator('..')).toContainText('#6 · Positive Prompt')
+    await expect(modal.getByRole('combobox', { name: 'Prompt field', exact: true }).locator('..')).toContainText('t5xxl')
+    await expect(modal.getByRole('combobox', { name: 'Output node ID', exact: true }).locator('..')).toContainText('#9 · Save Image')
+    await expect(modal.getByRole('checkbox', { name: 'Randomize sampler seed on each run', exact: true })).toBeChecked()
+    await expect(save).toBeEnabled()
+    await save.click()
+    await expect(modal).toBeHidden()
+
+    const saved = await vista.api('/model-config')
+    expect(saved.generation).toMatchObject([{
+      kind: 'image',
+      adapter: 'comfy',
+      model: 'workflow',
+      hasWorkflow: true,
+      options: { promptNode: '6', promptField: 't5xxl', outputNode: '9', randomizeSeed: true },
+    }])
+    expect(JSON.stringify(saved)).not.toContain('p'.repeat(100))
+
+    // Reopening restores saved metadata without requiring a re-upload.
+    await imageRow.getByRole('button', { name: 'Edit', exact: true }).click()
+    await expect(modal).toBeVisible()
+    await expect(modal).toContainText('Using the previously saved workflow.')
+    await expect(modal.getByLabel('Prompt node ID', { exact: true })).toHaveValue('6')
+    await expect(modal.getByLabel('Prompt field', { exact: true })).toHaveValue('t5xxl')
+    await expect(modal.getByLabel('Output node ID', { exact: true })).toHaveValue('9')
+    await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(modal).toBeHidden()
+
+    await closeSettings(page)
+    const sender = page.locator('.sender-card textarea')
+    await sender.fill('Fixture image')
+    await sender.press('Control+Enter')
+    const sequence = await mediaSourceSequence(page, vista, 'Fixture image')
+    await expect(page.locator('article.assistant[data-reply-sequence]')).toHaveCount(1)
+    await reachMediaSource(page, sequence)
+    await expect(page.locator('[data-generation-kind="image"]')).toHaveAttribute('data-generation-status', 'succeeded')
+    expect(submittedPrompts).toHaveLength(1)
+    expect(submittedPrompts[0]!['6'].inputs.t5xxl).toBeTruthy()
+    expect(submittedPrompts[0]!['3'].inputs.seed).toBeGreaterThan(0)
+    expect(submittedPrompts[0]!['3'].inputs.seed).not.toBe(42)
+  } finally {
+    fixture.closeAllConnections()
+    await new Promise<void>(done => fixture.close(() => done()))
+  }
+})

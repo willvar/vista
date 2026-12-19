@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"vista/internal/configstore"
@@ -116,5 +117,90 @@ func TestMediaServiceConnectionAndLegacyBinding(t *testing.T) {
 	again, err := Load(dir)
 	if err != nil || len(again.Models) != 3 || again.Models[2].APIKey != "legacy-fixture" || again.Models[2].Name != "Renamed" {
 		t.Fatal("saving the shared account broke its legacy bindings")
+	}
+}
+
+func TestComfyUIWorkflowValidationSizeAndOptionsRetention(t *testing.T) {
+	ctx := t.Context()
+	raw, err := ChangeConnection(ctx, Catalog{}, false, http.MethodPost, ConnectionInput{Provider: "generation", ProviderID: "comfy", BaseURL: "http://127.0.0.1:8188"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connID := raw.Models[0].ConnectionID
+
+	for _, tc := range []struct {
+		name    string
+		options string
+		wantErr string
+	}{
+		{"ui format json", `{"workflow":{"last_node_id":9,"nodes":[{"id":6}],"links":[]},"promptNode":"6","outputNode":"9"}`, "API Format"},
+		{"missing prompt node", `{"workflow":{"9":{"inputs":{}}},"promptNode":"6","outputNode":"9"}`, "prompt node"},
+		{"missing prompt field", `{"workflow":{"6":{"inputs":{"t5xxl":""}},"9":{"inputs":{}}},"promptNode":"6","outputNode":"9"}`, `no editable "text"`},
+		{"linked prompt field", `{"workflow":{"6":{"inputs":{"text":["1",0]}},"9":{"inputs":{}}},"promptNode":"6","outputNode":"9"}`, `no editable "text"`},
+		{"missing output node", `{"workflow":{"6":{"inputs":{"text":""}}},"promptNode":"6","outputNode":"9"}`, "output node"},
+		{"missing image field", `{"workflow":{"6":{"inputs":{"text":""}},"7":{"inputs":{"other":""}},"9":{"inputs":{}}},"promptNode":"6","imageNode":"7","outputNode":"9"}`, `no editable "image"`},
+	} {
+		if _, err := raw.EditGeneration(GenerationEdit{Kind: model.VideoOutput, Adapter: "comfy", Model: "workflow", Connection: connID, Options: json.RawMessage(tc.options)}); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Fatalf("%s: expected error containing %q, got %v", tc.name, tc.wantErr, err)
+		}
+	}
+
+	// Valid large workflow (~96 KiB) with custom fields and randomizeSeed=false persists through configstore.
+	pad := strings.Repeat("x", 90<<10)
+	largeWorkflow := `{"6":{"class_type":"CLIPTextEncodeFlux","inputs":{"t5xxl":"","note":"` + pad + `"}},"7":{"class_type":"LoadImage","inputs":{"ref_image":""}},"9":{"class_type":"SaveVideo","inputs":{}}}`
+	saved, err := raw.EditGeneration(GenerationEdit{
+		Kind:       model.VideoOutput,
+		Adapter:    "comfy",
+		Model:      "workflow",
+		Connection: connID,
+		Options:    json.RawMessage(`{"workflow":` + largeWorkflow + `,"promptNode":"6","promptField":"t5xxl","imageNode":"7","imageField":"ref_image","outputNode":"9","randomizeSeed":false}`),
+	})
+	if err != nil {
+		t.Fatalf("large valid workflow rejected: %v", err)
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Save(dir, saved); err != nil {
+		t.Fatalf("Save large workflow failed: %v", err)
+	}
+	reloaded, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load large workflow failed: %v", err)
+	}
+	public := reloaded.GenerationSettings()
+	if len(public) != 1 || !public[0].HasWorkflow || strings.Contains(string(public[0].Options), `"workflow"`) {
+		t.Fatalf("public generation settings should strip workflow JSON while setting hasWorkflow: %+v", public)
+	}
+	if !strings.Contains(string(public[0].Options), `"promptField":"t5xxl"`) || !strings.Contains(string(public[0].Options), `"randomizeSeed":false`) {
+		t.Fatalf("public generation settings lost custom fields: %s", public[0].Options)
+	}
+
+	// Updating fields without re-uploading preserves the saved workflow and re-validates against it.
+	updated, err := reloaded.EditGeneration(GenerationEdit{
+		Kind:       model.VideoOutput,
+		Adapter:    "comfy",
+		Model:      "workflow",
+		Connection: connID,
+		Options:    json.RawMessage(`{"promptNode":"6","promptField":"t5xxl","imageNode":"7","imageField":"ref_image","outputNode":"9","randomizeSeed":true}`),
+	})
+	if err != nil {
+		t.Fatalf("updating options while retaining workflow failed: %v", err)
+	}
+	if !strings.Contains(string(updated.GenerationSettings()[0].Options), `"randomizeSeed":true`) {
+		t.Fatalf("updated randomizeSeed not retained: %s", updated.GenerationSettings()[0].Options)
+	}
+
+	// Oversized workflow (> 128 KiB) is rejected.
+	tooBig := `{"6":{"inputs":{"text":"` + strings.Repeat("y", 130<<10) + `"}},"9":{"inputs":{}}}`
+	if _, err := raw.EditGeneration(GenerationEdit{
+		Kind:       model.ImageOutput,
+		Adapter:    "comfy",
+		Model:      "workflow",
+		Connection: connID,
+		Options:    json.RawMessage(`{"workflow":` + tooBig + `,"promptNode":"6","outputNode":"9"}`),
+	}); err == nil || !strings.Contains(err.Error(), "128 KiB") {
+		t.Fatalf("expected >128 KiB rejection, got %v", err)
 	}
 }

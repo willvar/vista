@@ -533,7 +533,12 @@ export default { ...base, ...{
   "generationNoCandidates": "已有連接中沒有可確認用於此用途的模型。",
   "generationSettingsChanged": "設置已變化。請關閉並重新打開此表單。",
   "generationWorkflow": "導入 ComfyUI API 工作流",
-  "generationWorkflowInvalid": "請選擇不超過 16 KiB 的 API 工作流 JSON 文件。",
+  "generationWorkflowInvalid": "請選擇不超過 128 KiB 的 ComfyUI API 格式工作流 JSON 文件。",
+  "generationWorkflowUiFormat": "這是 ComfyUI 普通畫布工作流文件；請在 ComfyUI 中開啓開發者模式後導出 API 格式（Save / Export API）。",
+  "generationWorkflowSaved": "當前沿用已保存的工作流；重新選擇文件可替換。",
+  "generationPromptField": "提示詞字段名",
+  "generationImageField": "首幀圖片字段名",
+  "generationRandomizeSeed": "每次生成自動隨機化採樣器種子",
   "generationVideoRunning": "正在生成視頻…",
   "generationFailed": "生成失敗；請查看執行詳情。",
   "generationOpenVideo": "打開視頻資源"

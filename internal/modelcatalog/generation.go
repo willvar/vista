@@ -1,16 +1,24 @@
 package modelcatalog
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 
 	"vista/internal/generation"
 	"vista/internal/model"
 	"vista/internal/provider"
 )
 
-const generationProvider = "generation"
+const (
+	generationProvider          = "generation"
+	maxComfyWorkflowBytes       = 128 << 10
+	maxComfyOptionsBytes        = 160 << 10
+	maxComfyWorkflowFieldLength = 64
+)
 
 // Omit secrets from public settings; only connection-local owner metadata is
 // needed to restore the form. Catalog metadata supplies suggestions, not auth.
@@ -124,25 +132,118 @@ func (c Catalog) generationConnection(ref, adapter, kind string, allowDisabled b
 
 func validateGeneration(m Configured) error {
 	_, ok := generation.Find(m.ProviderID, m.Generation.Kind)
-	if m.Provider != generationProvider || !ok || !generation.ValidateModelID(m.ID) || m.Generation.Connection == "" || len(m.Generation.Connection) > 64 || len(m.Generation.Options) > 20<<10 {
+	if m.Provider != generationProvider || !ok || !generation.ValidateModelID(m.ID) || m.Generation.Connection == "" || len(m.Generation.Connection) > 64 || len(m.Generation.Options) > maxComfyOptionsBytes {
 		return errors.New("invalid generation binding")
 	}
 	if m.BaseURL != "" || m.APIKey != "" || m.ProxyID != "" || len(m.Headers) != 0 || m.AccessToken != "" || m.AuthToken != "" {
 		return errors.New("a specialized model uses its saved connection's credentials and address")
 	}
 	if m.ProviderID == "comfy" {
-		var opt struct {
-			Workflow   json.RawMessage `json:"workflow"`
-			PromptNode string          `json:"promptNode"`
-			OutputNode string          `json:"outputNode"`
-		}
-		if json.Unmarshal(m.Generation.Options, &opt) != nil || len(opt.Workflow) == 0 || opt.Workflow[0] != '{' || opt.PromptNode == "" || opt.OutputNode == "" {
-			return errors.New("select a ComfyUI API workflow with prompt and output nodes")
-		}
+		return validateComfyOptions(m.Generation.Options)
 	} else if len(m.Generation.Options) != 0 {
 		return errors.New("generation options are only accepted for ComfyUI")
 	}
 	return nil
+}
+
+func validateComfyOptions(raw json.RawMessage) error {
+	var opt struct {
+		Workflow      json.RawMessage `json:"workflow"`
+		PromptNode    string          `json:"promptNode"`
+		PromptField   string          `json:"promptField"`
+		ImageNode     string          `json:"imageNode"`
+		ImageField    string          `json:"imageField"`
+		OutputNode    string          `json:"outputNode"`
+		Cloud         bool            `json:"cloud"`
+		RandomizeSeed *bool           `json:"randomizeSeed"`
+	}
+	if json.Unmarshal(raw, &opt) != nil {
+		return errors.New("select a ComfyUI API workflow with prompt and output nodes")
+	}
+	workflow := bytes.TrimSpace(opt.Workflow)
+	if len(workflow) == 0 || workflow[0] != '{' {
+		return errors.New("select a ComfyUI API workflow with prompt and output nodes")
+	}
+	if len(workflow) > maxComfyWorkflowBytes {
+		return errors.New("ComfyUI API workflow exceeds the 128 KiB limit")
+	}
+	var rawNodes map[string]json.RawMessage
+	if json.Unmarshal(workflow, &rawNodes) != nil || len(rawNodes) == 0 {
+		return errors.New("select a valid ComfyUI API workflow JSON object")
+	}
+	if nodesField, ok := rawNodes["nodes"]; ok && bytes.HasPrefix(bytes.TrimSpace(nodesField), []byte("[")) {
+		return errors.New("export the workflow in ComfyUI API Format (not the default UI workflow JSON)")
+	}
+	promptNode := strings.TrimSpace(opt.PromptNode)
+	outputNode := strings.TrimSpace(opt.OutputNode)
+	imageNode := strings.TrimSpace(opt.ImageNode)
+	if promptNode == "" || outputNode == "" {
+		return errors.New("select a ComfyUI API workflow with prompt and output nodes")
+	}
+	promptField := strings.TrimSpace(opt.PromptField)
+	if promptField == "" {
+		promptField = "text"
+	}
+	if !validComfyFieldName(promptField) {
+		return errors.New("invalid ComfyUI prompt field name")
+	}
+	promptInputs, ok := comfyNodeInputs(rawNodes, promptNode)
+	if !ok {
+		return fmt.Errorf("ComfyUI prompt node %q was not found in the workflow", promptNode)
+	}
+	if val, exists := promptInputs[promptField]; !exists || isComfyNodeLink(val) {
+		return fmt.Errorf("ComfyUI prompt node %q has no editable %q input", promptNode, promptField)
+	}
+	if _, ok := comfyNodeInputs(rawNodes, outputNode); !ok {
+		return fmt.Errorf("ComfyUI output node %q was not found in the workflow", outputNode)
+	}
+	if imageNode != "" {
+		imageField := strings.TrimSpace(opt.ImageField)
+		if imageField == "" {
+			imageField = "image"
+		}
+		if !validComfyFieldName(imageField) {
+			return errors.New("invalid ComfyUI image field name")
+		}
+		imageInputs, ok := comfyNodeInputs(rawNodes, imageNode)
+		if !ok {
+			return fmt.Errorf("ComfyUI image node %q was not found in the workflow", imageNode)
+		}
+		if val, exists := imageInputs[imageField]; !exists || isComfyNodeLink(val) {
+			return fmt.Errorf("ComfyUI image node %q has no editable %q input", imageNode, imageField)
+		}
+	}
+	return nil
+}
+
+func comfyNodeInputs(nodes map[string]json.RawMessage, id string) (map[string]json.RawMessage, bool) {
+	raw, ok := nodes[id]
+	if !ok {
+		return nil, false
+	}
+	var node struct {
+		Inputs map[string]json.RawMessage `json:"inputs"`
+	}
+	if json.Unmarshal(raw, &node) != nil || node.Inputs == nil {
+		return nil, false
+	}
+	return node.Inputs, true
+}
+
+func isComfyNodeLink(raw json.RawMessage) bool {
+	return bytes.HasPrefix(bytes.TrimSpace(raw), []byte("["))
+}
+
+func validComfyFieldName(name string) bool {
+	if name == "" || len(name) > maxComfyWorkflowFieldLength {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func (c Catalog) GenerationTarget(row Configured) model.GenerationTarget {
@@ -167,7 +268,7 @@ func publicWorkflowOptions(raw json.RawMessage) json.RawMessage {
 		return nil
 	}
 	out := map[string]json.RawMessage{}
-	for _, field := range []string{"promptNode", "promptField", "imageNode", "imageField", "outputNode", "cloud"} {
+	for _, field := range []string{"promptNode", "promptField", "imageNode", "imageField", "outputNode", "cloud", "randomizeSeed"} {
 		if value, ok := options[field]; ok {
 			out[field] = value
 		}

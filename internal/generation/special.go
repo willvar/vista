@@ -3,6 +3,8 @@ package generation
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -285,19 +287,59 @@ func (c request) kie(input Input) (Asset, error) {
 	return c.asset(text(result, "resultUrls", 0), "")
 }
 
+func randomComfySeed() int64 {
+	var buf [4]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return 1
+	}
+	v := int64(binary.LittleEndian.Uint32(buf[:]) & 0x7fffffff)
+	if v == 0 {
+		return 1
+	}
+	return v
+}
+
+func randomizeComfySeeds(workflow map[string]wire, nextSeed func() int64) {
+	if nextSeed == nil {
+		nextSeed = randomComfySeed
+	}
+	for _, node := range workflow {
+		inputs, ok := node["inputs"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, field := range []string{"seed", "noise_seed"} {
+			value, exists := inputs[field]
+			if !exists {
+				continue
+			}
+			switch value.(type) {
+			case float64, int, int64, json.Number:
+				inputs[field] = nextSeed()
+			}
+		}
+	}
+}
+
 func (c request) comfy(input Input, video bool) (Asset, error) {
 	var opt struct {
-		Workflow    map[string]wire `json:"workflow"`
-		PromptNode  string          `json:"promptNode"`
-		PromptField string          `json:"promptField"`
-		ImageNode   string          `json:"imageNode"`
-		ImageField  string          `json:"imageField"`
-		OutputNode  string          `json:"outputNode"`
-		Cloud       bool            `json:"cloud"`
+		Workflow      map[string]wire `json:"workflow"`
+		PromptNode    string          `json:"promptNode"`
+		PromptField   string          `json:"promptField"`
+		ImageNode     string          `json:"imageNode"`
+		ImageField    string          `json:"imageField"`
+		OutputNode    string          `json:"outputNode"`
+		Cloud         bool            `json:"cloud"`
+		RandomizeSeed *bool           `json:"randomizeSeed"`
 	}
 	if json.Unmarshal(c.target.Options, &opt) != nil || opt.Workflow == nil || opt.PromptNode == "" || opt.OutputNode == "" {
 		return Asset{}, errors.New("ComfyUI requires a saved workflow, prompt node and output node")
 	}
+	opt.PromptNode = strings.TrimSpace(opt.PromptNode)
+	opt.OutputNode = strings.TrimSpace(opt.OutputNode)
+	opt.ImageNode = strings.TrimSpace(opt.ImageNode)
+	opt.PromptField = strings.TrimSpace(opt.PromptField)
+	opt.ImageField = strings.TrimSpace(opt.ImageField)
 	if opt.PromptField == "" {
 		opt.PromptField = "text"
 	}
@@ -305,7 +347,11 @@ func (c request) comfy(input Input, video bool) (Asset, error) {
 		opt.ImageField = "image"
 	}
 	set := func(node, field, value string) bool {
-		inputs, ok := opt.Workflow[node]["inputs"].(map[string]any)
+		entry, ok := opt.Workflow[node]
+		if !ok || entry == nil {
+			return false
+		}
+		inputs, ok := entry["inputs"].(map[string]any)
 		if ok {
 			inputs[field] = value
 		}
@@ -313,6 +359,9 @@ func (c request) comfy(input Input, video bool) (Asset, error) {
 	}
 	if !set(opt.PromptNode, opt.PromptField, input.Prompt) {
 		return Asset{}, errors.New("ComfyUI prompt node is missing")
+	}
+	if opt.RandomizeSeed == nil || *opt.RandomizeSeed {
+		randomizeComfySeeds(opt.Workflow, nil)
 	}
 	prefix := ""
 	if opt.Cloud && !strings.HasSuffix(strings.TrimRight(c.base.Path, "/"), "/api") {
