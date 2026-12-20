@@ -1,25 +1,47 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, toRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { IconBrowser, IconBug, IconChevronRight, IconCpu, IconServer } from '@tabler/icons-vue'
-import { Button, Modal, Switch, TabbedModal } from './ui'
+import { IconBrowser, IconBug, IconChevronRight, IconCpu, IconServer, IconTrash } from '@tabler/icons-vue'
+import { Alert, Button, Modal, Switch, TabbedModal } from './ui'
+import ConfirmPopover from './ConfirmPopover.vue'
 import { layerTokens, useLeaveConfirmation, useRouteLayer } from './composables/routeLayers'
+import { formatDiagnosticBytes, useDebugSettings } from './composables/useDebugSettings'
+import { notifyResult } from './ui/resultToast'
 import UserAgentSettings from './UserAgentSettings.vue'
 import CapacitySettings from './CapacitySettings.vue'
 import ServerConfigSettings from './ServerConfigSettings.vue'
-import type { VistaClient, ServerStatus } from '@vista/client'
+import type { VistaClient, ServerStatus, StateTopic, WorkspaceSnapshots } from '@vista/client'
 
-const props = defineProps<{ open: boolean; narrow: boolean; client: VistaClient; status: ServerStatus | null; debugMode: boolean; fixedListener?: boolean }>()
-const emit = defineEmits<{ 'update:debugMode': [enabled: boolean] }>()
+type StateSync = {
+  subscribe: (
+    topics: StateTopic[],
+    receive: (topics: StateTopic[], signal: AbortSignal, snapshots: WorkspaceSnapshots, revisions: Record<StateTopic, number>) => Promise<void>,
+  ) => () => void
+}
+
+const props = defineProps<{ open: boolean; narrow: boolean; client: VistaClient; stateSync: StateSync; status: ServerStatus | null; fixedListener?: boolean }>()
+const emit = defineEmits<{ 'debug-saved': [enabled: boolean, revision: string] }>()
 const layer = useRouteLayer('advanced', to => to.name === 'settings-about')
 const sectionLayer = useRouteLayer('advanced-section', to => to.name === 'settings-about' && layerTokens(to).includes('advanced:'))
 const { pending: discardOpen, ask: askDiscard, finish: finishDiscard } = useLeaveConfirmation()
-const { t } = useI18n({ useScope: 'global' })
+const { t, n } = useI18n({ useScope: 'global' })
 const tab = ref('user-agent'), saving = ref(false), childOpen = ref(false)
-const debug = ref(props.debugMode)
+const clearConfirmOpen = ref(false)
 const userAgent = ref<InstanceType<typeof UserAgentSettings>>()
 const capacity = ref<InstanceType<typeof CapacitySettings>>()
 const server = ref<InstanceType<typeof ServerConfigSettings>>()
+const debugSettings = useDebugSettings({
+  client: props.client,
+  stateSync: props.stateSync,
+  open: toRef(props, 'open'),
+  status: toRef(props, 'status'),
+  onSaved: (enabled, revision) => emit('debug-saved', enabled, revision),
+  onCleared: () => {
+    clearConfirmOpen.value = false
+    notifyResult(t('debugDiagnosticsCleared'))
+  },
+})
+const debug = debugSettings.enabled
 const editors = computed(() => [
   { key: 'user-agent', label: 'User-Agent', icon: IconBrowser, editor: userAgent.value },
   { key: 'capacity', label: t('memorySettings'), icon: IconCpu, editor: capacity.value },
@@ -29,6 +51,7 @@ const section = computed(() => editors.value.find(({ key }) => key === sectionLa
 const activeTab = computed(() => section.value?.key ?? tab.value)
 const debugOpen = computed(() => props.open && sectionLayer.current.value === 'debug')
 const debugDraft = ref(false)
+const debugDraftTouched = ref(false)
 const pageLayout = computed(() => props.narrow ? (section.value ? 'panel' : 'directory') : undefined)
 const title = computed(() => props.narrow && section.value ? section.value.label : t('advancedSettings'))
 const locked = computed(() => editors.value.some(({ key, editor }) => key === activeTab.value && editor?.dirty && !editor.valid))
@@ -36,14 +59,33 @@ const tabs = computed(() => [
   ...editors.value.map(({ key, label, icon, editor }) => ({ value: key, label, icon, invalid: !!editor?.dirty && !editor.valid })),
   { value: 'debug', label: t('debugMode'), icon: IconBug, invalid: false },
 ].map(item => ({ ...item, disabled: locked.value && item.value !== activeTab.value })))
-const dirty = computed(() => debug.value !== props.debugMode || editors.value.some(({ editor }) => editor?.dirty))
-const ready = computed(() => editors.value.every(({ editor }) => editor?.ready))
-const busy = computed(() => saving.value || childOpen.value || discardOpen.value || debugOpen.value)
-watch(() => props.open, open => { if (open) { tab.value = 'user-agent'; debug.value = props.debugMode } })
-watch(() => props.debugMode, (value, previous) => { if (debug.value === previous) debug.value = value })
-watch(debugOpen, open => { if (open) debugDraft.value = debug.value }, { immediate: true })
-layer.onLeave(() => !saving.value && !childOpen.value && (!dirty.value || askDiscard()))
-sectionLayer.onLeave(() => !saving.value && !childOpen.value)
+const dirty = computed(() => debugSettings.dirty.value || editors.value.some(({ editor }) => editor?.dirty))
+const ready = computed(() => debugSettings.ready.value && editors.value.every(({ editor }) => editor?.ready))
+const busy = computed(() => saving.value || childOpen.value || discardOpen.value || debugOpen.value || debugSettings.clearing.value)
+const diagnosticsSummary = computed(() => {
+  const stats = debugSettings.diagnostics.value
+  if (!stats) return ''
+  return t('debugDiagnosticsUsage', {
+    records: n(stats.records),
+    used: formatDiagnosticBytes(stats.bytes),
+    limit: formatDiagnosticBytes(stats.maxBytes),
+    days: n(stats.retentionDays),
+  })
+})
+watch(() => props.open, open => {
+  if (open) tab.value = 'user-agent'
+  clearConfirmOpen.value = false
+})
+watch(debugOpen, open => {
+  clearConfirmOpen.value = false
+  debugDraftTouched.value = false
+  if (open) debugDraft.value = debug.value
+}, { immediate: true })
+watch(debug, value => {
+  if (debugOpen.value && !debugDraftTouched.value) debugDraft.value = value
+})
+layer.onLeave(() => !saving.value && !childOpen.value && !debugSettings.clearing.value && (!dirty.value || askDiscard()))
+sectionLayer.onLeave(() => !saving.value && !childOpen.value && !debugSettings.clearing.value)
 watch([sectionLayer.current, () => props.fixedListener], ([key]) => {
   if (key === undefined || key === 'debug') return
   if (!section.value) sectionLayer.drop()
@@ -69,8 +111,12 @@ function debugReturnFocus() {
   const control = props.narrow ? '[data-advanced-section="debug"]:not(:disabled)' : '.ui-tabs-tab[data-selected]'
   return modal?.querySelector<HTMLElement>(control) ?? modal?.querySelector<HTMLElement>('.ui-modal-title') ?? null
 }
+function setDebugDraft(checked: boolean) {
+  debugDraftTouched.value = true
+  debugDraft.value = checked
+}
 function confirmDebug() {
-  debug.value = debugDraft.value
+  if (debugSettings.ready.value) debug.value = debugDraft.value
   sectionLayer.close()
 }
 async function focusTab(key: string) {
@@ -96,7 +142,8 @@ async function save() {
       if (section.editor?.dirty && !await section.editor.save()) { failedKey = section.key; return }
       if (!props.open) return
     }
-    if (debug.value !== props.debugMode) emit('update:debugMode', debug.value)
+    if (debugSettings.dirty.value && !await debugSettings.save()) { failedKey = 'debug'; return }
+    if (!props.open) return
     if (server.value?.dirty && !await server.value.save()) failedKey = 'server'
   } finally {
     saving.value = false
@@ -131,17 +178,74 @@ async function save() {
     <template #capacity><CapacitySettings v-if="open" ref="capacity" :client="client" :status="status" :disabled="saving" @submit="save" /></template>
     <template #server><ServerConfigSettings v-if="open && !fixedListener" ref="server" :disabled="saving" @modal-open="childOpen = $event" @submit="save" /></template>
     <template #debug>
-      <div class="debug-mode-setting general-setting"><div><label for="debug-mode">{{ t('debugMode') }}</label><p id="debug-mode-hint">{{ t('debugModeHint') }}</p></div><Switch id="debug-mode" v-model:checked="debug" :disabled="saving" :aria-label="t('debugMode')" aria-describedby="debug-mode-hint" /></div>
+      <section class="debug-settings-panel" :aria-busy="debugSettings.loading.value || saving || debugSettings.clearing.value">
+        <p v-if="debugSettings.loading.value && !debugSettings.settings.value" role="status" class="advanced-debug-hint">{{ t('debugModeLoading') }}</p>
+        <template v-else>
+          <div class="debug-mode-setting general-setting">
+            <div><label for="debug-mode">{{ t('debugMode') }}</label><p id="debug-mode-hint">{{ t('debugModeHint') }}</p></div>
+            <Switch id="debug-mode" v-model:checked="debug" :disabled="saving || !debugSettings.ready.value" :aria-label="t('debugMode')" aria-describedby="debug-mode-hint" />
+          </div>
+          <div v-if="debugSettings.diagnostics.value" class="debug-diagnostics-storage general-setting">
+            <div>
+              <strong>{{ t('debugDiagnosticsStorage') }}</strong>
+              <p class="debug-diagnostics-usage">{{ diagnosticsSummary }}</p>
+            </div>
+            <ConfirmPopover :show="clearConfirmOpen" :message="t('debugDiagnosticsClearConfirm')" :cancel-text="t('cancel')" :confirm-text="t('debugDiagnosticsClear')"
+              :busy="debugSettings.clearing.value" :error="debugSettings.clearError.value" :z-index="1300" popover-class="debug-clear-popover"
+              @update:show="clearConfirmOpen = $event; if (!$event) debugSettings.clearError.value = ''" @confirm="debugSettings.clearDiagnostics">
+              <template #trigger>
+                <Button danger :disabled="saving || debugSettings.clearing.value || debugSettings.diagnostics.value.records === 0" :loading="debugSettings.clearing.value">
+                  <IconTrash aria-hidden="true" />{{ t('debugDiagnosticsClear') }}
+                </Button>
+              </template>
+            </ConfirmPopover>
+          </div>
+        </template>
+        <template v-if="debugSettings.conflict.value">
+          <Alert type="warning" role="alert" :message="t('configEditorChanged')" />
+          <Button :disabled="saving || debugSettings.loading.value" @click="debugSettings.load()">{{ t('configEditorReload') }}</Button>
+        </template>
+        <Alert v-if="debugSettings.error.value" type="error" role="alert" :message="debugSettings.error.value" />
+        <Button v-if="debugSettings.error.value && !debugSettings.settings.value && !debugSettings.loading.value" :disabled="saving" @click="debugSettings.load()">{{ t('retry') }}</Button>
+      </section>
     </template>
   </TabbedModal>
   <Modal history-back :open="debugOpen" :title="t('debugMode')" :z-index="1200" width="min(480px, calc(100vw - 2rem))" destroy-on-hidden
-    :ok-text="t('done')" :final-focus-el="debugReturnFocus" :styles="{ body: { maxHeight: 'calc(var(--viewport-height) - 10rem)', overflowY: 'auto', overscrollBehavior: 'contain' } }"
+    :ok-text="t('done')" :ok-button-props="{ disabled: !debugSettings.ready.value || debugSettings.clearing.value }"
+    :cancel-button-props="{ disabled: debugSettings.clearing.value }" :close-disabled="debugSettings.clearing.value"
+    :keyboard="!debugSettings.clearing.value && !clearConfirmOpen" :mask-closable="!debugSettings.clearing.value && !clearConfirmOpen"
+    :final-focus-el="debugReturnFocus" :styles="{ container: { display: 'flex', flexDirection: 'column', maxHeight: 'calc(var(--viewport-height) - 1rem)' }, body: { minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' } }"
     @cancel="sectionLayer.close" @ok="confirmDebug">
-    <p id="advanced-debug-hint" class="advanced-debug-hint">{{ t('debugModeHint') }}</p>
-    <div class="advanced-debug-control">
-      <label for="advanced-debug-toggle">{{ t('debugMode') }}</label>
-      <Switch id="advanced-debug-toggle" v-model:checked="debugDraft" :aria-label="t('debugMode')" aria-describedby="advanced-debug-hint" />
-    </div>
+    <p v-if="debugSettings.loading.value && !debugSettings.settings.value" role="status" class="advanced-debug-hint">{{ t('debugModeLoading') }}</p>
+    <template v-else>
+      <p id="advanced-debug-hint" class="advanced-debug-hint">{{ t('debugModeHint') }}</p>
+      <div class="advanced-debug-control">
+        <label for="advanced-debug-toggle">{{ t('debugMode') }}</label>
+        <Switch id="advanced-debug-toggle" :checked="debugDraft" :disabled="!debugSettings.ready.value || debugSettings.clearing.value"
+          :aria-label="t('debugMode')" aria-describedby="advanced-debug-hint" @update:checked="setDebugDraft($event === true)" />
+      </div>
+      <div v-if="debugSettings.diagnostics.value" class="debug-diagnostics-storage narrow-debug-storage">
+        <div>
+          <strong>{{ t('debugDiagnosticsStorage') }}</strong>
+          <p class="debug-diagnostics-usage">{{ diagnosticsSummary }}</p>
+        </div>
+        <ConfirmPopover :show="clearConfirmOpen" :message="t('debugDiagnosticsClearConfirm')" :cancel-text="t('cancel')" :confirm-text="t('debugDiagnosticsClear')"
+          :busy="debugSettings.clearing.value" :error="debugSettings.clearError.value" :z-index="1300" popover-class="debug-clear-popover"
+          @update:show="clearConfirmOpen = $event; if (!$event) debugSettings.clearError.value = ''" @confirm="debugSettings.clearDiagnostics">
+          <template #trigger>
+            <Button danger :disabled="debugSettings.clearing.value || debugSettings.diagnostics.value.records === 0" :loading="debugSettings.clearing.value">
+              <IconTrash aria-hidden="true" />{{ t('debugDiagnosticsClear') }}
+            </Button>
+          </template>
+        </ConfirmPopover>
+      </div>
+    </template>
+    <template v-if="debugSettings.conflict.value">
+      <Alert type="warning" role="alert" :message="t('configEditorChanged')" />
+      <Button :disabled="saving || debugSettings.loading.value" @click="debugSettings.load()">{{ t('configEditorReload') }}</Button>
+    </template>
+    <Alert v-if="debugSettings.error.value" type="error" role="alert" :message="debugSettings.error.value" />
+    <Button v-if="debugSettings.error.value && !debugSettings.settings.value && !debugSettings.loading.value" @click="debugSettings.load()">{{ t('retry') }}</Button>
   </Modal>
   <Modal :open="discardOpen" :title="t('networkDiscard')" :footer="null" :z-index="1300" @cancel="finishDiscard(false)">
     <p>{{ t('configEditorDiscard') }}</p>
@@ -152,6 +256,13 @@ async function save() {
 <style>
 .about-advanced-modal .user-agent-setting, .about-advanced-modal .memory-settings, .about-advanced-modal .server-config-setting { padding: 0 0 12px; border-bottom: 0; }
 .about-advanced-modal .debug-mode-setting { padding: 0; border-bottom: 0; }
+.debug-settings-panel { display: flex; flex-direction: column; gap: 16px; }
+.debug-diagnostics-storage { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 14px; border-top: 1px solid var(--border); }
+.debug-diagnostics-storage > div { flex: 1; min-width: 0; }
+.debug-diagnostics-storage strong { display: block; font-size: var(--font-size-body); font-weight: 550; }
+.debug-diagnostics-usage { margin: 4px 0 0; color: var(--muted); font-size: var(--font-size-small); line-height: 1.5; }
+.debug-diagnostics-storage > .ui-btn { flex: none; }
+.narrow-debug-storage { margin-top: 16px; flex-wrap: wrap; }
 .advanced-debug-status, .advanced-debug-hint { color: var(--muted); }
 .advanced-debug-hint { margin: 0 0 12px; }
 .advanced-debug-control { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

@@ -103,7 +103,7 @@ const delegationNodes = [
   { x: 62.5, y: 86, level: 2 }, { x: 87.5, y: 86, level: 2 },
 ]
 const workspace = useWorkspace()
-const { modelCatalog, defaultModelChoices, modelNameById, closeSettings, debugMode, serverStatus, stateConnection } = workspace
+const { modelCatalog, defaultModelChoices, modelNameById, closeSettings, serverStatus, stateConnection } = workspace
 const canRestartFromTray = computed(() => clientRuntime.value?.restartFromTray && stateConnection.value.phase === 'ready')
 const sections = [
   { name: 'settings-general', label: 'desktopGeneral', icon: IconSparkle2 },
@@ -533,7 +533,7 @@ watch([() => route.name, () => route.query.session], () => {
             <p class="about-tagline">{{ t('vistaTagline') }}</p>
           </div>
           <ModelCatalogSettings ref="sectionActions" :client="workspace.client" />
-          <ResetVistaSettings v-if="debugMode" @modal-open="resetModalOpen = $event" />
+          <ResetVistaSettings v-if="workspace.workspaceId === 'default' || resetModalOpen" @modal-open="resetModalOpen = $event" />
           <RestartVistaSettings v-if="(!fixedListener && !canRestartFromTray) || restartModalOpen" @modal-open="restartModalOpen = $event" />
           <dl class="about-build-info">
             <template v-if="serverStatus?.binaryHash">
@@ -580,7 +580,7 @@ watch([() => route.name, () => route.query.session], () => {
       <p v-else role="status">{{ t('providerImpactLoading') }}</p>
     </div>
   </v-modal>
-  <AboutAdvancedSettings :narrow="mobile" :fixed-listener="fixedListener" :open="aboutAdvancedOpen" :client="workspace.client" :status="serverStatus" v-model:debug-mode="debugMode" />
+  <AboutAdvancedSettings :narrow="mobile" :fixed-listener="fixedListener" :open="aboutAdvancedOpen" :client="workspace.client" :state-sync="workspace.stateSync" :status="serverStatus" @debug-saved="workspace.acceptDebugMode" />
   <v-modal history-back :open="instructionsEditorOpen" :title="t('globalInstructions')" :closable="false" :close-disabled="agentSettingsBusy" :keyboard="!agentSettingsBusy && !instructionsReloadOpen" :mask-closable="!agentSettingsBusy && !instructionsReloadOpen" :z-index="1200" width="100%"
     class="instructions-editor-modal" wrap-class-name="instructions-editor-wrap" destroy-on-hidden :initial-focus-el="instructionsFocus"
     @cancel="instructionsLayer.close()">

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
-import { test, expect, type VistaFixture } from './fixtures'
+import { test, expect, setWorkspaceDebug, type VistaFixture } from './fixtures'
 import { selectSessions, sessionManagerAction } from './session-manager-actions'
 
 test('manager rows share one hover surface and clear menu highlighting after dismissal', { tag: '@desktop-only' }, async ({ page, vista, isMobile }, info) => {
@@ -429,7 +429,7 @@ test('large archive keeps filter labels and page controls intact on first and mi
 
 test('large archive mixed selection leaves usable rows above the keyboard and in landscape', { tag: '@mobile-only' }, async ({ page, vista }) => {
   const portrait = page.viewportSize()!.width < page.viewportSize()!.height
-  await page.context().addCookies([{ name: 'vista-debug-mode', value: 'true', url: vista.origin }])
+  await setWorkspaceDebug(vista, true)
   const manager = await openLargeManager(page, vista)
   const list = manager.locator('.session-manager-content')
   await manager.getByRole('button', { name: '排序', exact: true }).tap()

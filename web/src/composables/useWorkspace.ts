@@ -35,18 +35,6 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
   }
   const error = ref('')
   const busy = ref(false)
-  const debugMode = ref(false)
-  try {
-    const saved = document.cookie.split('; ').find(item => item.startsWith('vista-debug-mode='))?.slice('vista-debug-mode='.length)
-    debugMode.value = (saved ?? localStorage.getItem('vista-debug-mode')) === 'true'
-  } catch { /* Diagnostics stay hidden when storage is unavailable. */ }
-  watch(debugMode, (value, previous) => {
-    if (previous !== undefined) {
-      try { localStorage.setItem('vista-debug-mode', String(value)) } catch { /* Keep the choice for this page. */ }
-    }
-    // Like language, retain this browser preference when a restart changes the server port.
-    document.cookie = `vista-debug-mode=${value}; Path=/; Max-Age=31536000; SameSite=Strict`
-  }, { flush: 'sync', immediate: true })
   // Local conversation events can update row content, not membership or the
   // ordering of the server's contiguous page window.
   const sessions = ref<Session[]>([])
@@ -81,6 +69,12 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
   const modelCatalog = ref<ModelCatalog>({ default: '', models: [] })
   const modelsReady = ref(false)
   const serverStatus = ref<ServerStatus | null>(null)
+  const debugMode = computed(() => !!serverStatus.value?.debugMode)
+  function acceptDebugMode(enabled: boolean, revision: string) {
+    if (serverStatus.value && serverStatus.value.debugRevision !== revision) {
+      serverStatus.value = { ...serverStatus.value, debugMode: enabled, debugRevision: revision }
+    }
+  }
   const drawer = useRouteLayer('sessions-drawer', to => routeWorkspaceId(to.params) === workspaceId && (to.name === 'home' || to.name === 'session'))
   const drawerEntryOpen = computed(() => drawer.current.value !== undefined)
   const mobileSessionsOpen = computed(() => !desktop.value && drawerEntryOpen.value)
@@ -377,7 +371,7 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
     document.addEventListener('visibilitychange', restoreVisibility)
     if (route.name !== 'home') void syncRoute()
     void interactionPreferences.load(routeRequests.signal).then(() => {
-      if (scopeActive()) stateSync.start(debugMode.value && !document.hidden)
+      if (scopeActive()) stateSync.start(wantsMetrics.value && !document.hidden)
     })
   })
   onUnmounted(() => {
@@ -398,7 +392,7 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
   function workerAvailable(id: string) { return !!serverStatus.value?.workerMetrics?.some(item => item.sessionId === id) }
   function mib(bytes: number) { return (bytes / 1048576).toFixed(1) }
   return {
-    compactHeight, client, stateSync, stateConnection, reconnectWorkspace, router, route, error, busy, debugMode, sidebar, sidebarSort, chooseSidebarSort, openSessions, openTotal, closedSessions, totalSessions, attentionCount, modelCatalog, serverStatus, mobileSessionsOpen, drawerEntryOpen,
+    compactHeight, client, stateSync, stateConnection, reconnectWorkspace, router, route, error, busy, debugMode, acceptDebugMode, sidebar, sidebarSort, chooseSidebarSort, openSessions, openTotal, closedSessions, totalSessions, attentionCount, modelCatalog, serverStatus, mobileSessionsOpen, drawerEntryOpen,
     sessionsReady, modelsReady, workspaceId, pathInWorkspace, scopeActive, leaveMissingWorkspace, workspacePath, openMobileSessions, closeMobileSessions, navigateFromSidebar,
     changeSessionGroup, sessionGroupError, leaveChangedSessions,
     settingsOpen, sessionManagerOpen, needsProvider, senderDisabled, conversation, selected, modalQuery, backToWorkspace, openSessionManager,

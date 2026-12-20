@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures'
+import { test, expect, setWorkspaceDebug } from './fixtures'
 import type { Locator } from '@playwright/test'
 import type { MainOutput, Message, ModelDiagnosticSummary, StreamEvent } from '@vista/client'
 
@@ -12,7 +12,7 @@ test.describe('transient model failure', () => {
     body: { error: { type: 'server_error', message: 'Synthetic upstream request error: test-key' } } } })
 
   test('waiting survives reload and the recovered request has separate diagnostics', async ({ page, vista }) => {
-    await page.evaluate(() => { localStorage.setItem('vista-debug-mode', 'true'); document.cookie = 'vista-debug-mode=true; Path=/' })
+    await setWorkspaceDebug(vista, true)
     await page.reload()
     const lead = 'Mock reply: ', fragment = '只再跑一次普通重启，不足', tail = '以证明修好了。'
     // Fill the first stream batch to its 2048-byte boundary and leave a short

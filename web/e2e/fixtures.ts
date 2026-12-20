@@ -23,6 +23,11 @@ export type VistaFixture = {
   api: (path: string, options?: RequestInit) => Promise<any>
 }
 
+export async function setWorkspaceDebug(vista: VistaFixture, enabled: boolean) {
+  const { revision } = await vista.api('/debug')
+  return vista.api('/debug', { method: 'PUT', body: JSON.stringify({ enabled, revision }) })
+}
+
 type ModelRequest = { model?: string; reasoning_effort?: string; reasoning?: { effort?: string; summary?: string; max_tokens?: number; enabled?: boolean }; messages?: {
   role: string
   content: unknown

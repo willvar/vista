@@ -9,7 +9,6 @@ import { useWorkspace } from './composables/useWorkspace'
 import { useRunHistory } from './composables/useRunHistory'
 import { buildRunTrace, buildTraceAgentHierarchy, compactTraceText, projectTraceActivity, toolOperationLabelKey, traceStatus, type RunTraceNode, type RunTraceTask, type TraceAgentHierarchyEntry } from './state/runTrace'
 import TraceSteps from './TraceSteps.vue'
-import TraceDiagnostics from './TraceDiagnostics.vue'
 import TimelineItem from './TimelineItem.vue'
 import { createRunTraceView, type RunTraceViewState } from './state/runTraceView'
 import { inRunTraceRange } from './state/runTraceRange'
@@ -18,7 +17,7 @@ import { isGenerationEvent } from './state/generationCards'
 
 const props = defineProps<{
   sessionId: string; runId: string; events: StreamEvent[]; active: boolean; before: number; first: number
-  after?: number; through?: number; hasReply?: boolean
+  after?: number; through?: number; hasReply?: boolean; hasFooterDebug?: boolean
   replyTurns?: number[]
   modelResults?: ModelResultView[]
   viewState?: RunTraceViewState
@@ -28,12 +27,11 @@ const props = defineProps<{
   recentOnly: boolean
   openingEvents?: StreamEvent[]
 }>()
-const emit = defineEmits<{ inspect: [event?: Event]; entries: [value: TraceTimelineEntry[], ready: boolean, media: StreamEvent[]]; measure: [element: Element | null] }>()
+const emit = defineEmits<{ inspect: [event?: Event]; entries: [value: TraceTimelineEntry[], ready: boolean, media: StreamEvent[]]; measure: [element: Element | null]; debug: [runId: string] }>()
 const { t } = useI18n()
 const { client, statusLabel, historicalModelLabel, debugMode } = useWorkspace()
 const stoppingTasks = ref<Record<string, boolean>>({})
 const stopFailures = ref<Record<string, string>>({})
-const diagnosticsOpen = ref(false)
 async function stopTask(task: RunTraceTask) {
   const sessionId = props.sessionId, runId = props.runId
   if (stoppingTasks.value[task.id]) return
@@ -140,7 +138,8 @@ function expandNode(node: RunTraceNode, open: boolean) {
 // Reading this segment keeps its cursor when the visible rows change. A tail
 // view reads one page; deliberate history navigation can extend it.
 watch([hasDetails, () => props.detailed], ([details, visible]) => { if (details && visible) expanded.value = true }, { immediate: true })
-const showStatus = computed(() => !!overviewFailure.value || debugMode.value || !!failure.value || emptyReply.value)
+const showDebugTrigger = computed(() => debugMode.value && !props.hasFooterDebug)
+const showStatus = computed(() => !!overviewFailure.value || showDebugTrigger.value || !!failure.value || emptyReply.value)
 const timelineReady = computed(() => !!props.openingEvents || segmentActive.value || (!overviewLoading.value && (!!overview.value || !!overviewFailure.value)
   && (!props.detailed || !hasDetails.value || ready.value)))
 const showLoading = computed(() => props.detailed && !timelineReady.value)
@@ -161,19 +160,15 @@ watch([entries, timelineReady, media, () => props.paused], () => {
   if (!props.paused) emit('entries', entries.value, timelineReady.value, media.value)
 }, { immediate: true, flush: 'post' })
 function retryPage() { emit('inspect'); void load() }
-watch(() => [props.sessionId, props.runId, props.after], () => {
-  diagnosticsOpen.value = false
-})
 </script>
 
 <template>
-  <section v-if="showLoading || hasDetails || overviewFailure || debugMode" class="run-trace trace-messages" :data-run-id="runId" :data-run-status="runStatusCode" :data-after-sequence="after ?? 0" :data-through-sequence="through" @click.capture="emit('inspect', $event)">
+  <section v-if="showLoading || hasDetails || overviewFailure || showDebugTrigger" class="run-trace trace-messages" :data-run-id="runId" :data-run-status="runStatusCode" :data-after-sequence="after ?? 0" :data-through-sequence="through" @click.capture="emit('inspect', $event)">
     <TimelineItem v-if="layout['!status']" :layout="layout['!status']" :paused="paused" @measure="element => emit('measure', element)" class="trace-status-row">
       <p v-if="showLoading" class="trace-loading" role="status">{{ t('uiLoading') }}</p>
-      <TraceDiagnostics v-if="debugMode" v-model:open="diagnosticsOpen" :session-id="sessionId" :run-id="runId" :agents="agents" :events="events" />
-      <div v-if="overviewFailure || debugMode" class="trace-overview-error">
+      <div v-if="overviewFailure || showDebugTrigger" class="trace-overview-error">
         <template v-if="overviewFailure"><small role="alert">{{ t('traceOverviewUnavailable') }}</small><Button @click="loadOverview">{{ t('retry') }}</Button></template>
-        <Button v-if="debugMode" variant="text" :title="t('traceDebugDetails')" :aria-label="t('traceDebugDetails')" class="icon-button trace-debug-trigger" @click="diagnosticsOpen = true"><IconBug /></Button>
+        <Button v-if="showDebugTrigger" variant="text" :title="t('traceDebugDetails')" :aria-label="t('traceDebugDetails')" class="icon-button trace-debug-trigger" :data-run-id="runId" @click="emit('debug', runId)"><IconBug /></Button>
       </div>
       <Alert v-if="failure" type="error" :message="failure" />
       <Button v-if="failure" @click="retryPage">{{ t('retry') }}</Button>

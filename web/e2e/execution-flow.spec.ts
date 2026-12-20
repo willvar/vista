@@ -268,8 +268,12 @@ function fullOutputText(label: string) {
   return text
 }
 
-type MockOptions = { compactSnapshot?: boolean; openingRuns?: { runId: string; events: StreamEvent[] }[]; imageContents?: Record<string, Buffer>; attachmentRefs?: Record<string, ImageRef[]>; messages?: Message[]; jobs?: Job[]; outputContents?: Record<string, string>; outputFailures?: Record<string, number>; outputDelayMs?: number; outputGates?: Record<string, Promise<void>>; historyDelayMs?: number; indexDelayMs?: number; holdDetails?: Promise<void>; holdEarlierPages?: Promise<void> }
+type MockOptions = { debugMode?: boolean; compactSnapshot?: boolean; openingRuns?: { runId: string; events: StreamEvent[] }[]; imageContents?: Record<string, Buffer>; attachmentRefs?: Record<string, ImageRef[]>; messages?: Message[]; jobs?: Job[]; outputContents?: Record<string, string>; outputFailures?: Record<string, number>; outputDelayMs?: number; outputGates?: Record<string, Promise<void>>; historyDelayMs?: number; indexDelayMs?: number; holdDetails?: Promise<void>; holdEarlierPages?: Promise<void> }
 async function mockExecution(page: Page, origin: string, source = replayEvents(), options: MockOptions = {}) {
+  let debugEnabled = !!options.debugMode
+  let debugRevision = 0
+  const debugSettings = () => ({ enabled: debugEnabled, revision: String(debugRevision),
+    diagnostics: { records: 0, bytes: 0, maxBytes: 128 << 20, maxRecords: 256, retentionDays: 7 } })
   const events = source
   replaySources.set(page, events)
   const runId = events[0].data.runId as string
@@ -358,6 +362,15 @@ async function mockExecution(page: Page, origin: string, source = replayEvents()
       append('job', { ...job, status: 'interrupted', complete: false, terminationReason: 'stopped', signal: 'SIGKILL', finishedAt: new Date().toISOString() })
       return route.fulfill({ status: 202 })
     }
+    if (request.method() === 'PUT' && path === '/debug') {
+      if (request.postDataJSON().revision !== String(debugRevision)) return route.fulfill({ status: 409 })
+      debugEnabled = !!request.postDataJSON().enabled
+      debugRevision++
+      return reply(debugSettings())
+    }
+    if (request.method() === 'DELETE' && path === '/diagnostics') {
+      return reply({ diagnostics: { records: 0, bytes: 0, maxBytes: 128 << 20, maxRecords: 256, retentionDays: 7 } })
+    }
     if (request.method() !== 'GET') {
       unexpected.push(`${request.method()} ${path}`)
       return route.fulfill({ status: 500, body: 'Replay fixture forbids mutations and model requests' })
@@ -376,8 +389,9 @@ async function mockExecution(page: Page, origin: string, source = replayEvents()
     })
     if (path === '/model-catalog') return reply({ revision: 'a'.repeat(40), modelCount: 1, providerCount: 1 })
     if (path === '/user-agent') return reply({ preset: 'vista', custom: '', value: 'Vista/test', presets: [{ id: 'vista', name: 'Vista', value: 'Vista/test' }], maxLength: 512 })
+    if (path === '/debug') return reply(debugSettings())
     if (path === '/models') return reply({ default: 'replay-model', models: [{ key: 'replay-model', name: 'Replay', provider: 'openai-chat', id: 'gpt-6-astra', recognized: true, tools: true, reasoningOptions: ['high'] }] })
-    if (path === '/status') return reply({ state: 'running', capacity: { config: { budgetMiB: 2048, workerMiB: 1024, concurrentRuns: 4, backgroundJobsPerSession: 4 }, residentBytes: 4000000 }, sessions: { total: 1, open: 1, closed: 0, running: session.executing ? 1 : 0, workers: 1 }, workerMetrics: [{ sessionId: session.id, pid: 1, memory: { heapBytes: 1000000, rssBytes: 4000000, sampledAt: session.createdAt } }] })
+    if (path === '/status') return reply({ state: 'running', debugMode: debugEnabled, debugRevision: String(debugRevision), capacity: { config: { budgetMiB: 2048, workerMiB: 1024, concurrentRuns: 4, backgroundJobsPerSession: 4 }, residentBytes: 4000000 }, sessions: { total: 1, open: 1, closed: 0, running: session.executing ? 1 : 0, workers: 1 }, workerMetrics: [{ sessionId: session.id, pid: 1, memory: { heapBytes: 1000000, rssBytes: 4000000, sampledAt: session.createdAt } }], sampledAt: new Date().toISOString() })
     if (path === '/sessions') {
       if (!url.searchParams.has('page')) return reply([session])
       const items = url.searchParams.get('open') === 'false' ? [] : [session]
@@ -2683,13 +2697,12 @@ for (const theme of ['light', 'dark']) test(`write_file diffs load on expansion,
 
 test('execution tool results render once, keep useful summaries, and move metadata to one debug dialog @responsive', async ({ page, mockOrigin }, testInfo) => {
   await page.addInitScript(() => {
-    localStorage.setItem('vista-debug-mode', 'true')
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { Object.assign(window, { resultCardCopy: text }) } } })
   })
   const source = cleanToolOutputEvents()
   const runId = source.events[0].data.runId as string
   const fullPath = '/sessions/execution-session/artifacts/artifact-full/output'
-  const fixture = await mockExecution(page, mockOrigin, source.events, { outputContents: {
+  const fixture = await mockExecution(page, mockOrigin, source.events, { debugMode: true, outputContents: {
     [fullPath]: source.full,
     '/sessions/execution-session/artifacts/artifact-error/output': '/synthetic\n',
     '/sessions/execution-session/artifacts/artifact-search/output': source.searchFull,
@@ -3420,11 +3433,10 @@ test('debug mode defaults off and settings persist both diagnostic entrances acr
     await checkLayout(page.locator('.workspace:not(.modal-page) > .conversation-header .conversation-header-tools'))
   }
   await expect(trace).toBeVisible()
-  expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBeNull()
   await checkEntrances(false)
   await scrollToTraceStep(page, trace, fixture.runId, 'tool/main/read-main')
-  await main.locator('button.ui-thought-chain-node-header').click()
-  await expect(main.locator('pre.trace-output')).toHaveText('Independent result from main.')
+  await stepNode(title).locator('button.ui-thought-chain-node-header').click()
+  await expect(stepNode(title).locator('pre.trace-output')).toHaveText('Independent result from main.')
   await checkManager(false)
   await openAction('Settings')
   await expect(page).toHaveURL(/\/settings\/about(?:\?.*)?$/)
@@ -3435,7 +3447,7 @@ test('debug mode defaults off and settings persist both diagnostic entrances acr
   await saveAboutAdvanced(page)
   await openAboutAdvanced(page, 'Debug mode')
   await expect(toggle).toBeChecked()
-  expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBe('true')
+  expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBeNull()
   await page.screenshot({ path: testInfo.outputPath('debug-mode-settings-enabled.png'), animations: 'disabled' })
   await closeSettings(page)
   await checkEntrances(true)
@@ -3473,7 +3485,7 @@ test('debug mode defaults off and settings persist both diagnostic entrances acr
   await saveAboutAdvanced(page)
   await openAboutAdvanced(page, 'Debug mode')
   await expect(toggle).not.toBeChecked()
-  expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBe('false')
+  expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBeNull()
   await closeSettings(page)
   await checkEntrances(false)
   await expect(title).toBeVisible()

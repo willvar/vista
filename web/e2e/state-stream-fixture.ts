@@ -29,6 +29,8 @@ export async function installMockStateStream(page: Page) {
           // fixtures that intercept a mutation instead of reaching the server.
           if (['/api/provider-config', '/api/model-config'].includes(path)) setTimeout(() => notify(['models', 'status']), 20)
           else if (path === '/api/mcp-config' || /^\/api\/mcp-servers\/[^/]+\/(login|check)$/.test(path)) setTimeout(() => notify(['mcp']), 20)
+          else if (path === '/api/debug') setTimeout(() => notify(['status']), 20)
+          else if (path === '/api/diagnostics') setTimeout(() => notify(['diagnostics']), 20)
         }
         // Page reads must use the same epoch as the substituted state stream.
         if (response.ok && method.toUpperCase() === 'GET' && path === '/api/sessions' && url.searchParams.has('page')) {

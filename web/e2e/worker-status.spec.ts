@@ -1,12 +1,9 @@
-import { test, expect } from './fixtures'
+import { test, expect, setWorkspaceDebug } from './fixtures'
 import type { CompactionStatus } from '@vista/client'
 import { settleLayout } from './layout-ready'
 
 test('worker metrics stay behind an icon and their popup fits the viewport', async ({ page, vista }, testInfo) => {
-  await page.addInitScript(() => {
-    localStorage.setItem('vista-debug-mode', 'true')
-    document.cookie = 'vista-debug-mode=true; Path=/; SameSite=Strict'
-  })
+  await setWorkspaceDebug(vista, true)
   const session = await vista.api('/sessions', { method: 'POST', body: '{}' })
   const catalog = await vista.api('/models')
   const budget: CompactionStatus = { runId: 'mock-compaction', manual: false, phase: 'failed', error: 'The previous context was retained.', sequence: 1 }

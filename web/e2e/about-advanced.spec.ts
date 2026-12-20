@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test, expect } from './fixtures'
+import { test, expect, setWorkspaceDebug } from './fixtures'
 import { confirmAdvancedDebugDraft, openAboutAdvanced } from './settings-navigation'
 
 test('About lists the client runtime separately from the host OS @responsive', async ({ page, vista }) => {
@@ -112,7 +112,7 @@ test('advanced tabs retain shared drafts and one save applies all tabs @responsi
   const reads: string[] = [], writes: string[] = []
   page.on('request', request => {
     const path = new URL(request.url()).pathname
-    if (!/^\/api\/(user-agent|server-config|memory-config)$/.test(path)) return
+    if (!/^\/api\/(user-agent|server-config|memory-config|debug)$/.test(path)) return
     if (request.method() === 'GET') reads.push(path)
     if (request.method() === 'PUT') writes.push(path)
   })
@@ -166,7 +166,7 @@ test('advanced tabs retain shared drafts and one save applies all tabs @responsi
     await expect(tabs[0]!).toBeFocused()
     await expect(tabs[0]!).toHaveAttribute('aria-selected', 'true')
   }
-  await expect.poll(() => [...reads].sort()).toEqual(['/api/server-config', '/api/user-agent'])
+  await expect.poll(() => [...reads].sort()).toEqual(['/api/debug', '/api/server-config', '/api/user-agent'])
   await openAboutAdvanced(page, 'Service configuration')
   await expect(dialog.getByRole('spinbutton', { name: 'Listening port', exact: true })).toHaveValue(runningPort)
   await expect(dialog.getByText(/^Current listening port:/)).toHaveCount(0)
@@ -196,7 +196,7 @@ test('advanced tabs retain shared drafts and one save applies all tabs @responsi
   expect(writes).toEqual([])
   expect((await vista.api('/user-agent')).preset).toBe('vista')
   expect((await vista.api('/memory-config')).budgetMiB).toBe(2048)
-  expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBeNull()
+  expect((await vista.api('/debug')).enabled).toBe(false)
   if (narrow) {
     await dialog.locator('.ui-modal-back').click()
     await expect(dialog.locator('.advanced-settings-directory')).toBeVisible()
@@ -206,10 +206,10 @@ test('advanced tabs retain shared drafts and one save applies all tabs @responsi
   await expect(save).toBeDisabled()
   await expect.poll(async () => (await vista.api('/user-agent')).value).toBe('TabbedClient/1')
   expect((await vista.api('/memory-config')).budgetMiB).toBe(1024)
-  expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBe('true')
+  expect((await vista.api('/debug')).enabled).toBe(true)
   expect((await vista.api('/server-config')).config.port).toBe(savedPort)
-  expect(writes).toEqual(['/api/user-agent', '/api/memory-config'])
-  expect([...reads].sort()).toEqual(['/api/server-config', '/api/user-agent'])
+  expect(writes).toEqual(['/api/user-agent', '/api/memory-config', '/api/debug'])
+  expect([...reads].sort()).toEqual(['/api/debug', '/api/server-config', '/api/user-agent'])
   await openAboutAdvanced(page, 'Memory and capacity')
   await expect(dialog.getByRole('spinbutton', { name: 'Memory budget (MiB)', exact: true })).toHaveValue('1024')
   const memoryPanel = dialog.getByRole('tabpanel', { name: 'Memory and capacity', exact: true })
@@ -229,7 +229,7 @@ test('advanced tabs retain shared drafts and one save applies all tabs @responsi
 test('invalid drafts lock other tabs and dismissal confirms discarding all tabs @responsive', async ({ page, vista }) => {
   const writes: string[] = []
   page.on('request', request => {
-    if (request.method() === 'PUT' && /^\/api\/(user-agent|memory-config|server-config)$/.test(new URL(request.url()).pathname)) writes.push(request.url())
+    if (request.method() === 'PUT' && /^\/api\/(user-agent|memory-config|server-config|debug)$/.test(new URL(request.url()).pathname)) writes.push(request.url())
   })
   await page.goto(vista.origin + '/settings/about')
   const narrow = page.viewportSize()!.width <= 830
@@ -262,7 +262,7 @@ test('invalid drafts lock other tabs and dismissal confirms discarding all tabs 
   if (!narrow) await expect(dialog.getByRole('tab', { name: 'User-Agent', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(input).toBeFocused()
   expect(writes).toEqual([])
-  expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBeNull()
+  expect((await vista.api('/debug')).enabled).toBe(false)
   await input.fill('KeptDraft/1')
   const debug = await openAboutAdvanced(page, 'Debug mode')
   await debug.getByRole('switch', { name: 'Debug mode', exact: true }).check()
@@ -327,9 +327,9 @@ test('narrow Debug editor restores as a small dialog and commits only to the sha
   await expect(entry).toBeFocused()
   await expect(popup).toBeHidden()
   await expect(entry).toHaveAccessibleDescription('On')
-  expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBeNull()
+  expect((await vista.api('/debug')).enabled).toBe(false)
   await footer(page).getByRole('button', { name: 'Save changes', exact: true }).click()
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBe('true')
+  await expect.poll(async () => (await vista.api('/debug')).enabled).toBe(true)
 })
 
 test('narrow advanced sections restore from links, return to the directory and preserve drafts', { tag: ['@responsive', '@mobile-only'] }, async ({ page, vista }) => {
@@ -401,13 +401,13 @@ test('port confirmation precedes every tab save and port changes are sent last',
   const writes: string[] = []
   page.on('request', request => {
     const path = new URL(request.url()).pathname
-    if (request.method() === 'PUT' && /^\/api\/(user-agent|memory-config|server-config)$/.test(path)) writes.push(path)
+    if (request.method() === 'PUT' && /^\/api\/(user-agent|memory-config|server-config|debug)$/.test(path)) writes.push(path)
   })
   await page.route('**/api/server-config', async route => {
     if (route.request().method() !== 'PUT') return route.continue()
     expect((await vista.api('/user-agent')).value).toBe('BeforeRestart/1')
     expect((await vista.api('/memory-config')).budgetMiB).toBe(1024)
-    expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBe('true')
+    expect((await vista.api('/debug')).enabled).toBe(true)
     await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'port_unavailable', error: 'Port unavailable' }) })
   })
   await page.goto(vista.origin + '/settings/about')
@@ -431,7 +431,7 @@ test('port confirmation precedes every tab save and port changes are sent last',
   const confirmation = page.getByRole('dialog', { name: 'Save and restart', exact: true })
   await expect(confirmation).toBeVisible()
   expect(writes).toEqual([])
-  expect(await page.evaluate(() => localStorage.getItem('vista-debug-mode'))).toBeNull()
+  expect((await vista.api('/debug')).enabled).toBe(false)
   await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
   expect(writes).toEqual([])
   await save.click()
@@ -439,5 +439,34 @@ test('port confirmation precedes every tab save and port changes are sent last',
   await expect(dialog.getByRole('tab', { name: 'Service configuration', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(port).toHaveValue(next)
   await expect(dialog.getByRole('alert')).toContainText('cannot be reserved')
-  expect(writes).toEqual(['/api/user-agent', '/api/memory-config', '/api/server-config'])
+  expect(writes).toEqual(['/api/user-agent', '/api/memory-config', '/api/debug', '/api/server-config'])
+})
+
+test('debug settings reject stale edits and reload the workspace value @responsive', async ({ page, vista }) => {
+  await page.goto(vista.origin + '/settings/about')
+  const editor = await openAboutAdvanced(page, 'Debug mode')
+  const toggle = editor.getByRole('switch', { name: 'Debug mode', exact: true })
+  await toggle.check()
+  await confirmAdvancedDebugDraft(page)
+  const save = page.locator('.about-advanced-modal .ui-modal-footer').getByRole('button', { name: 'Save changes', exact: true })
+  // A second client saves an explicit off value after this client read the default.
+  const initial = await vista.api('/debug')
+  await page.route('**/api/debug', async route => {
+    if (route.request().method() === 'PUT') {
+      expect(route.request().postDataJSON()).toEqual({ enabled: true, revision: initial.revision })
+      await setWorkspaceDebug(vista, false)
+    }
+    await route.continue()
+  })
+  const rejected = page.waitForResponse(r => r.url().endsWith('/api/debug') && r.status() === 409)
+  await save.click()
+  await rejected
+  await expect(editor.getByRole('alert')).toContainText('Your draft is kept')
+  await expect(toggle).toBeChecked()
+  expect((await vista.api('/debug')).enabled).toBe(false)
+  await editor.getByRole('button', { name: 'Reload current values', exact: true }).click()
+  await expect(toggle).not.toBeChecked()
+  await expect(editor.getByRole('alert')).toHaveCount(0)
+  await confirmAdvancedDebugDraft(page)
+  await expect(save).toBeDisabled()
 })

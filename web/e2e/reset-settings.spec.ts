@@ -21,16 +21,11 @@ test('restart warning keeps task recovery and process limits readable', { tag: '
   await expect(dialog).not.toBeVisible()
 })
 
-test('reset is debug-only, requires confirmation, and retains a visible retry after failure', async ({ page, vista }, testInfo) => {
+test('reset is available without debug mode, requires confirmation, and retains a visible retry after failure', async ({ page, vista }, testInfo) => {
   await page.goto(vista.origin + '/settings/about')
-  await openAboutAdvanced(page, 'Debug mode')
   const entry = page.locator('.reset-vista-setting')
-  const debug = page.getByRole('switch', { name: 'Debug mode', exact: true })
-  await expect(entry).toHaveCount(0)
-  await debug.click()
-  await saveAboutAdvanced(page)
-  await page.locator('.about-advanced-modal .ui-modal-close').click()
   await expect(entry).toBeVisible()
+  expect((await vista.api('/debug')).enabled).toBe(false)
   let calls = 0
   await page.route('**/api/reset', async route => {
     calls++
@@ -82,11 +77,7 @@ test('reset is debug-only, requires confirmation, and retains a visible retry af
   expect(bounds.bottom).toBeLessThanOrEqual(bounds.height)
   await page.screenshot({ path: testInfo.outputPath('reset-confirmation.png'), animations: 'disabled' })
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await openAboutAdvanced(page, 'Debug mode')
-  await debug.click()
-  await saveAboutAdvanced(page)
-  await page.locator('.about-advanced-modal .ui-modal-close').click()
-  await expect(entry).toHaveCount(0)
+  await expect(entry).toBeVisible()
 })
 
 test.describe('full reset', () => {
@@ -172,8 +163,9 @@ test.describe('full reset', () => {
     expect(browser.cookie).not.toContain('vista-debug-mode=true')
     expect(browser.cookie).not.toContain('vista-reset-pending')
     await page.goto(vista.origin + '/settings/about')
-  await openAboutAdvanced(page, 'Debug mode')
+    await expect(page.locator('.reset-vista-setting')).toBeVisible()
+    expect((await vista.api('/debug')).enabled).toBe(false)
+    await openAboutAdvanced(page, 'Debug mode')
     await expect(page.getByRole('switch', { name: 'Debug mode', exact: true })).not.toBeChecked()
-    await expect(page.locator('.reset-vista-setting')).toHaveCount(0)
   })
 })

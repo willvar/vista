@@ -1,4 +1,5 @@
-import { test, expect } from './fixtures'
+import { test, expect, setWorkspaceDebug } from './fixtures'
+import { openAboutAdvanced } from './settings-navigation'
 import { scrollToConversationEntry } from './conversation-scroll'
 import type { Locator } from '@playwright/test'
 import type { Message, ModelDiagnosticRecord, ModelDiagnosticSummary } from '@vista/client'
@@ -17,7 +18,7 @@ test.describe('captured model HTTP', () => {
   test.use({ progressCalls: 1 })
 
   test('an open HTTP view receives new saved indexes without rereading its index or selected body', async ({ page, vista }) => {
-    await page.evaluate(() => { localStorage.setItem('vista-debug-mode', 'true'); document.cookie = 'vista-debug-mode=true; Path=/' })
+    await setWorkspaceDebug(vista, true)
     await page.reload()
     const release = vista.pauseModelReplies()
     try {
@@ -71,7 +72,7 @@ test.describe('captured model HTTP', () => {
   })
 
   test('recovery cancels a pending body when its selected record no longer exists', async ({ page, vista }) => {
-    await page.evaluate(() => { localStorage.setItem('vista-debug-mode', 'true'); document.cookie = 'vista-debug-mode=true; Path=/' })
+    await setWorkspaceDebug(vista, true)
     await page.reload()
     await page.locator('.sender-card textarea').fill('Inspect recovered diagnostics')
     await page.locator('.sender-card textarea').press('Enter')
@@ -108,8 +109,7 @@ test.describe('captured model HTTP', () => {
   })
 
   test('independent HTTP diagnostics survive reload and show request, raw SSE and parser counters @responsive', async ({ page, context, vista }, testInfo) => {
-    // Also verifies upgrading an existing browser preference without its cookie.
-    await page.evaluate(() => { localStorage.setItem('vista-debug-mode', 'true'); document.cookie = 'vista-debug-mode=; Path=/; Max-Age=0' })
+    await setWorkspaceDebug(vista, true)
     await page.reload()
     await page.locator('.sender-card textarea').fill('Inspect diagnostic evidence')
     await page.locator('.sender-card textarea').press('Control+Enter')
@@ -152,6 +152,11 @@ test.describe('captured model HTTP', () => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await modal.getByRole('button', { name: 'Copy record', exact: true }).click()
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(first.id)
+    await modal.getByRole('button', { name: 'Copy diagnostic bundle', exact: true }).click()
+    await expect.poll(async () => {
+      const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+      return { runId: copied.runId, hasDiagnostics: Array.isArray(copied.modelDiagnostics) && copied.modelDiagnostics.length >= 2 }
+    }).toEqual({ runId, hasDiagnostics: true })
     await page.screenshot({ path: testInfo.outputPath('model-http-diagnostics.png'), animations: 'disabled' })
     const geometry = await modal.evaluate(node => ({ width: node.getBoundingClientRect().width, viewport: innerWidth }))
     expect(geometry.width).toBeLessThanOrEqual(geometry.viewport)
@@ -175,7 +180,7 @@ test.describe('early HTTP failure', () => {
   test.use({ modelFailure: { status: 403, body: { error: { message: 'Forbidden fixture, key test-key' } } } })
 
   test('a request that fails before any trace steps still has a debug entrance', async ({ page, vista }) => {
-    await page.evaluate(() => { localStorage.setItem('vista-debug-mode', 'true'); document.cookie = 'vista-debug-mode=true; Path=/' })
+    await setWorkspaceDebug(vista, true)
     await page.reload()
     await page.locator('.sender-card textarea').fill('Fail immediately')
     await page.locator('.sender-card textarea').press('Enter')
@@ -190,19 +195,86 @@ test.describe('early HTTP failure', () => {
   })
 })
 
-test('uncaptured requests have an explicit empty state without inventing raw data', async ({ page, vista }) => {
+test('uncaptured requests keep footer debug trigger without extra trace rows and settings can clear saved records', async ({ page, context, vista }) => {
   await page.reload()
   await page.locator('.sender-card textarea').fill('Run without debug')
   await page.locator('.sender-card textarea').press('Enter')
   await expect(page.locator('article.assistant')).toContainText('Mock reply: Hi')
   await expect(page.getByRole('button', { name: 'Debug details', exact: true })).toHaveCount(0)
-  await page.evaluate(() => localStorage.setItem('vista-debug-mode', 'true'))
-  // The previous cookie is the persisted preference's primary source.
-  await page.evaluate(() => { document.cookie = 'vista-debug-mode=true; Path=/' })
-  await page.reload()
-  await page.getByRole('button', { name: 'Debug details', exact: true }).click()
+  // Enabling workspace debug mode syncs live via SSE without adding an extra trace row for a plain reply.
+  await setWorkspaceDebug(vista, true)
+  const footerDebug = page.locator('article.assistant .reply-footer .trace-debug-trigger')
+  await expect(footerDebug).toHaveCount(1)
+  await expect(page.locator('.run-trace .trace-status-row')).toHaveCount(0)
+  await footerDebug.click()
   const modal = page.getByRole('dialog', { name: 'Debug details', exact: true })
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await modal.getByRole('button', { name: 'Copy events', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('"events"')
   await modal.getByRole('tab', { name: 'Model HTTP', exact: true }).click()
   await expect(modal.getByRole('status').locator('.ui-empty-description')).toHaveText('No saved records for this execution. Earlier requests cannot be recovered.')
   await expect(modal.locator('.trace-model-record')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  // Workspace debug mode is scoped per workspace: a second workspace stays disabled.
+  const other = await vista.api('/workspaces', { method: 'POST', body: JSON.stringify({ name: 'Isolated Debug' }) })
+  const otherDebug = await fetch(`${vista.origin}/workspaces/${other.id}/api/debug`)
+  expect(otherDebug.ok).toBe(true)
+  expect((await otherDebug.json()).enabled).toBe(false)
+
+  // Send one captured turn, then clear saved records from About -> Advanced settings -> Debug mode.
+  await page.locator('.sender-card textarea').fill('Capture and clear')
+  await page.locator('.sender-card textarea').press('Enter')
+  await expect(page.locator('article.assistant')).toHaveCount(2)
+  await expect.poll(async () => (await vista.api('/debug')).diagnostics.records).toBeGreaterThan(0)
+  await page.goto(vista.origin + '/settings/about')
+  const debugDialog = await openAboutAdvanced(page, 'Debug mode')
+  await expect(debugDialog.locator('.debug-diagnostics-usage')).not.toContainText(/^0 records/)
+  await debugDialog.getByRole('button', { name: 'Clear records', exact: true }).click()
+  await page.locator('.debug-clear-popover').getByRole('button', { name: 'Clear records', exact: true }).click()
+  await expect(debugDialog.locator('.debug-diagnostics-usage')).toContainText(/^0 records/)
+  expect((await vista.api('/debug')).diagnostics.records).toBe(0)
+})
+
+test('diagnostic bundle includes the last request beyond sixteen and never copies a partial result', async ({ page, context, vista }) => {
+  await setWorkspaceDebug(vista, true)
+  await page.reload()
+  await page.locator('.sender-card textarea').fill('Inspect long diagnostic bundle')
+  await page.locator('.sender-card textarea').press('Enter')
+  await expect(page.locator('article.assistant')).toContainText('Mock reply: Hi')
+  const sessionPath = new URL(page.url()).pathname
+  const [{ runId }] = await vista.api(`${sessionPath}/messages`)
+  const path = `${sessionPath}/runs/${runId}/diagnostics`
+  await expect.poll(async () => (await vista.api(path)).length).toBeGreaterThan(0)
+  const [sample] = await vista.api(path) as ModelDiagnosticSummary[]
+  const record = await vista.api(`${path}/${sample.id}`) as ModelDiagnosticRecord
+  const calls = Array.from({ length: 18 }, (_, index) => ({ ...sample, id: `request-${index}` }))
+  let rejectLast = false
+  await page.route(`**/api${path}`, route => route.fulfill({ json: calls }))
+  await page.route(`**/api${path}/*`, route => {
+    const id = route.request().url().split('/').at(-1)
+    if (rejectLast && id === 'request-17') return route.fulfill({ status: 503 })
+    return route.fulfill({ json: { ...record, id } })
+  })
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.getByRole('button', { name: 'Debug details', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Debug details', exact: true })
+  const copy = modal.getByRole('button', { name: 'Copy diagnostic bundle', exact: true })
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
+  await copy.click()
+  await expect.poll(clipboard).toContain('request-17')
+  const bundle = JSON.parse(await clipboard())
+  expect(bundle.runId).toBe(runId)
+  expect(bundle.modelDiagnostics.map((item: ModelDiagnosticRecord) => item.id)).toEqual(calls.map(item => item.id))
+  expect(bundle.modelDiagnostics.at(-1).exchanges).toEqual(record.exchanges)
+  expect(bundle.events.some((event: { kind: string }) => event.kind === 'run_finished')).toBe(true)
+  rejectLast = true
+  await page.evaluate(() => navigator.clipboard.writeText('unchanged'))
+  await copy.click()
+  await expect(modal.getByRole('alert')).toContainText('Could not copy.')
+  expect(await clipboard()).toBe('unchanged')
+  rejectLast = false
+  await copy.click()
+  await expect.poll(clipboard).toContain('request-17')
+  await expect(modal.getByRole('alert')).toHaveCount(0)
 })

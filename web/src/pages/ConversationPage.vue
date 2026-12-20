@@ -24,6 +24,7 @@ import { useReplyImageNames } from '../composables/useReplyImageNames'
 import { createLiveEntryTracker, liveEntryTrackerKey, vLiveEnter } from '../composables/useLiveEntryMotion'
 import '../ui/conversationMotion.css'
 import RunTrace from '../RunTrace.vue'
+import TraceDiagnostics from '../TraceDiagnostics.vue'
 import RenderGuard from '../RenderGuard.vue'
 import MessageMarkdown from '../MessageMarkdown.vue'
 import { continuationFooters, conversationTimeline, type TimelineLayout, type TimelineEntry, type TraceTimelineEntry } from '../state/conversationTimeline'
@@ -225,9 +226,24 @@ const availableTraces = computed(() => {
   if (trailingTrace.value) sources.push({ segment: trailingTrace.value })
   return sources
 })
+const diagnosticsRunId = ref('')
+const diagnosticsOpen = computed({
+  get: () => debugMode.value && !!diagnosticsRunId.value,
+  set: open => { if (!open) diagnosticsRunId.value = '' },
+})
+function openDiagnostics(runId?: string) {
+  if (debugMode.value && runId) diagnosticsRunId.value = runId
+}
+watch(() => selected.value?.id, () => { diagnosticsRunId.value = '' })
+watch(debugMode, enabled => { if (!enabled) diagnosticsRunId.value = '' })
 // Only mounted execution traces consume result and reply metadata. Computing
 // it for every candidate makes the first message viewport scan old results.
-const openingEvents = computed(() => new Map(debugMode.value ? [] : openingRuns.value.map(run => [run.runId, run.events])))
+const openingEvents = computed(() => new Map(openingRuns.value.map(run => [run.runId, run.events])))
+const runsWithReplyFooter = computed(() => new Set(
+  history.items.value
+    .filter(message => message.role === 'assistant' && !message.progress && !!message.runId)
+    .map(message => message.runId),
+))
 const traceSources = computed(() => availableTraces.value
   .filter(source => requestedTraces.value.has(source.segment.key) || openingEvents.value.has(source.segment.runId))
   .map(source => ({ ...source, replyTurns: runReplyTurns(source.segment.runId), modelResults: resultsForTrace(source.segment) })))
@@ -660,11 +676,13 @@ onUnmounted(() => {
             :after="source.segment.after"
             :through="source.segment.through"
             :has-reply="source.segment.hasReply"
+            :has-footer-debug="runsWithReplyFooter.has(source.segment.runId)"
             :before="Math.max(source.message?.sequence ?? 0, lastEvent) + 1"
             :first="source.segment.firstSequence ?? firstRunSequence(source.segment.runId)"
             :reply-turns="source.replyTurns"
             :model-results="source.modelResults"
             @inspect="scrolling.inspect"
+            @debug="openDiagnostics"
           >
             <template #tool-output="{ node, expanded }">
               <RunToolOutput
@@ -691,7 +709,7 @@ onUnmounted(() => {
           <template v-if="!row.message.progress && row.replyParts?.length !== 0" #footer><div class="reply-footer" v-live-enter="{ tracker: liveEntry, key: `footer:${row.key}`, sequence: row.message.sequence, kind: 'footer', enabled: row.message.role === 'assistant' }">
   <MessageBranchSwitch v-if="row.message.role === 'user' && branchNavigation.get(row.message.id)"
     :navigation="branchNavigation.get(row.message.id)!" :busy="branchSwitchBusy" @select="switchBranch" />
-  <MessageActions v-if="canCopyReply(row.message, row.replyParts)" :allow-mutation="row.message.role === 'user'" :mutation-disabled="busy || !selected.open" @edit="beginEditMessage(row.message)" @withdraw="requestWithdrawal(row.message)" :text="row.message.content" :full-text="footerCopy(row.message)" /><MessageUsage v-if="row.message.role === 'assistant'" :results="row.replyParts?.flatMap(resultsForMessage) ?? resultsForMessage(row.message)" :model-name="runModelName(row.message)" :run-duration-ms="row.message.runDurationMs" /></div></template></Bubble></article>
+  <MessageActions v-if="canCopyReply(row.message, row.replyParts) || (debugMode && row.message.role === 'assistant' && !!row.message.runId)" :show-copy="canCopyReply(row.message, row.replyParts)" :allow-mutation="row.message.role === 'user'" :mutation-disabled="busy || !selected.open" :show-debug="debugMode && row.message.role === 'assistant' && !!row.message.runId" :debug-run-id="row.message.runId" @edit="beginEditMessage(row.message)" @withdraw="requestWithdrawal(row.message)" @debug="openDiagnostics(row.message.runId)" :text="row.message.content" :full-text="footerCopy(row.message)" /><MessageUsage v-if="row.message.role === 'assistant'" :results="row.replyParts?.flatMap(resultsForMessage) ?? resultsForMessage(row.message)" :model-name="runModelName(row.message)" :run-duration-ms="row.message.runDurationMs" /></div></template></Bubble></article>
           </TimelineItem></div>
 
         </div>
@@ -737,6 +755,7 @@ onUnmounted(() => {
       </v-modal>
 
       <component :is="processDialog" v-if="selected && processDialog" :key="selected.id" ref="processes" :session-id="selected.id" :jobs="jobs" />
+      <TraceDiagnostics v-if="selected && debugMode" v-model:open="diagnosticsOpen" :session-id="selected.id" :run-id="diagnosticsRunId" :live-events="processEvents" :opening-events="openingEvents.get(diagnosticsRunId)" />
       <v-modal :open="mobileAnchorsOpen && showAnchors" :title="t('conversationAnchors')" :footer="null" :width="440" @cancel="mobileAnchorsOpen = false">
         <ul class="mobile-anchor-list" :aria-label="t('conversationAnchors')">
           <li v-for="(anchor, index) in anchors" :key="anchor.id">

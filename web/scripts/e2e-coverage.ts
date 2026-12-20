@@ -110,7 +110,7 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/(?:ui\/ProgressBar|BatchOperationModal)\.vue$/, ['operationProgress']],
   [/^web\/src\/ui\/Collapsible\.vue$/, ['conversation', 'models', 'skills', 'mcp']],
   [/^internal\/(?:network|codexauth|copilotauth|useragent)\/|^internal\/server\/(?:network_config|provider_network)|^web\/src\/(?:Network|ProxySelection|client\/network|composables\/useNetwork)/, ['network', 'models', 'search', 'mcp', 'conversation']],
-  [/^web\/src\/(?:pages\/ConversationPage|Conversation|Message|Run|Trace|FullTraceOutput|TimelineItem|Context|PendingInputs|QuestionForm|BackgroundProcesses|WorkerStatus)|^web\/src\/(?:client\/queries|ui\/traceTypes|state\/(?:conversationTimeline|replyCopy|runTrace|quotedReply|jobs|failureAnalysis)|composables\/use(?:Conversation|Presentation|FullOutput|RunHistory|ScrollbarDrag))|^internal\/(?:agent|worker|workerproto|provider|modeltrace|tool)\//, ['conversation']],
+  [/^web\/src\/(?:pages\/ConversationPage|Conversation|Message|Run|Trace|FullTraceOutput|TimelineItem|Context|PendingInputs|QuestionForm|BackgroundProcesses|WorkerStatus)|^web\/src\/(?:client\/(?:queries|modelDiagnostics)|ui\/traceTypes|state\/(?:conversationTimeline|replyCopy|runTrace|quotedReply|jobs|failureAnalysis)|composables\/use(?:Conversation|Presentation|FullOutput|RunHistory|ScrollbarDrag))|^internal\/(?:agent|worker|workerproto|provider|modeltrace|tool)\//, ['conversation']],
   [/^web\/src\/schema\/(?:question|QuestionChoiceControl)|^internal\/question\//, ['conversation']],
   [/^web\/src\/composables\/useQuestionComposer/, ['conversation']],
   [/^web\/src\/state\/cacheUsage/, ['conversation']],
@@ -129,6 +129,7 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/MCP|^internal\/mcp/, ['mcp', 'conversation']],
   [/^web\/src\/(?:Search|WebPreview)|^internal\/web(?:search|fetch)/, ['search', 'conversation']],
   [/^internal\/server\/(?:model_catalog(?:_updates)?)\.go$|^web\/src\/(?:About|ModelCatalog|Capacity|EnvironmentCheck|ResourceStorage|UserAgent|Reset|Restart)|^internal\/(?:capacity|useragent|buildinfo|server\/environment_check)/, ['about']],
+  [/^internal\/(?:debugconfig\/|server\/model_diagnostics\.go$)|^web\/src\/composables\/useDebugSettings\.ts$/, ['about', 'conversation']],
   [/^web\/src\/(?:Statistics|Usage)|^internal\/(?:activity|usage)/, ['statistics']],
 ]
 
