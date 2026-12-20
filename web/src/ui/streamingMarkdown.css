@@ -1,23 +1,5 @@
-.vista-stream-reveal {
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-}
-
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes vista-stream-sweep {
-    0% {
-      opacity: 0.15;
-      -webkit-mask-position: 100% 0;
-      mask-position: 100% 0;
-    }
-    100% {
-      opacity: 1;
-      -webkit-mask-position: 0% 0;
-      mask-position: 0% 0;
-    }
-  }
-
-  @keyframes vista-stream-block-fade {
+  @keyframes vista-stream-fade {
     0% {
       opacity: 0;
     }
@@ -26,26 +8,15 @@
     }
   }
 
-  .vista-stream-reveal {
-    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 34%, transparent 66%, transparent 100%);
-    mask-image: linear-gradient(90deg, #000 0%, #000 34%, transparent 66%, transparent 100%);
-    -webkit-mask-size: 300% 100%;
-    mask-size: 300% 100%;
-    -webkit-mask-repeat: no-repeat;
-    mask-repeat: no-repeat;
-    animation: vista-stream-sweep 460ms cubic-bezier(0.2, 0, 0, 1) both;
-  }
-
+  .vista-stream-reveal,
   .vista-stream-reveal-block {
-    animation: vista-stream-block-fade 380ms cubic-bezier(0.2, 0, 0, 1) both;
+    animation: vista-stream-fade 240ms ease-out both;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .vista-stream-reveal,
   .vista-stream-reveal-block {
-    -webkit-mask-image: none !important;
-    mask-image: none !important;
     animation: none !important;
   }
 }

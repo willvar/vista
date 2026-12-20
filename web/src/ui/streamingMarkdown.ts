@@ -1,7 +1,8 @@
 export const STREAM_REVEAL_ATTR = 'data-vista-stream-reveal'
+export const STREAM_REVEAL_INLINE_ATTR = 'data-vista-stream-reveal-inline'
 export const STREAM_REVEAL_CLASS = 'vista-stream-reveal'
 export const STREAM_REVEAL_BLOCK_CLASS = 'vista-stream-reveal-block'
-export const STREAM_REVEAL_SETTLE_MS = 650
+export const STREAM_REVEAL_SETTLE_MS = 420
 const INITIAL_STREAM_ANIMATE_MAX_CHARS = 240
 const INITIAL_STREAM_ANIMATE_MAX_BLOCKS = 2
 
@@ -15,6 +16,7 @@ const STRUCTURAL_CONTAINER_TAGS = new Set([
 type TextUnit = { kind: 'text'; nodes: Node[]; text: string }
 type ElementUnit = { kind: 'element'; node: Element }
 type LogicalUnit = TextUnit | ElementUnit
+type CarryCursor = { text: string; pos: number }
 
 export interface PatchStreamingOptions {
   animate: boolean
@@ -36,6 +38,13 @@ export function commonPrefixLength(a: string, b: string): number {
     if (code >= 0xd800 && code <= 0xdbff) i--
   }
   return i
+}
+
+export function stripMarkdownSyntax(text: string): string {
+  return text
+    .replace(/^\s*(?:[-*+]|\d+\.|#{1,6}|>)\s+/gm, '')
+    .replace(/[*_`~]/g, '')
+    .trimStart()
 }
 
 export function isRevealSpan(node: Node): node is Element {
@@ -65,9 +74,18 @@ function hasVisibleText(node: Node): boolean {
   return false
 }
 
+function isInlineRevealLeaf(element: Element, parentTag?: string): boolean {
+  if (element.tagName === 'KBD') return true
+  if (element.tagName === 'CODE') {
+    const owner = parentTag ?? (element.parentNode && element.parentNode.nodeType === 1 ? (element.parentNode as Element).tagName : '')
+    return owner !== 'PRE'
+  }
+  return false
+}
+
 function hasActiveReveal(element: Element): boolean {
-  if (element.hasAttribute(STREAM_REVEAL_ATTR) || element.classList.contains(STREAM_REVEAL_BLOCK_CLASS)) return true
-  return !!element.querySelector?.(`[${STREAM_REVEAL_ATTR}], .${STREAM_REVEAL_BLOCK_CLASS}`)
+  if (element.hasAttribute(STREAM_REVEAL_ATTR) || element.hasAttribute(STREAM_REVEAL_INLINE_ATTR) || element.classList.contains(STREAM_REVEAL_BLOCK_CLASS)) return true
+  return !!element.querySelector?.(`[${STREAM_REVEAL_ATTR}], [${STREAM_REVEAL_INLINE_ATTR}], .${STREAM_REVEAL_BLOCK_CLASS}`)
 }
 
 function atomicElementsEqual(live: Element, next: Element): boolean {
@@ -121,6 +139,8 @@ function collectUnits(parent: ParentNode): LogicalUnit[] {
 
 function syncAttributes(live: Element, next: Element) {
   const keepBlockClass = live.classList.contains(STREAM_REVEAL_BLOCK_CLASS)
+  const keepInlineReveal = live.hasAttribute(STREAM_REVEAL_INLINE_ATTR)
+  const keepRevealClass = keepInlineReveal && live.classList.contains(STREAM_REVEAL_CLASS)
   for (const attr of Array.from(live.attributes)) {
     if (!next.hasAttribute(attr.name)) live.removeAttribute(attr.name)
   }
@@ -128,6 +148,10 @@ function syncAttributes(live: Element, next: Element) {
     if (live.getAttribute(attr.name) !== attr.value) live.setAttribute(attr.name, attr.value)
   }
   if (keepBlockClass) live.classList.add(STREAM_REVEAL_BLOCK_CLASS)
+  if (keepInlineReveal) {
+    live.setAttribute(STREAM_REVEAL_INLINE_ATTR, '')
+    if (keepRevealClass) live.classList.add(STREAM_REVEAL_CLASS)
+  }
 }
 
 function intersectsSelection(node: Node): boolean {
@@ -143,6 +167,11 @@ export function settleRevealElement(element: Element): boolean {
   if (!element.isConnected && !element.parentNode) return true
   if (element.classList.contains(STREAM_REVEAL_BLOCK_CLASS)) {
     element.classList.remove(STREAM_REVEAL_BLOCK_CLASS)
+    if (!element.getAttribute('class')) element.removeAttribute('class')
+  }
+  if (element.hasAttribute(STREAM_REVEAL_INLINE_ATTR)) {
+    element.removeAttribute(STREAM_REVEAL_INLINE_ATTR)
+    element.classList.remove(STREAM_REVEAL_CLASS)
     if (!element.getAttribute('class')) element.removeAttribute('class')
   }
   if (!element.hasAttribute(STREAM_REVEAL_ATTR)) return true
@@ -177,7 +206,7 @@ export function settleRevealElement(element: Element): boolean {
 
 export function settleAllReveals(container: Element): boolean {
   let allSettled = true
-  const nodes = Array.from(container.querySelectorAll(`[${STREAM_REVEAL_ATTR}], .${STREAM_REVEAL_BLOCK_CLASS}`))
+  const nodes = Array.from(container.querySelectorAll(`[${STREAM_REVEAL_ATTR}], [${STREAM_REVEAL_INLINE_ATTR}], .${STREAM_REVEAL_BLOCK_CLASS}`))
   for (const node of nodes) {
     if (!settleRevealElement(node)) allSettled = false
   }
@@ -202,7 +231,58 @@ function markBlockReveal(element: Element, options: PatchStreamingOptions) {
   options.onRevealCreated?.(element, createdAt)
 }
 
-function wrapNewSubtreeText(doc: Document, element: Element, options: PatchStreamingOptions) {
+function markInlineReveal(element: Element, options: PatchStreamingOptions) {
+  element.classList.add(STREAM_REVEAL_CLASS)
+  element.setAttribute(STREAM_REVEAL_INLINE_ATTR, '')
+  const createdAt = options.now ?? Date.now()
+  element.addEventListener?.('animationend', () => { settleRevealElement(element) }, { once: true })
+  options.onRevealCreated?.(element, createdAt)
+}
+
+function consumeCarryPrefix(carry: CarryCursor | undefined, text: string): number {
+  if (!carry || carry.pos >= carry.text.length || !text) return 0
+  const remaining = carry.text.slice(carry.pos)
+  const matched = commonPrefixLength(remaining, text)
+  if (matched > 0) carry.pos += matched
+  return matched
+}
+
+function wrapTextNodeWithCarry(doc: Document, parent: Element, textNode: Node, options: PatchStreamingOptions, carry?: CarryCursor) {
+  const value = textNode.nodeValue || ''
+  if (!/\S/.test(value)) return
+  const alreadyVisible = consumeCarryPrefix(carry, value)
+  if (alreadyVisible >= value.length) return
+  if (alreadyVisible > 0) {
+    textNode.nodeValue = value.slice(0, alreadyVisible)
+    const suffix = value.slice(alreadyVisible)
+    if (/\S/.test(suffix)) {
+      parent.insertBefore(createRevealSpan(doc, suffix, options), textNode.nextSibling)
+    } else {
+      textNode.nodeValue = value
+    }
+    return
+  }
+  parent.replaceChild(createRevealSpan(doc, value, options), textNode)
+}
+
+function wrapNewSubtreeText(doc: Document, element: Element, options: PatchStreamingOptions, parentTag?: string, carry?: CarryCursor) {
+  if (isInlineRevealLeaf(element, parentTag)) {
+    const fullText = element.textContent || ''
+    const remaining = carry && carry.pos < carry.text.length ? carry.text.slice(carry.pos) : ''
+    const alreadyVisible = remaining ? commonPrefixLength(remaining, fullText) : 0
+    // When inline syntax closes (`foo` -> <code>foobar</code>), keep already-visible
+    // characters solid and reveal only the newly appended suffix so the pill never blinks.
+    if (alreadyVisible > 0) {
+      for (let child = element.firstChild; child; ) {
+        const next = child.nextSibling
+        if (child.nodeType === 3) wrapTextNodeWithCarry(doc, element, child, options, carry)
+        child = next
+      }
+      return
+    }
+    markInlineReveal(element, options)
+    return
+  }
   if (isAtomicElement(element) || !hasVisibleText(element)) {
     markBlockReveal(element, options)
     return
@@ -211,19 +291,25 @@ function wrapNewSubtreeText(doc: Document, element: Element, options: PatchStrea
   for (let child = element.firstChild; child; ) {
     const next = child.nextSibling
     if (child.nodeType === 3) {
-      const value = child.nodeValue || ''
-      if (canWrap && /\S/.test(value)) {
-        element.replaceChild(createRevealSpan(doc, value, options), child)
-      }
+      if (canWrap) wrapTextNodeWithCarry(doc, element, child, options, carry)
     } else if (child.nodeType === 1) {
-      wrapNewSubtreeText(doc, child as Element, options)
+      wrapNewSubtreeText(doc, child as Element, options, element.tagName, carry)
     }
     child = next
   }
 }
 
-function appendTextOrReveal(doc: Document, parent: ParentNode, anchor: Node | null, text: string, options: PatchStreamingOptions) {
+function appendTextOrReveal(doc: Document, parent: ParentNode, anchor: Node | null, text: string, options: PatchStreamingOptions, carry?: CarryCursor) {
   if (!text) return
+  const alreadyVisible = options.animate ? consumeCarryPrefix(carry, text) : 0
+  if (alreadyVisible > 0) {
+    const settled = text.slice(0, alreadyVisible)
+    const prev = anchor ? anchor.previousSibling : parent.lastChild
+    if (prev && prev.nodeType === 3) prev.nodeValue = (prev.nodeValue || '') + settled
+    else parent.insertBefore(doc.createTextNode(settled), anchor)
+    text = text.slice(alreadyVisible)
+    if (!text) return
+  }
   if (options.animate && canAnimateTextIn(parent) && /\S/.test(text)) {
     parent.insertBefore(createRevealSpan(doc, text, options), anchor)
     return
@@ -236,10 +322,11 @@ function appendTextOrReveal(doc: Document, parent: ParentNode, anchor: Node | nu
   }
 }
 
-function patchTextRun(doc: Document, parent: ParentNode, live: TextUnit, nextText: string, options: PatchStreamingOptions) {
-  if (live.text === nextText) return
+function patchTextRun(doc: Document, parent: ParentNode, live: TextUnit, nextText: string, options: PatchStreamingOptions): string {
+  if (live.text === nextText) return ''
   const anchor = live.nodes[live.nodes.length - 1]!.nextSibling
   const prefix = commonPrefixLength(live.text, nextText)
+  const removedTail = live.text.slice(prefix)
   let remaining = prefix
   for (const node of live.nodes) {
     const content = node.nodeType === 3 ? (node.nodeValue || '') : (node.textContent || '')
@@ -255,15 +342,21 @@ function patchTextRun(doc: Document, parent: ParentNode, live: TextUnit, nextTex
     }
   }
   appendTextOrReveal(doc, parent, anchor, nextText.slice(prefix), options)
+  return removedTail
 }
 
-function prepareNewUnit(doc: Document, unit: LogicalUnit, parent: ParentNode, anchor: Node | null, options: PatchStreamingOptions) {
+function unitText(unit: LogicalUnit): string {
+  return unit.kind === 'text' ? unit.text : (unit.node.textContent || '')
+}
+
+function prepareNewUnit(doc: Document, unit: LogicalUnit, parent: ParentNode, anchor: Node | null, options: PatchStreamingOptions, carry?: CarryCursor) {
   if (unit.kind === 'text') {
-    appendTextOrReveal(doc, parent, anchor, unit.text, options)
+    appendTextOrReveal(doc, parent, anchor, unit.text, options, carry)
     return
   }
   const clone = unit.node.cloneNode(true) as Element
-  if (options.animate) wrapNewSubtreeText(doc, clone, options)
+  const parentTag = parent.nodeType === 1 ? (parent as Element).tagName : ''
+  if (options.animate) wrapNewSubtreeText(doc, clone, options, parentTag, carry)
   parent.insertBefore(clone, anchor)
 }
 
@@ -281,15 +374,24 @@ function unitAnchor(unit: LogicalUnit): Node | null {
   return unit.kind === 'text' ? unit.nodes[unit.nodes.length - 1]!.nextSibling : unit.node.nextSibling
 }
 
+function pushCarry(carry: CarryCursor, rawRemoved: string) {
+  const cleaned = stripMarkdownSyntax(rawRemoved)
+  if (!cleaned) return
+  carry.text = carry.text.slice(carry.pos) + cleaned
+  carry.pos = 0
+}
+
 function reconcileChildren(doc: Document, liveParent: ParentNode, nextParent: ParentNode, options: PatchStreamingOptions) {
   const liveUnits = collectUnits(liveParent)
   const nextUnits = collectUnits(nextParent)
   const shared = Math.min(liveUnits.length, nextUnits.length)
+  const carry: CarryCursor = { text: '', pos: 0 }
   for (let i = 0; i < shared; i++) {
     const live = liveUnits[i]!
     const next = nextUnits[i]!
     if (live.kind === 'text' && next.kind === 'text') {
-      patchTextRun(doc, liveParent, live, next.text, options)
+      const removed = patchTextRun(doc, liveParent, live, next.text, options)
+      if (removed) pushCarry(carry, removed)
       continue
     }
     if (live.kind === 'element' && next.kind === 'element' && live.node.tagName === next.node.tagName) {
@@ -297,7 +399,7 @@ function reconcileChildren(doc: Document, liveParent: ParentNode, nextParent: Pa
         if (atomicElementsEqual(live.node, next.node)) continue
         const anchor = live.node.nextSibling
         liveParent.removeChild(live.node)
-        prepareNewUnit(doc, next, liveParent, anchor, options)
+        prepareNewUnit(doc, next, liveParent, anchor, options, carry)
         continue
       }
       if (!hasActiveReveal(live.node) && live.node.outerHTML === next.node.outerHTML) continue
@@ -306,11 +408,12 @@ function reconcileChildren(doc: Document, liveParent: ParentNode, nextParent: Pa
       continue
     }
     const anchor = unitAnchor(live)
+    pushCarry(carry, unitText(live))
     removeUnit(liveParent, live)
-    prepareNewUnit(doc, next, liveParent, anchor, options)
+    prepareNewUnit(doc, next, liveParent, anchor, options, carry)
   }
   for (let i = shared; i < nextUnits.length; i++) {
-    prepareNewUnit(doc, nextUnits[i]!, liveParent, null, options)
+    prepareNewUnit(doc, nextUnits[i]!, liveParent, null, options, carry)
   }
   for (let i = liveUnits.length - 1; i >= shared; i--) {
     removeUnit(liveParent, liveUnits[i]!)

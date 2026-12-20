@@ -63,6 +63,7 @@ test.describe('conversation motion', () => {
       await expect(page.locator('.main-output')).toContainText('Progress 1.')
       await expect(page.getByRole('button', { name: 'Stop current execution', exact: true })).toBeEnabled()
       await expect(page.locator('[data-vista-stream-reveal]')).toHaveCount(0)
+      await expect(page.locator('[data-vista-live-enter]')).toHaveCount(0)
       await expectReducedMotion(page)
       release()
       await expect(page.locator('article.assistant').last()).toContainText('Final progress answer.')
@@ -98,13 +99,17 @@ test.describe('conversation motion', () => {
     } finally { release() }
   })
 
-  test('streaming replies and reasoning sweep in with opacity mask and settle to static DOM', async ({ page, vista }) => {
+  test('streaming replies, reasoning, and newly entered conversation items animate once and settle to static DOM', async ({ page, vista }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await page.reload()
-    await page.evaluate(() => {
+    const installObserver = () => page.evaluate(() => {
       const seen: { scope: string; text: string; animation: string; mask: string }[] = []
-      ;(window as unknown as { __streamReveals: typeof seen }).__streamReveals = seen
-      const record = (node: Element) => {
+      const liveEnters: { kind: string; animation: string }[] = []
+      let jumpLatestMounts = 0
+      ;(window as unknown as { __streamReveals: typeof seen; __liveEnters: typeof liveEnters; __jumpLatestMounts: () => number }).__streamReveals = seen
+      ;(window as unknown as { __streamReveals: typeof seen; __liveEnters: typeof liveEnters; __jumpLatestMounts: () => number }).__liveEnters = liveEnters
+      ;(window as unknown as { __streamReveals: typeof seen; __liveEnters: typeof liveEnters; __jumpLatestMounts: () => number }).__jumpLatestMounts = () => jumpLatestMounts
+      const recordReveal = (node: Element) => {
         const scope = node.closest('.trace-reasoning') ? 'reasoning' : node.closest('.main-output') ? 'reply' : 'other'
         const style = getComputedStyle(node)
         seen.push({
@@ -114,16 +119,25 @@ test.describe('conversation motion', () => {
           mask: style.maskImage || (style as unknown as { webkitMaskImage?: string }).webkitMaskImage || '',
         })
       }
+      const recordEnter = (node: Element) => {
+        const kind = node.getAttribute('data-vista-live-enter') || ''
+        const style = getComputedStyle(node)
+        liveEnters.push({ kind, animation: style.animationName })
+      }
       new MutationObserver(records => {
         for (const mutation of records) {
           for (const added of mutation.addedNodes) {
             if (!(added instanceof Element)) continue
-            if (added.hasAttribute('data-vista-stream-reveal')) record(added)
-            for (const nested of added.querySelectorAll('[data-vista-stream-reveal]')) record(nested)
+            if (added.hasAttribute('data-vista-stream-reveal')) recordReveal(added)
+            for (const nested of added.querySelectorAll('[data-vista-stream-reveal]')) recordReveal(nested)
+            if (added.hasAttribute('data-vista-live-enter')) recordEnter(added)
+            for (const nested of added.querySelectorAll('[data-vista-live-enter]')) recordEnter(nested)
+            if (added.matches('.jump-latest') || added.querySelector('.jump-latest')) jumpLatestMounts++
           }
         }
       }).observe(document.body, { childList: true, subtree: true })
     })
+    await installObserver()
     const release = vista.pauseModelReplies(true)
     try {
       const input = page.locator('.sender-card textarea')
@@ -132,12 +146,37 @@ test.describe('conversation motion', () => {
       await expect(page.locator('.trace-reasoning').first()).toContainText('Private progress reasoning.')
       await expect(page.locator('.main-output')).toContainText('Progress 1.')
       const seen = await page.evaluate(() => (window as unknown as { __streamReveals: { scope: string; text: string; animation: string; mask: string }[] }).__streamReveals)
-      expect(seen.some(item => item.scope === 'reasoning' && item.animation === 'vista-stream-sweep' && item.mask.includes('linear-gradient'))).toBe(true)
-      expect(seen.some(item => item.scope === 'reply' && item.animation === 'vista-stream-sweep' && item.mask.includes('linear-gradient'))).toBe(true)
+      expect(seen.some(item => item.scope === 'reasoning' && item.animation === 'vista-stream-fade')).toBe(true)
+      expect(seen.some(item => item.scope === 'reply' && item.animation === 'vista-stream-fade')).toBe(true)
       release()
       await expect(page.locator('article.assistant').last()).toContainText('Final progress answer.')
       await expect(page.locator('[data-vista-stream-reveal]')).toHaveCount(0)
       await expect(page.locator('.vista-stream-reveal-block')).toHaveCount(0)
+      await expect(page.locator('[data-vista-live-enter]')).toHaveCount(0)
+      const liveEnters = await page.evaluate(() => (window as unknown as { __liveEnters: { kind: string; animation: string }[] }).__liveEnters)
+      expect(liveEnters.some(item => item.kind === 'user' && item.animation === 'vista-live-enter-fade')).toBe(true)
+      expect(liveEnters.some(item => item.kind === 'step' && item.animation === 'vista-live-enter-fade')).toBe(true)
+      expect(liveEnters.some(item => item.kind === 'footer' && item.animation === 'vista-live-enter-fade')).toBe(true)
+      expect(await page.evaluate(() => (window as unknown as { __jumpLatestMounts: () => number }).__jumpLatestMounts())).toBe(0)
+
+      // Reloading the existing conversation must never animate historical rows.
+      await page.addInitScript(() => {
+        const reloadEnters: string[] = []
+        ;(window as unknown as { __reloadEnters: string[] }).__reloadEnters = reloadEnters
+        new MutationObserver(records => {
+          for (const mutation of records) {
+            for (const added of mutation.addedNodes) {
+              if (!(added instanceof Element)) continue
+              if (added.hasAttribute('data-vista-live-enter')) reloadEnters.push(added.getAttribute('data-vista-live-enter') || '')
+              for (const nested of added.querySelectorAll('[data-vista-live-enter]')) reloadEnters.push(nested.getAttribute('data-vista-live-enter') || '')
+            }
+          }
+        }).observe(document.documentElement, { childList: true, subtree: true })
+      })
+      await page.reload()
+      await expect(page.locator('article.assistant').last()).toContainText('Final progress answer.')
+      const reloadEnters = await page.evaluate(() => (window as unknown as { __reloadEnters: string[] }).__reloadEnters)
+      expect(reloadEnters).toEqual([])
     } finally { release() }
   })
 })

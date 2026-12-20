@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { Button, TextArea } from './ui'
 import { IconTrash, IconPencil, IconArrowBackUp, IconPlayerPlay } from '@tabler/icons-vue'
 import { useI18n } from 'vue-i18n'
 import ConfirmPopover from './ConfirmPopover.vue'
+import { liveEntryTrackerKey, vLiveEnter } from './composables/useLiveEntryMotion'
 import { messageBecomesFile, type QueuedInput } from '@vista/client'
 const props = defineProps<{
   items: QueuedInput[]; paused: boolean; busy: Record<string, boolean>
@@ -14,6 +15,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ resume: [] }>()
 const { t } = useI18n()
+const liveEntry = inject(liveEntryTrackerKey, undefined)
 const editing = ref('')
 const deleting = ref('')
 const content = ref('')
@@ -45,7 +47,7 @@ async function remove(item: QueuedInput) {
   <section v-if="items.length" class="pending-inputs" :aria-label="t('pendingInput')">
     <div class="pending-inputs-heading"><span>{{ allPaused ? t('pendingPaused') : t('pendingInput') }} <small>{{ items.length }}</small></span><Button v-if="paused" :aria-label="t('resumePending')" variant="text" @click="emit('resume')"><IconPlayerPlay />{{ t('resumePending') }}</Button></div>
     <div class="pending-input-list">
-      <div v-for="item in items" :key="item.id" class="pending-input" :data-input-id="item.id">
+      <div v-for="item in items" :key="item.id" v-live-enter="{ tracker: liveEntry, key: `pending:${item.id}`, kind: 'step' }" class="pending-input" :data-input-id="item.id">
         <div class="pending-input-label"><span>{{ item.status === 'paused' ? t('pendingPausedItem') : t('waitingToSteer') }}</span><small v-if="item.imageCount">{{ t('imageCount', { count: item.imageCount }) }}</small></div>
         <form v-if="editing === item.id" class="pending-input-edit" @submit.prevent="save(item)">
           <TextArea v-model:value="content" :auto-size="{ minRows: 1, maxRows: 4 }" :aria-label="t('editPending')" :disabled="busy[item.id]" />

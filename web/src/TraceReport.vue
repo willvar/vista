@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, inject, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AgentTaskView } from '@vista/client'
 import { Button } from './ui'
 import Bubble from './ui/Bubble.vue'
 import { useWorkspace } from './composables/useWorkspace'
 import { useFullOutput } from './composables/useFullOutput'
+import { liveEntryTrackerKey, vLiveEnter } from './composables/useLiveEntryMotion'
 import MessageMarkdown from './MessageMarkdown.vue'
 
 const props = defineProps<{
-  sessionId: string; report: NonNullable<AgentTaskView['report']>; body: string; complete: boolean; createdAt?: string; displayKey: string
+  sessionId: string; report: NonNullable<AgentTaskView['report']>; body: string; complete: boolean; createdAt?: string; displayKey: string; sequence?: number
 }>()
 const { t } = useI18n()
+const liveEntry = inject(liveEntryTrackerKey, undefined)
 const { client, localTime } = useWorkspace()
 // Like other timeline bodies, missing text is read only for mounted rows.
 const source = reactive({
@@ -24,7 +26,7 @@ const text = computed(() => props.complete ? props.body : output.value?.content)
 </script>
 
 <template>
-  <article class="assistant" :data-session-id="sessionId">
+  <article v-live-enter="{ tracker: liveEntry, key: `report:${displayKey}`, sequence, kind: 'card' }" class="assistant" :data-session-id="sessionId">
     <Bubble variant="borderless" :styles="{ body: { width: '100%' } }">
       <template v-if="createdAt" #header><div class="message-meta"><time :datetime="createdAt" :title="localTime(createdAt)">{{ localTime(createdAt) }}</time></div></template>
       <template #content>

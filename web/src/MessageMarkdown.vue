@@ -5,6 +5,7 @@ import { imageSource, markdownImageKey, useMessageImageRoute } from './composabl
 import { useWorkspace } from './composables/useWorkspace'
 import type { ReplyImageNames } from './composables/useReplyImageNames'
 import { useMessageFileRoute } from './composables/useMessageFileRoute'
+import { usePacedText } from './composables/usePacedText'
 import { vStreamHtml } from './composables/useStreamingHtml'
 import { renderMarkdown } from './ui/markdown'
 import { parseHTMLReply } from './ui/htmlReply'
@@ -35,10 +36,11 @@ function openMedia(event: MouseEvent) {
   const caption = trigger.dataset.imageResource ? image?.alt.trim() : undefined
   void preview.open(key, false, { vistaImageKey: key, vistaImageSource: src, vistaImageCaption: caption && caption.length <= 8192 ? caption : undefined })
 }
+const displayedContent = usePacedText(() => props.content, () => !!props.streaming)
 const rendered = computed(() => {
   const files = props.role === 'assistant' && props.sessionId
     ? new URL(client.url(`/sessions/${encodeURIComponent(props.sessionId)}/resources/`), location.href) : undefined
-  try { return { html: renderMarkdown(props.content, props.previewId ? index => ({
+  try { return { html: renderMarkdown(displayedContent.value, props.previewId ? index => ({
     key: markdownImageKey(props.previewId!, index), label: t('zoomImage', { index: index + 1 }), name: t('attachedImage'),
   }) : undefined, files), failed: false } }
   catch (error) { emit('failure', error); return { html: '', failed: true } }

@@ -27,7 +27,7 @@ const expanded = (item: Node) => !!props.open[item.key]
       :data-task-id="row.item.taskId" :data-delegated-task-id="row.item.delegatedTaskId"
       :data-task-status="row.item.kind === 'outcome' ? row.item.eventData.status : undefined">
         <TraceReport v-if="row.item.report" :report="row.item.report" :session-id="sessionId" :body="row.item.body"
-          :complete="!!row.item.reportComplete" :created-at="row.item.createdAt" :display-key="row.layout.key" />
+          :complete="!!row.item.reportComplete" :created-at="row.item.createdAt" :display-key="row.layout.key" :sequence="row.item.sequence" />
         <TraceStep v-else :item="row.item" :expanded="expanded(row.item)" :loading="!!nodeLoading[row.item.lastSequence]" :failure="nodeFailure[row.item.lastSequence]" :node-id="nodeId"
           @expand="open => emit('expand', row.item, open)" @retry="node => emit('retry', node)">
           <template #actions><slot name="actions" :node="row.item" /></template>

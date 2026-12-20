@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { IconPaperclip, IconArrowRight, IconArrowUp } from '@tabler/icons-vue'
 import { Button as VButton, Tooltip as VTooltip } from './ui'
@@ -11,10 +11,12 @@ import { attachmentSize, nativeAttachmentPath } from './composables/serviceDraft
 import { useWorkspace } from './composables/useWorkspace'
 import { useQuestionComposer } from './composables/useQuestionComposer'
 import { useMessageImageRoute } from './composables/useMessageImageRoute'
+import { liveEntryTrackerKey, vLiveEnter } from './composables/useLiveEntryMotion'
 import type { QuestionAnswer } from '@vista/client'
 
 const QuestionForm = defineAsyncComponent(() => import('./QuestionForm.vue'))
 const { t } = useI18n({ useScope: 'global' })
+const liveEntry = inject(liveEntryTrackerKey, undefined)
 const emit = defineEmits<{ send: []; locateQuote: [quote: QuotedExcerpt] }>()
 const { selected, busy, modelsReady, needsProvider, senderDisabled, conversation, route, mobileSessionsOpen, modalQuery, workspacePath, compactHeight } = useWorkspace()
 const { draft, quotedTexts, removeQuote, agentWorking, editingMessage, editingHistory, cancelEditMessage, selectedModel,
@@ -262,7 +264,7 @@ onUnmounted(() => {
 
 </template>
           <template v-if="pendingQuestion && selected" #content>
-            <section ref="answerRegion" class="sender-question-pane" tabindex="-1" :aria-label="t('questionAnswerMode')">
+            <section ref="answerRegion" v-live-enter="{ tracker: liveEntry, key: `question:${questionKey}`, kind: 'card' }" class="sender-question-pane" tabindex="-1" :aria-label="t('questionAnswerMode')">
               <QuestionForm :key="questionKey" :session-id="selected.id" :run-id="pendingQuestion.runId" :call-id="pendingQuestion.callId" :questions="pendingQuestion.questions" :busy="busy || senderDisabled || !answering" :submit="answerQuestions" embedded />
             </section>
           </template>

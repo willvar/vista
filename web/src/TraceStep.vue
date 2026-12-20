@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useSlots } from 'vue'
+import { computed, inject, useSlots } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button, LoadingIcon } from './ui'
 import { IconChevronRight, IconCircleCheck, IconCircleX, IconMessage, IconPlayerStop } from '@tabler/icons-vue'
@@ -7,7 +7,9 @@ import type { TraceNodeView as Node } from './ui/traceTypes'
 import type { RunTraceNode } from './state/runTrace'
 import { reasoningDisplayText, toolSummaryText } from './state/runTrace'
 import { renderMarkdown } from './ui/markdown'
+import { usePacedText } from './composables/usePacedText'
 import { vStreamHtml } from './composables/useStreamingHtml'
+import { liveEntryTrackerKey, vLiveEnter } from './composables/useLiveEntryMotion'
 import './ui/streamingMarkdown.css'
 import TraceResultCard from './TraceResultCard.vue'
 import PlainTextOutput from './PlainTextOutput.vue'
@@ -18,16 +20,23 @@ const props = defineProps<{
 const emit = defineEmits<{ expand: [open: boolean]; retry: [node: RunTraceNode] }>()
 const { t } = useI18n()
 const slots = useSlots()
+const liveEntry = inject(liveEntryTrackerKey, undefined)
 const ToolOutput = () => slots['tool-output']?.({ node: props.item, expanded: props.expanded })
 const disclosureKind = computed(() => props.item.kind === 'tool' || props.item.kind === 'source' || !!props.item.assignment)
+const markdownStreaming = computed(() => props.item.status === 'loading' || props.item.status === 'streaming')
+const markdownSource = computed(() =>
+  props.item.kind === 'reasoning' ? reasoningDisplayText(props.item.body)
+    : props.item.kind === 'text' || props.item.markdown ? props.item.body : '',
+)
+const displayedMarkdown = usePacedText(() => markdownSource.value, () => markdownStreaming.value)
 const markdown = computed(() =>
   props.item.kind === 'reasoning' || props.item.kind === 'text' || props.item.markdown
-    ? renderMarkdown(props.item.kind === 'reasoning' ? reasoningDisplayText(props.item.body) : props.item.body)
+    ? renderMarkdown(displayedMarkdown.value)
     : '',
 )
 const streamHtml = computed(() => ({
   html: markdown.value,
-  streaming: props.item.status === 'loading' || props.item.status === 'streaming',
+  streaming: markdownStreaming.value,
 }))
 const inputText = computed(() => props.item.kind === 'tool' ? props.item.input?.command || props.item.summary || '' : props.item.kind === 'source' ? props.item.body : '')
 const inputPreview = computed(() => {
@@ -51,7 +60,7 @@ function toggle() { if (collapsible.value) emit('expand', !props.expanded) }
     <div :id="nodeId(item.key)" v-stream-html="streamHtml" class="trace-reasoning markdown" :aria-label="t('modelReasoning')"></div>
     <div class="trace-step-actions"><slot name="actions" /></div>
   </template>
-  <div v-else class="ui-thought-chain trace-process-message">
+  <div v-else v-live-enter="{ tracker: liveEntry, key: `trace:${item.key}`, sequence: item.sequence, kind: 'step' }" class="ui-thought-chain trace-process-message">
     <div class="ui-thought-chain-node" :class="`ui-thought-chain-node-${item.status || 'default'}`">
       <div class="ui-thought-chain-node-box">
         <div class="trace-step-head">

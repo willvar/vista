@@ -4,6 +4,7 @@ import {
   STREAM_REVEAL_ATTR,
   STREAM_REVEAL_BLOCK_CLASS,
   STREAM_REVEAL_CLASS,
+  STREAM_REVEAL_INLINE_ATTR,
   commonPrefixLength,
   patchStreamingFragment,
   settleAllReveals,
@@ -308,9 +309,34 @@ test('fenced code block trailing newline and inline markdown closure preserve un
   patchStreamingFragment(container, doc.fragment('<p>这是 <strong>平滑淡入</strong> 效果</p>'), { animate: true })
   assert.equal(p.childNodes[0], prefixNode)
   assert.equal(prefixNode.nodeValue, '这是 ')
-  assert.equal((p.childNodes[1] as FakeElement).tagName, 'STRONG')
-  assert.equal(((p.childNodes[1] as FakeElement).firstChild as FakeElement).textContent, '平滑淡入')
+  const strong = p.childNodes[1] as FakeElement
+  assert.equal(strong.tagName, 'STRONG')
+  // Already-visible "平滑" stays settled plain text (no blackout replay); only new "淡入" reveals.
+  assert.equal(strong.childNodes[0] instanceof FakeText, true)
+  assert.equal((strong.childNodes[0] as FakeText).nodeValue, '平滑')
+  assert.equal((strong.childNodes[1] as FakeElement).textContent, '淡入')
+  assert.equal((strong.childNodes[1] as FakeElement).hasAttribute(STREAM_REVEAL_ATTR), true)
   assert.equal((p.childNodes[2] as FakeElement).textContent, ' 效果')
+
+  // Closing an already-started inline code span keeps the visible prefix solid and reveals only the new suffix.
+  doc.root.innerHTML = '<p>当前：`正常语</p>'
+  patchStreamingFragment(container, doc.fragment('<p>当前：<code>正常语速</code></p>'), { animate: true })
+  const closedPill = doc.root.querySelector('code')!
+  assert.equal(closedPill.hasAttribute(STREAM_REVEAL_INLINE_ATTR), false)
+  assert.equal((closedPill.childNodes[0] as FakeText).nodeValue, '正常语')
+  assert.equal((closedPill.childNodes[1] as FakeElement).textContent, '速')
+
+  // Brand-new inline <code> pills (zero prior visible overlap) reveal as one element (no empty pill frame).
+  doc.root.innerHTML = '<p>当前：</p>'
+  patchStreamingFragment(container, doc.fragment('<p>当前：<code>正常语速</code></p>'), { animate: true })
+  const pill = doc.root.querySelector('code')!
+  assert.equal(pill.hasAttribute(STREAM_REVEAL_INLINE_ATTR), true)
+  assert.equal(pill.classList.contains(STREAM_REVEAL_CLASS), true)
+  assert.equal(pill.querySelectorAll(`[${STREAM_REVEAL_ATTR}]`).length, 0)
+  pill.dispatchAnimationEnd()
+  assert.equal(pill.hasAttribute(STREAM_REVEAL_INLINE_ATTR), false)
+  assert.equal(pill.classList.contains(STREAM_REVEAL_CLASS), false)
+  assert.equal(doc.root.innerHTML, '<p>当前：<code>正常语速</code></p>')
 })
 
 test('structural whitespace is never wrapped and atomic image/math elements stay intact', () => {

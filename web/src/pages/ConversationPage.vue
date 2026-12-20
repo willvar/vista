@@ -3,7 +3,7 @@ import GenerationCard from '../GenerationCard.vue'
 import { generationCards, type GenerationCard as GenerationResult } from '../state/generationCards'
 import { markdownResourceImages } from '../ui/markdown'
 import { htmlReplyBody, htmlReplyResourceImages, htmlReplyText, parseHTMLReply, supportsHTMLReplyFrame } from '../ui/htmlReply'
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Empty as VEmpty, Alert as VAlert, Button as VButton, Modal as VModal, Spin as VSpin } from '../ui'
 import { IconMenu2, IconArrowBarDown, IconPencil, IconSubtask, IconListNumbers } from '@tabler/icons-vue'
@@ -21,6 +21,8 @@ import { branchNavigators, type BranchTarget } from '../state/conversationBranch
 import { useConversationHistory } from '../composables/useConversationHistory'
 import { useConversationScroll } from '../composables/useConversationScroll'
 import { useReplyImageNames } from '../composables/useReplyImageNames'
+import { createLiveEntryTracker, liveEntryTrackerKey, vLiveEnter } from '../composables/useLiveEntryMotion'
+import '../ui/conversationMotion.css'
 import RunTrace from '../RunTrace.vue'
 import RenderGuard from '../RenderGuard.vue'
 import MessageMarkdown from '../MessageMarkdown.vue'
@@ -290,6 +292,18 @@ const scrolling = useConversationScroll({ element: messageList, rows: timeline, 
   seedRow: row => !agentWorking.value && (row.trace ? seededTraces.value.has(row.trace) : openingEvents.value.has(row.message?.runId || row.generation?.runId || '')),
   missing: history.missing, paused, earlier: history.earlier, hasNewer: () => hasNewer.value, newer: history.newer, slidingWindow: () => anchors.value.length >= 2, viewportBudget: true })
 const { showJumpToLatest } = scrolling
+const liveEntry = createLiveEntryTracker()
+provide(liveEntryTrackerKey, liveEntry)
+watch(() => selected.value?.id, () => { liveEntry.reset() }, { flush: 'sync' })
+watch(viewRevision, () => { liveEntry.reset() }, { flush: 'sync' })
+watch(() => scrolling.presented.value, presented => {
+  if (!presented || !selected.value) return
+  liveEntry.arm(Math.max(
+    lastEvent.value,
+    history.items.value.at(-1)?.displaySequence ?? 0,
+    timeline.value.at(-1)?.sequence ?? 0,
+  ))
+}, { immediate: true, flush: 'post' })
 const showAnchors = computed(() => scrolling.presented.value && anchors.value.length >= 2)
 const mobileAnchorsOpen = ref(false)
 const selectedAnchorId = ref('')
@@ -456,7 +470,10 @@ function markVisibleReplies() {
 }
 watch([selected, () => route.name, mobileSessionsOpen, scrolling.loading], markVisibleReplies, { flush: 'post' })
 onMounted(() => document.addEventListener('visibilitychange', markVisibleReplies))
-function prepareForSend() { scrolling.follow() }
+function prepareForSend() {
+  if (!selected.value) liveEntry.markWelcomeSend()
+  scrolling.follow()
+}
 watch(messageList, async element => {
   readObserver?.disconnect()
   visibleReplies.clear()
@@ -665,13 +682,13 @@ onUnmounted(() => {
 
           <TimelineItem v-for="{ card, layout } in visibleGenerations" :key="layout.key" :layout="layout" :paused="paused" @measure="scrolling.measure"
             class="generation-row" :preview="layout.seeking ? generationSeekPreview(card) : undefined" :data-timeline-sequence="card.sequence" :data-generation-source="card.source">
-            <GenerationCard :session-id="selected.id" :card="card" :show-result="card.kind !== 'image' || !imagesInReplies.has(`${card.runId}/${card.hash}`)" />
+            <GenerationCard v-live-enter="{ tracker: liveEntry, key: `gen:${layout.key}`, sequence: card.sequence, kind: 'card' }" :session-id="selected.id" :card="card" :show-result="card.kind !== 'image' || !imagesInReplies.has(`${card.runId}/${card.hash}`)" />
           </TimelineItem>
           <TimelineItem v-for="row in visibleMessages" :key="row.key" :layout="row.layout" :paused="paused || history.missing.value.has(row.key)" @measure="scrolling.measure" :data-display-key="row.message.displayKey" :data-timeline-sequence="row.message.displaySequence" :data-progress="row.message.progress || undefined"
             class="timeline-row message-row" :preview="row.layout.seeking ? messageSeekPreview(row.message) : undefined" :class="[row.message.role, { 'quote-source-target': quoteSourceKey === row.message.displayKey, 'reply-continuing': row.replyParts?.length === 0 }]">
           <div v-if="history.missing.value.has(row.key)" class="message-output-loading" role="status">{{ t('outputLoading') }}</div>
-          <article v-else :ref="observeReply" :data-session-id="selected.id" :data-context-summary="row.message.contextSummary || undefined" :data-reply-sequence="row.message.role === 'assistant' && !row.message.contextSummary && !row.message.progress ? row.message.sequence : undefined" :class="[row.message.role, { 'question-reply': row.message.questionCallId, 'main-output': row.message.progress, 'live-response': row.message.progress && !row.message.mainOutput?.complete && agentWorking }]"><Bubble :streaming="!!row.message.progress && !row.message.mainOutput?.complete && agentWorking" :content="row.message.content" :placement="row.message.role === 'user' ? 'end' : 'start'" :variant="row.message.role === 'user' ? 'filled' : 'borderless'" :styles="{ body: { maxWidth: '100%', width: row.message.role === 'assistant' ? '100%' : undefined } }"><template #header><div class="message-meta"><time :datetime="row.message.createdAt" :title="localTime(row.message.createdAt)">{{ localTime(row.message.createdAt) }}</time></div></template><template #content><div v-if="row.message.failure" class="markdown run-failure-message" :data-quote-role="row.message.role" role="alert">{{ row.message.content }}</div><MessageMarkdown v-else :content="row.message.content" :role="row.message.role" :session-id="selected.id" :preview-id="row.message.displayKey" :image-names="replyImageNames" :allow-html-reply="!row.message.contextSummary" :allow-interactive-reply="!row.message.progress" :streaming="!!row.message.progress && !row.message.mainOutput?.complete && agentWorking" @failure="renderFailure" /><FailureHelp v-if="row.message.failure" :failure="{ kind: 'execution', runId: row.message.runId, error: row.message.content, sequence: row.message.sequence, messageId: row.message.id, createdAt: row.message.createdAt, provider: row.message.provider, modelId: row.message.modelId, modelKey: row.message.modelKey }" /><MessageImages v-if="row.message.imageCount && selected" :session-id="selected.id" :message-id="row.message.id" :count="row.message.imageCount!" /><small v-if="modelOutputLoading[displayOutputKey(row.message)]" class="message-output-loading" role="status">{{ t('outputLoading') }}</small><div v-if="modelOutputFailure[displayOutputKey(row.message)]" class="message-output-error"><small role="alert" :title="modelOutputFailure[displayOutputKey(row.message)]">{{ t('outputLoadFailed') }}</small><v-button @click="history.retry(row.message)">{{ t('retry') }}</v-button></div></template>
-          <template v-if="!row.message.progress && row.replyParts?.length !== 0" #footer><div class="reply-footer">
+          <article v-else :ref="observeReply" v-live-enter="{ tracker: liveEntry, key: `msg:${row.key}`, sequence: row.message.displaySequence, kind: row.message.role === 'user' ? 'user' : 'card', enabled: row.message.role === 'user' || !row.message.progress }" :data-session-id="selected.id" :data-context-summary="row.message.contextSummary || undefined" :data-reply-sequence="row.message.role === 'assistant' && !row.message.contextSummary && !row.message.progress ? row.message.sequence : undefined" :class="[row.message.role, { 'question-reply': row.message.questionCallId, 'main-output': row.message.progress, 'live-response': row.message.progress && !row.message.mainOutput?.complete && agentWorking }]"><Bubble :streaming="!!row.message.progress && !row.message.mainOutput?.complete && agentWorking" :content="row.message.content" :placement="row.message.role === 'user' ? 'end' : 'start'" :variant="row.message.role === 'user' ? 'filled' : 'borderless'" :styles="{ body: { maxWidth: '100%', width: row.message.role === 'assistant' ? '100%' : undefined } }"><template #header><div class="message-meta" v-live-enter="{ tracker: liveEntry, key: `meta:${row.key}`, sequence: row.message.displaySequence, kind: 'meta', enabled: !!row.message.progress }"><time :datetime="row.message.createdAt" :title="localTime(row.message.createdAt)">{{ localTime(row.message.createdAt) }}</time></div></template><template #content><div v-if="row.message.failure" class="markdown run-failure-message" :data-quote-role="row.message.role" role="alert">{{ row.message.content }}</div><MessageMarkdown v-else :content="row.message.content" :role="row.message.role" :session-id="selected.id" :preview-id="row.message.displayKey" :image-names="replyImageNames" :allow-html-reply="!row.message.contextSummary" :allow-interactive-reply="!row.message.progress" :streaming="!!row.message.progress && !row.message.mainOutput?.complete && agentWorking" @failure="renderFailure" /><FailureHelp v-if="row.message.failure" :failure="{ kind: 'execution', runId: row.message.runId, error: row.message.content, sequence: row.message.sequence, messageId: row.message.id, createdAt: row.message.createdAt, provider: row.message.provider, modelId: row.message.modelId, modelKey: row.message.modelKey }" /><MessageImages v-if="row.message.imageCount && selected" :session-id="selected.id" :message-id="row.message.id" :count="row.message.imageCount!" /><small v-if="modelOutputLoading[displayOutputKey(row.message)]" class="message-output-loading" role="status">{{ t('outputLoading') }}</small><div v-if="modelOutputFailure[displayOutputKey(row.message)]" class="message-output-error"><small role="alert" :title="modelOutputFailure[displayOutputKey(row.message)]">{{ t('outputLoadFailed') }}</small><v-button @click="history.retry(row.message)">{{ t('retry') }}</v-button></div></template>
+          <template v-if="!row.message.progress && row.replyParts?.length !== 0" #footer><div class="reply-footer" v-live-enter="{ tracker: liveEntry, key: `footer:${row.key}`, sequence: row.message.sequence, kind: 'footer', enabled: row.message.role === 'assistant' }">
   <MessageBranchSwitch v-if="row.message.role === 'user' && branchNavigation.get(row.message.id)"
     :navigation="branchNavigation.get(row.message.id)!" :busy="branchSwitchBusy" @select="switchBranch" />
   <MessageActions v-if="canCopyReply(row.message, row.replyParts)" :allow-mutation="row.message.role === 'user'" :mutation-disabled="busy || !selected.open" @edit="beginEditMessage(row.message)" @withdraw="requestWithdrawal(row.message)" :text="row.message.content" :full-text="footerCopy(row.message)" /><MessageUsage v-if="row.message.role === 'assistant'" :results="row.replyParts?.flatMap(resultsForMessage) ?? resultsForMessage(row.message)" :model-name="runModelName(row.message)" :run-duration-ms="row.message.runDurationMs" /></div></template></Bubble></article>
@@ -688,7 +705,7 @@ onUnmounted(() => {
         <PendingInputs :items="pendingInputs" :paused="inputQueuePaused" :busy="pendingBusy" :mutate="mutateInput" @resume="resumeInputs" />
         <ConversationSender v-if="selected.open" @send="prepareForSend" @locate-quote="locateQuote">
           <template v-if="showExecution" #execution>
-            <ConversationExecution :key="selected.id" :status="agentStatus" :clock="executionClock" :compacting="compacting" :manual="manualCompacting || compactionRequestPending" :compaction="compactionResult || (compacting ? compaction : null)" />
+            <ConversationExecution :key="selected.id" v-live-enter="{ tracker: liveEntry, key: `exec:${activeRunID || compaction?.sequence || 'active'}`, kind: 'status' }" :status="agentStatus" :clock="executionClock" :compacting="compacting" :manual="manualCompacting || compactionRequestPending" :compaction="compactionResult || (compacting ? compaction : null)" />
           </template>
         </ConversationSender>
         </div></div>

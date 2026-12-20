@@ -1,0 +1,30 @@
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes vista-live-enter-fade {
+    0% {
+      opacity: 0;
+    }
+    100% {
+      opacity: 1;
+    }
+  }
+
+  .vista-live-enter-user,
+  .vista-live-enter-step,
+  .vista-live-enter-card,
+  .vista-live-enter-footer,
+  .vista-live-enter-meta,
+  .vista-live-enter-status {
+    animation: vista-live-enter-fade 240ms ease-out both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vista-live-enter-user,
+  .vista-live-enter-step,
+  .vista-live-enter-card,
+  .vista-live-enter-footer,
+  .vista-live-enter-meta,
+  .vista-live-enter-status {
+    animation: none !important;
+  }
+}
