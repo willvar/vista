@@ -34,7 +34,7 @@ Choose the presentation by what the user needs to do, not by dialog depth, routi
 
 At viewport widths of 830 px or less, a new full-screen page slides in from the right and slides out to the right on return, without a backdrop. Direct links and reloads open without an entry animation; reduced motion disables the page transition. Back first cancels the top temporary dialog or interactive popup, or stays put if the operation cannot be interrupted. Without such an interaction, it returns one navigation layer and preserves the parent scroll position. Centered dialogs keep their existing motion and backdrop. Desktop presentation and unsaved-change checks are not changed.
 
-On narrow viewports, About Vista → Advanced settings opens a single-column directory. User-Agent, Memory and capacity, and Service configuration each have a full-width page; Debug mode uses a matching directory row with its state. It opens a centered dialog with the recording notice; **Done** changes the draft but does not save it. Returning to the directory keeps drafts, and **Save changes** still saves them together. Desktop keeps the sidebar tabs.
+On narrow viewports, About Vista → Advanced settings opens a single-column directory. User-Agent, Memory and capacity, and Service configuration each have a full-width page; Debug mode uses a matching directory row with its state. It opens a centered dialog with the recording notice, saved diagnostic storage usage and clear action; **Done** changes the draft but does not save it. Returning to the directory keeps drafts, and **Save changes** still saves them together. Desktop keeps the sidebar tabs.
 
 ## Workspaces
 
@@ -192,11 +192,13 @@ About Vista presents these sections in order:
 
 1. Brand, version, and introduction.
 2. The [model catalog](./providers.md#download-and-installation), which is empty until Vista downloads it.
-3. Full reset, visible only in Debug mode.
+3. Full reset in the default workspace, independent of Debug mode.
 4. Restart Vista on deployments that expose it in this page, independent of Debug mode. The Android and iOS apps do not offer this control; a desktop app with a service tray uses the tray for restart.
 5. Build information.
 
-The adjustments button in the top right opens **Advanced settings** in a secondary dialog with vertical tabs on the left for client identity (User-Agent), memory and capacity, service configuration, and Debug mode. These editors load only while the dialog is open. Switching tabs retains every draft; an invalid draft locks the other tabs until corrected; **Save changes** applies all changed tabs, including Debug mode. Invalid fields open their tab before any write, and dismissing unsaved changes requires confirmation. A port change is confirmed before saving any tab and is submitted last; a failed section keeps its draft for retry, while earlier successful sections remain saved.
+The adjustments button in the top right opens **Advanced settings** in a secondary dialog with vertical tabs on the left for client identity (User-Agent), memory and capacity, service configuration, and Debug mode. These editors load only while the dialog is open. Switching tabs retains every draft; an invalid draft locks the other tabs until corrected; **Save changes** applies all changed tabs, including Debug mode. Debug mode is stored per workspace on the server, syncs across connected clients, and exposes the workspace's saved diagnostic storage usage with a clear action. Invalid fields open their tab before any write, and dismissing unsaved changes requires confirmation. A port change is confirmed before saving any tab and is submitted last; a failed section keeps its draft for retry, while earlier successful sections remain saved.
+
+If another client changes the debug setting while you edit it, reload the current value before saving a conflicting change. Debugging stays on until you turn it off. Turning it off does not erase existing records. Before sharing a diagnostic bundle, review it for private information: credentials are redacted, but prompts, responses, and runtime events can contain sensitive content.
 
 Service configuration shows the current listening port in the editable field, an integer from 1 to 65535. Leaving it unchanged does not update the saved port.
 When **Save changes** includes a port change, a separate **Save and restart** confirmation shows the impact on active tasks and managed background processes.
@@ -218,7 +220,7 @@ Success requires the shared state SSE connection to be ready with an `instanceId
 A timeout or lost response leaves the result unconfirmed rather than automatically sending another restart request.
 Retry connection only reconnects to check the result; it does not send another restart POST or replay interrupted work.
 
-With Debug mode enabled, About Vista offers a confirmed full reset. It stops running tasks, managed background processes and logins, then deletes local Vista data, including conversations, local attachment originals, connections and credentials, user skills, global instructions and other settings. Embedded system skills remain available. External files and services are not reverted. If you use [object storage](./resources.md#storage-location), reset deletes the local metadata and keys, not the stored remote objects.
+In the default workspace, About Vista offers a confirmed full reset. It stops running tasks, managed background processes and logins, then deletes local Vista data, including conversations, local attachment originals, connections and credentials, user skills, global instructions and other settings. Embedded system skills remain available. External files and services are not reverted. If you use [object storage](./resources.md#storage-location), reset deletes the local metadata and keys, not the stored remote objects.
 
 The current browser's Vista preferences and drafts are cleared, the application runtime restarts inside the same Server process, and the page opens the first-use screen at its new address. The listener uses the default port after reset, or the port specified by the process environment; the previous launch port is discarded. Browser preferences in other clients and settings supplied through the process environment are outside this reset.
 
