@@ -319,9 +319,6 @@ a {
   color: var(--muted);
   padding: .5rem;
 }
-.live-response {
-  margin: .6rem 0;
-}
 .activity {
   padding: .7rem .8rem;
   margin: .5rem 0;

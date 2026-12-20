@@ -521,7 +521,7 @@ export function useConversationScroll(options: {
       rememberPosition()
     }
   }
-  const showJumpToLatest = computed(() => presented.value && !jumpPhase.value && (!atEnd.value || hasUnrenderedNewer()))
+  const showJumpToLatest = computed(() => presented.value && !jumpPhase.value && ((!atEnd.value && (!following.value || loading.value)) || hasMoreNewer() || (!following.value && pendingNewer.value)))
   watch(scrollHeight, () => {
     // The native range can grow after a prepared jump already wrote its end.
     if (applying && preparation.value?.follow && !smoothCommand) scrollToEnd()
@@ -546,6 +546,9 @@ export function useConversationScroll(options: {
   function queueMeasure() {
     if (!measureFrame) measureFrame = requestAnimationFrame(() => { measureFrame = 0; measureVisible() })
   }
+  function canFollowLive() {
+    return presented.value && following.value && !paused.value && !loading.value && !preparation.value && !location.value && !jumpPhase.value && !smoothCommand
+  }
   function measure(node: Element | null) {
     if (virtualized.value) {
       windowing.value.measureElement(node as HTMLElement | null)
@@ -557,7 +560,7 @@ export function useConversationScroll(options: {
     if (node instanceof HTMLElement && !observedRows.has(node)) {
       observedRows.add(node)
       rowObserver ||= new ResizeObserver(() => {
-        if (canKeepReadingPosition()) measureVisible()
+        if (canKeepReadingPosition() || canFollowLive()) measureVisible()
         else queueMeasure()
       })
       rowObserver.observe(node)
@@ -681,6 +684,7 @@ export function useConversationScroll(options: {
         else if (keepAnchor) restoreAnchor(readingAnchor!)
       }
       scrollHeight.value = view.scrollHeight
+      if (canFollowLive()) syncEnd()
       updatePosition()
       // Vue can replace a loader before ResizeObserver publishes its height.
       // Hold the reader's identity across both commits, not the pixel under
@@ -718,6 +722,7 @@ export function useConversationScroll(options: {
         && readingAnchor && measurements.has(readingAnchor.key)) restoreAnchor(readingAnchor)
     }
     scrollHeight.value = view.scrollHeight
+    if (canFollowLive()) syncEnd()
     updatePosition()
     rememberPosition()
     fitViewport(view)
