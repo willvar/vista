@@ -25,6 +25,7 @@ import (
 	"vista/internal/codexauth"
 	"vista/internal/configstore"
 	"vista/internal/copilotauth"
+	"vista/internal/debugconfig"
 	"vista/internal/instance"
 	"vista/internal/mcphost"
 	"vista/internal/modelcatalog"
@@ -73,6 +74,8 @@ type App struct {
 	transfers              resourceTransfers
 	skillsMu               sync.Mutex
 	agentSettingsMu        sync.Mutex
+	debugMu                sync.Mutex
+	debugConfig            debugconfig.Config
 	serverConfigMu         sync.Mutex
 	environmentCheck       environmentCheck
 	listenerPort           func() int
@@ -484,6 +487,8 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("/api/models", a.modelList)
 	mux.HandleFunc("/api/model-catalog", a.modelCatalogHandler)
 	mux.HandleFunc("/api/user-agent", a.userAgentSettings)
+	mux.HandleFunc("/api/debug", a.debugSettings)
+	mux.HandleFunc("/api/diagnostics", a.clearModelDiagnostics)
 	mux.HandleFunc("/api/model-config", a.modelSettings)
 	mux.HandleFunc("/api/generation-models", a.generationCandidates)
 	mux.HandleFunc("/api/generation-roster", a.generationRosterAPI)
@@ -620,7 +625,8 @@ func (a *App) statusSnapshot(ctx context.Context, host string) (map[string]any, 
 		pid, metrics := a.mcpHost.Status()
 		mcpHostStatus = map[string]any{"pid": pid, "memory": metrics}
 	}
-	return map[string]any{"state": "running", "branching": branching, "instanceId": processInstanceID, "pid": os.Getpid(), "version": buildinfo.Version, "binaryHash": a.buildInfo.BinaryHash, "sourceCommit": a.buildInfo.SourceCommit, "sourceModified": a.buildInfo.SourceModified, "hostOS": a.hostOS, "address": "http://" + host, "provider": providerName, "model": defaultModel.ID, "defaultModel": defaultModelLabel, "defaultModelKey": defaultKey, "uptimeSeconds": int(time.Since(a.started).Seconds()), "sessions": map[string]int{"total": counts.Total, "open": counts.Open, "closed": counts.Total - counts.Open, "running": counts.Running, "idle": counts.Open - counts.Running, "unavailable": unavailable, "workers": count}, "managedBackgroundProcesses": counts.Jobs, "eventStreams": a.hub.subscriberCount() + a.updates.count(), "eventStreamLimit": maxEventStreams + maxStateEventStreams, "memory": map[string]uint64{"heapBytes": mem.HeapAlloc, "rssBytes": platform.RSS(), "peakRssBytes": platform.PeakRSS()}, "capacity": map[string]any{"config": a.memorySettings(), "residentBytes": residentBytes}, "workerMetrics": workerMetrics, "mcpHost": mcpHostStatus, "sampledAt": time.Now().UTC().Format(time.RFC3339Nano)}, nil
+	debug := a.currentDebugConfig()
+	return map[string]any{"state": "running", "branching": branching, "debugMode": debug.Enabled, "debugRevision": debug.Revision, "instanceId": processInstanceID, "pid": os.Getpid(), "version": buildinfo.Version, "binaryHash": a.buildInfo.BinaryHash, "sourceCommit": a.buildInfo.SourceCommit, "sourceModified": a.buildInfo.SourceModified, "hostOS": a.hostOS, "address": "http://" + host, "provider": providerName, "model": defaultModel.ID, "defaultModel": defaultModelLabel, "defaultModelKey": defaultKey, "uptimeSeconds": int(time.Since(a.started).Seconds()), "sessions": map[string]int{"total": counts.Total, "open": counts.Open, "closed": counts.Total - counts.Open, "running": counts.Running, "idle": counts.Open - counts.Running, "unavailable": unavailable, "workers": count}, "managedBackgroundProcesses": counts.Jobs, "eventStreams": a.hub.subscriberCount() + a.updates.count(), "eventStreamLimit": maxEventStreams + maxStateEventStreams, "memory": map[string]uint64{"heapBytes": mem.HeapAlloc, "rssBytes": platform.RSS(), "peakRssBytes": platform.PeakRSS()}, "capacity": map[string]any{"config": a.memorySettings(), "residentBytes": residentBytes}, "workerMetrics": workerMetrics, "mcpHost": mcpHostStatus, "sampledAt": time.Now().UTC().Format(time.RFC3339Nano)}, nil
 }
 
 func (a *App) modelList(w http.ResponseWriter, r *http.Request) {

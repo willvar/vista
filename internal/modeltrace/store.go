@@ -227,6 +227,84 @@ func DeleteSession(stateDir, sessionID string) error {
 	return root.RemoveAll(sessionID)
 }
 
+type StorageStats struct {
+	Records       int   `json:"records"`
+	Bytes         int64 `json:"bytes"`
+	MaxBytes      int64 `json:"maxBytes"`
+	MaxRecords    int   `json:"maxRecords"`
+	RetentionDays int   `json:"retentionDays"`
+}
+
+func Stats(stateDir string) (StorageStats, error) {
+	stats := StorageStats{MaxBytes: maxStorageBytes, MaxRecords: maxRecords, RetentionDays: RetentionDays}
+	if stateDir == "" {
+		return stats, nil
+	}
+	root, err := os.OpenRoot(filepath.Join(stateDir, directory))
+	if errors.Is(err, fs.ErrNotExist) {
+		return stats, nil
+	}
+	if err != nil {
+		return stats, err
+	}
+	defer root.Close()
+	now := time.Now()
+	err = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if errors.Is(walkErr, fs.ErrNotExist) {
+				return nil
+			}
+			return walkErr
+		}
+		if !entry.Type().IsRegular() || !strings.HasSuffix(path, ".jsonl") {
+			return nil
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil {
+			if errors.Is(infoErr, fs.ErrNotExist) {
+				return nil
+			}
+			return infoErr
+		}
+		if now.Sub(info.ModTime()) > RetentionDays*24*time.Hour {
+			return nil
+		}
+		stats.Records++
+		stats.Bytes += info.Size()
+		return nil
+	})
+	return stats, err
+}
+
+func ClearAll(stateDir string) error {
+	if stateDir == "" {
+		return nil
+	}
+	root, err := os.OpenRoot(filepath.Join(stateDir, directory))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	entries, readErr := dir.ReadDir(-1)
+	_ = dir.Close()
+	if readErr != nil {
+		return readErr
+	}
+	for _, entry := range entries {
+		if err := root.RemoveAll(entry.Name()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 func Prune(stateDir string) {
 	root, err := os.OpenRoot(filepath.Join(stateDir, directory))
 	if err != nil {

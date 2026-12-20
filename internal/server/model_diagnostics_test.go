@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -69,42 +70,148 @@ func TestModelDiagnosticsAPIIndependentReadAndRunOwnership(t *testing.T) {
 	}
 }
 
-func TestDebugPreferenceTravelsWithQueuedInput(t *testing.T) {
+func TestWorkspaceDebugModeControlsQueuedInterjectionAndDiagnosticsStorage(t *testing.T) {
 	app, session := inputQueueFixture(t)
-	input, _, err := app.store.QueueInputWithDiagnostics(app.ctx, session, uuid.NewString(), "capture this", nil, true)
-	if err != nil || !input.Debug {
-		t.Fatalf("queue preference: %+v %v", input, err)
-	}
-	command, err := app.pullInterjection(app.ctx, session, "run")
-	if err != nil || command == nil || !command.Debug {
-		t.Fatalf("interjection preference: %+v %v", command, err)
-	}
-	input, _, err = app.store.QueueInputWithDiagnostics(app.ctx, session, uuid.NewString(), "later debug request", nil, true)
-	if err != nil {
+	app.configDir = t.TempDir()
+	if err := os.Chmod(app.configDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := app.store.NextQueuedInput(app.ctx, session)
-	if err != nil || pending == nil || pending.ID != input.ID || !pending.Debug {
-		t.Fatalf("queued run preference: %+v %v", pending, err)
+	app.dir = t.TempDir()
+	if app.debugModeEnabled() {
+		t.Fatal("debug mode should default off")
 	}
-	inputs, err := app.store.RecentInputs(app.ctx, session)
-	if err != nil || len(inputs) != 2 || !inputs[0].Debug || !inputs[1].Debug {
-		t.Fatalf("durable preference: %+v %v", inputs, err)
+	// GET /api/debug returns default disabled state and empty stats.
+	w := httptest.NewRecorder()
+	app.debugSettings(w, httptest.NewRequest(http.MethodGet, "/api/debug", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/debug = %d %s", w.Code, w.Body.String())
+	}
+	var got debugSettingsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Enabled || got.Diagnostics.Records != 0 || got.Diagnostics.RetentionDays != modeltrace.RetentionDays {
+		t.Fatalf("unexpected initial debug response: %+v %v", got, err)
+	}
+	// Reject invalid payloads.
+	for _, body := range []string{`{}`, `{"enabled":"yes","revision":"missing"}`, `{"enabled":true,"revision":"missing","extra":1}`, `{"enabled":true,"revision":"missing"}{}`} {
+		bad := httptest.NewRecorder()
+		app.debugSettings(bad, httptest.NewRequest(http.MethodPut, "/api/debug", strings.NewReader(body)))
+		if bad.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for %s, got %d", body, bad.Code)
+		}
+	}
+	// Enabling workspace debug mode persists to config, notifies status, and flows into interjections.
+	beforeStatus := app.updates.snapshot().Revisions["status"]
+	w = httptest.NewRecorder()
+	app.debugSettings(w, httptest.NewRequest(http.MethodPut, "/api/debug", strings.NewReader(`{"enabled":true,"revision":"`+got.Revision+`"}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /api/debug = %d %s", w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Revision == "" || !app.debugModeEnabled() {
+		t.Fatal("expected workspace debug mode enabled")
+	}
+	if app.updates.snapshot().Revisions["status"] <= beforeStatus {
+		t.Fatal("expected status revision to advance on debug mode toggle")
+	}
+	// Independent workspace instance reading another configDir remains disabled.
+	otherDir := t.TempDir()
+	if err := os.Chmod(otherDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	other := &App{configDir: otherDir}
+	if other.debugModeEnabled() {
+		t.Fatal("other workspace should stay disabled")
+	}
+	// /api/status reflects workspace debugMode.
+	statusSnap, err := app.statusSnapshot(app.ctx, "127.0.0.1:5186")
+	if err != nil || statusSnap["debugMode"] != true || statusSnap["debugRevision"] != got.Revision {
+		t.Fatalf("expected statusSnapshot debugMode=true, got %+v %v", statusSnap["debugMode"], err)
+	}
+	// Fresh App reading the same configDir loads persisted enabled state.
+	reloaded := &App{configDir: app.configDir}
+	if !reloaded.debugModeEnabled() {
+		t.Fatal("reloaded workspace should inherit persisted debug mode")
+	}
+	// Queued interjections inherit current workspace debug mode, not client cookies.
+	input, _, err := app.store.QueueInputWithDiagnostics(app.ctx, session, uuid.NewString(), "capture this", nil, false)
+	if err != nil {
+		t.Fatalf("queue input: %v", err)
+	}
+	command, err := app.pullInterjection(app.ctx, session, "run")
+	if err != nil || command == nil || !command.Debug || command.InputID != input.ID {
+		t.Fatalf("interjection should follow workspace debug mode: %+v %v", command, err)
+	}
+	// Saved diagnostics appear in stats and DELETE /api/diagnostics clears them and advances diagnostics revision.
+	runID, diagID := uuid.NewString(), uuid.NewString()
+	record := modeltrace.Record{Scope: modeltrace.Scope{SessionID: session, RunID: runID, Turn: 1}, ID: diagID, StartedAt: time.Now(), Protocol: "openai-chat", Model: "fixture"}
+	if err := modeltrace.Save(app.dir, record); err != nil {
+		t.Fatal(err)
+	}
+	app.updates.diagnosticSaved(record.Summary())
+	w = httptest.NewRecorder()
+	app.debugSettings(w, httptest.NewRequest(http.MethodGet, "/api/debug", nil))
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || !got.Enabled || got.Diagnostics.Records != 1 || got.Diagnostics.Bytes <= 0 {
+		t.Fatalf("unexpected populated debug stats: %+v %v", got, err)
+	}
+	beforeDiag := app.updates.snapshot().Revisions["diagnostics"]
+	del := httptest.NewRecorder()
+	app.clearModelDiagnostics(del, httptest.NewRequest(http.MethodDelete, "/api/diagnostics", nil))
+	if del.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/diagnostics = %d %s", del.Code, del.Body.String())
+	}
+	if app.updates.snapshot().Revisions["diagnostics"] <= beforeDiag {
+		t.Fatal("expected diagnostics revision to advance on clear")
+	}
+	if app.updates.diagnosticChanges(beforeDiag, app.updates.snapshot().Revisions["diagnostics"]) != nil {
+		t.Fatal("expected cleared delta cache to force full diagnostic index reload")
+	}
+	w = httptest.NewRecorder()
+	app.debugSettings(w, httptest.NewRequest(http.MethodGet, "/api/debug", nil))
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Diagnostics.Records != 0 || got.Diagnostics.Bytes != 0 {
+		t.Fatalf("expected cleared debug stats: %+v %v", got, err)
+	}
+	var protoCmd workerproto.Command
+	if err := json.Unmarshal([]byte(`{"debug":true,"runId":"run"}`), &protoCmd); err != nil || !protoCmd.Debug {
+		t.Fatalf("worker debug transport: %+v %v", protoCmd, err)
 	}
 }
 
-func TestRequestDebugCookieDoesNotEnableOtherClients(t *testing.T) {
-	for _, value := range []string{"", "false", "true"} {
-		r := httptest.NewRequest(http.MethodPost, "/api/sessions", nil)
-		if value != "" {
-			r.AddCookie(&http.Cookie{Name: "vista-debug-mode", Value: value})
-		}
-		if requestDebugMode(r) != (value == "true") {
-			t.Fatalf("debug cookie %q", value)
-		}
+func TestDebugSettingsRequireCurrentWorkspaceRevision(t *testing.T) {
+	app, _ := inputQueueFixture(t)
+	app.configDir, app.dir = t.TempDir(), t.TempDir()
+	if err := os.Chmod(app.configDir, 0700); err != nil {
+		t.Fatal(err)
 	}
-	var command workerproto.Command
-	if err := json.Unmarshal([]byte(`{"debug":true,"runId":"run"}`), &command); err != nil || !command.Debug {
-		t.Fatalf("worker debug transport: %+v %v", command, err)
+	type snapshot struct {
+		Enabled  bool   `json:"enabled"`
+		Revision string `json:"revision"`
+	}
+	request := func(method, body string, want int) snapshot {
+		t.Helper()
+		w := httptest.NewRecorder()
+		app.debugSettings(w, httptest.NewRequest(method, "/api/debug", strings.NewReader(body)))
+		if w.Code != want {
+			t.Fatalf("%s: expected %d, got %d: %s", method, want, w.Code, w.Body)
+		}
+		var result snapshot
+		if want == http.StatusOK {
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.Revision == "" {
+				t.Fatalf("missing debug revision: %s (%v)", w.Body, err)
+			}
+		}
+		return result
+	}
+	before := request(http.MethodGet, "", http.StatusOK)
+	request(http.MethodPut, `{"enabled":true}`, http.StatusBadRequest)
+	active := request(http.MethodPut, `{"enabled":true,"revision":"`+before.Revision+`"}`, http.StatusOK)
+	if !active.Enabled || active.Revision == before.Revision {
+		t.Fatalf("expected a new active revision: %+v", active)
+	}
+	rev := app.updates.snapshot().Revisions["status"]
+	request(http.MethodPut, `{"enabled":false,"revision":"`+before.Revision+`"}`, http.StatusConflict)
+	if !app.debugModeEnabled() || app.updates.snapshot().Revisions["status"] != rev || request(http.MethodGet, "", http.StatusOK) != active {
+		t.Fatal("a stale write changed the active settings, storage or status stream")
+	}
+	next := request(http.MethodPut, `{"enabled":false,"revision":"`+active.Revision+`"}`, http.StatusOK)
+	if next.Enabled || next.Revision == active.Revision || request(http.MethodGet, "", http.StatusOK) != next {
+		t.Fatalf("failed to save the current revision: %+v", next)
 	}
 }

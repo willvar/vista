@@ -38,7 +38,7 @@ func (a *App) pullInterjection(ctx context.Context, sessionID, runID string, com
 			return nil, err
 		}
 		a.notifySession(sessionID, "sessions")
-		return &workerproto.Command{Debug: input.Debug, RunID: runID, InputID: input.ID, MessageSequence: message.Sequence, Prompt: message.Content, ReplyLanguage: language, Images: images}, nil
+		return &workerproto.Command{Debug: a.debugModeEnabled(), RunID: runID, InputID: input.ID, MessageSequence: message.Sequence, Prompt: message.Content, ReplyLanguage: language, Images: images}, nil
 	}
 }
 

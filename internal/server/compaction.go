@@ -94,7 +94,7 @@ func (a *App) compactSession(w http.ResponseWriter, r *http.Request, sessionID s
 	}
 	a.notifySession(sessionID)
 	command := workerproto.Command{Action: "compact", SessionID: sessionID, RunID: runID, MessageSequence: through, ReplyLanguage: language, Model: model, MCPServers: a.currentMCPServers()}
-	command.Debug = requestDebugMode(r)
+	command.Debug = a.debugModeEnabled()
 	if err := a.dispatchWorker(r.Context(), sessionID, command); err != nil {
 		_, _ = a.store.FinishCompaction(context.Background(), sessionID, runID, "failed", "Compaction could not start: "+err.Error())
 		a.notifySession(sessionID)

@@ -437,6 +437,13 @@ func (h *stateHub) diagnosticSaved(record modeltrace.Summary) {
 	}
 }
 
+func (h *stateHub) diagnosticsCleared() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.diagnostics = nil
+	h.notifyLocked("diagnostics")
+}
+
 func (h *stateHub) diagnosticChanges(after, through uint64) *diagnosticChanges {
 	h.mu.Lock()
 	defer h.mu.Unlock()

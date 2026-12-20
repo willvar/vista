@@ -248,5 +248,12 @@ func (a *App) removeSessionOutputs(id string, paths []string) {
 			removed[path] = struct{}{}
 		}
 	}
-	_ = modeltrace.DeleteSession(a.dir, id)
+	if statsBefore, _ := modeltrace.Stats(a.dir); statsBefore.Records > 0 {
+		_ = modeltrace.DeleteSession(a.dir, id)
+		if statsAfter, _ := modeltrace.Stats(a.dir); statsAfter.Records != statsBefore.Records {
+			a.updates.diagnosticsCleared()
+		}
+	} else {
+		_ = modeltrace.DeleteSession(a.dir, id)
+	}
 }

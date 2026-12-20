@@ -154,7 +154,7 @@ test('pushed snapshots replace changed metadata reads while unchanged heartbeats
   f.point(); await until(() => applied.length === 1)
   assert.deepEqual(reads, ['sessions', 'status'])
   const pushed: WorkspaceSnapshots = { sessions: { items: [], throughSequences: {} },
-    status: { state: 'running', sessions: {}, workerMetrics: [], sampledAt: '2026-10-25T00:00:00Z' } as unknown as ServerStatus }
+    status: { state: 'running', debugMode: true, debugRevision: 'enabled-1', sessions: {}, workerMetrics: [], sampledAt: '2026-10-25T00:00:00Z' } as unknown as ServerStatus }
   f.point({ sessions: 1, status: 1 }, 'server-a', 0, pushed)
   await until(() => applied.length === 2)
   const settled = f.connections.length

@@ -133,6 +133,8 @@ export type ServerStatus = {
   pid?: number
   capacity?: { config: MemoryConfig; residentBytes: number }
   state: string
+  debugMode?: boolean
+  debugRevision?: string
   version: string
   binaryHash: string
   sourceCommit: string
@@ -205,6 +207,34 @@ export type ModelDiagnosticSummary = {
   truncated: boolean
 }
 
+export type DiagnosticStorageStats = {
+  records: number
+  bytes: number
+  maxBytes: number
+  maxRecords: number
+  retentionDays: number
+}
+export type DebugSettings = {
+  revision: string
+  enabled: boolean
+  diagnostics: DiagnosticStorageStats
+}
+export type ModelDiagnosticCacheObservation = {
+  requestedProcessingTier?: string
+  actualProcessingTier?: string
+  processingTierChanged?: boolean
+  inputTokens?: number
+  cachedTokens?: number
+  cacheWriteTokens?: number
+  prefixChange: string
+  firstChangedInput?: number
+  cachedDrop: boolean
+  requestBytes: number
+  inputItems: number
+  comparisonBounded: boolean
+  instructionsHash: string
+  toolsHash: string
+}
 type CapturedBody = { content: string; encoding: string; bytes: number; truncated: boolean }
 export type ModelDiagnosticRecord = ModelDiagnosticSummary & {
   finishReason?: string
@@ -212,6 +242,7 @@ export type ModelDiagnosticRecord = ModelDiagnosticSummary & {
     line?: number; event?: number; reasoningFields?: string[]
     reasoningFragments: number; reasoningBlocks: number; reasoningBytes: number; visibleReasoningBytes: number
   }
+  cache?: ModelDiagnosticCacheObservation
   exchanges: {
     method: string; url: string; requestHeaders: Record<string, string[]>; request: CapturedBody
     status: number; responseHeaders?: Record<string, string[]>; response: CapturedBody

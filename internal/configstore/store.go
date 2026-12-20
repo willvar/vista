@@ -33,6 +33,7 @@ const Models = "models"
 const MCP = "mcp"
 const Network = "network"
 const Storage = "storage"
+const Debug = "debug"
 
 // Keep existing persisted workspace registries readable by older builds.
 const Workspaces = "profiles"
@@ -50,7 +51,7 @@ var bindings = []binding{
 	{Server, "server.json", 4 << 10}, {Capacity, "capacity.json", 4 << 10},
 	{Agent, "agent-settings.json", 4 << 10}, {Search, "search.json", 256 << 10},
 	{UserAgent, "user-agent.json", 4 << 10}, {Models, "models.json", 512 << 10}, {MCP, "mcp.json", 8 << 10},
-	{Network, "", 128 << 10}, {Storage, "", 256 << 10}, {Workspaces, "", 256 << 10},
+	{Network, "", 128 << 10}, {Storage, "", 256 << 10}, {Debug, "", 4 << 10}, {Workspaces, "", 256 << 10},
 }
 
 type document struct {
@@ -64,6 +65,7 @@ type document struct {
 	MCP        json.RawMessage `json:"mcp,omitempty"`
 	Network    json.RawMessage `json:"network,omitempty"`
 	Storage    json.RawMessage `json:"storage,omitempty"`
+	Debug      json.RawMessage `json:"debug,omitempty"`
 	Workspaces json.RawMessage `json:"profiles,omitempty"`
 }
 
@@ -87,6 +89,8 @@ func (d *document) field(section string) *json.RawMessage {
 		return &d.Network
 	case Storage:
 		return &d.Storage
+	case Debug:
+		return &d.Debug
 	case Workspaces:
 		return &d.Workspaces
 	}

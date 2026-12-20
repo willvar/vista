@@ -70,7 +70,7 @@ func decodeUserRequest(w http.ResponseWriter, r *http.Request, value any, strict
 }
 
 func (a *App) submitMessage(w http.ResponseWriter, r *http.Request, sessionID string) {
-	debug := requestDebugMode(r)
+	debug := a.debugModeEnabled()
 	var input struct {
 		HistoryChange     store.HistoryChange `json:"historyChange"`
 		ReplacesMessageID string              `json:"replacesMessageId"`
@@ -437,7 +437,11 @@ func (a *App) dispatchRun(ctx context.Context, sessionID, runID string, message 
 	if message.Role == "runtime" {
 		command.Action = "resume"
 	}
-	command.Debug = len(debug) > 0 && debug[0]
+	if len(debug) > 0 {
+		command.Debug = debug[0]
+	} else {
+		command.Debug = a.debugModeEnabled()
+	}
 	if err := a.dispatchWorker(ctx, sessionID, command); err != nil {
 		failureReason = "Message saved, but execution could not start in the conversation Worker"
 		log.Printf("session %s dispatch failed: %v", sessionID, err)
@@ -677,10 +681,11 @@ func (a *App) launchQueuedInput(sessionID string) {
 		return
 	}
 	a.notifySession(sessionID)
+	debug := a.debugModeEnabled()
 	a.background.Go(func() {
-		a.generateSessionTitle(sessionID, message.ID, model, modeltrace.Scope{Enabled: input.Debug, SessionID: sessionID, RunID: runID, Purpose: "title"})
+		a.generateSessionTitle(sessionID, message.ID, model, modeltrace.Scope{Enabled: debug, SessionID: sessionID, RunID: runID, Purpose: "title"})
 	})
-	if err := a.dispatchRun(a.ctx, sessionID, runID, *message, model, input.Debug); err != nil {
+	if err := a.dispatchRun(a.ctx, sessionID, runID, *message, model, debug); err != nil {
 		log.Printf("session %s queued input dispatch: %v", sessionID, err)
 		return
 	}
