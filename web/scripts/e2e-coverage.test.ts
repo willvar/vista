@@ -164,3 +164,12 @@ test('high-risk, native and unknown differences keep conservative coverage', () 
   assert.equal(validationScope(['internal/agent/run.go'], files).deep, false)
   assert.ok(validationScope(['internal/agent/run.go'], files).browser.files.includes('execution-flow.spec.ts'))
 })
+
+test('compact pagination and historical labels select the affected consumers', () => {
+  const specs = ['controls.spec.ts', 'management-pagination.spec.ts', 'session-manager.spec.ts', 'model-names.spec.ts']
+  assert.deepEqual(browserScope(['web/src/ui/Pagination.vue'], specs), { full: false, files: specs.slice(0, 3) })
+  assert.deepEqual(browserScope(['web/src/ListPagination.vue'], specs), { full: false, files: specs.slice(1, 3) })
+  for (const path of ['internal/server/events.go', 'internal/server/run_overview.go', 'web/src/composables/usePresentation.ts']) {
+    assert.ok(browserScope([path], specs).files.includes('model-names.spec.ts'))
+  }
+})

@@ -61,6 +61,10 @@ const groups: Record<string, string[]> = {
   reducedMotion: ['reduced-motion'],
 }
 const consumers: [RegExp, string[]][] = [
+  [/^web\/src\/ui\/Pagination\.vue$/, ['controls', 'sessions']],
+  [/^web\/src\/ListPagination\.vue$/, ['sessions']],
+  [/^web\/src\/composables\/usePresentation\.ts$|^internal\/server\/(?:events|snapshot_cache|run_overview|run_events)\.go$/, ['models']],
+  [/^internal\/server\/(?:run_overview|run_events)\.go$/, ['conversation']],
   [/^web\/src\/(?:composables\/useInteractionPreferences\.ts|pages\/SettingsPage\.vue)|^internal\/store\/model_selection(?:_reset)?\.go$/, ['models', 'conversation']],
   [/^web\/src\/(?:AppProvider\.vue|ui\/(?:ResultToaster\.vue|resultToast\.ts))$/, ['controls', 'personalization', 'models', 'skills', 'mcp', 'search', 'sessions', 'schedules', 'replyUsage']],
   [/^web\/src\/ui\/CopyAction\.vue$/, ['controls', 'conversation', 'models', 'mcp']],
