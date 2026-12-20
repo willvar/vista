@@ -142,7 +142,11 @@ try {
   for (const model of saved.models.models) {
     for (const name of Object.keys(model)) assert.ok(!['apikey', 'accesstoken', 'authtoken', 'appcode', 'headers'].includes(name.toLowerCase()), 'public model contains an inline credential field')
   }
-  const savedModel = saved.models.models.find(model => model.key === configured.key)
+  // A discovered model has a runtime key; the saved row is its connection anchor.
+  assert.ok(configured.connectionId)
+  const savedModel = saved.models.models.find(model => model.connectionId === configured.connectionId)
+  assert.ok(savedModel?.key, 'missing saved provider connection')
+  assert.ok(settings.models.some(model => model.connectionKey === savedModel.key && model.connectionId === configured.connectionId))
   assert.equal(typeof savedModel.credentialRef, 'string')
   const keys = JSON.parse(readFileSync(join(config, 'key.json'), 'utf8'))
   assert.equal(keys.version, 1)
@@ -150,9 +154,11 @@ try {
   assert.equal(bundle.section, 'models')
   assert.equal(bundle.owner, `connection:${savedModel.connectionId}`)
   assert.equal(bundle.values.apiKey, providerKey)
-  assert.deepEqual(Object.keys(savedModel).sort(), ['authentication', 'baseUrl', 'connectionId', 'credentialRef', 'id', 'key', 'name', 'provider', 'providerId'], 'derived catalog fields were written into user settings')
+  assert.deepEqual(Object.keys(savedModel).sort(), ['authentication', 'baseUrl', 'connectionId', 'credentialRef', 'key', 'name', 'provider', 'providerId'], 'derived catalog fields were written into user settings')
   const instructionVersion = await api('/agent-settings')
-  await api('/agent-settings', { method: 'PUT', body: JSON.stringify({ instructions, expectedSha256: instructionVersion.instructionsSha256 }) })
+  assert.equal(instructionVersion.delegationEnabled, true)
+  const prefs = await api('/agent-settings', { method: 'PUT', body: JSON.stringify({ instructions, expectedSha256: instructionVersion.instructionsSha256, delegationEnabled: true }) })
+  assert.equal(prefs.delegationEnabled, true)
   const session = await api('/sessions', { method: 'POST', body: '{}' })
   const sent = await api(`/sessions/${session.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Inspect evidence in parallel.', modelKey: configured.key }) })
   const events = []

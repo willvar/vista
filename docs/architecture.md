@@ -237,6 +237,14 @@ Reopening across an hour boundary invalidates the local chart cache even if no w
 
 Messages sent during execution join at the next decision boundary, before the next model request; there is no deferred-send mode. Cancellation/failure pauses undelivered inputs. A fresh message after execution stops starts independently; it does not automatically resume previously paused messages. Changes to the selected model apply to later runs.
 
+`GET /api/agent-settings` exposes `delegationEnabled` (boolean, initially true). Legacy configuration reads map depth 0 to false and 1–8 to true; the next agent preference write persists only the boolean instead of depth.
+A `PUT` containing `delegationEnabled` or `htmlReplies` acknowledges both values and `version`; the `agent-settings` subscription carries the same small snapshot, never instruction text or paths.
+Each root run snapshots the switch. Off removes delegation tools and blocks direct calls without changing ordinary tool parallelism.
+
+With delegation on, `delegate` permits a child to subdivide its own work only when granted `allowDelegation: true`. Explicit false makes the child a leaf.
+Omitting the grant allows a `required` child to call `request_delegation` once. The waiting parent wakes and sees its own pending plans at the next decision boundary. It can call `resolve_delegation` for each; unanswered requests in that batch are declined. Decisions are synchronous tool results, not user questions or replayable grants. Other join policies cannot rely on a live parent and must receive any grant at creation.
+[Admission](../internal/agent/delegation_policy.go) rejects forwarding a delegated ancestor's unchanged task, ignores whitespace differences, and limits active children across a Session to 12 (including detached work). Each run shares 32 child starts, a depth ceiling of 8 below the root and a 2,000,000-token admission threshold across branches. Completed conversation and compaction turns use input plus output, estimated when unavailable. These guards refuse new work without queuing or interrupting existing tasks; they are not billing limits.
+
 The [delegation registry](../internal/agent/delegation.go) associates stable task IDs with the parent and original run:
 
 | Policy | Finalization behavior |
@@ -264,7 +272,7 @@ Capacity release reconsiders pending continuations; failure, interruption, rollb
 A stopped execution is never automatically replayed by restoring the inbox.
 Runtime evidence (`RuntimeData`) has bounded previews and saved output references and remains eligible for compaction.
 A run can retain multiple formal replies at interjection and completion boundaries.
-The shared `runScope.modelTurns` allocates turn numbers; it is not a model-call budget. Delegation depth is checked, but there is no unified run-wide deadline or total-call budget.
+The shared `runScope.modelTurns` allocates turn numbers; it is not a model-call budget. There is no unified run-wide deadline or total model-call budget.
 
 Checklists are replacement events scoped to a run, not conversation-global state. New runs start without inheriting the old checklist. They are model-only context: canonical events and tool pairs remain durable, public events retain sequence coverage through empty `internal` placeholders, and message/overview projections omit plans. Tool-specific validation reports argument errors as tool results. A valid `question` call is main-agent-only and must be alone in its model turn; it persists until answered or superseded. Provider-hosted tools are saved as already executed and are never dispatched as local tools.
 `update_checklist` can set `finish: true` when it is the response's sole tool call and the normal response text contains the complete final answer.

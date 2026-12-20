@@ -54,7 +54,7 @@ func TestAgentSettingsAPI(t *testing.T) {
 	}
 }
 
-func TestAgentSettingsDelegationDepthAPI(t *testing.T) {
+func TestAgentSettingsDelegationAPI(t *testing.T) {
 	app := &App{configDir: t.TempDir()}
 	if err := os.Chmod(app.configDir, 0700); err != nil {
 		t.Fatal(err)
@@ -64,48 +64,42 @@ func TestAgentSettingsDelegationDepthAPI(t *testing.T) {
 		app.agentSettings(recorder, httptest.NewRequest(method, "/api/agent-settings", strings.NewReader(instructionVersionBody(t, app.configDir, body))))
 		return recorder
 	}
-	check := func(instructions string, depth int) {
+	check := func(instructions string, enabled bool) {
 		t.Helper()
 		result := request(http.MethodGet, "")
 		var body struct {
-			Instructions       string `json:"instructions"`
-			DelegationDepth    int    `json:"delegationDepth"`
-			MaxDelegationDepth int    `json:"maxDelegationDepth"`
+			Instructions      string `json:"instructions"`
+			DelegationEnabled *bool  `json:"delegationEnabled"`
 		}
-		if err := json.Unmarshal(result.Body.Bytes(), &body); err != nil || result.Code != http.StatusOK || body.Instructions != instructions || body.DelegationDepth != depth || body.MaxDelegationDepth != agentconfig.MaxDelegationDepth {
-			t.Fatalf("settings: %d %+v error=%v", result.Code, body, err)
+		if err := json.Unmarshal(result.Body.Bytes(), &body); err != nil || result.Code != http.StatusOK || body.Instructions != instructions || body.DelegationEnabled == nil || *body.DelegationEnabled != enabled || strings.Contains(result.Body.String(), "delegationDepth") || strings.Contains(result.Body.String(), "maxDelegationDepth") {
+			t.Fatalf("settings: %d %s error=%v", result.Code, result.Body, err)
 		}
 	}
-	check("", agentconfig.DefaultDelegationDepth)
+	check("", true)
 	for _, update := range []struct {
 		body         string
 		instructions string
-		depth        int
+		enabled      bool
 	}{
-		{`{"instructions":"original","delegationDepth":2}`, "original", 2},
-		{`{"instructions":"changed"}`, "changed", 2},
-		{`{"delegationDepth":8}`, "changed", 8},
-		{`{"instructions":""}`, "", 8},
-		{`{"instructions":"retained","delegationDepth":1}`, "retained", 1},
-		{`{"delegationDepth":0}`, "retained", 0},
+		{`{"instructions":"original","delegationEnabled":false}`, "original", false},
+		{`{"instructions":"changed"}`, "changed", false},
+		{`{"delegationEnabled":true}`, "changed", true},
+		{`{"instructions":""}`, "", true},
+		{`{"instructions":"retained","delegationEnabled":true}`, "retained", true},
+		{`{"delegationEnabled":false}`, "retained", false},
 	} {
-		want := http.StatusNoContent
-		if strings.Contains(update.body, `"instructions"`) {
-			want = http.StatusOK
-		}
-		if result := request(http.MethodPut, update.body); result.Code != want {
+		if result := request(http.MethodPut, update.body); result.Code != http.StatusOK {
 			t.Fatalf("update %s: %d %s", update.body, result.Code, result.Body.String())
 		}
-		check(update.instructions, update.depth)
+		check(update.instructions, update.enabled)
 	}
-	for _, depth := range []string{`-1`, `9`, `2.5`, `"2"`, `null`, `true`, `{}`, `[]`, `1e20`} {
-		body := `{"instructions":"should not change","delegationDepth":` + depth + `}`
+	for _, field := range []string{`"delegationDepth":1`, `"maxDelegationDepth":3`, `"delegationEnabled":1`, `"delegationEnabled":null`, `"delegationEnabled":"true"`, `"delegationEnabled":{}`, `"delegationEnabled":[]`} {
+		body := `{"instructions":"should not change",` + field + `}`
 		if result := request(http.MethodPut, body); result.Code != http.StatusBadRequest {
-			t.Fatalf("invalid depth %s accepted: %d %s", depth, result.Code, result.Body.String())
+			t.Fatalf("invalid field %s accepted: %d %s", field, result.Code, result.Body.String())
 		}
-		check("retained", 0)
+		check("retained", false)
 	}
-	check("retained", 0)
 }
 
 func TestAgentSettingsPreserveLongExternalAndEditedInstructions(t *testing.T) {
@@ -121,7 +115,7 @@ func TestAgentSettingsPreserveLongExternalAndEditedInstructions(t *testing.T) {
 	for _, edit := range []bool{false, true} {
 		if edit {
 			instructions += strings.Repeat("Additional instructions.\n", 2000)
-			body, err := json.Marshal(map[string]any{"instructions": instructions, "delegationDepth": 0})
+			body, err := json.Marshal(map[string]any{"instructions": instructions, "delegationEnabled": false})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -215,7 +209,7 @@ func TestInstructionSettingsRejectStaleOrUnversionedEdits(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(app.configDir, "AGENTS.md"), []byte("Changed by another writer."), 0600); err != nil {
 		t.Fatal(err)
 	}
-	body, _ := json.Marshal(map[string]any{"instructions": "Stale draft", "expectedSha256": first.InstructionsSHA256, "delegationDepth": 3})
+	body, _ := json.Marshal(map[string]any{"instructions": "Stale draft", "expectedSha256": first.InstructionsSHA256, "delegationEnabled": false})
 	if w := request(string(body)); w.Code != http.StatusConflict {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -223,7 +217,7 @@ func TestInstructionSettingsRejectStaleOrUnversionedEdits(t *testing.T) {
 		t.Fatal("stale draft overwrote current rules")
 	}
 	settings, err := agentconfig.ReadSettings(app.configDir)
-	if err != nil || settings.DelegationDepth != agentconfig.DefaultDelegationDepth {
+	if err != nil || !settings.DelegationEnabled {
 		t.Fatal("conflicting instruction save changed other settings", err)
 	}
 }

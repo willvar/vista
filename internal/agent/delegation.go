@@ -21,6 +21,7 @@ type delegatedTask struct {
 	result    delegationResult
 	completed uint64
 	collected bool
+	delegationPlan
 }
 
 type delegationResult struct {
@@ -42,6 +43,7 @@ type delegationTasks struct {
 	tasks    map[string]*delegatedTask
 	changed  chan struct{}
 	sequence uint64
+	active   int // Includes detached children from earlier runs in this Session.
 }
 
 type delegationRegistry struct {
@@ -49,6 +51,9 @@ type delegationRegistry struct {
 	runID      string
 	sessionCtx context.Context
 	wg         sync.WaitGroup
+	started    int
+	tokens     int64
+	requests   map[string]*delegationRequest
 }
 
 func newDelegationRegistry() *delegationRegistry {
@@ -64,10 +69,10 @@ func (r *delegationRegistry) start(ctx context.Context, parentID, callID string,
 }
 
 func (r *delegationRegistry) startWithJoin(ctx context.Context, parentID, callID, join string, work func(context.Context, string) (string, *workerproto.OutputRef, error)) (delegationResult, error) {
-	return r.startPrepared(ctx, parentID, callID, join, nil, work)
+	return r.startPrepared(ctx, parentID, callID, join, delegationPlan{}, nil, work)
 }
 
-func (r *delegationRegistry) startPrepared(ctx context.Context, parentID, callID, join string, prepare func(string) error, work func(context.Context, string) (string, *workerproto.OutputRef, error)) (delegationResult, error) {
+func (r *delegationRegistry) startPrepared(ctx context.Context, parentID, callID, join string, plan delegationPlan, prepare func(string) error, work func(context.Context, string) (string, *workerproto.OutputRef, error)) (delegationResult, error) {
 	if err := ctx.Err(); err != nil {
 		return delegationResult{}, err
 	}
@@ -79,6 +84,12 @@ func (r *delegationRegistry) startPrepared(ctx context.Context, parentID, callID
 	}
 	r.mu.Lock()
 	if err := ctx.Err(); err != nil {
+		r.mu.Unlock()
+		return delegationResult{}, err
+	}
+	// Check and reserve atomically. Never wait for capacity while a parent
+	// may itself be waiting for the result of this call.
+	if err := r.admitLocked(parentID, plan); err != nil {
 		r.mu.Unlock()
 		return delegationResult{}, err
 	}
@@ -95,7 +106,12 @@ func (r *delegationRegistry) startPrepared(ctx context.Context, parentID, callID
 		parentCtx = r.sessionCtx
 	}
 	childCtx, cancel := context.WithCancel(parentCtx)
-	task := &delegatedTask{id: id, runID: r.runID, parentID: parentID, join: join, ctx: childCtx, cancel: cancel, done: make(chan struct{}), result: delegationResult{TaskID: id, Status: "running", Join: join}}
+	task := &delegatedTask{
+		delegationPlan: plan, id: id, runID: r.runID, parentID: parentID, join: join,
+		ctx: childCtx, cancel: cancel, done: make(chan struct{}), result: delegationResult{TaskID: id, Status: "running", Join: join},
+	}
+	r.active++
+	r.started++
 	r.tasks[id] = task
 	r.wg.Add(1)
 	r.mu.Unlock()
@@ -110,6 +126,7 @@ func (r *delegationRegistry) startPrepared(ctx context.Context, parentID, callID
 			}
 		}
 		r.mu.Lock()
+		r.active--
 		r.sequence++
 		task.result, task.completed = result, r.sequence
 		close(task.done)
@@ -119,6 +136,11 @@ func (r *delegationRegistry) startPrepared(ctx context.Context, parentID, callID
 	}
 	if prepare != nil {
 		if err := prepare(id); err != nil {
+			// Registration failed: no completion event will be sent to this parent.
+			r.mu.Lock()
+			task.collected = true
+			r.started--
+			r.mu.Unlock()
 			finish("", nil, err)
 			return delegationResult{}, err
 		}

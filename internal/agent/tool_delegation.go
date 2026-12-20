@@ -10,18 +10,26 @@ import (
 	"vista/internal/workerproto"
 )
 
-var delegateSchema = map[string]any{"type": "function", "function": map[string]any{"name": "delegate", "description": "Start a subagent for bounded independent work only when substantial parallel work is likely to reduce completion time or the user explicitly requests independent review. Handle short tasks and quick checks directly. Immediately returns its taskId. It inherits this model, MCP servers, and tools. The default join policy is required, so completion events are delivered before the parent finalizes. Reports arrive automatically; do not poll. Use best_effort when unfinished work can stop with this parent. Use detached for session-owned background work: it survives parent completion/cancellation and stops on explicit task cancellation, session close, or its own completion/failure.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"task": map[string]any{"type": "string", "description": fmt.Sprintf("Nonempty task instructions, at most %d UTF-8 bytes. Include the goal, scope and acceptance criteria; put longer supporting material in a file and ask the child to read it.", workerproto.MaxPromptBytes)}, "join": map[string]any{"type": "string", "enum": []string{"required", "best_effort", "detached"}}}, "required": []string{"task"}}}}
+var delegateSchema = map[string]any{"type": "function", "function": map[string]any{
+	"name": "delegate", "description": "Start bounded independent work. Returns a taskId immediately; reports arrive automatically. Inherits model, MCP servers and applicable tools. required (default) waits for the report before parent finalization. best_effort stops with the parent. detached survives parent completion/cancellation until explicit cancellation, Session close or its own completion/failure.",
+	"parameters": map[string]any{"type": "object", "properties": map[string]any{
+		"task":            map[string]any{"type": "string", "description": fmt.Sprintf("Nonempty task instructions, at most %d UTF-8 bytes. Include the goal, scope and acceptance criteria; put longer supporting material in a file and ask the child to read it.", workerproto.MaxPromptBytes)},
+		"join":            map[string]any{"type": "string", "enum": []string{"required", "best_effort", "detached"}},
+		"allowDelegation": map[string]any{"type": "boolean", "description": "Grant only this child the ability to split independent work it will verify or integrate. Omit normally: required children can ask you once if warranted. Set false to forbid even requests."},
+	}, "required": []string{"task"}},
+}}
 
 func (r *toolRuntime) delegate(ctx context.Context, call provider.ToolCall) (string, error) {
-	if r.depth >= r.scope.delegationLimit() {
-		return "", fmt.Errorf("subagent delegation depth limit reached (%d)", r.scope.delegationLimit())
+	if r.scope.access(r.parent.TaskID, r.depth) != delegationAllowed {
+		return "", errors.New("delegation is not allowed for this task; complete it directly")
 	}
-	if r.scope == nil || r.scope.delegations == nil {
+	if r.scope.delegations == nil {
 		return "", errors.New("delegated tasks are unavailable")
 	}
 	var input struct {
-		Task string `json:"task"`
-		Join string `json:"join"`
+		Task            string `json:"task"`
+		Join            string `json:"join"`
+		AllowDelegation *bool  `json:"allowDelegation"`
 	}
 	if err := decodeArguments(call.Function.Arguments, &input); err != nil {
 		return "", err
@@ -55,7 +63,8 @@ func (r *toolRuntime) delegate(ctx context.Context, call provider.ToolCall) (str
 		}
 		return nil
 	}
-	result, err := r.scope.delegations.startPrepared(ctx, r.parent.TaskID, call.ID, input.Join, prepare, func(childCtx context.Context, taskID string) (string, *workerproto.OutputRef, error) {
+	plan := planDelegation(input.Task, input.Join, input.AllowDelegation, r.depth+1)
+	result, err := r.scope.delegations.startPrepared(ctx, r.parent.TaskID, call.ID, input.Join, plan, prepare, func(childCtx context.Context, taskID string) (string, *workerproto.OutputRef, error) {
 		child.ParentTaskID, child.TaskID = r.parent.TaskID, taskID
 		var childReport *workerproto.OutputRef
 		childEmit := func(result workerproto.Result) error {
@@ -91,7 +100,7 @@ func (r *toolRuntime) delegate(ctx context.Context, call provider.ToolCall) (str
 var cancelAgentSchema = map[string]any{"type": "function", "function": map[string]any{"name": "cancel_agent", "description": "Cancel one of your delegated tasks and its descendants when no longer needed. Waits for it to stop and returns its final status, or its report if it already finished.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"taskId": map[string]any{"type": "string"}}, "required": []string{"taskId"}}}}
 
 func (r *toolRuntime) cancelAgent(ctx context.Context, call provider.ToolCall) (string, error) {
-	if r.scope == nil || r.scope.delegations == nil {
+	if r.scope.access(r.parent.TaskID, r.depth) != delegationAllowed || r.scope.delegations == nil {
 		return "", errors.New("delegated tasks are unavailable")
 	}
 	var input struct {

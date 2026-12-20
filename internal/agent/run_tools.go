@@ -33,6 +33,9 @@ type toolFuture struct {
 func executeToolBatch(ctx context.Context, command workerproto.Command, turn int32, calls []provider.ToolCall, callErrors []error, awaitFinalChecklist bool, prepared *preparedContext, mcp *mcpManager, scope *runScope, depth int, jobs *tools.BackgroundManager, runChild func(context.Context, workerproto.Command, func(workerproto.Result) error) (string, error), work *sync.WaitGroup, emit func(workerproto.Result) error) ([]provider.ChatMessage, error) {
 	confirmingSessionAction := len(calls) == 1 && isSessionAction(calls[0].Function.Name)
 	for i, call := range calls {
+		if call.Function.Name == "request_delegation" && len(calls) != 1 {
+			callErrors[i] = errors.New("request_delegation must be the only tool call in a response")
+		}
 		if isSessionAction(call.Function.Name) && !confirmingSessionAction {
 			callErrors[i] = errors.New("session action requests must be the only tool call in the response")
 		}
@@ -47,6 +50,7 @@ func executeToolBatch(ctx context.Context, command workerproto.Command, turn int
 		future := &toolFuture{ready: make(chan struct{})}
 		futures[index] = future
 		instructions := prepared.instructions // immutable acknowledged snapshot for this model turn
+		reviews := prepared.reviews
 		work.Go(func() {
 			toolEmit := func(result workerproto.Result) error {
 				if result.TaskID == "" {
@@ -59,7 +63,7 @@ func executeToolBatch(ctx context.Context, command workerproto.Command, turn int
 				}
 				return emit(result)
 			}
-			runtime := &toolRuntime{definitions: prepared.tools, mcp: mcp, scope: scope, depth: depth, parent: command, emit: toolEmit, jobs: jobs, runChild: runChild, instructions: &instructions}
+			runtime := &toolRuntime{definitions: prepared.tools, reviews: reviews, mcp: mcp, scope: scope, depth: depth, parent: command, emit: toolEmit, jobs: jobs, runChild: runChild, instructions: &instructions}
 			output, toolErr := "", callErrors[index]
 			if toolErr == nil {
 				output, toolErr = runtime.execute(ctx, call)
@@ -139,8 +143,9 @@ func executeToolBatch(ctx context.Context, command workerproto.Command, turn int
 	messages := make([]provider.ChatMessage, 0, len(calls))
 	for index, call := range calls {
 		future := futures[index]
-		if call.Function.Name == "read_resource" {
-			// Request-only bytes cannot be delivered by a detached event.
+		if call.Function.Name == "read_resource" || call.Function.Name == "request_delegation" || call.Function.Name == "resolve_delegation" {
+			// Request-only bytes and this turn's delegation decisions cannot be
+			// delivered by a late background event.
 			select {
 			case <-future.ready:
 			case <-ctx.Done():

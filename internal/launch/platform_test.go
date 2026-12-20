@@ -420,7 +420,7 @@ func TestNativeApplication(t *testing.T) {
 	var instructionVersion struct{ InstructionsSHA256 string }
 	api("GET", "/agent-settings", nil, &instructionVersion)
 	for _, text := range []string{"First preference.", "Verified preference."} {
-		api("PUT", "/agent-settings", map[string]any{"instructions": text, "expectedSha256": instructionVersion.InstructionsSHA256, "delegationDepth": 0}, &instructionVersion)
+		api("PUT", "/agent-settings", map[string]any{"instructions": text, "expectedSha256": instructionVersion.InstructionsSHA256, "delegationEnabled": false}, &instructionVersion)
 		if len(instructionVersion.InstructionsSHA256) != 64 {
 			t.Fatal("instruction write did not return its committed version")
 		}
@@ -502,7 +502,7 @@ func TestNativeApplication(t *testing.T) {
 	}
 	// Cover the complete delegate registration/ACK, child request, terminal
 	// progress and report collection path with the largest permitted prompt.
-	api("PUT", "/agent-settings", map[string]any{"delegationDepth": 1}, nil)
+	api("PUT", "/agent-settings", map[string]any{"delegationEnabled": true}, nil)
 	workerPID := func() int {
 		var status struct {
 			WorkerMetrics []struct {

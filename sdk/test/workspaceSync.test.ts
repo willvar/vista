@@ -298,35 +298,45 @@ test('scheduled task snapshots reuse the last revision and recover on a new inst
   assert.deepEqual(sent[2], [])
 })
 
-test('HTML reply settings use scoped snapshots and discard them across gaps and reconnects', async t => {
+test('delegation and HTML replies share a scoped snapshot discarded across gaps and reconnects', async t => {
   const interests: StateTopic[][] = []
   const f = fixture(async (_, topics) => { interests.push(topics) })
   t.after(() => f.sync.stop())
-  const values: (boolean | undefined)[] = []
-  const close = f.sync.subscribe(['agent-settings'], async (_, __, point) => { values.push(point.agentSettings?.htmlReplies) })
+  const values: WorkspaceSnapshots['agentSettings'][] = []
+  const close = f.sync.subscribe(['agent-settings'], async (_, __, point) => { values.push(point.agentSettings) })
   f.sync.start(); await until(() => f.sinks.length === 1)
   f.point({}, 'server-a', 0, { subscriptionId: 'first' })
   await until(() => interests.length === 1 && values.length === 1)
   assert.deepEqual(interests[0], ['agent-settings'])
-  f.point({ 'agent-settings': 1 }, 'server-a', 0, { agentSettings: { htmlReplies: true, version: 'server-a:1' } })
+  const first = { delegationEnabled: false, htmlReplies: true, version: 'server-a:1' }
+  const next = { delegationEnabled: true, htmlReplies: false, version: 'server-a:4' }
+  f.point({ 'agent-settings': 1 }, 'server-a', 0, { agentSettings: first })
   await until(() => values.length === 2)
   f.point({ 'agent-settings': 1, skills: 1 })
-  await until(() => f.sync.snapshot()?.agentSettings?.htmlReplies === true)
+  await until(() => f.connections.filter(value => value.phase === 'ready').length === 3)
+  assert.deepEqual(f.sync.snapshot()?.agentSettings, first)
   f.point({ 'agent-settings': 3 })
   await until(() => values.length === 3)
-  assert.deepEqual(values, [undefined, true, undefined])
-  f.point({ 'agent-settings': 4 }, 'server-a', 0, { agentSettings: { htmlReplies: false, version: 'server-a:4' } })
+  assert.deepEqual(values, [undefined, first, undefined])
+  f.point({ 'agent-settings': 4 }, 'server-a', 0, { agentSettings: next })
   await until(() => values.length === 4)
   f.sinks[0]!.close(); await until(() => f.sinks.length === 2)
   f.point({}, 'server-b', 1, { subscriptionId: 'second' })
   await until(() => interests.length === 2 && values.length === 5)
-  assert.deepEqual(values, [undefined, true, undefined, false, undefined])
+  const legacy = { htmlReplies: true, version: 'server-b:1' }
+  f.point({ 'agent-settings': 1 }, 'server-b', 1, { agentSettings: legacy })
+  await until(() => values.length === 6)
+  assert.deepEqual(values, [undefined, first, undefined, next, undefined, legacy])
   close(); await until(() => interests.length === 3)
   assert.deepEqual(interests[2], [])
 })
 
-test('HTML reply settings reject malformed values and mismatched revisions', async t => {
-  for (const agentSettings of [null, { version: 'server-a:1' }, { htmlReplies: 'false', version: 'server-a:1' }, { htmlReplies: false, version: 'server-a:0' }]) {
+test('agent settings reject malformed values and mismatched revisions', async t => {
+  const valid = { delegationEnabled: true, htmlReplies: false, version: 'server-a:1' }
+  for (const agentSettings of [
+    null, { version: valid.version }, { ...valid, htmlReplies: 'false' }, { ...valid, version: 'server-a:0' },
+    ...[null, 'true', 1].map(delegationEnabled => ({ ...valid, delegationEnabled })),
+  ]) {
     const f = fixture(); t.after(() => f.sync.stop())
     const values: (boolean | undefined)[] = []
     f.sync.subscribe(['agent-settings'], async (_, __, point) => { values.push(point.agentSettings?.htmlReplies) })
@@ -335,7 +345,7 @@ test('HTML reply settings reject malformed values and mismatched revisions', asy
     await until(() => f.sinks.length === 2)
     assert.ok(f.connections.some(value => value.error?.includes('Invalid agent settings snapshot')))
     assert.deepEqual(values, [])
-    f.point({ 'agent-settings': 1 }, 'server-a', 1, { agentSettings: { htmlReplies: false, version: 'server-a:1' } })
+    f.point({ 'agent-settings': 1 }, 'server-a', 1, { agentSettings: valid })
     await until(() => values.length === 1)
     assert.deepEqual(values, [false])
     f.sync.stop()

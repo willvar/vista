@@ -69,7 +69,7 @@ async function expectModalLayout(page: Page, desktopWidth?: number) {
       radius: getComputedStyle(container).borderRadius,
       horizontalOverflow: container.scrollWidth - container.clientWidth,
       verticalOverflow: container.scrollHeight - container.clientHeight,
-      overflowingContent: [...section.querySelectorAll('.settings-nav,.settings-content,.session-manager-content,.agent-instructions-footer')]
+      overflowingContent: [...section.querySelectorAll('.settings-nav,.settings-content,.session-manager-content,.personalization-heading')]
         .filter(element => element.scrollWidth > element.clientWidth + 2).map(element => element.className),
     }
   })
@@ -172,20 +172,18 @@ for (const modal of [
     await content.evaluate(element => { element.scrollTop = element.scrollHeight })
     expect(await header.boundingBox(), 'Header remains fixed while page content scrolls').toEqual(headerBefore)
     if (modal.route === '/settings/personalization') {
-      for (const editor of [
-        { section: '.agent-instructions-form', open: 'Full-screen editor', title: 'Global instructions' },
-        { section: '.delegation-depth-setting', open: 'Edit', title: 'Delegation depth' },
-      ]) {
-        const open = content.locator(editor.section).getByRole('button', { name: editor.open, exact: true })
-        await expectControlReachable(open)
-        await open.click()
-        const dialog = page.getByRole('dialog', { name: editor.title, exact: true })
-        await expect(dialog).toBeVisible()
-        await settleLayout(page)
-        await expectControlReachable(dialog.getByRole('button', { name: 'Save changes', exact: true }))
-        await page.keyboard.press('Escape')
-        await expect(dialog).toBeHidden()
-      }
+      const open = content.getByRole('button', { name: 'Full-screen editor', exact: true })
+      await expectControlReachable(open)
+      await open.click()
+      const dialog = page.getByRole('dialog', { name: 'Global instructions', exact: true })
+      await expect(dialog).toBeVisible()
+      await settleLayout(page)
+      await expectControlReachable(dialog.getByRole('button', { name: 'Save changes', exact: true }))
+      await page.keyboard.press('Escape')
+      await expect(dialog).toBeHidden()
+      const choices = content.getByRole('group', { name: 'Agent delegation', exact: true })
+      await expectControlReachable(choices.getByRole('button', { name: 'Off', exact: true }))
+      await expectControlReachable(choices.getByRole('button', { name: 'On', exact: true }))
     }
     if (modal.route === '/settings/general') {
       await expectControlReachable(content.locator('.language-setting').getByRole('combobox'))

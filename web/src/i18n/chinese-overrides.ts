@@ -4,7 +4,6 @@ import type zhCN from './locales/zh-CN.ts'
 const taiwan = {
   "mcpSettingsHint": "連線本地或遠端 MCP 服務，為智能體擴充工具。",
   "mcpTokenHint": "以 Authorization: Bearer 請求標頭傳送。選擇“無需認證”可移除已儲存的令牌。",
-  "delegationDepthIntro": "智能體可以把部分工作交給其他智能體，在子會話中協作完成。這裡限制任務最多可以向下分派幾層。",
   "searchSettingsIntro": "為智能體配置網路搜尋與網頁讀取服務。",
   "customAuthHeader": "當前認證方式新增以下請求標頭：",
   "customAuthNone": "不自動新增認證請求標頭。",

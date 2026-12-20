@@ -27,7 +27,7 @@ export const test = base.extend<{ mockOrigin: string }, { settingsResponses: Rec
   }, { scope: 'worker' }],
   settingsFrontend: [async ({ settingsResponses }, use) => {
     const unexpected: string[] = []
-    const responses = new Map(Object.entries(settingsResponses).map(([path, value]) => [path, JSON.stringify(path.startsWith('/sessions?') ? { ...(value as object), version: 'settings-layout:0' } : value)]))
+    const responses = new Map(Object.entries(settingsResponses).map(([path, value]) => [path, JSON.stringify(path.startsWith('/sessions?') || path === '/agent-settings' ? { ...(value as object), version: 'settings-layout:0' } : value)]))
     const clients = new Set<ServerResponse>()
     const frame = `event: state\ndata: ${JSON.stringify({ epoch: 'settings-layout', revisions: Object.fromEntries(stateTopics.map(topic => [topic, 0])) })}\n\n`
     // Serve immutable responses over loopback rather than serializing large

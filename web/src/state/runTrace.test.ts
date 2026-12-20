@@ -558,6 +558,8 @@ test('nested tool names and main tools use the same friendly operation labels', 
   assert.equal(toolOperationLabelKey('subagent/subagent/start_background'), 'traceOpBackground')
   assert.equal(toolOperationLabelKey('read_project_instruction'), 'traceOpReadInstructions')
   assert.equal(toolOperationLabelKey('subagent/await_agent'), 'traceOpAwaitAgent')
+  assert.equal(toolOperationLabelKey('subagent/request_delegation'), 'traceOpRequestDelegation')
+  assert.equal(toolOperationLabelKey('resolve_delegation'), 'traceOpResolveDelegation')
   assert.equal(toolOperationLabelKey('cancel_agent'), 'traceOpCancelAgent')
   assert.equal(toolOperationLabelKey('read_tool_output'), 'traceOpReadToolOutput')
   assert.equal(toolOperationLabelKey('unknown-private-tool-id'), 'traceOpTool')

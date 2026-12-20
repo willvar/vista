@@ -27,7 +27,7 @@ func TestAutomaticTitlesDefaultAndPersistence(t *testing.T) {
 		}
 	}
 	for _, enabled := range []bool{false, true} {
-		settings := Settings{DelegationDepth: 3, AutomaticTitles: enabled}
+		settings := Settings{DelegationEnabled: true, AutomaticTitles: enabled}
 		if err := WriteSettings(dir, settings); err != nil {
 			t.Fatal(err)
 		}

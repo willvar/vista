@@ -29,13 +29,13 @@ func TestAutomaticTitlesPartialSettings(t *testing.T) {
 		return w
 	}
 	for _, tc := range []struct {
-		body    string
-		enabled bool
-		depth   int
+		body       string
+		enabled    bool
+		delegation bool
 	}{
-		{`{"automaticTitles":false}`, false, 1},
-		{`{"instructions":"Keep preferences separate.","delegationDepth":3}`, false, 3},
-		{`{"automaticTitles":true}`, true, 3},
+		{`{"automaticTitles":false}`, false, true},
+		{`{"instructions":"Keep preferences separate.","delegationEnabled":false}`, false, false},
+		{`{"automaticTitles":true}`, true, false},
 	} {
 		want := http.StatusNoContent
 		if strings.Contains(tc.body, `"instructions"`) {
@@ -47,10 +47,10 @@ func TestAutomaticTitlesPartialSettings(t *testing.T) {
 		w := httptest.NewRecorder()
 		app.agentSettings(w, httptest.NewRequest(http.MethodGet, "/api/agent-settings", nil))
 		var got struct {
-			AutomaticTitles bool `json:"automaticTitles"`
-			DelegationDepth int  `json:"delegationDepth"`
+			AutomaticTitles   bool `json:"automaticTitles"`
+			DelegationEnabled bool `json:"delegationEnabled"`
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.AutomaticTitles != tc.enabled || got.DelegationDepth != tc.depth {
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.AutomaticTitles != tc.enabled || got.DelegationEnabled != tc.delegation {
 			t.Fatalf("partial edit lost another setting: %+v %v", got, err)
 		}
 	}
@@ -77,7 +77,7 @@ func TestDisabledTitlesKeepDefaultWithoutModelRequests(t *testing.T) {
 	}
 	setEnabled := func(enabled bool) {
 		t.Helper()
-		if err := agentconfig.WriteSettings(app.configDir, agentconfig.Settings{DelegationDepth: 1, AutomaticTitles: enabled}); err != nil {
+		if err := agentconfig.WriteSettings(app.configDir, agentconfig.Settings{DelegationEnabled: true, AutomaticTitles: enabled}); err != nil {
 			t.Fatal(err)
 		}
 	}

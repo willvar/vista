@@ -121,7 +121,7 @@ func TestRunScopePreservesHTMLReplyPreference(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := appdirs.WithConfigDir(context.Background(), dir)
-	settings := agentconfig.Settings{DelegationDepth: agentconfig.DefaultDelegationDepth, AutomaticTitles: true, HTMLReplies: true}
+	settings := agentconfig.Settings{DelegationEnabled: true, AutomaticTitles: true, HTMLReplies: true}
 	if err := agentconfig.WriteSettings(dir, settings); err != nil {
 		t.Fatal(err)
 	}

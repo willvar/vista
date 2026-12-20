@@ -1,5 +1,10 @@
 import type { Page } from '@playwright/test'
-import { stateTopics, type StateTopic, type WorkspaceSnapshots } from '@vista/client'
+import { stateTopics, type AgentSettings, type StateTopic, type WorkspaceSnapshots } from '@vista/client'
+
+export const initialAgentSettings: AgentSettings = {
+  instructions: '', instructionsPath: '/home/test/.config/vista/AGENTS.md', instructionsSha256: 'missing',
+  automaticTitles: true, delegationEnabled: true, htmlReplies: false, version: 'mock-state:0',
+}
 
 // Mock-only UI suites still need a persistent connection. Explicit revision
 // notifications replace fixtures that used to change state on the next poll.

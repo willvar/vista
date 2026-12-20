@@ -194,17 +194,6 @@ test('workspace and secondary dialogs share header controls and keep actions out
   await expect(profile).toHaveCount(0)
   await expect(network).toBeVisible()
 
-  await page.goto(vista.origin + '/settings/personalization')
-  await page.locator('.delegation-depth-setting').getByRole('button', { name: 'Edit', exact: true }).click()
-  const delegation = page.getByRole('dialog', { name: 'Delegation depth', exact: true })
-  const closeDelegation = delegation.getByRole('button', { name: 'Close', exact: true })
-  expect(await controlAppearance(closeDelegation)).toEqual(expectedAppearance)
-  await expect(closeDelegation.locator('svg')).toHaveClass(/tabler-icon-x/)
-  await expectPageFrame(delegation, false)
-  await page.screenshot({ path: info.outputPath('shared-delegation-header.png'), animations: 'disabled' })
-  await closeDelegation.click()
-  await expect(delegation).toBeHidden()
-
   await page.goto(vista.origin + '/sessions')
   const sessions = page.getByRole('dialog', { name: 'Manage sessions', exact: true })
   expect(await controlAppearance(sessions.locator(mobile ? '.ui-modal-back' : '.ui-modal-close'))).toEqual(expectedAppearance)

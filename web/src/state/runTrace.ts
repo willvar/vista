@@ -76,6 +76,7 @@ const toolOperationLabels: Record<string, string> = {
   read_file: 'traceOpRead', read: 'traceOpRead', write_file: 'traceOpWrite', edit_instructions: 'traceOpEditInstructions', write: 'traceOpWrite',
   apply_patch: 'traceOpPatch', find_files: 'traceOpFindFiles',
   list_files: 'traceOpList', search_files: 'traceOpSearch', search: 'traceOpSearch', grep: 'traceOpSearch',
+  request_delegation: 'traceOpRequestDelegation', resolve_delegation: 'traceOpResolveDelegation',
   delegate: 'traceOpDelegate', await_agent: 'traceOpAwaitAgent', cancel_agent: 'traceOpCancelAgent',
   fetch_url: 'traceOpFetch',
   webfetch: 'traceOpFetch', websearch: 'traceOpWebSearch', start_background: 'traceOpBackground', stop_background: 'traceOpStopBackground', update_background_timeout: 'traceOpUpdateBackgroundTimeout',

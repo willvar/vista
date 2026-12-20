@@ -439,29 +439,21 @@ a {
   grid-column: 1/-1;
 }
 .model-form>small { font-size: var(--font-size-small); }
-.agent-instructions-form,.delegation-depth-form {
+.agent-instructions-form {
   display: flex;
   flex-direction: column;
   gap: .75rem;
   margin-top: 1.2rem;
 }
-.agent-instructions-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-.agent-instructions-footer>.ui-btn { margin-left: auto; }
-.agent-instructions-heading {
+.personalization-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: .75rem;
 }
-.agent-instructions-heading label,.agent-instructions-heading h3 { margin: 0; }
-.agent-instructions-heading h3 { font-size: 16px; }
-.agent-instructions-heading .ui-btn { flex: none; }
+.personalization-heading label,.personalization-heading h3 { margin: 0; }
+.personalization-heading h3 { font-size: 16px; }
+.personalization-heading .ui-btn { flex: none; }
 .instructions-editor-wrap { overflow: hidden; }
 .instructions-editor-modal.ui-modal {
   top: 0;
@@ -1453,7 +1445,7 @@ button.settings-directory-row:focus-visible { outline: var(--focus-outline, 2px 
   color: var(--muted);
   font-size: var(--font-size-body);
 }
-.personalization-figure,.delegation-depth-figure {
+.personalization-figure {
   margin: 0;
   padding: 16px;
   border: 1px solid var(--border-subtle);
@@ -1503,21 +1495,6 @@ button.settings-directory-row:focus-visible { outline: var(--focus-outline, 2px 
 .instructions-directory-file code { font: inherit; font-family: var(--font-mono, monospace); }
 .instructions-directory-file small { display: block; margin-top: 4px; color: var(--muted); font-size: inherit; }
 .instructions-local-example .instructions-local-scope { margin: 12px 0 0; color: var(--muted); font-size: var(--font-size-small); line-height: 1.7; }
-.delegation-depth-examples { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
-.delegation-depth-example { display: flex; flex-direction: column; align-items: center; gap: 10px; min-width: 0; text-align: center; }
-.delegation-depth-example>strong { font-size: 20px; font-weight: 600; }
-.delegation-depth-example>span { color: var(--text-secondary); font-size: var(--font-size-small); line-height: 1.6; }
-.delegation-tree { position: relative; width: 100%; max-width: 120px; height: 104px; }
-.delegation-tree>svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.delegation-tree>svg path { fill: none; stroke: var(--border-strong); stroke-width: 1; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.delegation-tree-agent { position: absolute; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; transform: translate(-50%,-50%); border: 1px solid var(--border-strong); border-radius: 5px; color: var(--accent); background: var(--surface); font-size: 14px; }
-.delegation-tree-main { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
-.delegation-depth-tradeoffs { display: flex; flex-direction: column; gap: 10px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
-.delegation-depth-tradeoffs>div { display: flex; align-items: baseline; gap: 8px; }
-.delegation-depth-tradeoffs .tabler-icon { flex: none; color: var(--accent); }
-.delegation-depth-tradeoffs .delegation-depth-cost .tabler-icon { color: var(--warning); }
-.general-setting .delegation-depth-tradeoffs p { margin: 0; color: var(--text-secondary); }
-.delegation-depth-figure figcaption { margin-top: 14px; color: var(--muted); font-size: var(--font-size-small); line-height: 1.7; }
 .general-setting {
   display: flex;
   flex-direction: column;
@@ -1958,12 +1935,11 @@ button.settings-directory-row:focus-visible { outline: var(--focus-outline, 2px 
   font-size: inherit;
 }
 .settings-content .general-setting+.general-setting,
-.personalization-settings-content>.delegation-depth-setting,
+.personalization-settings-content>.delegation-setting,
 .appearance-settings-content>.automatic-title-setting {
   padding-top: 24px;
   border-top: 1px solid var(--border-subtle);
 }
-.personalization-settings-content>.delegation-depth-setting,
 .personalization-settings-content>.agent-instructions-form {
   margin-top: 0;
 }

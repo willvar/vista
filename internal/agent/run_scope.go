@@ -18,19 +18,9 @@ type runScope struct {
 	mcp        *mcphost.Execution
 	modelTurns atomic.Int32
 	// Read once at the root run's start and shared unchanged by all descendants.
-	delegationDepth int
-	htmlReplies     bool
-	// A separate flag preserves the difference between an explicit zero and an
-	// uninitialized runScope used by tests or internal callers.
-	delegationDepthSet bool
+	delegationDisabled bool
+	htmlReplies        bool
 	delegations        *delegationRegistry
-}
-
-func (s *runScope) delegationLimit() int {
-	if s == nil || !s.delegationDepthSet {
-		return agentconfig.DefaultDelegationDepth
-	}
-	return s.delegationDepth
 }
 
 func newRunScope(ctx context.Context, delegations *delegationRegistry) (*runScope, error) {
@@ -45,5 +35,5 @@ func newRunScope(ctx context.Context, delegations *delegationRegistry) (*runScop
 	if delegations == nil {
 		delegations = newDelegationRegistry()
 	}
-	return &runScope{events: newRuntimeMailbox(), delegationDepth: settings.DelegationDepth, delegationDepthSet: true, htmlReplies: settings.HTMLReplies, delegations: delegations}, nil
+	return &runScope{events: newRuntimeMailbox(), delegationDisabled: !settings.DelegationEnabled, htmlReplies: settings.HTMLReplies, delegations: delegations}, nil
 }

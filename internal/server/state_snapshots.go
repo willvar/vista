@@ -77,7 +77,8 @@ func (a *App) addStateSnapshots(ctx context.Context, host string, point *stateCh
 		version := point.Epoch + ":" + strconv.FormatUint(point.Revisions[agentSettingsTopic], 10)
 		// A concurrent commit belongs to a later checkpoint, not this revision.
 		if settings, current, err := a.readVersionedAgentSettings(); err == nil && current == version {
-			point.AgentSettings = &agentSettingsState{settings.HTMLReplies, version}
+			preferences := agentPreferences(settings, version)
+			point.AgentSettings = &preferences
 		}
 	}
 	if changed("network") {

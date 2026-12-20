@@ -1,5 +1,5 @@
 import { settleLayout } from './layout-ready'
-import { installMockStateStream } from './state-stream-fixture'
+import { initialAgentSettings, installMockStateStream } from './state-stream-fixture'
 import { closeSettings, openAboutAdvanced, saveAboutAdvanced, openSettingsSection } from './settings-navigation'
 import { test as base, expect, type Locator, type Page } from '@playwright/test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -382,7 +382,7 @@ async function mockExecution(page: Page, origin: string, source = replayEvents()
     if (path === `/sessions/${session.id}/branches`) return reply([{ id: session.id, rootId: session.id, createdAt: session.createdAt, open: session.open }])
     if (path === `/drafts/${session.id}`) return reply({ revision: 0, text: '', images: [] })
     if (path === '/preferences') return reply({ userId: 'replay-user', manualModelKey: 'replay-model', reasoningByModelId: { 'gpt-6-astra': 'high' } })
-    if (path === '/agent-settings') return reply({ instructions: '', instructionsPath: '/home/test/.config/vista/AGENTS.md', instructionsSha256: 'missing', automaticTitles: true, delegationDepth: 1, maxDelegationDepth: 8 })
+    if (path === '/agent-settings') return reply(initialAgentSettings)
     if (path === '/server-config') return reply({
       version: 'replay:1', revision: 'a'.repeat(64), config: { port: 5186 }, runningPort: 5186, source: 'default',
       schema: { type: 'object', additionalProperties: false, required: ['port'], properties: { port: { type: 'integer', minimum: 1, maximum: 65535 } } },

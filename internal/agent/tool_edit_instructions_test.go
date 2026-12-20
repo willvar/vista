@@ -173,7 +173,7 @@ func TestLongTermInstructionsRefreshAcrossExecutionsWithoutMemoryTool(t *testing
 			t.Fatal(err)
 		}
 		for _, depth := range []int{0, 1} {
-			prepared, err := prepareContext(ctx, workerproto.Command{SessionID: "session", Prompt: "continue"}, nil, depth, 2, false)
+			prepared, err := prepareContext(ctx, workerproto.Command{SessionID: "session", Prompt: "continue"}, nil, depth, delegationAllowed, false)
 			if err != nil || !strings.Contains(prepared.systemBase, text) || strings.Contains(prepared.systemBase, "saved preferences at run start") {
 				t.Fatalf("current instructions missing: %v", err)
 			}

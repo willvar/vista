@@ -30,25 +30,22 @@ func delegationConfigFixture(t *testing.T) string {
 	return dir
 }
 
-func TestDelegationConfiguredDepthAndRunSnapshot(t *testing.T) {
+func TestDelegationBranchGrantsAndRunSnapshot(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		initialDepth int
-		nextDepth    int
+		name                    string
+		initialDepth, nextDepth int // Zero means disabled. Positive depths are chosen by the parent.
 	}{
-		{name: "default", initialDepth: 1, nextDepth: 1},
-		{name: "disabled", initialDepth: 0, nextDepth: 0},
-		{name: "depth3", initialDepth: 3, nextDepth: 3},
-		{name: "maximum", initialDepth: agentconfig.MaxDelegationDepth, nextDepth: agentconfig.MaxDelegationDepth},
-		{name: "increase applies next run", initialDepth: 1, nextDepth: 3},
-		{name: "disable applies next run", initialDepth: 1, nextDepth: 0},
-		{name: "enable applies next run", initialDepth: 0, nextDepth: 1},
-		{name: "decrease applies next run", initialDepth: 3, nextDepth: 1},
+		{"off", 0, 0},
+		{"direct child", 1, 1},
+		{"nested", 3, 3},
+		{"safety bound", agentconfig.MaxDelegationDepth, agentconfig.MaxDelegationDepth},
+		{"disable applies next run", 3, 0},
+		{"enable applies next run", 0, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := delegationConfigFixture(t)
-			if tc.initialDepth != agentconfig.DefaultDelegationDepth {
-				if err := agentconfig.WriteSettings(dir, agentconfig.Settings{DelegationDepth: tc.initialDepth}); err != nil {
+			if tc.initialDepth == 0 {
+				if err := agentconfig.WriteSettings(dir, agentconfig.Settings{DelegationEnabled: false}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -88,7 +85,7 @@ func TestDelegationConfiguredDepthAndRunSnapshot(t *testing.T) {
 				}
 				if request.Messages[len(request.Messages)-1].Role == "user" && !runtimeNoticeOnWire(request.Messages[len(request.Messages)-1].Role, request.Messages[len(request.Messages)-1].Content) {
 					if depth == 0 && runNumber.Load() == 1 && tc.initialDepth != tc.nextDepth {
-						if err := agentconfig.WriteSettings(dir, agentconfig.Settings{DelegationDepth: tc.nextDepth}); err != nil {
+						if err := agentconfig.WriteSettings(dir, agentconfig.Settings{DelegationEnabled: tc.nextDepth != 0}); err != nil {
 							t.Errorf("change settings during run: %v", err)
 							w.WriteHeader(http.StatusInternalServerError)
 							return
@@ -99,7 +96,7 @@ func TestDelegationConfiguredDepthAndRunSnapshot(t *testing.T) {
 					}
 					// Even at the leaf, deliberately return an unoffered delegate
 					// call to verify the execution guard, not just schema filtering.
-					arguments, _ := json.Marshal(map[string]string{"task": fmt.Sprintf("level %d", depth+1)})
+					arguments, _ := json.Marshal(map[string]any{"task": fmt.Sprintf("level %d", depth+1), "allowDelegation": depth+1 < limit || limit == agentconfig.MaxDelegationDepth})
 					continuationEvent(w, mcpToolEvent(fmt.Sprintf("child-%d", depth+1), "delegate", string(arguments)))
 					return
 				}
@@ -110,7 +107,7 @@ func TestDelegationConfiguredDepthAndRunSnapshot(t *testing.T) {
 					return
 				}
 				if depth == limit {
-					if !strings.Contains(result, fmt.Sprintf("delegation depth limit reached (%d)", limit)) {
+					if !strings.Contains(result, "delegation is not allowed") {
 						t.Errorf("unoffered delegate was not blocked: %s", result)
 					} else {
 						blocked.Add(1)
@@ -137,19 +134,18 @@ func TestDelegationConfiguredDepthAndRunSnapshot(t *testing.T) {
 	}
 }
 
-func TestRunScopeDelegationLimitDefaultsAndExplicitZero(t *testing.T) {
-	var call provider.ToolCall
-	call.Function.Name, call.Function.Arguments = "delegate", `{"task":"must not start"}`
-	for _, scope := range []*runScope{nil, {}} {
-		if _, err := (&toolRuntime{scope: scope, depth: 1}).execute(context.Background(), call); err == nil || !strings.Contains(err.Error(), "delegation depth limit reached (1)") {
-			t.Fatalf("uninitialized scope did not enforce default: %v", err)
+func TestDelegationRejectsUnofferedTools(t *testing.T) {
+	for _, runtime := range []*toolRuntime{
+		{},
+		{scope: &runScope{delegationDisabled: true, delegations: newDelegationRegistry()}},
+		{scope: &runScope{delegations: newDelegationRegistry()}, depth: 1},
+	} {
+		for _, name := range []string{"delegate", "cancel_agent", "request_delegation", "resolve_delegation"} {
+			var call provider.ToolCall
+			call.Function.Name, call.Function.Arguments = name, `{"task":"must not start"}`
+			if _, err := runtime.execute(t.Context(), call); err == nil {
+				t.Fatalf("accepted %s at depth %d", name, runtime.depth)
+			}
 		}
-	}
-	scope := &runScope{delegationDepth: 0, delegationDepthSet: true}
-	if limit := scope.delegationLimit(); limit != 0 {
-		t.Fatalf("explicit zero changed to default: %d", limit)
-	}
-	if _, err := (&toolRuntime{scope: scope, depth: 0}).execute(context.Background(), call); err == nil || !strings.Contains(err.Error(), "delegation depth limit reached (0)") {
-		t.Fatalf("explicit zero did not block delegation: %v", err)
 	}
 }

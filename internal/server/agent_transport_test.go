@@ -35,7 +35,7 @@ func TestNestedAgentProgressPassesWorkerBoundary(t *testing.T) {
 	if err := os.MkdirAll(config, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := agentconfig.WriteSettings(config, agentconfig.Settings{DelegationDepth: 3}); err != nil {
+	if err := agentconfig.WriteSettings(config, agentconfig.Settings{DelegationEnabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	consumer, _ := newResultConsumerTest(t)
@@ -62,7 +62,7 @@ func TestNestedAgentProgressPassesWorkerBoundary(t *testing.T) {
 		if last.Role == "user" && strings.HasPrefix(last.Content, "level-") {
 			level, _ := strconv.Atoi(strings.TrimPrefix(last.Content, "level-"))
 			if level < 3 {
-				name, input = "delegate", map[string]any{"task": fmt.Sprintf("level-%d", level+1)}
+				name, input = "delegate", map[string]any{"task": fmt.Sprintf("level-%d", level+1), "allowDelegation": level < 2}
 			} else {
 				name, input = "read_file", map[string]any{"path": path}
 			}

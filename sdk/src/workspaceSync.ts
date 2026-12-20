@@ -12,7 +12,8 @@ export type WorkspaceSnapshots = {
   providerLogins?: LoginUpdate[]; mcp?: MCPState; storage?: ResourceStorageStatus
   network?: NetworkConfiguration
   serverConfig?: ServerConfig
-  agentSettings?: AgentSettingsSnapshot
+  // Earlier streams pushed only the reply preference. Absent is not off.
+  agentSettings?: Omit<AgentSettingsSnapshot, 'delegationEnabled'> & { delegationEnabled?: boolean }
   schedules?: ScheduleSnapshot
   workspaces?: WorkspaceEntry[]
   diagnostics?: { after: number; through: number; records: ModelDiagnosticSummary[] }
@@ -170,6 +171,7 @@ export function createWorkspaceSync(options: Options) {
           || !Number.isSafeInteger(point.serverConfig.config.port) || point.serverConfig.config.port < 1 || point.serverConfig.config.port > 65535
           || !Number.isSafeInteger(point.serverConfig.runningPort) || !['file', 'default'].includes(point.serverConfig.source))) throw new Error('Invalid server configuration snapshot')
         if (point.agentSettings !== undefined && (!supportsAgentSettings || typeof point.agentSettings?.htmlReplies !== 'boolean'
+          || point.agentSettings.delegationEnabled !== undefined && typeof point.agentSettings.delegationEnabled !== 'boolean'
           || point.agentSettings.version !== `${point.epoch}:${point.revisions['agent-settings']}`)) throw new Error('Invalid agent settings snapshot')
         if (point.network !== undefined && (!point.network || typeof point.network.revision !== 'string' || typeof point.network.version !== 'string' || !point.network.config || !Array.isArray(point.network.config.profiles))) throw new Error('Invalid network configuration snapshot')
         if (point.workspaces !== undefined && (!Array.isArray(point.workspaces) || point.workspaces[0]?.id !== 'default'

@@ -1,13 +1,16 @@
 import { createHash } from 'node:crypto'
-import { installMockStateStream } from './state-stream-fixture'
+import type { AgentSettingsUpdate } from '@vista/client'
+import { initialAgentSettings, installMockStateStream } from './state-stream-fixture'
 import { openSettingsSection } from './settings-navigation'
 import { test, expect } from './frontend-fixture'
 import type { Locator, Page } from '@playwright/test'
 import { fillTextFixture } from './text-fixture'
 
 async function mockAgentSettings(page: Page, origin: string, section = 'general') {
-  const saved = { instructions: 'Keep responses concise.', instructionsPath: '/home/test/.config/vista/AGENTS.md', instructionsSha256: createHash('sha256').update('Keep responses concise.').digest('hex'), delegationDepth: 1, maxDelegationDepth: 8, automaticTitles: true, htmlReplies: false, version: 'mock-state:0' }
-  const puts: { instructions?: string; expectedSha256?: string; delegationDepth?: number; automaticTitles?: boolean }[] = []
+  const instructions = 'Keep responses concise.'
+  const saved = { ...initialAgentSettings, instructions, instructionsSha256: createHash('sha256').update(instructions).digest('hex') }
+  const puts: AgentSettingsUpdate[] = []
+  let revision = 0
   const forbidden: string[] = []
   const unexpected: string[] = []
   await page.addInitScript(() => {
@@ -22,19 +25,27 @@ async function mockAgentSettings(page: Page, origin: string, section = 'general'
     if (path === '/activity' && method === 'POST') return route.fulfill({ status: 204 })
     if (path === '/agent-settings' && method === 'GET') return reply(saved)
     if (path === '/agent-settings' && method === 'PUT') {
-      const body = request.postDataJSON()
+      const body: AgentSettingsUpdate = request.postDataJSON()
       puts.push(body)
       if (body.instructions !== undefined && typeof body.instructions !== 'string'
-        || body.delegationDepth !== undefined && (!Number.isInteger(body.delegationDepth) || body.delegationDepth < 0 || body.delegationDepth > saved.maxDelegationDepth)
+        || body.delegationEnabled !== undefined && typeof body.delegationEnabled !== 'boolean'
+        || body.htmlReplies !== undefined && typeof body.htmlReplies !== 'boolean'
         || body.automaticTitles !== undefined && typeof body.automaticTitles !== 'boolean') {
         return route.fulfill({ status: 400, body: 'Invalid settings' })
       }
-      if (body.instructions !== undefined) {
-        if (body.expectedSha256 !== saved.instructionsSha256) return route.fulfill({ status: 409, body: 'Instructions changed' })
-        saved.instructionsSha256 = createHash('sha256').update(body.instructions).digest('hex')
+      const { expectedSha256, ...changes } = body
+      if (changes.instructions !== undefined) {
+        if (expectedSha256 !== saved.instructionsSha256) return route.fulfill({ status: 409, body: 'Instructions changed' })
+        saved.instructionsSha256 = createHash('sha256').update(changes.instructions).digest('hex')
       }
-      Object.assign(saved, body)
-      return reply(saved)
+      Object.assign(saved, changes)
+      const instructionsSha256 = changes.instructions === undefined ? undefined : saved.instructionsSha256
+      if (changes.delegationEnabled !== undefined || changes.htmlReplies !== undefined) {
+        saved.version = `mock-state:${++revision}`
+        const { delegationEnabled, htmlReplies, version } = saved
+        return reply({ delegationEnabled, htmlReplies, version, instructionsSha256 })
+      }
+      return instructionsSha256 ? reply({ instructionsSha256 }) : route.fulfill({ status: 204 })
     }
     if (method !== 'GET') { forbidden.push(`${method} ${path}`); return route.abort() }
     if (path === '/workspaces/default') return reply({ id: 'default', name: '' })
@@ -97,7 +108,7 @@ test('automatic titles toggle persists at the bottom of General with an independ
   await expect.poll(() => fixture.puts).toEqual([{ automaticTitles: false }])
   await expect(page.locator('.ui-result-toast[data-state="open"]')).toHaveText('Turned off: Generate conversation titles')
   expect(fixture.saved.instructions).toBe('Keep responses concise.')
-  expect(fixture.saved.delegationDepth).toBe(1)
+  expect(fixture.saved.delegationEnabled).toBe(true)
   await noHorizontalOverflow(page)
   const layout = await setting.evaluate(element => {
     const label = element.querySelector('label')!.getBoundingClientRect()
@@ -117,88 +128,83 @@ test('automatic titles toggle persists at the bottom of General with an independ
   expect(fixture.unexpected).toEqual([])
 })
 
-test('Personalization saves delegation depth and instructions independently', async ({ page, mockOrigin }, testInfo) => {
+test('Personalization saves delegation and instructions independently @responsive', async ({ page, mockOrigin, hasTouch }, testInfo) => {
   const fixture = await mockAgentSettings(page, mockOrigin)
   const settings = page.locator('.settings-page:visible')
+  const choices = settings.getByRole('group', { name: 'Agent delegation', exact: true })
+  const off = choices.getByRole('button', { name: 'Off', exact: true })
+  const on = choices.getByRole('button', { name: 'On', exact: true })
   await expect(settings.locator('.settings-nav a[aria-current="page"]')).toHaveText('General')
-  await expect(settings.getByRole('spinbutton')).toHaveCount(0)
+  await expect(choices).toHaveCount(0)
   await openSettingsSection(page, 'personalization')
-  await expect(settings.getByRole('heading', { name: 'Delegation depth', exact: true })).toBeVisible()
+  await expect(choices.getByRole('button')).toHaveCount(2)
+  await expect(choices.locator('.delegation-preview')).toHaveCount(2)
+  await expect(settings.locator('.delegation-setting').getByRole('switch')).toHaveCount(0)
+  await expect(off).toHaveAccessibleDescription(/One agent.*consistent.*fewer tokens.*take longer/)
+  await expect(on).toHaveAccessibleDescription(/Multiple agents.*save time.*more tokens.*miss or misunderstand/)
+  await expect(on).toBeEnabled()
+  await expect(on).toHaveAttribute('aria-pressed', 'true')
+  await expect(off).toHaveAttribute('aria-pressed', 'false')
+  await on.click() // Selecting the active card must not write again.
   await expect(settings.getByRole('textbox', { name: 'Global instructions', exact: true })).toHaveCount(0)
-  await expect(settings.getByRole('spinbutton', { name: 'Delegation depth', exact: true })).toHaveCount(0)
+  await expect(settings.getByRole('spinbutton')).toHaveCount(0)
   await expect(settings.getByRole('complementary', { name: 'Want to add rules for a specific folder?', exact: true })).toContainText('AGENTS.md')
   await settings.getByRole('button', { name: 'Full-screen editor', exact: true }).click()
   const instructionsDialog = page.getByRole('dialog', { name: 'Global instructions', exact: true })
   const instructions = instructionsDialog.getByRole('textbox', { name: 'Global instructions', exact: true })
   await instructions.fill('Keep this instruction draft unsaved.')
   await instructions.press('Escape')
-  await settings.locator('.delegation-depth-setting').getByRole('button', { name: 'Edit', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Delegation depth', exact: true })
-  const depth = dialog.getByRole('spinbutton', { name: 'Delegation depth', exact: true })
-  const save = dialog.getByRole('button', { name: 'Save changes', exact: true })
-  await expect.poll(() => dialog.evaluate(element => element.contains(document.activeElement))).toBe(true)
-  async function fillDepth(value: string) {
-    await expect(depth).toBeEditable()
-    await depth.focus()
-    await expect(depth).toBeFocused()
-    // Ark synchronizes its native input and caret in animation frames. Settle
-    // that focus work before fill selects text and inserts it in a later task.
-    await depth.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-    await depth.fill(value)
-    await expect(depth).toHaveValue(value)
-  }
-  await expect(depth).toHaveValue('1')
-  await expect(depth).toHaveAttribute('aria-valuemin', '0')
-  await expect(depth).toHaveAttribute('aria-valuemax', '8')
-  await expect(save).toBeDisabled()
-  for (const value of [2, 3, 0, 8]) {
-    if (value === 0) {
-      await fillDepth('9')
-      await expect(save).toBeDisabled()
-      await fillDepth('')
-      await expect(save).toBeDisabled()
-    }
-    await fillDepth(String(value))
-    if (value === 8) await expect(dialog.getByRole('button', { name: 'Increase value', exact: true })).toBeDisabled()
-    await expect(save).toBeEnabled()
-    await reachable(save)
-    await save.click()
-    await expect.poll(() => fixture.saved.delegationDepth).toBe(value)
-    await expect(save).toBeDisabled()
-    expect(fixture.puts.at(-1)).toEqual({ delegationDepth: value })
-  }
+  await expect(instructionsDialog).toBeHidden()
+  const url = page.url()
+  await reachable(off)
+  if (hasTouch) await off.locator('.delegation-preview').tap()
+  else await off.press('Space')
+  await expect(off).toHaveAttribute('aria-pressed', 'true')
+  await expect(on).toHaveAttribute('aria-pressed', 'false')
+  await expect(off).toBeEnabled()
+  if (!hasTouch) await expect(off).toBeFocused()
+  expect(fixture.puts).toEqual([{ delegationEnabled: false }])
   expect(fixture.saved.instructions).toBe('Keep responses concise.')
+  await expect(page).toHaveURL(url)
   const receipt = page.locator('.ui-result-toast[data-state="open"]')
-  await expect(receipt).toHaveText('Delegation depth saved. Applies from the next run')
+  await expect(receipt).toHaveText('Turned off: Agent delegation')
   await expect(receipt).toHaveCount(1)
-  await page.screenshot({ path: testInfo.outputPath('agent-depth-saved.png'), animations: 'disabled' })
-  await page.keyboard.press('Escape')
-  await expect(dialog).toBeHidden()
+  await page.screenshot({ path: testInfo.outputPath('agent-delegation-saved.png'), animations: 'disabled' })
   await noHorizontalOverflow(page)
   await settings.getByRole('button', { name: 'Full-screen editor', exact: true }).click()
   await expect(instructions).toHaveValue('Keep this instruction draft unsaved.')
   const saveInstructions = instructionsDialog.getByRole('button', { name: 'Save changes', exact: true })
   await instructions.fill('Use project instructions before changing code.\n保留用户指定的限制。')
-  fixture.saved.delegationDepth = 4
   await saveInstructions.click()
-  await expect.poll(() => fixture.puts.length).toBe(5)
-  expect(fixture.puts[4]).toEqual({ instructions: 'Use project instructions before changing code.\n保留用户指定的限制。', expectedSha256: createHash('sha256').update('Keep responses concise.').digest('hex') })
-  expect(fixture.saved.delegationDepth).toBe(4)
+  await expect.poll(() => fixture.puts.length).toBe(2)
+  expect(fixture.puts[1]).toEqual({ instructions: 'Use project instructions before changing code.\n保留用户指定的限制。', expectedSha256: createHash('sha256').update('Keep responses concise.').digest('hex') })
+  expect(fixture.saved.delegationEnabled).toBe(false)
   await page.reload()
   await expect(instructionsDialog).toBeVisible()
   await expect(instructions).toHaveValue(fixture.saved.instructions)
+  await page.goBack()
+  await expect(instructionsDialog).toBeHidden()
+  await expect(page).toHaveURL(url)
+  await page.goForward()
+  await expect(instructions).toBeFocused()
   await expect(saveInstructions).toBeDisabled()
   await page.keyboard.press('Escape')
-  await settings.locator('.delegation-depth-setting').getByRole('button', { name: 'Edit', exact: true }).click()
-  await expect(depth).toHaveValue('4')
-  await expect(save).toBeDisabled()
+  await expect(on).toBeEnabled()
+  await expect(off).toHaveAttribute('aria-pressed', 'true')
+  await on.locator('.delegation-preview').click()
+  await expect(receipt).toHaveText('Turned on: Agent delegation')
+  await expect(on).toHaveAttribute('aria-pressed', 'true')
+  await expect(off).toHaveAttribute('aria-pressed', 'false')
+  expect(fixture.puts.slice(2)).toEqual([{ delegationEnabled: true }])
   expect(fixture.forbidden).toEqual([])
   expect(fixture.unexpected).toEqual([])
 })
 
 test('full-screen instructions keep an unsaved draft, focus the editor and save long content', async ({ page, mockOrigin }, testInfo) => {
   test.setTimeout(60_000)
-  const fixture = await mockAgentSettings(page, mockOrigin, 'personalization')
+  // Old editor bookmarks now lead to the inline setting, not a phantom layer.
+  const fixture = await mockAgentSettings(page, mockOrigin, 'personalization?layer=delegation:')
+  await expect(page).toHaveURL(`${mockOrigin}/settings/personalization`)
   const settings = page.locator('.settings-page:visible')
   const expand = settings.getByRole('button', { name: 'Full-screen editor', exact: true })
   await expect(settings.getByRole('textbox', { name: 'Global instructions', exact: true })).toHaveCount(0)
@@ -258,7 +264,7 @@ test('General and Personalization remain usable in English and Chinese', async (
     await page.evaluate(value => localStorage.setItem('vista-language', value), language)
     await page.goto(`${mockOrigin}/settings/general`)
     const settings = page.locator('.settings-page:visible')
-    const labels = language === 'en' ? { depth: 'Delegation depth', instructions: 'Global instructions', edit: 'Edit', expand: 'Full-screen editor', exit: 'Exit full screen', save: 'Save changes' } : { depth: '委派层数', instructions: '全局提示词', edit: '编辑', expand: '全屏编辑', exit: '退出全屏', save: '保存更改' }
+    const labels = language === 'en' ? { delegation: 'Agent delegation', instructions: 'Global instructions', expand: 'Full-screen editor', exit: 'Exit full screen', save: 'Save changes' } : { delegation: '智能体委派', instructions: '全局提示词', expand: '全屏编辑', exit: '退出全屏', save: '保存更改' }
     await expect(settings.getByRole('group', { name: language === 'en' ? 'Color mode' : '颜色模式', exact: true })).toBeVisible()
     await expect(settings.locator('.settings-nav')).not.toContainText(/Agent|Subagent/i)
     await expect(settings.locator('.automatic-title-setting')).toBeVisible()
@@ -266,17 +272,22 @@ test('General and Personalization remain usable in English and Chinese', async (
     await page.screenshot({ path: testInfo.outputPath(`appearance-${language}.png`), animations: 'disabled' })
     await openSettingsSection(page, 'personalization')
     await expect(settings.getByRole('heading', { name: labels.instructions, exact: true })).toBeVisible()
-    await expect(settings.getByRole('heading', { name: labels.depth, exact: true })).toBeVisible()
+    const choices = settings.getByRole('group', { name: labels.delegation, exact: true })
+    const off = choices.getByRole('button', { name: language === 'en' ? 'Off' : '关闭', exact: true })
+    const on = choices.getByRole('button', { name: language === 'en' ? 'On' : '开启', exact: true })
+    await expect(choices.locator('.settings-preview-label')).toHaveText(language === 'en' ? ['Off', 'On'] : ['关闭', '开启'])
+    await expect(on).toBeEnabled()
+    await expect(on).toHaveAttribute('aria-pressed', 'true')
+    await expect(off).toHaveAccessibleDescription(language === 'en' ? /consistent.*fewer tokens.*take longer/ : /思路更连贯.*更省 Token.*耗时更长/)
+    await expect(on).toHaveAccessibleDescription(language === 'en' ? /save time.*more tokens.*miss or misunderstand/ : /按需分工.*节省时间.*更耗 Token.*遗漏或误解信息/)
+    await expect(settings.getByRole('region', { name: labels.delegation, exact: true })).not.toContainText(/default|automatic|默认|自动/i)
     await expect(settings.locator('.instructions-figure')).toBeVisible()
     await expect(settings.getByRole('spinbutton')).toHaveCount(0)
     await expect(settings.getByRole('textbox')).toHaveCount(0)
     await noHorizontalOverflow(page)
-    await settings.locator('.delegation-depth-setting').getByRole('button', { name: labels.edit, exact: true }).click()
-    const depthDialog = page.getByRole('dialog', { name: labels.depth, exact: true })
-    await expect(depthDialog.getByRole('spinbutton', { name: labels.depth, exact: true })).toHaveValue('1')
-    await reachable(depthDialog.getByRole('button', { name: labels.save, exact: true }))
-    await page.screenshot({ path: testInfo.outputPath(`agent-depth-${language}.png`), animations: 'disabled' })
-    await page.keyboard.press('Escape')
+    await reachable(off)
+    await reachable(on)
+    await page.screenshot({ path: testInfo.outputPath(`agent-delegation-${language}.png`), animations: 'disabled' })
     await settings.getByRole('button', { name: labels.expand, exact: true }).click()
     const editor = page.locator('.instructions-editor-modal')
     await expect(editor).not.toContainText(fixture.saved.instructionsPath)

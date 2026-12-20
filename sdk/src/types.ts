@@ -25,10 +25,10 @@ export type GenerationSetting = { kind: GenerationKind; adapter: string; model: 
 export type ModelSettings = { default: string; models: ModelSetting[]; settingsRevision?: string; generation?: GenerationSetting[]; generationAdapters?: GenerationAdapter[] }
 export type ProviderSetup = { id: string; name: string; generationOnly?: boolean; aliases?: string; baseUrl?: string; fields?: string[]; credentialModes?: string[]; apiFormats?: string[]; models?: { id: string; name: string }[] }
 // The shared snapshot is bounded; instructions and their path are HTTP-only.
-export type AgentSettingsSnapshot = { htmlReplies: boolean; version: string }
-export type AgentSettings = AgentSettingsSnapshot & { instructions: string; instructionsPath: string; instructionsSha256: string; delegationDepth: number; maxDelegationDepth: number; automaticTitles: boolean }
-export type AgentSettingsUpdate = Partial<Pick<AgentSettings, 'instructions' | 'delegationDepth' | 'automaticTitles' | 'htmlReplies'>> & { expectedSha256?: string }
-export type AgentSettingsUpdateResult = (Partial<AgentSettingsSnapshot> & { instructionsSha256?: string }) | null
+export type AgentSettingsSnapshot = { delegationEnabled: boolean; htmlReplies: boolean; version: string }
+export type AgentSettings = AgentSettingsSnapshot & { instructions: string; instructionsPath: string; instructionsSha256: string; automaticTitles: boolean }
+export type AgentSettingsUpdate = Partial<Pick<AgentSettings, 'instructions' | 'delegationEnabled' | 'automaticTitles' | 'htmlReplies'>> & { expectedSha256?: string }
+export type AgentSettingsUpdateResult = (AgentSettingsSnapshot & { instructionsSha256?: string }) | { instructionsSha256: string } | null
 export type PageInfo = { page: number; pageSize: number; total: number; version: string }
 export type SessionSort = 'created-desc' | 'created-asc' | 'updated-desc' | 'updated-asc' | 'title-asc'
 export type SessionPage = PageInfo & { items: Session[]; attention?: number; throughSequences?: Record<string, number> }

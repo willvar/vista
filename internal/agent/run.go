@@ -154,7 +154,8 @@ func run(ctx context.Context, command workerproto.Command, emit func(workerproto
 	toolCtx, cancelTools := context.WithCancel(ctx)
 	var toolWork sync.WaitGroup
 	defer func() { cancelTools(); toolWork.Wait() }()
-	prepared, err := prepareContext(ctx, command, emit, depth, scope.delegationLimit(), scope.htmlReplies)
+	access := scope.access(command.TaskID, depth)
+	prepared, err := prepareContext(ctx, command, emit, depth, access, scope.htmlReplies)
 	if err != nil {
 		return "", err
 	}
@@ -313,6 +314,9 @@ func run(ctx context.Context, command workerproto.Command, emit func(workerproto
 				}
 				reply = nil
 			}
+			if len(scope.delegations.pendingReviews(command.TaskID)) != 0 {
+				return true, setWaiting(false)
+			}
 			if err := setWaiting(onlyBackground); err != nil {
 				return false, err
 			}
@@ -348,7 +352,21 @@ turnLoop:
 		} else if count > 0 {
 			lastJobRead = runningJobRead{}
 		}
+		if access == delegationByRequest {
+			// Only the requesting child changes tool access, never its siblings.
+			if next := scope.access(command.TaskID, depth); next != access {
+				access = next
+				prepared.schemas = prepared.tools.schemas(depth, access, len(command.MCPServers) > 0)
+				if access == delegationAllowed {
+					prepared.systemBase += delegationPrompt
+				}
+			}
+		}
 		offeredTools := prepared.applyModel(messages, command.Model)
+		prepared.reviews = scope.delegations.pendingReviews(command.TaskID)
+		if len(prepared.reviews) != 0 && len(offeredTools) != 0 {
+			offeredTools = append(offeredTools[:len(offeredTools):len(offeredTools)], resolveDelegationSchema)
+		}
 		if err := emitContextUsage(ctx, command, messages, offeredTools, depth, emit); err != nil {
 			return "", err
 		}
@@ -418,6 +436,11 @@ turnLoop:
 		if requestErr != nil {
 			return "", requestErr
 		}
+		if len(prepared.reviews) != 0 {
+			// Live coordination only: a restored or compacted turn cannot decide
+			// a previous child's request. Tool calls and outcomes are still traced.
+			requestMessages = append(requestMessages, prepared.reviews.notice())
+		}
 		if resumeStream {
 			// This is a new model turn, not a replay of the truncated response.
 			requestMessages = append(requestMessages, provider.ChatMessage{Role: "system", Content: "The previous model response was interrupted. Continue the user's current task from the completed history. Do not repeat tools with recorded results or assume the interrupted response completed."})
@@ -437,6 +460,9 @@ turnLoop:
 		turn, err := provider.ModelTurnStreamWithReasoning(requestCtx, command.Model, requestMessages, offeredTools,
 			func(fragment string) error { return appendStream("model_delta", fragment) },
 			func(fragment string) error { return appendStream("model_reasoning_delta", fragment) })
+		if err == nil || turn.Usage != nil {
+			scope.accountTurn(requestCtx, turn, requestMessages, offeredTools)
+		}
 		if flushErr := flushStream(); flushErr != nil {
 			return "", flushErr
 		}
@@ -508,6 +534,9 @@ turnLoop:
 			if err := emit(workerproto.Result{RunID: command.RunID, Kind: "tool", Turn: turnID, Depth: depth, Status: status, Content: bounded.event, Tool: &workerproto.ToolProgress{CallID: call.ID, Name: call.Name, Summary: "Executed by Provider", ProviderExecuted: true, OutputRef: bounded.reference, Truncated: bounded.truncated}}); err != nil {
 				return "", err
 			}
+		}
+		if len(turn.Calls) == 0 {
+			scope.delegations.declineUnanswered(command.TaskID, prepared.reviews)
 		}
 		finishChecklist := false
 		if len(turn.Calls) > 0 {
@@ -604,6 +633,7 @@ turnLoop:
 			if err != nil {
 				return "", errors.Join(err, checkpointContinuation())
 			}
+			scope.delegations.declineUnanswered(command.TaskID, prepared.reviews)
 			messages = append(messages, toolMessages...)
 			if finishCall != "" && len(toolMessages) == 1 && toolMessages[0].ToolCallID == finishCall {
 				var result checklistUpdate

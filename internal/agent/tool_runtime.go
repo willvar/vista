@@ -27,6 +27,7 @@ type toolRuntime struct {
 	definitions   toolSet
 	mcp           *mcpManager
 	scope         *runScope
+	reviews       delegationReviews
 	depth         int
 	parent        workerproto.Command
 	emit          func(workerproto.Result) error
@@ -42,6 +43,8 @@ const (
 	toolMain
 	toolMCP
 	toolDelegation
+	toolDelegationRequest
+	toolDelegationDecision
 	toolProcess
 )
 
@@ -88,6 +91,8 @@ func builtinTools() toolSet {
 		{mcpCallToolSchema, (*toolRuntime).mcpCallTool, toolMCP},
 		{delegateSchema, (*toolRuntime).delegate, toolDelegation},
 		{cancelAgentSchema, (*toolRuntime).cancelAgent, toolDelegation},
+		{requestDelegationSchema, (*toolRuntime).requestDelegation, toolDelegationRequest},
+		{resolveDelegationSchema, (*toolRuntime).resolveDelegation, toolDelegationDecision},
 	}
 	if runtime.GOOS == "ios" {
 		set = slices.DeleteFunc(set, func(tool toolDefinition) bool { return tool.group == toolProcess || tool.group == toolMCP })
@@ -95,10 +100,13 @@ func builtinTools() toolSet {
 	return set
 }
 
-func (set toolSet) schemas(depth, delegationLimit int, hasMCP bool) []map[string]any {
+func (set toolSet) schemas(depth int, access delegationAccess, hasMCP bool) []map[string]any {
 	schemas := make([]map[string]any, 0, len(set))
 	for _, tool := range set {
-		if tool.group == toolMain && depth != 0 || tool.group == toolMCP && !hasMCP || tool.group == toolDelegation && depth >= delegationLimit {
+		if tool.group == toolMain && depth != 0 || tool.group == toolMCP && !hasMCP ||
+			tool.group == toolDelegation && access != delegationAllowed ||
+			tool.group == toolDelegationRequest && access != delegationByRequest ||
+			tool.group == toolDelegationDecision {
 			continue
 		}
 		schemas = append(schemas, tool.schema)

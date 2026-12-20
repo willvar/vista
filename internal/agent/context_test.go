@@ -83,7 +83,7 @@ func TestPreparedContextRetainsTaskInstructionsHistoryAndToolOrder(t *testing.T)
 			}
 			prepared, err := prepareContext(ctx, command, func(event workerproto.Result) error {
 				return fmt.Errorf("cached history unexpectedly emitted %s", event.Kind)
-			}, tc.depth, 2, false)
+			}, tc.depth, rootDelegation(tc.depth < 2), false)
 			if err != nil {
 				t.Fatal(err)
 			}

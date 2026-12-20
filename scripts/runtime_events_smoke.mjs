@@ -39,6 +39,28 @@ const provider = createServer(async (request, response) => {
     const outputs = body.messages.filter(message => message.role === 'tool')
     const notices = body.messages.filter(runtimeNotice)
       .map(message => JSON.parse(message.content.slice(message.content.indexOf('\n') + 1)))
+    const offered = name => body.tools.some(t => t.function.name === name)
+    if (users[0] === 'review-parent') {
+      if (!outputs.length) return send({ tool_calls: [tool('review', 'delegate', { task: 'review-branch' })] }, 'tool_calls')
+      if (offered('resolve_delegation')) {
+        assert.match(users.at(-1), /verify both/)
+        return send({ tool_calls: [tool('approve', 'resolve_delegation', { taskId: 'main/review', allow: true })] }, 'tool_calls')
+      }
+      return text(notices.some(n => n.content === 'Verified branch.') ? 'Review finished.' : 'Waiting for review.')
+    }
+    if (users[0] === 'review-branch') {
+      assert.equal(offered('question'), false)
+      assert.equal(offered('delegate'), outputs.length > 0)
+      if (!outputs.length) return send({ tool_calls: [tool('ask', 'request_delegation', { plan: 'Split UI and server; verify both.' })] }, 'tool_calls')
+      assert.equal(JSON.parse(outputs[0].content).allowed, true)
+      if (outputs.length === 1) return send({ tool_calls: [tool('ui', 'delegate', { task: 'review-ui', allowDelegation: false })] }, 'tool_calls')
+      return text(notices.some(n => n.content === 'Verified UI.') ? 'Verified branch.' : 'Waiting for UI.')
+    }
+    if (users[0] === 'review-ui') {
+      assert.equal(offered('delegate'), false)
+      assert.equal(offered('request_delegation'), false)
+      return text('Verified UI.')
+    }
     if (users[0]?.startsWith('child-')) {
       requests.child++
       await children
@@ -132,6 +154,14 @@ try {
   assert.equal(joined.filter(event => event.kind === 'agent_task' && event.data.task?.parentId === 'main' && event.data.task.status === 'succeeded').length, 2)
   assert.equal(joined.filter(event => event.kind === 'runtime_event').length, 2)
   assert.equal(requests.child, 2, 'child was restarted')
+
+  const review = await api('/sessions', { method: 'POST', body: '{}' })
+  await api(`/sessions/${review.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'review-parent', modelKey: 'fixture' }) })
+  const events = await waitFor(review, events => events.some(event => event.kind === 'run_finished'))
+  assert.equal(events.filter(event => event.kind === 'runtime_event').length, 2, 'only actual reports belong in the inbox')
+  const reviewed = await api(`/sessions/${review.id}/messages`)
+  assert.equal(reviewed.filter(message => message.role === 'user').length, 1, 'delegation request became a user message')
+  assert.equal(reviewed.at(-1).content, 'Review finished.')
   console.log(JSON.stringify({ requests, backgroundRuns: 2, slowResultDeliveries: 1, steeredWithoutCancelingChildren: true }))
 } catch (error) {
   try { console.error(readFileSync(join(config, 'state/server.log'), 'utf8').replaceAll(state, '<fixture>')) } catch {}

@@ -15,21 +15,15 @@ import (
 
 const agentSettingsTopic = "agent-settings"
 
-// The shared stream carries only the reply preference, not instructions or paths.
+// Keep instruction text and paths out of shared snapshots and acknowledgements.
 type agentSettingsState struct {
-	HTMLReplies bool   `json:"htmlReplies"`
-	Version     string `json:"version"`
+	DelegationEnabled bool   `json:"delegationEnabled"`
+	HTMLReplies       bool   `json:"htmlReplies"`
+	Version           string `json:"version"`
 }
 
-type presentRawMessage struct {
-	value json.RawMessage
-	set   bool
-}
-
-func (m *presentRawMessage) UnmarshalJSON(data []byte) error {
-	m.value = append(m.value[:0], data...)
-	m.set = true
-	return nil
+func agentPreferences(settings agentconfig.Settings, version string) agentSettingsState {
+	return agentSettingsState{DelegationEnabled: settings.DelegationEnabled, HTMLReplies: settings.HTMLReplies, Version: version}
 }
 
 func (a *App) readVersionedAgentSettings() (agentconfig.Settings, string, error) {
@@ -54,14 +48,14 @@ func (a *App) agentSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		jsonOut(w, map[string]any{"instructions": instructions.Content, "instructionsSha256": instructions.SHA256, "instructionsPath": agentconfig.InstructionsPath(a.configDir), "delegationDepth": settings.DelegationDepth, "maxDelegationDepth": agentconfig.MaxDelegationDepth, "automaticTitles": settings.AutomaticTitles, "htmlReplies": settings.HTMLReplies, "version": version})
+		jsonOut(w, map[string]any{"instructions": instructions.Content, "instructionsSha256": instructions.SHA256, "instructionsPath": agentconfig.InstructionsPath(a.configDir), "delegationEnabled": settings.DelegationEnabled, "automaticTitles": settings.AutomaticTitles, "htmlReplies": settings.HTMLReplies, "version": version})
 	case http.MethodPut:
 		var input struct {
-			Instructions    *string           `json:"instructions"`
-			ExpectedSHA256  string            `json:"expectedSha256"`
-			DelegationDepth presentRawMessage `json:"delegationDepth"`
-			AutomaticTitles presentRawMessage `json:"automaticTitles"`
-			HTMLReplies     presentRawMessage `json:"htmlReplies"`
+			Instructions      *string         `json:"instructions"`
+			ExpectedSHA256    string          `json:"expectedSha256"`
+			DelegationEnabled json.RawMessage `json:"delegationEnabled"`
+			AutomaticTitles   json.RawMessage `json:"automaticTitles"`
+			HTMLReplies       json.RawMessage `json:"htmlReplies"`
 		}
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
@@ -73,8 +67,8 @@ func (a *App) agentSettings(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid agent settings request", http.StatusBadRequest)
 			return
 		}
-		if input.Instructions == nil && !input.DelegationDepth.set && !input.AutomaticTitles.set && !input.HTMLReplies.set {
-			http.Error(w, "instructions, delegationDepth, automaticTitles or htmlReplies are required", http.StatusBadRequest)
+		if input.Instructions == nil && input.DelegationEnabled == nil && input.AutomaticTitles == nil && input.HTMLReplies == nil {
+			http.Error(w, "instructions, delegationEnabled, automaticTitles or htmlReplies are required", http.StatusBadRequest)
 			return
 		}
 		if input.Instructions != nil && input.ExpectedSHA256 == "" || input.Instructions == nil && input.ExpectedSHA256 != "" {
@@ -87,32 +81,27 @@ func (a *App) agentSettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		var depth *int
-		if input.DelegationDepth.set {
-			if err := json.Unmarshal(input.DelegationDepth.value, &depth); err != nil || depth == nil || agentconfig.ValidateDelegationDepth(*depth) != nil {
-				http.Error(w, fmt.Sprintf("delegationDepth must be an integer between 0 and %d", agentconfig.MaxDelegationDepth), http.StatusBadRequest)
-				return
-			}
+		delegation, err := agentconfig.OptionalBool("delegationEnabled", input.DelegationEnabled)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
-		var automaticTitles *bool
-		if input.AutomaticTitles.set {
-			if err := json.Unmarshal(input.AutomaticTitles.value, &automaticTitles); err != nil || automaticTitles == nil {
-				http.Error(w, "automaticTitles must be a boolean", http.StatusBadRequest)
-				return
-			}
+		automaticTitles, err := agentconfig.OptionalBool("automaticTitles", input.AutomaticTitles)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
-		var htmlReplies *bool
-		if input.HTMLReplies.set {
-			if err := json.Unmarshal(input.HTMLReplies.value, &htmlReplies); err != nil || htmlReplies == nil {
-				http.Error(w, "htmlReplies must be a boolean", http.StatusBadRequest)
-				return
-			}
+		htmlReplies, err := agentconfig.OptionalBool("htmlReplies", input.HTMLReplies)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 		// Serialize instruction edits locally; section edits also hold the shared store lock.
 		a.agentSettingsMu.Lock()
 		defer a.agentSettingsMu.Unlock()
-		settingsChanged := depth != nil || automaticTitles != nil || htmlReplies != nil
-		if settingsChanged {
+		shared := delegation != nil || htmlReplies != nil
+		settingsChanged := shared || automaticTitles != nil
+		if settingsChanged && input.Instructions != nil {
 			if _, err := agentconfig.ReadSettings(a.configDir); err != nil {
 				http.Error(w, fmt.Sprintf("could not read agent settings: %v", err), http.StatusInternalServerError)
 				return
@@ -135,20 +124,22 @@ func (a *App) agentSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			instructionsSHA256 = result.SHA256
 		}
+		var saved agentconfig.Settings
 		if settingsChanged {
-			if err := agentconfig.UpdateSettings(a.configDir, depth, automaticTitles, htmlReplies); err != nil {
+			saved, err = agentconfig.UpdateSettings(a.configDir, delegation, automaticTitles, htmlReplies)
+			if err != nil {
 				http.Error(w, fmt.Sprintf("could not save agent settings: %v", err), http.StatusInternalServerError)
 				return
 			}
 		}
-		if htmlReplies != nil {
+		if shared {
 			a.updates.notify(agentSettingsTopic)
 			// A versioned acknowledgement lets the writer reject a late response
 			// when another client has already pushed a newer setting.
 			jsonOut(w, struct {
 				agentSettingsState
 				InstructionsSHA256 string `json:"instructionsSha256,omitempty"`
-			}{agentSettingsState{*htmlReplies, a.stateVersion(agentSettingsTopic)}, instructionsSHA256})
+			}{agentPreferences(saved, a.stateVersion(agentSettingsTopic)), instructionsSHA256})
 		} else if input.Instructions != nil {
 			jsonOut(w, map[string]string{"instructionsSha256": instructionsSHA256})
 		} else {

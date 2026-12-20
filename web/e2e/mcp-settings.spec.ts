@@ -1,4 +1,4 @@
-import { installMockStateStream, notifyState } from './state-stream-fixture'
+import { initialAgentSettings, installMockStateStream, notifyState } from './state-stream-fixture'
 import { openSettingsSection } from './settings-navigation'
 import { test, expect } from './frontend-fixture'
 import type { Page } from '@playwright/test'
@@ -83,7 +83,7 @@ async function mockMCP(page: Page, origin: string) {
       if (path === '/workspaces/default') return reply({ id: 'default', name: '' })
       if (path === '/preferences') return reply({ userId: 'mcp-settings-user', manualModelKey: '', reasoningByModelId: {} })
       if (path === '/models') return reply({ default: '', models: [] })
-      if (path === '/agent-settings') return reply({ instructions: '', instructionsPath: '/home/test/.config/vista/AGENTS.md', instructionsSha256: 'missing', automaticTitles: true, delegationDepth: 1, maxDelegationDepth: 8 })
+      if (path === '/agent-settings') return reply(initialAgentSettings)
       if (path === '/sessions') return reply([])
       if (path === '/status') return reply({ state: 'running', sessions: { total: 0, open: 0, closed: 0, running: 0, workers: 0 }, workerMetrics: [] })
     }

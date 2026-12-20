@@ -24,7 +24,7 @@ func TestParallelSubagentsCanDelegateNestedWork(t *testing.T) {
 	if err := os.Mkdir(configDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := agentconfig.WriteSettings(configDir, agentconfig.Settings{DelegationDepth: 2}); err != nil {
+	if err := agentconfig.WriteSettings(configDir, agentconfig.Settings{DelegationEnabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	const children, leavesPerChild = 3, 2
@@ -77,7 +77,7 @@ func TestParallelSubagentsCanDelegateNestedWork(t *testing.T) {
 	}
 
 	delegate := func(index int, id, task string) map[string]any {
-		arguments, _ := json.Marshal(map[string]string{"task": task})
+		arguments, _ := json.Marshal(map[string]any{"task": task, "allowDelegation": strings.HasPrefix(task, "child ")})
 		return map[string]any{"index": index, "id": id, "type": "function", "function": map[string]string{"name": "delegate", "arguments": string(arguments)}}
 	}
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

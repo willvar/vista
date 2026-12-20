@@ -3,11 +3,11 @@ import GenerationSettings from '../GenerationSettings.vue'
 import { visibleModels } from '../state/modelVisibility'
 import { reasoningChoiceLabel } from '../ui/reasoning'
 import BranchingSettings from '../BranchingSettings.vue'
-import { computed, defineAsyncComponent, h, nextTick, reactive, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { layerTokens, returnToParent, useLeaveConfirmation, useRouteLayer, withLayers } from '../composables/routeLayers'
 import { useI18n } from 'vue-i18n'
-import { IconChevronRight, IconSparkle2, IconUser, IconPlugConnected, IconInfoCircle, IconSearch, IconLink, IconBook2, IconSun, IconMoon, IconDeviceDesktop, IconDatabase, IconAlertCircle, IconMaximize, IconMinimize, IconPlus, IconRefresh, IconRobot, IconRobotFace, IconUsers, IconCompass, IconTool, IconMessage, IconFolderOpen, IconFolder, IconFileText, IconPencil, IconAdjustments, IconClock } from '@tabler/icons-vue'
+import { IconChevronRight, IconSparkle2, IconUser, IconPlugConnected, IconInfoCircle, IconSearch, IconLink, IconBook2, IconSun, IconMoon, IconDeviceDesktop, IconDatabase, IconAlertCircle, IconMaximize, IconMinimize, IconPlus, IconRefresh, IconRobot, IconRobotFace, IconCompass, IconTool, IconMessage, IconFolderOpen, IconFolder, IconFileText, IconPencil, IconAdjustments, IconClock } from '@tabler/icons-vue'
 import { Empty as VEmpty, Alert as VAlert, Button as VButton, Checkbox as VCheckbox, Input as VInput, Modal as VModal, Select as VSelect, Switch as VSwitch, Tooltip as VTooltip } from '../ui'
 import WorkspaceModal from '../WorkspaceModal.vue'
 import ConfirmPopover from '../ConfirmPopover.vue'
@@ -91,17 +91,14 @@ function chooseReplyUsage(field: ReplyUsageField, visible: boolean) {
   }
 }
 const appearances = [{ value: 'light', icon: IconSun }, { value: 'dark', icon: IconMoon }, { value: 'system', icon: IconDeviceDesktop }] as const
+const delegationChoices = [
+  { id: 'off', enabled: false, label: 'settingOff', hint: 'agentDelegationOffHint' },
+  { id: 'on', enabled: true, label: 'settingOn', hint: 'agentDelegationOnHint' },
+] as const
 const replyFormats = [
   { id: 'markdown', label: 'Markdown', hint: 'htmlRepliesMarkdownHint', htmlReplies: false },
   { id: 'html', label: 'HTML', hint: 'htmlRepliesHint', htmlReplies: true },
 ] as const
-const delegationExamples = ['delegationDepthSolo', 'delegationDepthMain', 'delegationDepthNested'] as const
-const delegationNodes = [
-  { x: 50, y: 14, level: 0 },
-  { x: 25, y: 50, level: 1 }, { x: 75, y: 50, level: 1 },
-  { x: 12.5, y: 86, level: 2 }, { x: 37.5, y: 86, level: 2 },
-  { x: 62.5, y: 86, level: 2 }, { x: 87.5, y: 86, level: 2 },
-]
 const workspace = useWorkspace()
 const { modelCatalog, defaultModelChoices, modelNameById, closeSettings, serverStatus, stateConnection } = workspace
 const canRestartFromTray = computed(() => clientRuntime.value?.restartFromTray && stateConnection.value.phase === 'ready')
@@ -125,7 +122,7 @@ const settingsIndex = computed(() => route.name === 'settings-index')
 const settingsLayerKinds: Record<string, string[]> = {
   'settings-about': ['advanced', 'catalog-history'],
   settings: ['connection', 'connection-usage'],
-  'settings-personalization': ['instructions', 'delegation'],
+  'settings-personalization': ['instructions'],
   'settings-skills': ['skill'],
   'settings-mcp': hostCapabilities.iosApp ? [] : ['mcp-editor'],
   'settings-network': ['proxy-profile'],
@@ -176,8 +173,6 @@ const statisticsModalOpen = ref(false)
 const instructionsLayer = useRouteLayer('instructions', to => to.name === 'settings-personalization')
 const instructionsEditorOpen = computed(() => instructionsLayer.current.value !== undefined)
 const instructionsReloadOpen = ref(false)
-const delegationLayer = useRouteLayer('delegation', to => to.name === 'settings-personalization')
-const delegationEditorOpen = computed(() => delegationLayer.current.value !== undefined)
 const advancedLayer = useRouteLayer('advanced', to => to.name === 'settings-about')
 const aboutAdvancedOpen = computed(() => advancedLayer.current.value !== undefined)
 const environmentCheckOpen = ref(false)
@@ -191,12 +186,9 @@ const {
   providerChange, providerChangeOpen, providerImpact, providerChangeError, providerChangeDetail,
   previewProviderChange, loadProviderImpact, cancelProviderChange, confirmProviderChange, settings, acceptModelSettings,
   modelSettingsReady, modelSettingsLoadError,
-  agentInstructions,
-  maxDelegationDepth,
-  agentSettingsDraft, agentSettingsSchema,
-  agentSettingsResetKeys, canSaveAgentField,
+  agentInstructions, automaticTitles, agentSettingsResetKeys, canSaveAgentField,
   agentSettingsBusy, agentSettingsLoading, agentSettingsError, agentInstructionsConflict,
-  replyPreference, replyPreferenceError, loadAgentSettings, saveAgentSettings, modelDraft, modelFormOpen, chosenModels,
+  agentPreferences, agentPreferencesError, loadAgentSettings, saveAgentSettings, modelDraft, modelFormOpen, chosenModels,
   providerDraftVersion, providerConflict, manualModelIDs, canReuseHeader, editingProvider, providerOptions, canSaveProvider,
   providerChoice, providerChoiceSchema, providerChoiceUISchema,
   deploymentModelSelection, providerModelOptions, usesAPIKey, authenticationHeader,
@@ -301,13 +293,19 @@ async function saveProviderAndClose() {
   close()
 }
 function providerConnected() { acceptProviderDraft(); providerLayer.close() }
-const agentFieldValidity = reactive({ instructions: true, delegationDepth: true, automaticTitles: true })
-const agentFieldSchemas = computed(() => Object.fromEntries(['instructions', 'delegationDepth', 'automaticTitles'].map(field => [field, {
-  type: 'object', additionalProperties: false, required: [field], properties: { [field]: agentSettingsSchema.value.properties![field] },
-}])))
-const delegationUISchema = { type: 'Control' as const, scope: '#/properties/delegationDepth' }
-const delegationDocument = computed<Record<string, unknown>>({ get: () => ({ delegationDepth: agentSettingsDraft.value.delegationDepth }), set: value => { agentSettingsDraft.value = { ...agentSettingsDraft.value, delegationDepth: value.delegationDepth } } })
-const titlesDocument = computed<Record<string, unknown>>({ get: () => ({ automaticTitles: agentSettingsDraft.value.automaticTitles }), set: value => { agentSettingsDraft.value = { ...agentSettingsDraft.value, automaticTitles: value.automaticTitles }; void saveAgentSettings('automaticTitles') } })
+const instructionsValid = ref(true)
+const titlesSchema = computed(() => ({
+  type: 'object' as const, additionalProperties: false, required: ['automaticTitles'],
+  properties: { automaticTitles: { type: 'boolean' as const, title: t('automaticTitles'), description: t('automaticTitlesHint') } },
+}))
+const titlesDocument = computed<Record<string, unknown>>({
+  get: () => ({ automaticTitles: automaticTitles.value }),
+  set: value => {
+    if (typeof value.automaticTitles !== 'boolean') return
+    automaticTitles.value = value.automaticTitles
+    void saveAgentSettings('automaticTitles')
+  },
+})
 
 type HeaderAction = { label: string; run: () => unknown; disabled: boolean; loading: boolean }
 const sectionActions = ref<{ headerAction?: HeaderAction } | null>(null)
@@ -320,10 +318,8 @@ watch(() => modelDraft.value.kind, () => { loginBusy.value = false })
 function providerTypeLabel(kind: string, protocol: string) {
   return providerOptions.value.find(option => option.value === kind)?.label || protocol
 }
-// These full-screen views edit drafts owned by Personalization. Closing the
-// view doesn't discard the draft; leaving the owning page is different.
+// Closing the full-screen editor keeps the draft owned by Personalization.
 instructionsLayer.onLeave(() => !agentSettingsBusy.value)
-delegationLayer.onLeave(() => !agentSettingsBusy.value)
 
 watch([() => route.name, () => route.query.session], () => {
   if (route.name !== 'settings-general') pendingDesktopLogin = undefined
@@ -382,15 +378,16 @@ watch([() => route.name, () => route.query.session], () => {
           </section>
           <div class="automatic-title-setting general-setting">
             <v-alert v-if="agentSettingsError" type="error" role="alert" :message="agentSettingsError" />
-            <SchemaForm id="title-settings" v-model="titlesDocument" :schema="agentFieldSchemas.automaticTitles" :disabled="agentSettingsLoading || agentSettingsBusy"
-              :reset-key="agentSettingsResetKeys.automaticTitles" @validity="agentFieldValidity.automaticTitles = $event" />
+            <SchemaForm id="title-settings" v-model="titlesDocument" :schema="titlesSchema" :disabled="agentSettingsLoading || agentSettingsBusy"
+              :reset-key="agentSettingsResetKeys.automaticTitles" />
           </div>
         </div>
         <div v-if="route.name === 'settings-personalization'" class="settings-content personalization-settings-content">
           <v-alert v-if="agentSettingsError" type="error" role="alert" :message="agentSettingsError" />
+          <v-alert v-if="agentPreferencesError" type="error" role="alert" :message="agentPreferencesError" />
           <section class="agent-instructions-form" aria-labelledby="global-instructions-heading">
             <div class="general-setting">
-              <div class="agent-instructions-heading"><h3 id="global-instructions-heading">{{ t('globalInstructions') }}</h3><v-button :disabled="agentSettingsLoading || agentSettingsBusy" @click="instructionsLayer.open()"><IconMaximize aria-hidden="true" />{{ t('fullscreenEdit') }}</v-button></div>
+              <div class="personalization-heading"><h3 id="global-instructions-heading">{{ t('globalInstructions') }}</h3><v-button :disabled="agentSettingsLoading || agentSettingsBusy" @click="instructionsLayer.open()"><IconMaximize aria-hidden="true" />{{ t('fullscreenEdit') }}</v-button></div>
               <p>{{ t('longTermInstructionsHint') }}</p>
               <figure id="global-instructions-hint" class="personalization-figure instructions-figure" :aria-label="t('instructionsFigureLabel')">
                 <div class="instructions-figure-heading"><span>{{ t('instructionsFramework') }}</span><small>{{ t('instructionsGlobalScope') }}</small></div>
@@ -420,42 +417,37 @@ watch([() => route.name, () => route.query.session], () => {
               <p class="instructions-local-scope">{{ t('instructionsLocalScope') }}</p>
             </aside>
           </section>
-          <section class="delegation-depth-setting general-setting" aria-labelledby="delegation-heading">
-            <div class="agent-instructions-heading"><h3 id="delegation-heading">{{ t('delegationDepth') }}</h3><v-button :disabled="agentSettingsLoading || agentSettingsBusy" @click="delegationLayer.open()"><IconPencil aria-hidden="true" />{{ t('edit') }}</v-button></div>
-            <div class="general-setting">
-              <p id="delegation-depth-intro">{{ t('delegationDepthIntro') }}</p>
-              <figure id="delegation-depth-hint" class="delegation-depth-figure" :aria-label="t('delegationDepthHint', { max: maxDelegationDepth })">
-                <div class="delegation-depth-examples">
-                  <div v-for="(label, depth) in delegationExamples" :key="depth" class="delegation-depth-example">
-                    <strong>{{ depth }}</strong>
-                    <div class="delegation-tree" aria-hidden="true">
-                      <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-                        <path v-if="depth >= 1" d="M50 24V32 M25 40V32H75V40" />
-                        <path v-if="depth >= 2" d="M25 60V68 M12.5 76V68H37.5V76 M75 60V68 M62.5 76V68H87.5V76" />
-                      </svg>
-                      <span v-for="node in delegationNodes.filter(node => node.level <= depth)" :key="`${node.level}-${node.x}`" class="delegation-tree-agent" :class="{ 'delegation-tree-main': node.level === 0 }" :style="{ left: `${node.x}%`, top: `${node.y}%` }"><IconRobotFace /></span>
-                    </div>
-                    <span>{{ t(label) }}</span>
-                  </div>
-                </div>
-                <div class="delegation-depth-tradeoffs">
-                  <div><IconUsers aria-hidden="true" /><p>{{ t('delegationDepthBenefit') }}</p></div>
-                  <div class="delegation-depth-cost"><IconAlertCircle aria-hidden="true" /><p>{{ t('delegationDepthCost') }}</p></div>
-                </div>
-                <figcaption>{{ t('delegationDepthImpact') }}</figcaption>
-              </figure>
+          <section class="general-setting delegation-setting" aria-labelledby="delegation-heading">
+            <h3 id="delegation-heading">{{ t('agentDelegation') }}</h3>
+            <div class="settings-preview-options" role="group" aria-labelledby="delegation-heading">
+              <button v-for="choice in delegationChoices" :key="choice.id" type="button" class="settings-preview-option"
+                :class="{ selected: agentPreferences?.delegationEnabled === choice.enabled }"
+                :aria-pressed="agentPreferences?.delegationEnabled === choice.enabled"
+                :aria-labelledby="`delegation-${choice.id}-label`" :aria-describedby="`delegation-${choice.id}-hint`"
+                :disabled="agentSettingsLoading || agentPreferences?.delegationEnabled === undefined" :aria-disabled="agentSettingsBusy || undefined"
+                @click="saveAgentSettings('delegationEnabled', choice.enabled)">
+                <svg class="delegation-preview" viewBox="0 0 120 60" aria-hidden="true">
+                  <IconRobotFace :x="choice.enabled ? 8 : 44" y="14" :size="32" font-size="32" />
+                  <g v-if="choice.enabled" font-size="24">
+                    <path d="M40 30H60 M82 14H64Q60 14 60 18V42Q60 46 64 46H82" fill="none" stroke="currentColor" stroke-width="2" />
+                    <IconRobotFace x="84" y="2" />
+                    <IconRobotFace x="84" y="34" />
+                  </g>
+                </svg>
+                <span :id="`delegation-${choice.id}-label`" class="settings-preview-label">{{ t(choice.label) }}</span>
+                <span :id="`delegation-${choice.id}-hint`" class="settings-preview-hint">{{ t(choice.hint) }}</span>
+              </button>
             </div>
           </section>
           <BranchingSettings />
           <section class="general-setting" aria-labelledby="html-replies-heading">
-            <v-alert v-if="replyPreferenceError" type="error" role="alert" :message="replyPreferenceError" />
             <h3 id="html-replies-heading">{{ t('htmlReplies') }}</h3>
             <div class="settings-preview-options" role="group" aria-labelledby="html-replies-heading">
               <button v-for="format in replyFormats" :key="format.id" type="button" class="settings-preview-option"
-                :class="{ selected: replyPreference?.htmlReplies === format.htmlReplies }"
-                :aria-pressed="replyPreference?.htmlReplies === format.htmlReplies" :aria-labelledby="`html-replies-${format.id}`"
+                :class="{ selected: agentPreferences?.htmlReplies === format.htmlReplies }"
+                :aria-pressed="agentPreferences?.htmlReplies === format.htmlReplies" :aria-labelledby="`html-replies-${format.id}`"
                 :aria-describedby="`html-replies-${format.id}-hint html-replies-scope`"
-                :disabled="!replyPreference || agentSettingsLoading" :aria-disabled="agentSettingsBusy || undefined"
+                :disabled="!agentPreferences || agentSettingsLoading" :aria-disabled="agentSettingsBusy || undefined"
                 @click="saveAgentSettings('htmlReplies', format.htmlReplies)">
                 <span class="reply-format-preview" :data-format="format.id" aria-hidden="true"><i></i><b></b><b></b></span>
                 <span :id="`html-replies-${format.id}`" class="settings-preview-label">{{ format.label }}</span>
@@ -589,16 +581,9 @@ watch([() => route.name, () => route.query.session], () => {
     <ConfirmPopover v-if="agentInstructionsConflict" popover-class="instructions-reload-popover" :z-index="1300" :show="instructionsReloadOpen" :message="t('configEditorDiscard')" :confirm-text="t('configEditorReload')" :cancel-text="t('cancel')" @update:show="instructionsReloadOpen = $event" @confirm="instructionsReloadOpen = false; loadAgentSettings(true)">
             <template #trigger><v-button @click="instructionsReloadOpen = true">{{ t('configEditorReload') }}</v-button></template>
           </ConfirmPopover>
-    <template #footer><v-button variant="primary" :loading="agentSettingsBusy" :disabled="!agentFieldValidity.instructions || !canSaveAgentField('instructions')" @click="saveAgentSettings('instructions')">{{ t('saveChanges') }}</v-button></template>
+    <template #footer><v-button variant="primary" :loading="agentSettingsBusy" :disabled="!instructionsValid || !canSaveAgentField('instructions')" @click="saveAgentSettings('instructions')">{{ t('saveChanges') }}</v-button></template>
     <SchemaForm id="fullscreen-agent-instructions" v-model="instructionsDocument" :schema="instructionsSchema" :uischema="instructionsUISchema" class="instructions-editor-input"
-      :disabled="agentSettingsLoading || agentSettingsBusy" :reset-key="agentSettingsResetKeys.instructions" @validity="agentFieldValidity.instructions = $event" />
-  </v-modal>
-  <v-modal history-back :open="delegationEditorOpen" :title="t('delegationDepth')" centered :z-index="1200" width="min(480px, calc(100vw - 2rem))" :footer="null" :close-disabled="agentSettingsBusy" :keyboard="!agentSettingsBusy" :mask-closable="!agentSettingsBusy" destroy-on-hidden @cancel="delegationLayer.close()">
-    <form class="delegation-depth-form" :aria-label="t('delegationDepth')" @submit.prevent="agentFieldValidity.delegationDepth && saveAgentSettings('delegationDepth')">
-      <v-alert v-if="agentSettingsError" type="error" role="alert" :message="agentSettingsError" />
-      <SchemaForm id="delegation-settings" v-model="delegationDocument" :schema="agentFieldSchemas.delegationDepth" :uischema="delegationUISchema" :disabled="agentSettingsLoading || agentSettingsBusy" :reset-key="agentSettingsResetKeys.delegationDepth" @validity="agentFieldValidity.delegationDepth = $event" />
-      <div class="agent-instructions-footer"><v-button type="submit" variant="primary" :loading="agentSettingsBusy" :disabled="!agentFieldValidity.delegationDepth || !canSaveAgentField('delegationDepth')">{{ t('saveChanges') }}</v-button></div>
-    </form>
+      :disabled="agentSettingsLoading || agentSettingsBusy" :reset-key="agentSettingsResetKeys.instructions" @validity="instructionsValid = $event" />
   </v-modal>
   <v-modal mobile-page :open="modelFormOpen" :mobile-page-exit="providerLayer.pageExit" centered :z-index="1200" width="min(640px, calc(100vw - 2rem))"
     class="provider-connection-modal" :title="editingProvider ? t('editProviderConnection') : t('connectProvider')"
@@ -733,17 +718,21 @@ watch([() => route.name, () => route.query.session], () => {
 
 <style scoped>
 .desktop-login-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.delegation-preview,.reply-format-preview{
+  box-sizing:border-box;
+  width:100%;
+  height:68px;
+  border:1px solid var(--border-subtle);
+  border-radius:6px;
+  background:var(--surface);
+}
+.delegation-preview{padding:3px 8px;color:var(--accent)}
+.delegation-setting .settings-preview-hint{text-wrap:balance}
 .reply-format-preview{
   display:grid;
   grid-template-rows:6px repeat(2,minmax(0,1fr));
   gap:6px;
-  box-sizing:border-box;
-  width:100%;
-  height:68px;
   padding:10px 12px;
-  border:1px solid var(--border-subtle);
-  border-radius:6px;
-  background:var(--surface);
 }
 .reply-format-preview>i,.reply-format-preview>b{border-radius:3px;background:var(--border)}
 .reply-format-preview>i{width:36%;background:var(--muted)}
