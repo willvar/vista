@@ -267,7 +267,9 @@ test('disabling a connection replaces the default, clears session overrides and 
     await confirm.click()
     await expect(dialog).toBeHidden()
     await expect(toggle).not.toBeChecked()
-    await expect(row.getByText('Disabled', { exact: true })).toBeVisible()
+    await expect(row.getByText('Disabled', { exact: true })).toHaveCount(0)
+    await expect(row).toHaveClass(/settings-card-off/)
+    await expect(toggle).toHaveAttribute('aria-checked', 'false')
     await expect(row.getByRole('button', { name: 'Usage statistics', exact: true })).toBeVisible()
     await expect(remaining).toBeChecked()
     await expect(picker).toHaveValue(fallbackLabel)
@@ -290,6 +292,7 @@ test('disabling a connection replaces the default, clears session overrides and 
     const previousPreviews = previews.length
     await toggle.click()
     await expect(toggle).toBeChecked()
+    await expect(row).not.toHaveClass(/settings-card-off/)
     expect(previews).toHaveLength(previousPreviews)
     expect(writes).toHaveLength(2)
     expect(writes[1]).toEqual({ method: 'PATCH', body: { key, disabled: false, revision: expect.any(String) } })

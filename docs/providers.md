@@ -13,8 +13,8 @@ The editor accepts that snapshot before closing; older responses cannot replace 
 
 If a past reply or subtask can no longer be matched to its connection, Vista shows the public provider name (or **Custom**) and the catalog name for the exact model ID. An unknown model keeps its original ID.
 
-In **Settings → Service connections**, use the switch to turn off a saved connection, or remove the connection altogether.
-Both actions clear its specialized model bindings and return conversations using it to **Follow default**. Re-enabling the connection restores the candidates, not those choices.
+In **Settings → Service connections**, the switch on each provider card turns a saved connection on or off. The trash icon removes an editable connection after confirmation.
+Disabling or removing a connection clears its specialized model bindings and returns conversations using it to **Follow default**. Re-enabling the connection restores the candidates, not those choices.
 If the default conversation model is affected, Vista selects the first remaining selectable conversation model in catalog order. If none remains, Vista clears the default and prompts you to set up a usable model before starting a new conversation. Disabled or unusable connections stay visible in settings.
 The confirmation shows the affected purposes and replacement before applying the change. Conversation history, usage statistics and active runs are not cleared. Turning the switch off keeps the connection and its credentials; removing it deletes that saved configuration.
 Environment-only connections are managed outside this switch. Scheduled tasks with explicit model choices keep those choices and require attention if the model is unavailable.

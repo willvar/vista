@@ -28,7 +28,7 @@ import { useNetworkConfig } from '../composables/useNetworkConfig'
 import ConnectionUsage from '../ConnectionUsage.vue'
 import type { ModelInfo, ModelSetting } from '@vista/client'
 import VistaMark from '../VistaMark.vue'
-import { IconChartBar, IconReload } from '@tabler/icons-vue'
+import { IconChartBar, IconReload, IconTrash, IconWorld } from '@tabler/icons-vue'
 import { useWorkspace } from '../composables/useWorkspace'
 import { useProviderSettings } from '../composables/useProviderSettings'
 import { displayModelName } from '../composables/usePresentation'
@@ -499,29 +499,31 @@ watch([() => route.name, () => route.query.session], () => {
           <div v-if="providerGroups.length" class="configured-providers">
             <h3>{{ t('connectedProviders') }}</h3>
             <p v-if="settings.models.some(model => model.connectionKey)" id="provider-availability-hint" class="provider-availability-hint">{{ t('providerAvailabilityHint') }}</p>
-            <div v-for="group in providerGroups" :key="group.key" class="configured-provider">
-              <div class="provider-heading">
+            <article v-for="group in providerGroups" :key="group.key" class="configured-provider settings-card"
+              :class="{ 'settings-card-off': group.models[0]!.disabled }" :aria-label="group.name">
+              <div class="provider-heading settings-card-heading">
                 <div class="provider-identity">
-                  <div class="provider-title">
+                  <div class="provider-title settings-card-title">
                     <strong>{{ group.name }}</strong>
-                    <v-switch v-if="group.models[0]!.connectionKey" :checked="!group.models[0]!.disabled" :disabled="settingsBusy"
-                      :loading="changingProvider === group.key" :aria-label="t('providerEnable', { name: group.name })"
-                      aria-describedby="provider-availability-hint" @update:checked="$event ? enableProvider(group.key) : previewProviderChange(group.key, group.name, 'disable')" />
-                    <span v-if="group.models[0]!.disabled" class="provider-disabled">{{ t('providerDisabled') }}</span>
+                    <small class="provider-type settings-card-tag">{{ providerTypeLabel(group.kind, group.protocol) }}</small>
                   </div>
-                  <small class="provider-type">{{ providerTypeLabel(group.kind, group.protocol) }}</small>
-                  <small v-if="group.baseUrl">{{ group.baseUrl }}</small>
+                  <code v-if="group.baseUrl" class="provider-address" :title="group.baseUrl">{{ group.baseUrl }}</code>
                 </div>
-                <div class="actions">
-                  <v-button @click="openConnectionUsage(group.models[0]!)">{{ t('connectionUsage') }}</v-button>
-                  <template v-if="group.models.every(model => model.editable)">
-                    <v-button :disabled="settingsBusy" @click="providerLayer.open(group.models[0]!.key)">{{ t('edit') }}</v-button>
-                    <v-button danger :disabled="settingsBusy" @click="previewProviderChange(group.key, group.name, 'remove')">{{ t('disconnectProvider') }}</v-button>
-                  </template>
-                  <v-button v-else :disabled="settingsBusy" @click="providerLayer.open(group.models[0]!.key)">{{ t('networkProxy') }}</v-button>
-                </div>
+                <v-switch v-if="group.models[0]!.connectionKey" :checked="!group.models[0]!.disabled" :disabled="settingsBusy"
+                  :loading="changingProvider === group.key" :aria-label="t('providerEnable', { name: group.name })"
+                  aria-describedby="provider-availability-hint" @update:checked="$event ? enableProvider(group.key) : previewProviderChange(group.key, group.name, 'disable')" />
               </div>
-            </div>
+              <div class="settings-card-actions">
+                <v-button :disabled="settingsBusy" @click="providerLayer.open(group.models[0]!.key)">
+                  <template v-if="group.models.every(model => model.editable)"><IconPencil aria-hidden="true" />{{ t('edit') }}</template>
+                  <template v-else><IconWorld aria-hidden="true" />{{ t('networkProxy') }}</template>
+                </v-button>
+                <v-button @click="openConnectionUsage(group.models[0]!)"><IconChartBar aria-hidden="true" />{{ t('connectionUsage') }}</v-button>
+                <v-button v-if="group.models.every(model => model.editable)" class="icon-button settings-card-end" variant="text" danger
+                  :aria-label="t('disconnectProvider')" :title="t('disconnectProvider')" :disabled="settingsBusy"
+                  @click="previewProviderChange(group.key, group.name, 'remove')"><IconTrash aria-hidden="true" /></v-button>
+              </div>
+            </article>
           </div>
         </div>
         <div v-if="route.name === 'settings-about'" class="settings-content about-settings-content">
@@ -711,9 +713,9 @@ watch([() => route.name, () => route.query.session], () => {
 .provider-change-summary { display: grid; justify-items: start; gap: 8px; overflow-wrap: anywhere; }
 .provider-change-summary p, .provider-change-summary ul { margin: 0; }
 .provider-change-summary ul { padding-inline-start: 1.5em; }
+.configured-provider { margin-top: 12px; }
 .provider-identity { min-width: 0; }
-.provider-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
-.provider-disabled { color: var(--muted); font-size: var(--font-size-small); }
+.provider-address { display: block; margin-top: 5px; color: var(--muted); font-size: var(--font-size-small); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 :global(.connection-usage-modal .ui-modal-container) {
   display: flex;
   flex-direction: column;

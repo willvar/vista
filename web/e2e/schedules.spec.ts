@@ -50,15 +50,21 @@ test('scheduled task UI sends a plain message into a new session and updates the
   expect(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Hong_Kong', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(initial.nextAt)).toBe('09:00:15')
   expect(initial).not.toHaveProperty('prompt')
   const toast = page.locator('.ui-result-toast:visible')
-  await row.getByRole('button', { name: 'Pause schedule' }).click()
+  const toggle = row.getByRole('switch', { name: 'Enable schedule for Daily report', exact: true })
+  await expect(toggle).toBeChecked()
+  await expect(row.locator('.settings-card-tag')).toHaveText('Every day 09:00:15')
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await expect(row.locator('.settings-card-tag')).toHaveText('Every day 09:00:15')
   await expect(row.getByText('Schedule paused')).toBeVisible()
   await expect(toast).toHaveText('Schedule paused')
-  await row.getByRole('button', { name: 'Resume', exact: true }).click()
+  await toggle.click()
+  await expect(toggle).toBeChecked()
   await expect(row.getByText('Schedule paused')).toHaveCount(0)
   await expect(toast).toHaveText('Schedule resumed')
   await row.getByRole('button', { name: 'Run now' }).click()
   await expect(toast).toHaveText('Scheduled run queued')
-  await expect(row.getByText('succeeded', { exact: true })).toBeVisible()
+  await expect(row.getByText('Latest run: succeeded', { exact: true })).toBeVisible()
   expect((await vista.api('/schedules')).items[0].nextAt).toBe(initial.nextAt)
   expect(snapshots).toBe(1)
   const [scheduled] = await vista.api('/sessions?open=true')
@@ -102,6 +108,7 @@ test('schedule editor follows Back and Forward, and changing a rule preserves it
   await page.goto(`${vista.origin}/schedules`)
   await expect(page).toHaveURL(/\/settings\/schedules$/)
   const panel = page.locator('.schedules-content')
+  await expect(panel.locator('.settings-card-tag')).toHaveText('Every Sun at 10:00 · America/New_York')
   const edit = panel.getByRole('button', { name: 'Edit', exact: true })
   await edit.click()
   const editor = page.getByRole('dialog', { name: 'Edit', exact: true })
@@ -134,6 +141,7 @@ test('schedule editor follows Back and Forward, and changing a rule preserves it
   await expect(editor.getByRole('status')).toContainText('Next run:')
   await editor.getByRole('button', { name: 'Save changes' }).click()
   await expect(editor).toHaveCount(0)
+  await expect(panel.locator('.settings-card-tag')).toHaveText('Every 90 min')
   expect((await vista.api(`/schedules/${plan.id}`)).rule).toEqual({ kind: 'interval', minutes: 90, timezone: 'America/New_York' })
   expect(await vista.api('/sessions')).toEqual([])
 })
@@ -195,6 +203,7 @@ test('one-time tasks enter or pick date and time to the second in one layer', { 
   const [saved] = (await vista.api('/schedules')).items
   expect(saved.rule).toEqual({ kind: 'once', at: '2090-05-21T09:30:42', timezone: 'Asia/Hong_Kong' })
   expect(saved.nextAt).toBe(Date.parse('2090-05-21T01:30:42Z'))
+  await expect(page.locator('.schedule-row .settings-card-tag')).toHaveText('Once 2090-05-21 09:30:42')
 })
 
 test('legacy scheduled-task link preserves the Profile, editor layer and hash', async ({ page, vista }) => {
@@ -407,4 +416,40 @@ test.describe('scheduled background work', () => {
     await expect.poll(async () => (await read()).map((job: { status: string }) => job.status)).not.toContain('running')
     await expect.poll(async () => (await vista.api('/status')).workerMetrics.some((entry: { sessionId: string }) => entry.sessionId === executed)).toBe(false)
   })
+})
+
+test('schedule cards keep timed, queued and blocked actions aligned on narrow screens', { tag: '@responsive' }, async ({ page, vista }) => {
+  const snapshot = await vista.api('/schedules')
+  const rule = { kind: 'weekly', weekday: 5, time: '17:30:00', timezone: 'Asia/Hong_Kong' }
+  const plan = { id: 'queued', revision: 1, name: 'Report'.repeat(30), rule, modelKey: '', nextAt: Date.UTC(2090, 1, 3), enabled: true }
+  const items = [
+    { ...plan, latest: { state: 'queued', id: 'first' } },
+    { ...plan, id: 'running', name: 'Busy', enabled: false, latest: { state: 'running', id: 'second' } },
+    { ...plan, id: 'blocked', name: 'Blocked', enabled: false, blocked: 'model', latest: { state: 'failed', reason: 'model' } },
+  ]
+  await page.route('**/api/schedules', route => route.fulfill({ json: { ...snapshot, items } }))
+  await page.goto(`${vista.origin}/settings/schedules`)
+  const cards = page.locator('.schedule-plans .schedule-row')
+  await expect(cards).toHaveCount(3)
+  await expect(cards.first().getByRole('button', { name: 'Cancel queued run' })).toBeEnabled()
+  await expect(cards.nth(1).getByRole('switch')).toBeDisabled()
+  await expect(cards.nth(1).getByRole('button', { name: 'Run now' })).toBeDisabled()
+  await expect(cards.last().locator('.schedule-blocked')).toBeVisible()
+  await expect(cards.last().getByRole('button', { name: 'Edit' })).toBeEnabled()
+  if (page.viewportSize()!.width <= 390) await page.setViewportSize({ width: 320, height: 568 })
+  const layout = await cards.evaluateAll(rows => rows.map(row => ({
+    right: row.querySelector('.ui-switch')!.getBoundingClientRect().right,
+    overflow: row.scrollWidth - row.clientWidth,
+    buttons: Array.from(row.querySelectorAll('.schedule-actions button'), button => {
+      const rect = button.getBoundingClientRect()
+      return { center: Math.round(rect.top + rect.height / 2), overflow: button.scrollWidth - button.clientWidth }
+    }),
+  })))
+  expect(new Set(layout.map(row => row.right)).size).toBe(1)
+  for (const row of layout) {
+    expect(row.overflow).toBeLessThanOrEqual(1)
+    expect(row.buttons).toHaveLength(3)
+    expect(new Set(row.buttons.map(button => button.center)).size).toBe(1)
+    for (const button of row.buttons) expect(button.overflow).toBeLessThanOrEqual(1)
+  }
 })

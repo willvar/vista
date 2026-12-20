@@ -212,6 +212,7 @@ const staleKinds = computed(() => candidates.value ? kinds.filter(kind => !!save
 function placeholder(kind: GenerationKind) {
   if (!candidates.value) return t('uiLoading')
   if (saved(kind) && !selected(kind) && pendingSet.value.has(kind)) return t('uiLoading')
+  if (!byKind.value[kind].options.length) return t(pendingSet.value.has(kind) ? 'uiLoading' : 'generationUnavailable')
   return t('generationUnconfigured')
 }
 let autoClearing = false
@@ -236,6 +237,7 @@ const keepsWorkflow = computed(() => !!workflowChoice.value && !!saved(workflowC
 <template>
   <section class="generation-settings">
     <h3>{{ t('generationModels') }}</h3>
+    <p class="generation-models-hint">{{ t('generationModelsHint') }}</p>
     <slot />
     <div v-for="kind in kinds" :key="kind" class="generation-binding" :data-generation-purpose="kind">
       <label :for="`generation-${kind}-model`">{{ t(labels[kind]) }}</label>
@@ -243,7 +245,6 @@ const keepsWorkflow = computed(() => !!workflowChoice.value && !!saved(workflowC
         <v-select :id="`generation-${kind}-model`" :aria-label="t(labels[kind])" :value="selected(kind) ? valueKey(selected(kind)!.connection, selected(kind)!.model) : undefined"
           :options="byKind[kind].options" show-search option-filter-prop="searchText" option-label-prop="fullLabel" allow-clear
           :disabled="busy || disabled || !byKind[kind].options.length" :placeholder="placeholder(kind)" @update:value="choose(kind, $event)" />
-        <small v-if="candidates && !byKind[kind].options.length && !pendingSet.has(kind)" class="generation-note">{{ t(settings.models.length ? 'generationNoCandidates' : 'generationNeedConnection') }}</small>
         <small v-if="selected(kind)?.noFirstFrame" class="generation-note">{{ t('generationNoFirstFrame') }}</small>
         <v-button v-if="selected(kind)?.workflow" :disabled="busy || disabled" @click="editWorkflow(selected(kind)!)">{{ t('edit') }}</v-button>
       </div>
@@ -308,6 +309,7 @@ const keepsWorkflow = computed(() => !!workflowChoice.value && !!saved(workflowC
 
 <style scoped>
 .generation-settings{margin-block:14px 20px}
+.generation-models-hint{margin:0 0 4px;color:var(--muted);font-size:var(--font-size-small)}
 .generation-binding,:slotted(.generation-binding){display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding-block:8px}
 .generation-binding>label,:slotted(.generation-binding)>label{font-weight:500}
 .generation-selection{display:grid;gap:5px;min-width:0}

@@ -26,7 +26,7 @@ async function azureConnection(page: Page, vista: VistaFixture) {
   }
 }
 
-test('connected providers follow display names on load, creation and rename', async ({ page, vista }) => {
+test('connected providers follow display names on load, creation and rename', { tag: '@responsive' }, async ({ page, vista }) => {
   const input = { provider: 'openai-chat', providerId: 'custom', credentialMode: 'none', baseUrl: vista.modelEndpoint }
   const add = (name: string) => vista.api('/provider-config', { method: 'POST', body: JSON.stringify({ ...input, name }) })
   await add('Zulu')
@@ -36,6 +36,18 @@ test('connected providers follow display names on load, creation and rename', as
   await expect(titles).toHaveText(['北京', 'Layout test', 'Zulu'])
   await add('alpha')
   await expect(titles).toHaveText(['alpha', '北京', 'Layout test', 'Zulu'])
+  const cards = page.locator('.configured-provider')
+  const bounds = await cards.evaluateAll(rows => rows.map(row => ({
+    right: row.querySelector('.ui-switch')!.getBoundingClientRect().right,
+    overflow: row.scrollWidth - row.clientWidth,
+    actions: new Set(Array.from(row.querySelectorAll('.settings-card-actions button'), button =>
+      Math.round(button.getBoundingClientRect().top + button.getBoundingClientRect().height / 2))).size,
+  })))
+  expect(new Set(bounds.map(row => row.right)).size).toBe(1)
+  for (const row of bounds) {
+    expect(row.overflow).toBeLessThanOrEqual(1)
+    expect(row.actions).toBe(1)
+  }
 
   await page.locator('.configured-provider').filter({ hasText: 'Zulu' }).getByRole('button', { name: 'Edit', exact: true }).click()
   const form = page.locator('.provider-connection-modal .model-form')
@@ -332,7 +344,10 @@ test.describe('custom provider dialogs', () => {
     await expect(settings).toBeVisible()
 
     const preview = page.waitForResponse(response => new URL(response.url()).pathname === '/api/provider-config/impact')
-    await connection.getByRole('button', { name: 'Remove provider connection', exact: true }).click()
+    const removalButton = connection.getByRole('button', { name: 'Remove provider connection', exact: true })
+    await expect(removalButton).toHaveAttribute('title', 'Remove provider connection')
+    await expect(removalButton).toHaveText('')
+    await removalButton.click()
     const previewResponse = await preview
     const plan = await previewResponse.json()
     const removal = page.getByRole('dialog', { name: 'Remove provider connection', exact: true })

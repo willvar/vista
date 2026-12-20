@@ -4,7 +4,8 @@ import { FieldInput, FieldLabel, FieldRoot, FieldTextarea } from '@ark-ui/vue/fi
 import type { RouteLocationNormalized } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { VistaAPIError, type ScheduleRule, type ScheduleRun, type ScheduleSnapshot, type ScheduleSummary } from '@vista/client'
-import { Alert, Button, Empty, InputNumber, Modal, Select } from './ui'
+import { IconHistory, IconPencil, IconPlayerPlay, IconPlayerStop } from '@tabler/icons-vue'
+import { Alert, Button, Empty, InputNumber, Modal, Select, Switch } from './ui'
 import ScheduleClockInput from './ScheduleClockInput.vue'
 import ScheduleDateTimeInput from './ScheduleDateTimeInput.vue'
 import { scheduleClock, scheduleDateTime } from './state/scheduleTiming'
@@ -47,6 +48,17 @@ const kindOptions = computed(() => [
 const days = computed(() => Array.from({ length: 7 }, (_, day) => ({
   value: day, label: new Intl.DateTimeFormat(locale.value, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2024, 0, 7 + day)),
 })))
+// The rule is wall time in the saved zone, even on a different device or while paused.
+function ruleLabel(rule: ScheduleRule) {
+  if (rule.kind === 'interval') return t('scheduleEveryMinutes', { count: rule.minutes })
+  const time = scheduleClock(rule.time)
+  const clock = time.length === 8 && time.endsWith(':00') ? time.slice(0, 5) : time
+  const zone = rule.timezone === deviceZone() ? '' : ` · ${rule.timezone}`
+  if (rule.kind === 'once') return `${t('scheduleOnce')} ${scheduleDateTime(rule.at).replace('T', ' ')}${zone}`
+  if (rule.kind === 'daily') return `${t('scheduleDaily')} ${clock}${zone}`
+  const day = new Intl.DateTimeFormat(locale.value, { weekday: 'short', timeZone: 'UTC' }).format(Date.UTC(2024, 0, 7 + (rule.weekday ?? 0)))
+  return t('scheduleEveryWeekday', { day, time: clock }) + zone
+}
 const models = computed(() => visibleModels(modelCatalog.value))
 const defaultModelKey = computed(() => configuredConversationModel(modelCatalog.value))
 const modelName = (key: string) => modelCatalog.value.models.find(model => model.key === key)?.modelName || key
@@ -62,6 +74,12 @@ const runLabels: Record<ScheduleRun['state'], string> = {
 }
 function active(run?: ScheduleRun) { return run && ['queued', 'running'].includes(run.state) }
 function runLabel(run: ScheduleRun) { return t(run.reason === 'timeout' ? 'scheduleTimeout' : run.reason === 'model' ? 'scheduleModelUnavailable' : runLabels[run.state]) }
+function runTone(run: ScheduleRun) {
+  if (run.reason === 'model' || run.reason === 'timeout' || run.state === 'failed') return 'failed'
+  if (active(run)) return 'active'
+  if (run.state === 'succeeded') return 'success'
+  return 'attention'
+}
 function problem(cause: unknown) {
   return cause instanceof VistaAPIError && cause.status === 409 ? t('scheduleConflict') : String(cause)
 }
@@ -235,20 +253,28 @@ defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
       <Button v-if="error" @click="refresh">{{ t('retry') }}</Button>
       <p v-else-if="loading && !items.length" role="status">{{ t('uiLoading') }}</p>
       <Empty v-else-if="data && !items.length" :description="t('scheduleEmpty')" />
-      <ul class="schedule-list">
-        <li v-for="item in items" :key="item.id" :data-schedule-id="item.id" class="schedule-row">
-          <div>
-            <h2>{{ item.name }}</h2>
-            <p class="schedule-summary">{{ !item.enabled ? t(item.blocked === 'model' ? 'scheduleModelUnavailable' : 'schedulePaused') : item.nextAt ? t('scheduleNext', { time: format(item.nextAt, item.rule) }) : t('scheduleNoNext') }}</p>
-            <p v-if="item.latest">{{ runLabel(item.latest) }}</p>
+      <ul class="schedule-list schedule-plans">
+        <li v-for="item in items" :key="item.id" :data-schedule-id="item.id" class="schedule-row settings-card"
+          :class="{ 'settings-card-off': !item.enabled }">
+          <div class="settings-card-heading">
+            <div class="settings-card-title">
+              <h2>{{ item.name }}</h2>
+              <small class="settings-card-tag">{{ ruleLabel(item.rule) }}</small>
+            </div>
+            <Switch :checked="item.enabled" :aria-label="t('scheduleToggle', { name: item.name })"
+              :disabled="busy || (!item.enabled && !!active(item.latest))" @update:checked="act(item, $event ? 'resume' : 'pause')" />
           </div>
-          <div class="schedule-actions">
-            <Button :disabled="busy" @click="editorLayer.open(item.id)">{{ t('edit') }}</Button>
-            <Button :disabled="busy" @click="historyLayer.open(item.id)">{{ t('scheduleHistory') }}</Button>
-            <Button v-if="item.enabled" :disabled="busy" @click="act(item, 'pause')">{{ t('schedulePause') }}</Button>
-            <Button v-else :disabled="busy || !!active(item.latest)" @click="act(item, 'resume')">{{ t('resumePending') }}</Button>
-            <Button v-if="item.latest?.state === 'queued'" :disabled="busy" @click="act(item, 'stop')">{{ t('scheduleStop') }}</Button>
-            <Button v-else :disabled="busy || !!active(item.latest)" @click="act(item, 'run-now')">{{ t('scheduleRunNow') }}</Button>
+          <div class="schedule-status">
+            <span class="schedule-summary" :class="{ 'schedule-blocked': item.blocked === 'model' }">
+              {{ !item.enabled ? t(item.blocked === 'model' ? 'scheduleModelUnavailable' : 'schedulePaused') : item.nextAt ? t('scheduleNext', { time: format(item.nextAt, item.rule) }) : t('scheduleNoNext') }}
+            </span>
+            <span v-if="item.latest" class="schedule-latest" :data-tone="runTone(item.latest)">{{ t('scheduleLatest', { status: runLabel(item.latest) }) }}</span>
+          </div>
+          <div class="settings-card-actions schedule-actions">
+            <Button v-if="item.latest?.state === 'queued'" danger :disabled="busy" @click="act(item, 'stop')"><IconPlayerStop aria-hidden="true" />{{ t('scheduleCancelQueued') }}</Button>
+            <Button v-else :disabled="busy || !!active(item.latest)" @click="act(item, 'run-now')"><IconPlayerPlay aria-hidden="true" />{{ t('scheduleRunNow') }}</Button>
+            <Button :disabled="busy" @click="historyLayer.open(item.id)"><IconHistory aria-hidden="true" />{{ t('scheduleHistory') }}</Button>
+            <Button class="settings-card-end" variant="text" :disabled="busy" @click="editorLayer.open(item.id)"><IconPencil aria-hidden="true" />{{ t('edit') }}</Button>
           </div>
         </li>
       </ul>
@@ -325,15 +351,22 @@ defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
 </template>
 
 <style scoped>
-.schedule-heading, .schedule-row { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
-.schedule-row { padding-block: .85rem; border-block-end: 1px solid var(--border-subtle); }
-.schedule-heading h2, .schedule-row h2 { margin: 0; font-size: 1.06rem; overflow-wrap: anywhere; }
+.schedule-heading, .schedule-row:not(.settings-card) { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
+.schedule-row:not(.settings-card) { padding-block: .85rem; border-block-end: 1px solid var(--border-subtle); }
+.schedule-heading h2 { margin: 0; font-size: 1.06rem; overflow-wrap: anywhere; }
 .schedule-summary { color: var(--muted); }
 .schedule-note { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
 .schedule-row > div { min-width: 0; }
 .schedule-row p { margin: .25rem 0; overflow-wrap: anywhere; }
 .schedule-list { padding: 0; margin: .75rem 0; list-style: none; }
-.schedule-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.schedule-plans { display: grid; gap: 12px; }
+.schedule-status { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: var(--font-size-small); overflow-wrap: anywhere; }
+.schedule-summary::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-inline-end: 6px; vertical-align: .12em; border-radius: 50%; background: currentColor; }
+.settings-card:not(.settings-card-off) .schedule-summary::before { background: var(--success); }
+.schedule-blocked, .schedule-latest[data-tone=attention] { color: var(--warning); }
+.schedule-latest[data-tone=failed] { color: var(--danger); }
+.schedule-latest[data-tone=active] { color: var(--accent); }
+.schedule-latest[data-tone=success] { color: var(--success); }
 .schedule-editor { display: grid; gap: .85rem; }
 .schedule-field { display: grid; gap: .35rem; min-width: 0; }
 .schedule-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .65rem; }
