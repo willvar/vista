@@ -5,10 +5,12 @@ import { imageSource, markdownImageKey, useMessageImageRoute } from './composabl
 import { useWorkspace } from './composables/useWorkspace'
 import type { ReplyImageNames } from './composables/useReplyImageNames'
 import { useMessageFileRoute } from './composables/useMessageFileRoute'
+import { vStreamHtml } from './composables/useStreamingHtml'
 import { renderMarkdown } from './ui/markdown'
 import { parseHTMLReply } from './ui/htmlReply'
 import MessageHTML from './MessageHTML.vue'
 import './ui/messageFile.css'
+import './ui/streamingMarkdown.css'
 const props = defineProps<{ content: string; role: string; previewId?: string; sessionId?: string; imageNames?: ReplyImageNames; allowHtmlReply?: boolean; allowInteractiveReply?: boolean; streaming?: boolean }>()
 const html = computed(() => props.allowHtmlReply && props.role === 'assistant' ? parseHTMLReply(props.content) : undefined)
 const emit = defineEmits<{ failure: [error: unknown] }>()
@@ -42,11 +44,11 @@ const rendered = computed(() => {
   catch (error) { emit('failure', error); return { html: '', failed: true } }
 })
 const body = ref<HTMLElement>()
-watchPostEffect(() => {
+function syncImageNames(container: HTMLElement | undefined) {
   const names = props.imageNames
-  if (!body.value || !names || rendered.value.failed) return
+  if (!container || !names || rendered.value.failed) return
   const pending: string[] = []
-  for (const card of body.value.querySelectorAll<HTMLElement>('[data-image-resource]')) {
+  for (const card of container.querySelectorAll<HTMLElement>('[data-image-resource]')) {
     const hash = card.dataset.imageResource!
     const name = names.byHash.get(hash)
     if (name === undefined) { pending.push(hash); continue }
@@ -58,13 +60,21 @@ watchPostEffect(() => {
     card.title = text
   }
   names.load(pending)
+}
+const streamHtml = computed(() => ({
+  html: rendered.value.failed ? '' : rendered.value.html,
+  streaming: !!props.streaming,
+  onAfterSync: syncImageNames,
+}))
+watchPostEffect(() => {
+  syncImageNames(body.value)
 })
 </script>
 
 <template>
   <MessageHTML v-if="html && sessionId" :body="html.body" :interactive="html.interactive && allowInteractiveReply" :session-id="sessionId" :streaming="streaming" />
   <template v-else-if="rendered.failed"><small role="status">{{ t('messagePlainTextFallback') }}</small><div class="markdown message-plain-text" :data-quote-role="role">{{ content }}</div></template>
-  <div v-else ref="body" class="markdown" :data-quote-role="role" @click="openMedia" v-html="rendered.html"></div>
+  <div v-else ref="body" v-stream-html="streamHtml" class="markdown" :data-quote-role="role" @click="openMedia"></div>
 </template>
 
 <style scoped>.message-plain-text{white-space:pre-wrap;overflow-wrap:anywhere}</style>

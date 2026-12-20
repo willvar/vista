@@ -27,6 +27,11 @@ test('local coverage includes consumers, staged/new specs and core smoke', () =>
   for (const path of ['web/src/ConversationSender.vue', 'web/src/ConversationExecution.vue', 'web/src/ConversationAnchorRail.vue', 'web/src/pages/ConversationPage.vue', 'web/src/state/cacheUsage.ts', 'sdk/src/state/inputQueue.ts']) {
     assert.deepEqual(browserScope([path], ['layout.spec.ts']).files, ['layout.spec.ts'])
   }
+  for (const path of ['web/src/composables/useStreamingHtml.ts', 'web/src/ui/streamingMarkdown.ts', 'web/src/ui/streamingMarkdown.css']) {
+    assert.deepEqual(browserScope([path], ['execution-flow.spec.ts', 'reduced-motion.spec.ts', 'statistics.spec.ts']), {
+      full: false, files: ['execution-flow.spec.ts', 'reduced-motion.spec.ts'],
+    })
+  }
   for (const path of ['internal/server/custom_models.go', 'internal/server/local_models.go', 'internal/server/model_directory.go']) {
     assert.deepEqual(browserScope([path], ['provider-setup.spec.ts', 'selection-flow.spec.ts', 'provider-output.spec.ts', 'statistics.spec.ts']), {
       full: false, files: ['provider-output.spec.ts', 'provider-setup.spec.ts', 'selection-flow.spec.ts'],

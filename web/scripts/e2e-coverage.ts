@@ -58,6 +58,7 @@ const groups: Record<string, string[]> = {
   desktopCaption: ['modal-header', 'appearance'],
   brand: ['state-sync', 'appearance', 'workspaces'],
   hostCapabilities: ['layer-navigation', 'mobile-host-settings'],
+  reducedMotion: ['reduced-motion'],
 }
 const consumers: [RegExp, string[]][] = [
   [/^web\/src\/(?:composables\/useInteractionPreferences\.ts|pages\/SettingsPage\.vue)|^internal\/store\/model_selection(?:_reset)?\.go$/, ['models', 'conversation']],
@@ -76,6 +77,7 @@ const consumers: [RegExp, string[]][] = [
   [/^web\/src\/(?:android-host-state\.ts|Message(?:File(?:Preview)?|Images)\.vue|File(?:Pdf|Text)Preview\.vue|composables\/(?:useMessage(?:Image|File)Route|useReplyImageNames)\.ts|ui\/(?:(?:filePreview|fileTextMarkup|imageDownload|markdown)\.ts|messageFile\.(?:ts|css)))$/, ['navigation', 'conversation']],
   [/^web\/src\/ui\/markdownMath\.(?:ts|css)$/, ['conversation']],
   [/^web\/(?:index\.html|src\/(?:Message(?:HTML|InteractiveFrame|Markdown|QuoteSelection)\.vue|ui\/html(?:Reply(?:\.ts|Frame\.js)|InteractiveFrame\.js)))$|^internal\/agent\/(?:context|run_scope)\.go$/, ['conversation']],
+  [/^web\/src\/(?:composables\/useStreamingHtml\.ts|ui\/streamingMarkdown\.(?:ts|css))$/, ['conversation', 'reducedMotion']],
   [/^internal\/(?:server\/resource_storage|store\/(?:images|resource_storage)|resources\/(?:backend|check_lock|migration|reclaim|object_recovery))\.go$/, ['about', 'conversation']],
   [/^internal\/(?:schedule\/|(?:server|store)\/schedules\.go$)|^web\/src\/(?:Schedule(?:Settings|ClockInput|DateTimeInput)\.vue|state\/scheduleTiming\.ts|pages\/(?:Schedules|Settings)Page\.vue)$/, ['schedules']],
   [/^web\/src\/state\/clientRuntime\.ts$/, ['about']],

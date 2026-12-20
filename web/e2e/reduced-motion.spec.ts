@@ -62,6 +62,7 @@ test.describe('conversation motion', () => {
       await input.press('Control+Enter')
       await expect(page.locator('.main-output')).toContainText('Progress 1.')
       await expect(page.getByRole('button', { name: 'Stop current execution', exact: true })).toBeEnabled()
+      await expect(page.locator('[data-vista-stream-reveal]')).toHaveCount(0)
       await expectReducedMotion(page)
       release()
       await expect(page.locator('article.assistant').last()).toContainText('Final progress answer.')
@@ -94,6 +95,49 @@ test.describe('conversation motion', () => {
         await page.locator('.mobile-sessions-close:visible').tap()
         await expect(page.locator('.mobile-sessions-backdrop')).toHaveCount(0)
       }
+    } finally { release() }
+  })
+
+  test('streaming replies and reasoning sweep in with opacity mask and settle to static DOM', async ({ page, vista }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.reload()
+    await page.evaluate(() => {
+      const seen: { scope: string; text: string; animation: string; mask: string }[] = []
+      ;(window as unknown as { __streamReveals: typeof seen }).__streamReveals = seen
+      const record = (node: Element) => {
+        const scope = node.closest('.trace-reasoning') ? 'reasoning' : node.closest('.main-output') ? 'reply' : 'other'
+        const style = getComputedStyle(node)
+        seen.push({
+          scope,
+          text: node.textContent || '',
+          animation: style.animationName,
+          mask: style.maskImage || (style as unknown as { webkitMaskImage?: string }).webkitMaskImage || '',
+        })
+      }
+      new MutationObserver(records => {
+        for (const mutation of records) {
+          for (const added of mutation.addedNodes) {
+            if (!(added instanceof Element)) continue
+            if (added.hasAttribute('data-vista-stream-reveal')) record(added)
+            for (const nested of added.querySelectorAll('[data-vista-stream-reveal]')) record(nested)
+          }
+        }
+      }).observe(document.body, { childList: true, subtree: true })
+    })
+    const release = vista.pauseModelReplies(true)
+    try {
+      const input = page.locator('.sender-card textarea')
+      await input.fill('Stream check')
+      await input.press('Control+Enter')
+      await expect(page.locator('.trace-reasoning').first()).toContainText('Private progress reasoning.')
+      await expect(page.locator('.main-output')).toContainText('Progress 1.')
+      const seen = await page.evaluate(() => (window as unknown as { __streamReveals: { scope: string; text: string; animation: string; mask: string }[] }).__streamReveals)
+      expect(seen.some(item => item.scope === 'reasoning' && item.animation === 'vista-stream-sweep' && item.mask.includes('linear-gradient'))).toBe(true)
+      expect(seen.some(item => item.scope === 'reply' && item.animation === 'vista-stream-sweep' && item.mask.includes('linear-gradient'))).toBe(true)
+      release()
+      await expect(page.locator('article.assistant').last()).toContainText('Final progress answer.')
+      await expect(page.locator('[data-vista-stream-reveal]')).toHaveCount(0)
+      await expect(page.locator('.vista-stream-reveal-block')).toHaveCount(0)
     } finally { release() }
   })
 })

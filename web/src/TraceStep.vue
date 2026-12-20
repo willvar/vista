@@ -7,6 +7,8 @@ import type { TraceNodeView as Node } from './ui/traceTypes'
 import type { RunTraceNode } from './state/runTrace'
 import { reasoningDisplayText, toolSummaryText } from './state/runTrace'
 import { renderMarkdown } from './ui/markdown'
+import { vStreamHtml } from './composables/useStreamingHtml'
+import './ui/streamingMarkdown.css'
 import TraceResultCard from './TraceResultCard.vue'
 import PlainTextOutput from './PlainTextOutput.vue'
 
@@ -18,7 +20,15 @@ const { t } = useI18n()
 const slots = useSlots()
 const ToolOutput = () => slots['tool-output']?.({ node: props.item, expanded: props.expanded })
 const disclosureKind = computed(() => props.item.kind === 'tool' || props.item.kind === 'source' || !!props.item.assignment)
-const markdown = computed(() => renderMarkdown(props.item.kind === 'reasoning' ? reasoningDisplayText(props.item.body) : props.item.body))
+const markdown = computed(() =>
+  props.item.kind === 'reasoning' || props.item.kind === 'text' || props.item.markdown
+    ? renderMarkdown(props.item.kind === 'reasoning' ? reasoningDisplayText(props.item.body) : props.item.body)
+    : '',
+)
+const streamHtml = computed(() => ({
+  html: markdown.value,
+  streaming: props.item.status === 'loading' || props.item.status === 'streaming',
+}))
 const inputText = computed(() => props.item.kind === 'tool' ? props.item.input?.command || props.item.summary || '' : props.item.kind === 'source' ? props.item.body : '')
 const inputPreview = computed(() => {
   if (props.item.assignment) return props.expanded ? '' : props.item.assignment.preview
@@ -38,7 +48,7 @@ function toggle() { if (collapsible.value) emit('expand', !props.expanded) }
 
 <template>
   <template v-if="item.kind === 'reasoning'">
-    <div :id="nodeId(item.key)" class="trace-reasoning markdown" :aria-label="t('modelReasoning')" v-html="markdown"></div>
+    <div :id="nodeId(item.key)" v-stream-html="streamHtml" class="trace-reasoning markdown" :aria-label="t('modelReasoning')"></div>
     <div class="trace-step-actions"><slot name="actions" /></div>
   </template>
   <div v-else class="ui-thought-chain trace-process-message">
@@ -69,7 +79,7 @@ function toggle() { if (collapsible.value) emit('expand', !props.expanded) }
           <div v-if="failure" class="trace-step-error"><small role="alert">{{ t('traceStepUnavailable') }}</small><Button @click="emit('retry', item)">{{ t('retry') }}</Button></div>
           <ToolOutput v-if="item.kind === 'tool'" />
           <a v-else-if="item.kind === 'source'" class="trace-source-link" :href="item.body" target="_blank" rel="noopener noreferrer">{{ item.body }}</a>
-          <div v-else-if="item.kind === 'text' || item.markdown" class="markdown" v-html="markdown"></div>
+          <div v-else-if="item.kind === 'text' || item.markdown" v-stream-html="streamHtml" class="markdown"></div>
           <template v-else>
             <ol v-if="item.retryReasons?.length" class="trace-retry-reasons">
               <li v-for="reason in item.retryReasons" :key="reason.attempt" :value="reason.attempt"><pre class="trace-output">{{ reason.reason }}</pre></li>
