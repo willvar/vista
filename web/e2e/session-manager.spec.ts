@@ -1,4 +1,8 @@
-import { test, expect } from './fixtures'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import type { Page } from '@playwright/test'
+import { test, expect, type VistaFixture } from './fixtures'
 import { selectSessions, sessionManagerAction } from './session-manager-actions'
 
 test('manager rows share one hover surface and clear menu highlighting after dismissal', { tag: '@desktop-only' }, async ({ page, vista, isMobile }, info) => {
@@ -343,4 +347,130 @@ test('fixed manager controls and pagination leave a scrollable list on desktop a
   expect(await manager.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
   for (const button of await footer.getByRole('button').all()) await expect(button).toBeInViewport()
   await page.screenshot({ path: info.outputPath('session-manager-dark-de.png'), animations: 'disabled' })
+})
+
+async function openLargeManager(page: Page, vista: VistaFixture) {
+  // As in session-sidebar, seed inert rows in the fixture DB, not 125 Workers.
+  const db = new DatabaseSync(join(vista.stateDirectory, 'vista.db'))
+  try {
+    db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE')
+    const insert = db.prepare('INSERT INTO sessions(id,title,is_open,created_at) VALUES (?,?,?,?)')
+    for (let i = 0; i < 125; i++) {
+      insert.run(randomUUID(), `Archive ${i} ${'W'.repeat(80)}`, i < 6 ? 1 : 0, new Date(Date.UTC(2025, 0, 1) - i * 1000).toISOString())
+    }
+    db.exec('COMMIT')
+  } finally { db.close() }
+  await page.context().addCookies([{ name: 'vista-language', value: 'zh-CN', url: vista.origin }])
+  await page.goto(vista.origin + '/sessions')
+  const manager = page.locator('.session-manager-page')
+  await expect(manager.locator('.session-filter-count')).toHaveText(['125', '6', '119'])
+  await expect(manager.locator('.managed-session')).toHaveCount(10)
+  await manager.evaluate(async element => {
+    await Promise.allSettled(element.closest('.ui-modal-container')!.getAnimations().map(animation => animation.finished))
+  })
+  return manager
+}
+
+test('large archive keeps filter labels and page controls intact on first and middle pages', { tag: '@responsive' }, async ({ page, vista, isMobile }) => {
+  const manager = await openLargeManager(page, vista)
+  const pager = manager.locator('.list-pagination')
+  const initial = page.viewportSize()!
+  const portrait = initial.width < initial.height
+  const sizes = portrait ? [{ width: 360, height: 740 }, { width: 320, height: 568 }, initial] : [initial]
+  await expect(pager.getByRole('button', { name: '上一页' })).toBeDisabled()
+  for (const current of [1, 7]) {
+    if (current === 7) {
+      await pager.getByRole('button', { name: '第 3 页' }).click()
+      for (let i = 3; i < 7; i++) {
+        await expect(pager.getByRole('button', { name: `第 ${i} 页` })).toHaveAttribute('aria-current', 'page')
+        await pager.getByRole('button', { name: '下一页' }).click()
+      }
+    }
+    await expect(pager.getByRole('status')).toHaveText(current === 1 ? '第 1–10 条，共 125 条' : '第 61–70 条，共 125 条')
+    await expect(pager.getByRole('button', { name: `第 ${current} 页` })).toHaveAttribute('aria-current', 'page')
+    await expect(pager.getByRole('button', { name: '第 13 页' })).toBeEnabled()
+    for (const size of sizes) {
+      await page.setViewportSize(size)
+      const layout = await manager.evaluate(element => {
+        const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect()
+        const buttons = [...element.querySelectorAll('.ui-pagination button')].map(button => button.getBoundingClientRect())
+        const labels = [...element.querySelectorAll('.session-filter-label')]
+        const search = rect('.session-manager-search')
+        return {
+          actionsBesideSearch: rect('.session-manager-actions').left >= search.right && rect('.session-manager-actions').top < search.bottom,
+          split: labels.filter(label => label.clientHeight > parseFloat(getComputedStyle(label).lineHeight) + 1).map(label => label.textContent),
+          overflow: element.scrollWidth - element.clientWidth,
+          pagerHeight: rect('.list-pagination').height,
+          rows: new Set(buttons.map(button => button.top)).size,
+          pageBottom: buttons[0]!.bottom,
+          minButton: Math.min(...buttons.map(button => Math.min(button.width, button.height))),
+          stats: rect('.list-pagination [role=status]').toJSON(), size: rect('.list-page-size').toJSON(),
+        }
+      })
+      expect(layout.split, `${size.width}px: filter words and counts stay together`).toEqual([])
+      expect(layout.overflow).toBeLessThanOrEqual(1)
+      expect(layout.rows).toBe(1)
+      expect(layout.pagerHeight).toBeLessThanOrEqual(90)
+      expect(layout.actionsBesideSearch).toBe(true)
+      expect(layout.minButton).toBeGreaterThanOrEqual(isMobile ? 36 : 32)
+      if (portrait) {
+        expect(layout.size.top).toBeGreaterThanOrEqual(layout.pageBottom)
+        expect(layout.stats.top).toBeGreaterThanOrEqual(layout.size.top)
+        expect(layout.stats.bottom).toBeLessThanOrEqual(layout.size.bottom)
+      }
+    }
+    if (isMobile) expect(await pager.locator('.ui-pagination-item').count()).toBeLessThanOrEqual(4)
+    else await expect(pager.locator('.ui-pagination-item')).toHaveCount(current === 1 ? 6 : 5)
+  }
+  await pager.getByRole('combobox', { name: '每页条数' }).click()
+  await page.getByRole('option', { name: '20', exact: true }).click()
+  await expect(pager.getByRole('status')).toHaveText('第 1–20 条，共 125 条')
+})
+
+test('large archive mixed selection leaves usable rows above the keyboard and in landscape', { tag: '@mobile-only' }, async ({ page, vista }) => {
+  const portrait = page.viewportSize()!.width < page.viewportSize()!.height
+  await page.context().addCookies([{ name: 'vista-debug-mode', value: 'true', url: vista.origin }])
+  const manager = await openLargeManager(page, vista)
+  const list = manager.locator('.session-manager-content')
+  await manager.getByRole('button', { name: '排序', exact: true }).tap()
+  await expect(page.getByRole('menuitemradio', { name: '创建时间：由新到旧' })).toBeChecked()
+  await page.keyboard.press('Escape')
+  await manager.getByRole('button', { name: '多选', exact: true }).tap()
+  await manager.getByRole('checkbox', { name: '全选当前列表' }).check()
+  await expect(manager.getByRole('button', { name: '批量打开 (4)' })).toBeVisible()
+  await expect(manager.getByRole('button', { name: '批量关闭 (6)' })).toBeVisible()
+  const checkSelection = async (height: number) => {
+    if (page.viewportSize()!.width <= 830) await expect(manager).toHaveCSS('height', `${height}px`)
+    else await expect.poll(() => manager.evaluate(element => element.clientHeight)).toBeGreaterThanOrEqual(height - 16)
+    await expect(manager.locator('.session-manager-workers')).toBeInViewport({ ratio: 1 })
+    await expect(manager.locator('.session-bulk-actions')).toBeInViewport({ ratio: 1 })
+    await expect(manager.locator('.list-pagination')).toBeInViewport({ ratio: 1 })
+    expect(await manager.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1)
+    expect(await manager.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    expect(await list.evaluate(element => element.clientHeight)).toBeGreaterThanOrEqual(height < 350 ? 80 : 100)
+    await list.evaluate(element => { element.scrollTop = element.scrollHeight })
+    const last = list.locator('.managed-session').last()
+    await last.tap()
+    await expect(last.getByRole('checkbox')).not.toBeChecked()
+    await last.tap()
+    await expect(last.getByRole('checkbox')).toBeChecked()
+  }
+  const sizes = portrait ? [[320, 568], [360, 740], [390, 450], [390, 844]] : [[568, 320], [667, 375], [844, 390]]
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height })
+    await expect(manager.locator(width > 830 ? '.ui-modal-close' : '.ui-modal-back')).toBeVisible()
+    await expect(page.locator('.ui-modal-mask:visible')).toHaveCount(width > 830 ? 1 : 0)
+    await checkSelection(height)
+  }
+  if (portrait) {
+    await manager.getByRole('textbox', { name: '搜索会话' }).focus()
+    // Software keyboards can shrink and pan only the visual viewport.
+    await page.evaluate(() => {
+      const viewport = window.visualViewport!
+      Object.defineProperties(viewport, { height: { value: 450 }, offsetTop: { value: 20 } })
+      viewport.dispatchEvent(new Event('resize'))
+    })
+    await checkSelection(450)
+    expect((await manager.boundingBox())!.y).toBe(20)
+  }
 })

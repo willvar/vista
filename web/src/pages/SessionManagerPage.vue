@@ -345,6 +345,8 @@ function localTime(utc: string) {
 </template>
 
 <style scoped>
+/* The modal follows the visual viewport even when a keyboard leaves media queries unchanged. */
+:global(.workspace-modal .modal-page.session-manager-page) { container: session-manager / size; overflow-y: auto; }
 .session-manager-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 28px 12px; }
 .session-manager-search { display: flex; flex: 1 1 200px; min-width: 0; }
 .session-manager-search > .ui-input-affix-wrapper { flex: 1; min-width: 0; }
@@ -363,7 +365,7 @@ function localTime(utc: string) {
 .session-selection-toolbar { display: flex; flex-basis: 100%; align-items: center; gap: 8px 12px; min-height: var(--button-icon-size); }
 .session-selection-toolbar > .ui-checkbox-wrapper { flex: 1; min-width: 0; }
 .session-selection-toolbar > [role=status] { margin-inline-start: auto; color: var(--muted); font-size: var(--font-size-small); }
-.session-manager-content { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 4px 16px 16px; scrollbar-width: thin; }
+.session-manager-content { flex: 1; min-width: 0; min-height: 72px; overflow: auto; padding: 4px 16px 16px; scrollbar-width: thin; }
 .session-manager-loading { padding: 8px 12px; color: var(--muted); }
 .managed-session { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 10px; transition: background-color .16s; }
 .managed-session + .managed-session { margin-top: 2px; }
@@ -392,12 +394,12 @@ function localTime(utc: string) {
 .session-batch-toolbar-enter-active, .session-batch-toolbar-leave-active { transition: opacity .16s, transform .16s; }
 .session-batch-toolbar-enter-from, .session-batch-toolbar-leave-to { opacity: 0; transform: translateY(4px); }
 @media (max-width: 830px) {
-  .session-manager-toolbar { padding: 12px 18px; }
-  .session-manager-search { flex-basis: 100%; }
-  .session-manager-controls { flex: 1; }
-  .session-manager-filters { flex: 1; }
-  .session-filter { flex: 1 1 auto; min-width: 0; min-height: 40px; padding-inline: 8px; }
-  .session-filter-label { flex-wrap: wrap; gap: 2px 8px; }
+  .session-manager-toolbar { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, max-content) auto; gap: 8px; padding: 10px 12px; }
+  .session-manager-controls { gap: 2px 8px; }
+  .session-manager-filters { flex: 1 1 auto; }
+  .session-filter { flex: 1 1 auto; min-height: 40px; padding-inline: 4px; }
+  .session-filter-label { flex-wrap: wrap; white-space: nowrap; gap: 0 6px; line-height: 1.3; }
+  .session-selection-toolbar { grid-column: 1 / -1; }
   .session-manager-content { padding: 0 6px 12px; }
   .managed-session { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'title actions' 'meta meta' 'state state'; gap: 0 10px; }
   .managed-session-info { display: contents; }
@@ -408,17 +410,34 @@ function localTime(utc: string) {
   .managed-session-selecting { grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-areas: 'selection title pin' 'selection meta pin' 'selection state pin'; }
   .managed-session-selection { grid-area: selection; }
   .managed-session-pin { grid-area: pin; }
-  .session-bulk-actions { justify-content: stretch; margin-inline: 18px; }
-  .session-bulk-actions > .ui-btn { flex: 1; }
-  .session-manager-page > .list-pagination { padding: 8px 18px; }
+  .session-bulk-actions { margin-inline: 12px; }
+  .session-bulk-actions > .ui-btn { flex: 1 1 auto; padding-inline: 6px; }
+  .session-manager-page > .list-pagination { padding: 6px 12px; }
 }
-@media (max-height: 520px) {
-  .session-manager-toolbar { gap: 6px 12px; padding-block: 8px; }
-  .session-manager-search { flex-basis: 140px; }
-  .session-manager-controls { flex: 0 0 auto; }
-  .session-filter { padding-inline: 6px; }
-  .session-filter-label { flex-wrap: nowrap; gap: 6px; white-space: nowrap; }
-  .session-bulk-actions { padding-block: 6px; }
+@media (min-width: 541px) and (max-width: 830px) {
+  /* Let diagnostics share the selection row instead of adding another line above the list. */
+  .session-manager-controls:has(~ .session-selection-toolbar) { display: contents; }
+  .session-manager-workers { grid-area: 2 / 3; white-space: normal; }
+  .session-manager-actions { justify-self: end; }
+  .session-manager-toolbar:has(.session-manager-workers) .session-selection-toolbar { grid-column: 1 / 3; }
+}
+@media (max-width: 540px) {
+  .session-manager-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
+  .session-manager-actions { grid-area: 1 / 2; }
+  .session-manager-controls { grid-column: 1 / -1; }
+}
+/* Short, wide touch devices still use the desktop dialog and its close button. */
+@media (min-width: 831px) and (max-height: 520px) and (pointer: coarse) {
+  :global(.workspace-modal-wrap:has(.session-manager-page)) { padding-block: calc(4px + var(--vista-safe-top)) calc(4px + var(--vista-safe-bottom)); }
+  :global(.workspace-modal .modal-page.session-manager-page) { height: calc(var(--viewport-height) - var(--vista-safe-top) - var(--vista-safe-bottom) - 10px); }
+}
+@container session-manager (max-height: 520px) {
+  :global(.session-manager-page > .workspace-modal-header) { min-height: 0; padding-block: 2px; }
+  .session-manager-toolbar { row-gap: 4px; padding-block: 4px; }
+  .session-manager-filters { padding: 2px; }
+  .session-filter { padding-inline: 4px; }
+  .managed-session { padding-block: 6px; }
+  .session-bulk-actions { padding-block: 4px; }
   .session-manager-page > .list-pagination { padding-block: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {

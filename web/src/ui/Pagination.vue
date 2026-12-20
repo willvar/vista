@@ -9,7 +9,7 @@ function change(page: number) { emit('update:current', page); emit('change', pag
 </script>
 
 <template>
-  <PaginationRoot class="ui-pagination" :page="current" :page-size="pageSize" :count="total" :sibling-count="1"
+  <PaginationRoot class="ui-pagination" :page="current" :page-size="pageSize" :count="total" :sibling-count="showLessItems ? 0 : 1"
     :translations="{ rootLabel: t('uiPagination'), prevTriggerLabel: t('uiPreviousPage'), nextTriggerLabel: t('uiNextPage'), itemLabel: details => t('uiPage', { page: details.page }) }" @page-change="!disabled && change($event.page)">
     <PaginationPrevTrigger class="ui-pagination-prev" :disabled="disabled || current <= 1"><IconChevronLeft /></PaginationPrevTrigger>
     <PaginationContext v-slot="pagination"><template v-for="(page, index) in pagination.pages" :key="index">
