@@ -132,3 +132,124 @@ func TestChatReasoningMergePreservesIdentityOrderAndOpaqueBlocks(t *testing.T) {
 		t.Fatal("replaying modified retained blocks")
 	}
 }
+
+func TestOpenAIChatSuppressesTrailingAndRedundantSummaryReasoningDetails(t *testing.T) {
+	t.Run("trailing summary after reply keeps replay details without re-emitting", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning":"The user says hi. "}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning":"Reply briefly."}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"嘿，你好！"}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.summary","summary":"The user says hi. Reply briefly.","format":"openai-responses-v1","index":0},{"type":"reasoning.summary","summary":"Rewritten trailing summary.","format":"openai-responses-v1","index":1},{"type":"reasoning.encrypted","data":"opaque-state","format":"openai-responses-v1","index":2}]}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+		}))
+		defer server.Close()
+		model := modelcfg.Model{Provider: "openai-chat", ProviderID: "opencode-go", ID: "mock", BaseURL: server.URL, APIKey: "key"}
+		var order []string
+		var reasoning, reply strings.Builder
+		turn, err := ModelTurnStreamWithReasoning(context.Background(), model, []ChatMessage{{Role: "user", Content: "你好"}}, nil,
+			func(s string) error { order = append(order, "text:"+s); reply.WriteString(s); return nil },
+			func(s string) error { order = append(order, "reasoning:"+s); reasoning.WriteString(s); return nil })
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if reply.String() != "嘿，你好！" || turn.Text != "嘿，你好！" {
+			t.Fatalf("reply mismatch: stream=%q turn=%q", reply.String(), turn.Text)
+		}
+		if reasoning.String() != "The user says hi. Reply briefly." || turn.ReasoningText != "The user says hi. Reply briefly." {
+			t.Fatalf("reasoning duplicated or altered: stream=%q turn=%q", reasoning.String(), turn.ReasoningText)
+		}
+		if len(turn.ReasoningDetails) != 3 {
+			t.Fatalf("replay details lost: %d %s", len(turn.ReasoningDetails), turn.ReasoningDetails)
+		}
+		wantOrder := []string{"reasoning:The user says hi. ", "reasoning:Reply briefly.", "text:嘿，你好！"}
+		if !reflect.DeepEqual(order, wantOrder) {
+			t.Fatalf("stream event order: got %v want %v", order, wantOrder)
+		}
+	})
+
+	t.Run("summary after plain reasoning before tool call stays replay-only", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning_content":"Inspect file."}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning_details":[{"type":"summary","summary":"Short summary."},{"type":"encrypted","encrypted":"opaque"}],"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`+"\n\ndata: [DONE]\n\n")
+		}))
+		defer server.Close()
+		model := modelcfg.Model{Provider: "openai-chat", ProviderID: "moonshotai", ID: "mock", BaseURL: server.URL, APIKey: "key"}
+		var reasoning strings.Builder
+		turn, err := ModelTurnStreamWithReasoning(context.Background(), model, []ChatMessage{{Role: "user", Content: "read"}}, nil, nil,
+			func(s string) error { reasoning.WriteString(s); return nil })
+		if err != nil || reasoning.String() != "Inspect file." || turn.ReasoningText != "Inspect file." || len(turn.ReasoningDetails) != 2 {
+			t.Fatalf("unexpected tool turn: turn=%+v reasoning=%q err=%v", turn, reasoning.String(), err)
+		}
+	})
+
+	t.Run("summary-only gateway emits summary before reply and suppresses late summary after reply", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.summary","index":0,"summary":"Plan "}]}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.summary","index":0,"summary":"step."}]}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"Answer."}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.summary","index":1,"summary":"Trailing copy."},{"type":"reasoning.encrypted","index":2,"data":"opaque"}]}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+		}))
+		defer server.Close()
+		model := modelcfg.Model{Provider: "openai-chat", ProviderID: "openrouter", ID: "mock", BaseURL: server.URL, APIKey: "key"}
+		var reasoning strings.Builder
+		turn, err := ModelTurnStreamWithReasoning(context.Background(), model, []ChatMessage{{Role: "user", Content: "hi"}}, nil, nil,
+			func(s string) error { reasoning.WriteString(s); return nil })
+		if err != nil || reasoning.String() != "Plan step." || turn.ReasoningText != "Plan step." || turn.Text != "Answer." || len(turn.ReasoningDetails) != 3 {
+			t.Fatalf("summary-only turn: turn=%+v reasoning=%q err=%v", turn, reasoning.String(), err)
+		}
+	})
+
+	t.Run("late reasoning.text after reply stays replay-only", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"Answer."}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","text":"Late detail."}]}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+		}))
+		defer server.Close()
+		model := modelcfg.Model{Provider: "openai-chat", ProviderID: "openrouter", ID: "mock", BaseURL: server.URL, APIKey: "key"}
+		var reasoning strings.Builder
+		turn, err := ModelTurnStreamWithReasoning(context.Background(), model, []ChatMessage{{Role: "user", Content: "hi"}}, nil, nil,
+			func(s string) error { reasoning.WriteString(s); return nil })
+		if err != nil || reasoning.String() != "" || turn.Text != "Answer." || len(turn.ReasoningDetails) != 1 {
+			t.Fatalf("late reasoning.text turn: turn=%+v reasoning=%q err=%v", turn, reasoning.String(), err)
+		}
+	})
+
+	t.Run("cross-channel mirror swallows duplicate prefix and preserves suffix or divergence", func(t *testing.T) {
+		var s chatReasoningStream
+		var emitted strings.Builder
+		feed := func(plain string, delta chatReasoningDetailDelta) string {
+			out := s.next(emitted.String(), plain, delta, false)
+			emitted.WriteString(out)
+			return out
+		}
+		if got := feed("Step 1. ", chatReasoningDetailDelta{}); got != "Step 1. " {
+			t.Fatalf("first plain: %q", got)
+		}
+		if got := feed("Step 2.", chatReasoningDetailDelta{}); got != "Step 2." {
+			t.Fatalf("second plain: %q", got)
+		}
+		// Multi-chunk mirror of already-emitted plain text followed by new suffix.
+		if got := feed("", chatReasoningDetailDelta{text: "Step 1. "}); got != "" {
+			t.Fatalf("mirrored prefix leaked: %q", got)
+		}
+		if got := feed("", chatReasoningDetailDelta{text: "Step 2. Step 3."}); got != " Step 3." {
+			t.Fatalf("mirrored suffix mismatch: %q", got)
+		}
+		// Repeated identical token on the same channel is preserved.
+		if got := feed("", chatReasoningDetailDelta{text: "!"}); got != "!" {
+			t.Fatalf("same-channel token 1: %q", got)
+		}
+		if got := feed("", chatReasoningDetailDelta{text: "!"}); got != "!" {
+			t.Fatalf("same-channel token 2: %q", got)
+		}
+		if emitted.String() != "Step 1. Step 2. Step 3.!!" {
+			t.Fatalf("final emitted: %q", emitted.String())
+		}
+	})
+}

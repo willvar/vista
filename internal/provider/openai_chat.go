@@ -418,6 +418,7 @@ func openAIChatTurnWithReasoning(ctx context.Context, model modelcfg.Model, mess
 	var observedReasoningField string
 	var reasoningFields []string
 	var reasoningDetails chatReasoningDetails
+	var reasoningStream chatReasoningStream
 	lineNumber, eventNumber := 0, 0
 	defer func() {
 		modeltrace.SetParsing(ctx, modeltrace.Parsing{Line: lineNumber, Event: eventNumber, ReasoningFields: reasoningFields, ReasoningFragments: reasoningDetails.fragments, ReasoningBlocks: len(reasoningDetails.items), ReasoningBytes: reasoningDetails.bytes, VisibleReasoningBytes: reasoningBytes})
@@ -579,15 +580,15 @@ func openAIChatTurnWithReasoning(ctx context.Context, model modelcfg.Model, mess
 						observedReasoningField = "reasoning_text"
 					}
 				}
+				var detailDelta chatReasoningDetailDelta
 				if len(choice.Delta.ReasoningDetails) > 0 && string(choice.Delta.ReasoningDetails) != "null" {
-					visible, err := reasoningDetails.add(choice.Delta.ReasoningDetails)
+					var err error
+					detailDelta, err = reasoningDetails.add(choice.Delta.ReasoningDetails)
 					if err != nil {
 						return Turn{}, err
 					}
-					if visible != "" && (reasoning == "" || hasStructuredVisibleDetail(choice.Delta.ReasoningDetails)) {
-						reasoning = visible
-					}
 				}
+				reasoning = reasoningStream.next(reasoningText.String(), reasoning, detailDelta, reply.Len() > 0)
 				if reasoning != "" && onReasoning == nil {
 					return Turn{}, errors.New("model reasoning stream requires a sink")
 				}

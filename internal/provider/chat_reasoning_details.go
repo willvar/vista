@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Chat-compatible gateways can send visible or opaque reasoning details.
@@ -130,35 +131,92 @@ func hasKimiReasoningDetail(items []json.RawMessage) bool {
 	return false
 }
 
-func hasStructuredVisibleDetail(raw json.RawMessage) bool {
-	var items []struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(raw, &items) != nil {
-		return false
-	}
-	for _, item := range items {
-		if item.Type == "reasoning.text" || item.Type == "reasoning.summary" {
-			return true
-		}
-	}
-	return false
+type chatReasoningDetailDelta struct {
+	text    string
+	summary string
 }
 
-func (d *chatReasoningDetails) add(raw json.RawMessage) (string, error) {
+// chatReasoningStream reconciles plain-text reasoning fields and structured
+// reasoning_details across a streamed chat turn. Full wire details are always
+// retained separately for replay; this selector only decides what visible
+// reasoning text should be emitted.
+type chatReasoningStream struct {
+	plainSeen          bool
+	detailTextSeen     bool
+	plainMirrorActive  bool
+	plainMirrorPos     int
+	detailMirrorActive bool
+	detailMirrorPos    int
+}
+
+func (s *chatReasoningStream) next(emitted, plain string, details chatReasoningDetailDelta, replyStarted bool) string {
+	// Structured reasoning.text takes precedence over same-chunk plain reasoning
+	// mirrors (for example OpenRouter sending both delta.reasoning and
+	// reasoning_details[].text). Once reply text has started, late
+	// reasoning_details stay replay-only instead of rendering below the reply.
+	if !replyStarted && details.text != "" {
+		if !s.detailTextSeen && s.plainSeen {
+			s.detailMirrorActive = true
+			s.detailMirrorPos = 0
+		}
+		s.detailTextSeen = true
+		if s.detailMirrorActive {
+			return advanceCrossChannelMirror(emitted, details.text, &s.detailMirrorPos, &s.detailMirrorActive)
+		}
+		return details.text
+	}
+	if plain != "" {
+		if !s.plainSeen && (s.detailTextSeen || emitted != "") {
+			s.plainMirrorActive = true
+			s.plainMirrorPos = 0
+		}
+		s.plainSeen = true
+		if s.plainMirrorActive {
+			return advanceCrossChannelMirror(emitted, plain, &s.plainMirrorPos, &s.plainMirrorActive)
+		}
+		return plain
+	}
+	// Summary entries (reasoning.summary / summary) are fallback-only: suppress
+	// them once primary reasoning (plain text or reasoning.text) was emitted or
+	// after reply text has started.
+	if !replyStarted && details.summary != "" && !s.plainSeen && !s.detailTextSeen {
+		return details.summary
+	}
+	return ""
+}
+
+func advanceCrossChannelMirror(emitted, incoming string, pos *int, active *bool) string {
+	if *pos >= len(emitted) {
+		*active = false
+		return incoming
+	}
+	remaining := emitted[*pos:]
+	if strings.HasPrefix(remaining, incoming) {
+		*pos += len(incoming)
+		return ""
+	}
+	*active = false
+	if strings.HasPrefix(incoming, remaining) {
+		*pos = len(emitted)
+		return incoming[len(remaining):]
+	}
+	return incoming
+}
+
+func (d *chatReasoningDetails) add(raw json.RawMessage) (chatReasoningDetailDelta, error) {
 	var incoming []map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &incoming); err != nil || incoming == nil {
-		return "", errors.New("invalid model reasoning_details")
+		return chatReasoningDetailDelta{}, errors.New("invalid model reasoning_details")
 	}
-	var visible string
+	var visible chatReasoningDetailDelta
 	for _, item := range incoming {
 		d.fragments++
 		if item == nil {
-			return "", errors.New("invalid model reasoning detail")
+			return chatReasoningDetailDelta{}, errors.New("invalid model reasoning detail")
 		}
 		var kind string
 		if json.Unmarshal(item["type"], &kind) != nil {
-			return "", errors.New("model reasoning detail lacks a type")
+			return chatReasoningDetailDelta{}, errors.New("model reasoning detail lacks a type")
 		}
 		var field string
 		switch kind {
@@ -171,18 +229,21 @@ func (d *chatReasoningDetails) add(raw json.RawMessage) (string, error) {
 		case "encrypted":
 			field = "encrypted"
 		default:
-			return "", fmt.Errorf("unsupported model reasoning detail %q", kind)
+			return chatReasoningDetailDelta{}, fmt.Errorf("unsupported model reasoning detail %q", kind)
 		}
 		var content string
 		if value, present := item[field]; present {
 			if json.Unmarshal(value, &content) != nil {
-				return "", errors.New("invalid model reasoning detail content")
+				return chatReasoningDetailDelta{}, errors.New("invalid model reasoning detail content")
 			}
 		} else if kind == "reasoning.encrypted" || kind == "encrypted" {
-			return "", errors.New("invalid model reasoning detail content")
+			return chatReasoningDetailDelta{}, errors.New("invalid model reasoning detail content")
 		}
-		if kind == "reasoning.text" || kind == "reasoning.summary" || kind == "summary" {
-			visible += content
+		switch kind {
+		case "reasoning.text":
+			visible.text += content
+		case "reasoning.summary", "summary":
+			visible.summary += content
 		}
 		// A streamed delta is not an independent reasoning block. Merge before
 		// retaining history, without mutating accepted state on an encoding error.
@@ -199,7 +260,7 @@ func (d *chatReasoningDetails) add(raw json.RawMessage) (string, error) {
 		}
 		encoded, err := json.Marshal(candidate)
 		if err != nil {
-			return "", errors.New("invalid model reasoning detail")
+			return chatReasoningDetailDelta{}, errors.New("invalid model reasoning detail")
 		}
 		d.bytes += len(encoded) - oldBytes
 		if target >= 0 {
