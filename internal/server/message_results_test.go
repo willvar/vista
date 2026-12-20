@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -141,5 +142,83 @@ func TestSessionManagerRouteSurvivesReload(t *testing.T) {
 	app.root(response, httptest.NewRequest(http.MethodGet, "/sessions", nil))
 	if response.Code != http.StatusOK || response.Body.Len() == 0 {
 		t.Fatalf("manager route: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestHistoricalCatalogLabelsStaySeparateFromRecordedConnection(t *testing.T) {
+	app, session := inputQueueFixture(t)
+	ctx := app.ctx
+	const id = "google/gemini-4-neon"
+	if _, err := app.store.RecordModelRequest(ctx, session, "run", "custom", id, "original"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.store.AppendRunEvent(ctx, session, "run", "model_request", map[string]any{"runId": "run", "provider": "google-vertex", "id": "gemini-4-neon", "taskId": "child", "key": "other", "turn": 2, "depth": 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.store.FinishRun(ctx, session, "run", "answer", "succeeded", "reply"); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := httptest.NewRecorder()
+	app.conversationSnapshot(snapshot, httptest.NewRequest(http.MethodGet, "/snapshot?opening=1", nil), session)
+	var view struct {
+		Messages    []messageWithResults
+		OpeningRuns []store.ConversationOpeningRun
+	}
+	if err := json.Unmarshal(snapshot.Body.Bytes(), &view); err != nil || len(view.Messages) != 2 || len(view.OpeningRuns) != 1 {
+		t.Fatalf("opening: %v %s", err, snapshot.Body)
+	}
+	reply := view.Messages[1]
+	if reply.ModelID != id || reply.ModelKey != "original" || reply.Provider != "custom" || reply.ProviderName != "" || reply.ModelName != "Gemini 4 Neon" {
+		t.Fatalf("custom: %+v", reply)
+	}
+	overview := httptest.NewRecorder()
+	app.runOverview(overview, httptest.NewRequest(http.MethodGet, "/overview", nil), session, "run")
+	var trace store.RunOverview
+	if err := json.Unmarshal(overview.Body.Bytes(), &trace); err != nil {
+		t.Fatal(err)
+	}
+	for _, events := range [][]store.Event{trace.Events, view.OpeningRuns[0].Events} {
+		calls := 0
+		for _, e := range events {
+			if e.Kind != "model_request" {
+				continue
+			}
+			var data struct{ Provider, ID, Key, ModelName, ProviderName, TaskID string }
+			if err := json.Unmarshal(e.Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			if data.ModelName != "Gemini 4 Neon" {
+				t.Fatalf("missing display name: %+v", data)
+			}
+			if data.TaskID == "child" {
+				if data.ProviderName != "Google Vertex AI" || data.Key != "other" || data.Provider != "google-vertex" {
+					t.Fatalf("child: %+v", data)
+				}
+			} else if data.ProviderName != "" || data.Key != "original" || data.ID != id {
+				t.Fatalf("main: %+v", data)
+			}
+			calls++
+		}
+		if calls != 2 {
+			t.Fatalf("got %d calls", calls)
+		}
+	}
+	raw, err := app.store.EventsBefore(ctx, session, 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range raw {
+		if bytes.Contains(e.Data, []byte(`"modelName"`)) {
+			t.Fatal("catalog data persisted in history")
+		}
+	}
+}
+
+func TestSummaryNamesFollowTheActualResult(t *testing.T) {
+	items := []store.Message{{RunID: "run", Role: "assistant", ContextSummary: true, Sequence: 9, ModelKey: "summary"}}
+	data := json.RawMessage(`{"runId":"run","modelResult":{"provider":"custom","id":"google/gemini-4-neon","purpose":"summary"}}`)
+	page := messagesWithResultData(items, []store.Event{{Kind: "model_result", Sequence: 8, Data: data}}, nil, nil)
+	if len(page[0].ModelResults) != 1 || page[0].ModelName != "Gemini 4 Neon" || page[0].ModelResults[0].ModelName != page[0].ModelName || page[0].ModelKey != "summary" {
+		t.Fatalf("summary: %+v", page)
 	}
 }

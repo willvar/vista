@@ -163,7 +163,13 @@ async function confirmWithdrawal() {
 function runModelName(message: Message) {
   if (message.contextSummary) {
     const result = resultsForMessage(message).at(-1)
-    return result ? formatModelWithReasoning(historicalModelLabel({ key: message.modelKey, provider: result.provider, id: result.id }), result.reasoningEffort) : ''
+    if (!result) return ''
+    const same = message.provider === result.provider && message.modelId === result.id
+    return formatModelWithReasoning(historicalModelLabel({
+      key: message.modelKey, provider: result.provider, id: result.id,
+      modelName: result.modelName || (same ? message.modelName : undefined),
+      providerName: result.providerName || (same ? message.providerName : undefined),
+    }), result.reasoningEffort)
   }
   return historicalModelLabel(messageModelIdentity(message, modelByRun.value))
 }

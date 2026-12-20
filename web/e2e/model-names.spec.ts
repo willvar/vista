@@ -152,3 +152,32 @@ test.describe('catalog reasoning effort on a custom connection', () => {
     expect(vista.modelRequests[before]?.reasoning?.effort).toBeUndefined()
   })
 })
+
+test.describe('historical model labels', () => {
+  const id = 'google/gemini-4-neon'
+  test.use({ configuredProvider: false, additionalModelIDs: [id], replyWithPrompt: true })
+
+  test('removed custom connection uses localized catalog labels live and after reload', async ({ page, vista }) => {
+    await page.context().addCookies([{ name: 'vista-language', value: 'zh-CN', url: vista.origin }])
+    const settings = await vista.api('/provider-config', { method: 'POST', body: JSON.stringify({
+      name: 'Gateway', provider: 'openai-chat', providerId: 'custom', baseUrl: vista.modelEndpoint,
+      credentialMode: 'bearer', apiKey: 'test-key', ids: [id],
+    }) })
+    const key = settings.models[0].connectionKey
+    const session = await vista.api('/sessions', { method: 'POST', body: JSON.stringify({ title: 'Catalog history', modelOverrideKey: settings.models[0].key }) })
+    await page.goto(`${vista.origin}/sessions/${session.id}`)
+    await expect(page.locator('.sender-card textarea')).toBeEnabled()
+    await vista.api(`/sessions/${session.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Hello' }) })
+    const label = page.locator('.reply-footer .message-model-name')
+    await expect(label).toHaveText('Gateway · Gemini 4 Neon')
+    const impact = await vista.api(`/provider-config/impact?${new URLSearchParams({ key })}`)
+    await vista.api('/provider-config', { method: 'DELETE', body: JSON.stringify({ key, revision: impact.settingsRevision,
+      expectedClearsDefault: impact.clearsDefault, expectedReplacement: impact.replacement?.key ?? '' }) })
+    await expect(label).toHaveText('自定义 · Gemini 4 Neon')
+    await page.reload()
+    await expect(label).toHaveText('自定义 · Gemini 4 Neon')
+    await page.context().addCookies([{ name: 'vista-language', value: 'en', url: vista.origin }])
+    await page.reload()
+    await expect(label).toHaveText('Custom · Gemini 4 Neon')
+  })
+})

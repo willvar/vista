@@ -9,7 +9,9 @@ export type SessionBranchGroup = {
 }
 export type Session = { id: string; title: string; titleThroughSequence?: number; titleCreatedAt?: string; modelKey: string; open: boolean; pinned?: boolean; running: boolean; executing: boolean; waitingForBackground?: boolean; createdAt: string; updatedAt?: string; pendingReply?: PendingReply; inputQueuePaused?: boolean; readSequence?: number; latestReplySequence?: number; latestRunStatus?: string; pendingInputCount?: number; modelOverrideKey?: string; modelOverrideRevision?: number; manualModelKey?: string; manualReasoningEffort?: string; processingTier?: string; branchRootId?: string; branchGroup?: SessionBranchGroup }
 export type SessionListSnapshot = { items: Session[]; throughSequences: Record<string, number> }
-export type ModelInfo = { kind?: string; disabled?: boolean; proxyId?: string; key: string; connectionId?: string; name?: string; modelName?: string; recognized?: boolean; provider: string; providerId?: string; id: string; baseUrl?: string; tools?: boolean; context?: number; inputLimit?: number; outputLimit?: number; catalogReasoning?: boolean; status?: string; inputModalities?: string[]; outputModalities?: string[]; discoverySource?: string; processingTiers?: string[]; reasoningOptions?: string[]; defaultReasoningEffort?: string; reasoningEffort?: string }
+// Display metadata only; neither field identifies a configured connection.
+type ModelLabels = { modelName?: string; providerName?: string }
+export type ModelInfo = ModelLabels & { kind?: string; disabled?: boolean; proxyId?: string; key: string; connectionId?: string; name?: string; recognized?: boolean; provider: string; providerId?: string; id: string; baseUrl?: string; tools?: boolean; context?: number; inputLimit?: number; outputLimit?: number; catalogReasoning?: boolean; status?: string; inputModalities?: string[]; outputModalities?: string[]; discoverySource?: string; processingTiers?: string[]; reasoningOptions?: string[]; defaultReasoningEffort?: string; reasoningEffort?: string }
 export type CopilotAuthOptions = { enterpriseUrl?: string; clientId?: string }
 export type PromptCaching = { format?: 'auto' | 'none' | 'openai' | 'anthropic' | 'alibaba' | 'bedrock' | 'gemini'; key?: boolean; retention?: 'in_memory' | '24h'; ttl?: '5m' | '1h' | '30m' | '12h'; cachedContent?: { name: string; sha256: string; messages: number } }
 export type ModelSetting = {
@@ -93,7 +95,7 @@ export type CatalogCheckRecord = Pick<ModelCatalogInfo, 'revision' | 'mediaRevis
   changed: boolean
   error?: string
 }
-export type Message = { failure?: boolean; contextSummary?: boolean; id: string; runId: string; provider?: string; modelId?: string; modelKey?: string; outputTurn?: number; outputBytes?: number; imageCount?: number; questionCallId?: string; sequence: number; resultsAfter?: number; runDurationMs?: number; role: string; content: string; createdAt: string; modelResults?: ModelResultView[] }
+export type Message = ModelLabels & { failure?: boolean; contextSummary?: boolean; id: string; runId: string; provider?: string; modelId?: string; modelKey?: string; outputTurn?: number; outputBytes?: number; imageCount?: number; questionCallId?: string; sequence: number; resultsAfter?: number; runDurationMs?: number; role: string; content: string; createdAt: string; modelResults?: ModelResultView[] }
 export type StreamEvent = { sequence: number; kind: string; createdAt?: string; data: any }
 export type SyncCheckpoint = { throughSequence: number; revertedSequence?: number; hasHistoryVersions?: boolean; session: Session }
 export type RunClock = { id: string; startedAt: string; lastActivityAt?: string }
@@ -107,7 +109,7 @@ export type RunOverview = { modelCalls: number; firstSequence?: number; throughS
 export type ModelDraft = { runId: string; turn: number; depth: number; sequence: number; content: string; finished: boolean }
 export type MainOutput = { runId: string; taskId: string; turn: number; sequence: number; lastSequence: number; offset?: number; endOffset?: number; createdAt: string; provider?: string; modelId?: string; modelKey?: string; bytes: number; complete: boolean }
 export type SummaryResultView = { refinement: boolean; upstreamFinishReason?: string; validation: string; textBytes: number; estimatedTokens: number; toolCalls: number }
-export type ModelResultView = { summary?: SummaryResultView; sequence: number; runId: string; turn: number; depth: number; createdAt?: string; taskId?: string; parentTaskId?: string; purpose?: string; provider: string; id: string; finishReason: string; reasoningEffort?: string; durationMs?: number; firstTokenMs?: number; requestedProcessingTier?: string; actualProcessingTier?: string; usage?: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheReadKnown?: boolean; cacheWriteTokens?: number; reasoningTokens: number } }
+export type ModelResultView = ModelLabels & { summary?: SummaryResultView; sequence: number; runId: string; turn: number; depth: number; createdAt?: string; taskId?: string; parentTaskId?: string; purpose?: string; provider: string; id: string; finishReason: string; reasoningEffort?: string; durationMs?: number; firstTokenMs?: number; requestedProcessingTier?: string; actualProcessingTier?: string; usage?: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheReadKnown?: boolean; cacheWriteTokens?: number; reasoningTokens: number } }
 export type CompactionStatus = { runId: string; phase: 'compacting' | 'compacted' | 'failed' | 'interrupted'; manual: boolean; error?: string; sequence?: number }
 export type ContextUsage = { tokens: number; sequence: number; runId?: string }
 /** When messageText is true, content is a preview and imageCount includes the text resource. */

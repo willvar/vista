@@ -14,17 +14,19 @@ export function catalogModelName(id: string, models: readonly ModelInfo[], provi
   return displayModelName(matches.find(model => model.modelName?.trim()) || { id })
 }
 
-type ModelIdentity = { key?: string; provider?: string; id?: string }
+type ModelIdentity = Partial<Pick<ModelInfo, 'key' | 'provider' | 'id' | 'modelName' | 'providerName'>>
 
 export function historicalModelInfo(identity: ModelIdentity, models: readonly ModelInfo[]): ModelInfo | undefined {
   if (!identity.id) return undefined
   const matches = models.filter(model => (!identity.key || model.key === identity.key)
     && model.id === identity.id
     && (!identity.provider || model.provider === identity.provider || model.providerId === identity.provider))
-  if ((identity.key || identity.provider) && matches.length === 1) return matches[0]
   // A removed connection must keep its recorded identity, even when another
   // connection now serves the same model ID.
-  return { key: identity.key || '', provider: identity.provider || '', id: identity.id }
+  const exact = (identity.key || identity.provider) && matches.length === 1 ? matches[0] : undefined
+  const model = exact || { key: identity.key || '', provider: identity.provider || '', id: identity.id }
+  if (!identity.modelName && !identity.providerName) return model
+  return { ...model, modelName: exact?.modelName?.trim() || identity.modelName, providerName: identity.providerName }
 }
 
 export function messageModelIdentity(message: Message, modelByRun: Record<string, ModelInfo>): ModelIdentity {
@@ -32,7 +34,10 @@ export function messageModelIdentity(message: Message, modelByRun: Record<string
   const compatible = actual && (!message.modelKey || !actual.key || message.modelKey === actual.key)
     && (!message.modelId || message.modelId === actual.id)
     && (!message.provider || message.provider === actual.provider || message.provider === actual.providerId)
+  const modelName = message.modelName || (compatible && actual.modelName)
+  const providerName = message.providerName || (compatible && actual.providerName)
   return {
+    ...(modelName && { modelName }), ...(providerName && { providerName }),
     key: message.modelKey || (compatible ? actual.key : undefined),
     provider: message.provider || (compatible ? actual.provider : undefined),
     id: message.modelId || (compatible ? actual.id : undefined),
@@ -105,14 +110,16 @@ export function usePresentation(catalog: Ref<ModelCatalog>) {
   function formatModelWithReasoning(label: string, effort?: string) { return label + reasoningEffortSuffix(effort, t, te) }
   function modelLabel(model: ModelInfo, effort?: string) {
     const provider = model.providerId || model.provider
-    const source = model.name || (provider === 'opencode' ? 'Zen' : provider === 'opencode-go' ? 'Zen Go'
+    const source = model.name?.trim() || (provider === 'custom' ? t('custom') : model.providerName?.trim())
+      || (provider === 'opencode' ? 'Zen' : provider === 'opencode-go' ? 'Zen Go'
       : (model.provider === 'openai-chat' || model.provider === 'openai-responses') && (!model.providerId || model.providerId === 'openai')
         ? (model.baseUrl ? `${t('custom')} (${endpointHost(model.baseUrl)})` : t('custom'))
         : model.providerId || model.provider || t('customProvider'))
     return formatModelWithReasoning(`${source} · ${displayModelName(model)}`, effort)
   }
   function settingProviderName(model: Pick<ModelInfo, 'name' | 'providerId' | 'provider'>) {
-    return model.name || (model.providerId === 'opencode' ? 'OpenCode Zen' : model.providerId === 'opencode-go' ? 'OpenCode Zen Go'
+    return model.name?.trim() || ((model.providerId || model.provider) === 'custom' ? t('custom')
+      : model.providerId === 'opencode' ? 'OpenCode Zen' : model.providerId === 'opencode-go' ? 'OpenCode Zen Go'
       : model.provider === 'openai-chat' || model.provider === 'openai-responses' ? t('customProvider') : model.providerId || model.provider)
   }
   const modelChoices = computed(() => modelPickerOptions(visibleModels(catalog.value), locale.value, settingProviderName, modelLabel))

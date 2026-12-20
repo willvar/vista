@@ -697,3 +697,15 @@ test('shell previews show both original excerpts on success and failure', () => 
     assert.equal(projected.error || '', error)
   }
 })
+
+test('child assignments keep the catalog labels from their own model requests', () => {
+  const trace = buildRunTrace([
+    event(1, 'model_request', { taskId: 'child', key: 'original', turn: 1, provider: 'google-vertex', id: 'gemini-4-neon',
+      providerName: 'Google Vertex AI', modelName: 'Gemini 4 Neon' }),
+    event(2, 'model_request', { taskId: 'child', purpose: 'summary', key: 'other', turn: 2, provider: 'custom', id: 'other' }),
+  ], options)
+  const child = trace.tasks.find(task => task.id === 'child')!
+  assert.equal(child.modelKey, 'original')
+  assert.equal(child.providerName, 'Google Vertex AI')
+  assert.equal(child.modelName, 'Gemini 4 Neon')
+})

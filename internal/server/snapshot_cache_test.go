@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"vista/internal/provider"
 	"vista/internal/store"
 )
 
@@ -46,7 +47,7 @@ func TestIdleSnapshotCacheNeverReusesUnversionedMetadata(t *testing.T) {
 	if !ok {
 		t.Fatal("missing revision")
 	}
-	entry, ok := a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, store.MaxConversationSnapshotLimit, false})
+	entry, ok := a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, store.MaxConversationSnapshotLimit, false, provider.ModelCatalogRevision()})
 	if !ok || !bytes.Equal(x, entry) || !bytes.Equal(x, read("")) {
 		t.Fatal("idle snapshot was not reused")
 	}
@@ -73,7 +74,7 @@ func TestIdleSnapshotCacheNeverReusesUnversionedMetadata(t *testing.T) {
 		exact.HasOlder || exact.HasOlderEvents || len(exact.Messages) != 50 || len(exact.Events) != 50 {
 		t.Fatal("changing the page size changed committed state or returned the wrong history window")
 	}
-	entry, ok = a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, 3, false})
+	entry, ok = a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, 3, false, provider.ModelCatalogRevision()})
 	if !ok || !bytes.Equal(compact, entry) || !bytes.Equal(compact, read("?limit=3")) || !bytes.Equal(x, read("")) || len(compact) >= len(x) {
 		t.Fatal("snapshot sizes did not remain separate in the cache")
 	}
@@ -122,7 +123,7 @@ func TestIdleSnapshotCacheNeverReusesUnversionedMetadata(t *testing.T) {
 		if !ok {
 			t.Fatal("missing snapshot revision")
 		}
-		if _, ok := a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, rev, 3, true}); ok {
+		if _, ok := a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, rev, 3, true, provider.ModelCatalogRevision()}); ok {
 			t.Fatal("non-idle opening snapshot was cached")
 		}
 	}
@@ -142,7 +143,7 @@ func TestIdleSnapshotCacheNeverReusesUnversionedMetadata(t *testing.T) {
 	if !ok {
 		t.Fatal("missing active revision")
 	}
-	if _, ok = a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, store.MaxConversationSnapshotLimit, false}); ok {
+	if _, ok = a.idleSnapshots.get().GetIfPresent(snapshotCacheKey{id, version, store.MaxConversationSnapshotLimit, false, provider.ModelCatalogRevision()}); ok {
 		t.Fatal("active snapshot was cached")
 	}
 	if _, err = s.FinishRun(ctx, id, working, "working-a", "succeeded", "follow-up answer"); err != nil {

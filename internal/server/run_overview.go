@@ -34,5 +34,6 @@ func (a *App) runOverview(w http.ResponseWriter, r *http.Request, sessionID, run
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	labelModelRequests(overview.Events)
 	jsonOut(w, overview)
 }

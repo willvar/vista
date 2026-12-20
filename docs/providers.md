@@ -11,6 +11,8 @@ Connections have independent IDs. Credentials, discovery, editing, defaults, and
 Successful `POST` / `PUT /api/provider-config` responses return the same credential-redacted settings snapshot and `settingsRevision` as `GET /api/model-config`.
 The editor accepts that snapshot before closing; older responses cannot replace newer settings received through synchronization.
 
+If a past reply or subtask can no longer be matched to its connection, Vista shows the public provider name (or **Custom**) and the catalog name for the exact model ID. An unknown model keeps its original ID.
+
 In **Settings → Service connections**, use the switch to turn off a saved connection, or remove the connection altogether.
 Both actions clear its specialized model bindings and return conversations using it to **Follow default**. Re-enabling the connection restores the candidates, not those choices.
 If the default conversation model is affected, Vista selects the first remaining selectable conversation model in catalog order. If none remains, Vista clears the default and prompts you to set up a usable model before starting a new conversation. Disabled or unusable connections stay visible in settings.

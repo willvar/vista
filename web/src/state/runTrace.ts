@@ -21,7 +21,7 @@ export type RunTraceNode = {
   error?: string; resultSummaryKey?: string; resultSummaryParams?: Record<string, string | number>
   search?: TraceSearchOutput; messageSearch?: TraceMessageSearchOutput; instructions?: TraceInstructionOutput; diff?: TraceFileDiff; diffs?: TraceFileDiff[]
 }
-export type RunTraceTask = AgentTaskView & { sequence: number; lastSequence: number; assignmentSequence?: number; outcomeSequence?: number; outcomeAt?: string; background?: boolean; modelId?: string; modelKey?: string; modelProvider?: string; reasoningEffort?: string; failureReason?: string; nodes: RunTraceNode[] }
+export type RunTraceTask = AgentTaskView & { sequence: number; lastSequence: number; assignmentSequence?: number; outcomeSequence?: number; outcomeAt?: string; background?: boolean; modelId?: string; modelKey?: string; modelProvider?: string; modelName?: string; providerName?: string; reasoningEffort?: string; failureReason?: string; nodes: RunTraceNode[] }
 export type TraceAgentHierarchyEntry = { task: RunTraceTask; number: number; depth: number; parentId?: string }
 
 export function buildTraceAgentHierarchy(tasks: readonly RunTraceTask[]): TraceAgentHierarchyEntry[] {
@@ -275,6 +275,8 @@ export function buildRunTrace(events: readonly StreamEvent[], options: RunTraceR
       current.modelId = data.id || current.modelId
       current.modelKey = data.key || current.modelKey
       current.modelProvider = data.provider || current.modelProvider
+      current.modelName = data.modelName
+      current.providerName = data.providerName
       current.reasoningEffort = data.reasoningEffort
       models.set(turn, { id: data.id, reasoningEffort: data.reasoningEffort })
       const retry = nodes.get(`retry/${turn}`)

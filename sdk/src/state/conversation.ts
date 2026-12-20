@@ -255,6 +255,11 @@ export function runResults(runId: string, messages: readonly Message[], modelRes
   return [...results.values()].sort((a, b) => a.sequence - b.sequence)
 }
 
+function requestModel(data: ModelInfo): ModelInfo {
+  const { provider, id, modelName, providerName } = data
+  return { key: data.key || '', provider, id, ...(modelName && { modelName }), ...(providerName && { providerName }) }
+}
+
 // Events are ordered by the server's sequence, independently of model turn/depth.
 // Return the original object for duplicate replay, so callers can skip side effects too.
 export function reduceConversationEvent(state: ConversationState, event: StreamEvent): ConversationState {
@@ -332,7 +337,7 @@ export function reduceConversationEvent(state: ConversationState, event: StreamE
   if (event.kind === 'context_status' && runId && !depth && data.phase === 'compacting') next.summaryStart = { runId, sequence: event.sequence }
   if (event.kind === 'model_request' && runId && !depth && (!data.taskId || data.taskId === 'main') && data.purpose === 'summary') {
     next.summaryStart = { runId, sequence: next.summaryStart?.runId === runId ? next.summaryStart.sequence : 0,
-      model: { key: data.key || '', provider: data.provider, id: data.id } }
+      model: requestModel(data) }
   }
   if (event.kind === 'context_notice' && !depth && typeof data.summary === 'string' && data.summary.trim()) {
     const model = next.summaryStart?.runId === runId ? next.summaryStart?.model : undefined
@@ -340,14 +345,15 @@ export function reduceConversationEvent(state: ConversationState, event: StreamE
       id: `context-summary/${event.sequence}`, runId: runId || '', sequence: event.sequence, createdAt: event.createdAt || '',
       role: 'assistant', content: data.summary, contextSummary: true, resultsAfter: next.summaryStart && next.summaryStart.runId === runId ? next.summaryStart.sequence : 0,
       ...(data.outputTurn > 0 && data.outputBytes > 0 ? { outputTurn: data.outputTurn, outputBytes: data.outputBytes } : {}),
-      ...(model ? { modelKey: model.key, provider: model.provider, modelId: model.id } : {}),
+      ...(model ? { modelKey: model.key, provider: model.provider, modelId: model.id,
+        ...(model.modelName && { modelName: model.modelName }), ...(model.providerName && { providerName: model.providerName }) } : {}),
     })
     if (runId) next.summaryStart = { runId, sequence: event.sequence }
   }
   if (event.kind === 'job' && data?.id) next.jobs = [data as Job, ...next.jobs.filter(item => item.id !== data.id)].sort((a, b) => Number(jobActive(b)) - Number(jobActive(a))).slice(0, 200)
   if (event.kind === 'job_output' && data?.id && Number.isSafeInteger(data.bytes) && data.bytes >= 0) next.jobs = next.jobs.map(job => job.id === data.id ? { ...job, bytes: Math.max(job.bytes, data.bytes) } : job)
   if (event.kind === 'artifact' && data?.id) next.artifacts = [data as Artifact, ...next.artifacts.filter(item => item.id !== data.id)].slice(0, 200)
-  if (event.kind === 'model_request' && runId && !depth && !data?.purpose) next.modelByRun = { ...next.modelByRun, [runId]: { key: data.key || '', provider: data.provider, id: data.id, reasoningEffort: data.reasoningEffort } }
+  if (event.kind === 'model_request' && runId && !depth && !data?.purpose) next.modelByRun = { ...next.modelByRun, [runId]: { ...requestModel(data), reasoningEffort: data.reasoningEffort } }
   return next.messages.length ? pruneConversationWindow(next) : next
 }
 

@@ -9,16 +9,84 @@ import (
 	"sync"
 	"time"
 
+	"vista/internal/modelcatalog"
+	"vista/internal/provider"
 	"vista/internal/store"
 	"vista/internal/workerproto"
 )
 
+// Only public catalog labels belong on historical records. Connection names
+// are resolved by the client from an unambiguous live match, never by ID alone.
+type catalogLabels struct {
+	ModelName    string `json:"modelName,omitempty"`
+	ProviderName string `json:"providerName,omitempty"`
+}
+
+// Limit lookups (including cross-provider metadata searches for custom IDs)
+// to one per distinct model on this page, without retaining a stale catalog.
+type pageLabels map[[2]string]catalogLabels
+
+func (labels pageLabels) lookup(source, id string) catalogLabels {
+	if id == "" {
+		return catalogLabels{}
+	}
+	key := [2]string{source, id}
+	if names, ok := labels[key]; ok {
+		return names
+	}
+	names := catalogLabels{ModelName: provider.ModelDisplayNameFor(source, id)}
+	if source != "" && source != "custom" {
+		// Prefer the same built-in label used by Settings (e.g. Google Vertex AI).
+		name := (modelcatalog.Configured{ProviderID: source}).ConnectionDisplayName()
+		if name == source {
+			name = provider.CatalogProviderName(source)
+		}
+		names.ProviderName = name
+	}
+	labels[key] = names
+	return names
+}
+
+// Enrich the small request identity used by live replies, summaries and child
+// traces, not every token or usage sample. Do not rewrite the durable event.
+func (labels pageLabels) request(event store.Event) store.Event {
+	if event.Kind != "model_request" {
+		return event
+	}
+	var data map[string]json.RawMessage
+	var source, id string
+	if json.Unmarshal(event.Data, &data) != nil || json.Unmarshal(data["id"], &id) != nil || json.Unmarshal(data["provider"], &source) != nil {
+		return event
+	}
+	names := labels.lookup(source, id)
+	if names == (catalogLabels{}) {
+		return event
+	}
+	if names.ModelName != "" {
+		data["modelName"], _ = json.Marshal(names.ModelName)
+	}
+	if names.ProviderName != "" {
+		data["providerName"], _ = json.Marshal(names.ProviderName)
+	}
+	event.Data, _ = json.Marshal(data)
+	return event
+}
+
+func labelModelRequests(events []store.Event) {
+	labels := pageLabels{}
+	for i, event := range events {
+		events[i] = labels.request(event)
+	}
+}
+
 type messageWithResults struct {
 	store.Message
+	catalogLabels
 	ModelResults []modelResultEvent `json:"modelResults,omitempty"`
 }
 
 type modelResultEvent struct {
+	catalogLabels
 	TaskID                  string                     `json:"taskId,omitempty"`
 	ParentTaskID            string                     `json:"parentTaskId,omitempty"`
 	Summary                 *workerproto.SummaryResult `json:"summary,omitempty"`
@@ -48,11 +116,13 @@ func (a *App) messagesWithResults(r *http.Request, id string, items []store.Mess
 }
 
 func messagesWithResultData(items []store.Message, events []store.Event, boundaries map[string]int64, efforts map[string]string) []messageWithResults {
+	labels := pageLabels{}
 	out := make([]messageWithResults, len(items))
 	runs := map[string][]int{}
 	for index, item := range items {
 		out[index] = messageWithResults{Message: item}
 		if !item.ContextSummary {
+			out[index].catalogLabels = labels.lookup(item.Provider, item.ModelID)
 			out[index].ResultsAfter = boundaries[item.ID]
 		}
 		if item.Role == "assistant" && item.RunID != "" {
@@ -66,7 +136,9 @@ func messagesWithResultData(items []store.Message, events []store.Event, boundar
 		}
 		result := modelResultEvent{TaskID: data.TaskID, ParentTaskID: data.ParentTaskID, Purpose: data.ModelResult.Purpose, Sequence: event.Sequence, CreatedAt: event.CreatedAt, RunID: data.RunID, Turn: data.Turn, Depth: data.Depth, Provider: data.ModelResult.Provider, ID: data.ModelResult.ID, FinishReason: data.ModelResult.FinishReason, Usage: data.ModelResult.Usage, DurationMS: data.ModelResult.DurationMS, FirstTokenMS: data.ModelResult.FirstTokenMS, RequestedProcessingTier: data.ModelResult.RequestedProcessingTier, ActualProcessingTier: data.ModelResult.ActualProcessingTier, ReasoningEffort: data.ModelResult.ReasoningEffort, Summary: data.ModelResult.Summary}
 		rootSummary := result.Purpose == "summary" && result.Depth == 0 && (result.TaskID == "" || result.TaskID == "main")
-		if result.ReasoningEffort == "" && !rootSummary {
+		if rootSummary {
+			result.catalogLabels = labels.lookup(result.Provider, result.ID)
+		} else if result.ReasoningEffort == "" {
 			effort := efforts[data.RunID]
 			if effort != "default" && !strings.HasPrefix(effort, "config:") {
 				result.ReasoningEffort = effort
@@ -80,6 +152,7 @@ func messagesWithResultData(items []store.Message, events []store.Event, boundar
 				out[index].ModelResults = append(out[index].ModelResults, result)
 				if out[index].ContextSummary {
 					out[index].Provider, out[index].ModelID = result.Provider, result.ID
+					out[index].catalogLabels = result.catalogLabels
 				}
 			}
 		}
@@ -322,6 +395,7 @@ func summaryOutputEvent(event store.Event) store.Event {
 }
 
 func compactEventPage(r *http.Request, events []store.Event) {
+	labelModelRequests(events)
 	compact := r.URL.Query().Get("compact") == "1"
 	for index := range events {
 		events[index] = summaryOutputEvent(events[index])
@@ -438,6 +512,7 @@ func (a *App) eventStream(w http.ResponseWriter, r *http.Request, id, rootID str
 				if err != nil || len(events) == 0 {
 					return
 				}
+				labelModelRequests(events)
 				for _, event := range events {
 					if !writeEvent(event) {
 						return
@@ -460,6 +535,7 @@ func (a *App) eventStream(w http.ResponseWriter, r *http.Request, id, rootID str
 		if err != nil {
 			return
 		}
+		labelModelRequests(events)
 		for _, event := range events {
 			if !writeEvent(event) {
 				return

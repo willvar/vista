@@ -9,16 +9,18 @@ import (
 	"time"
 
 	"github.com/maypok86/otter/v2"
+	"vista/internal/provider"
 	"vista/internal/store"
 )
 
 const idleSnapshotBudget = 8 << 20
 
 type snapshotCacheKey struct {
-	ID       string
-	Revision store.SnapshotRevision
-	Limit    int
-	Opening  bool
+	ID              string
+	Revision        store.SnapshotRevision
+	Limit           int
+	Opening         bool
+	CatalogRevision string
 }
 
 type idleSnapshotCache struct {
@@ -56,7 +58,7 @@ func (a *App) conversationSnapshot(w http.ResponseWriter, r *http.Request, id st
 	ctx := r.Context()
 	w.Header().Set("Cache-Control", "no-store")
 	rev, versioned := a.store.SnapshotRevision(ctx)
-	key := snapshotCacheKey{id, rev, limit, opening}
+	key := snapshotCacheKey{id, rev, limit, opening, provider.ModelCatalogRevision()}
 	if versioned {
 		if body, ok := a.idleSnapshots.get().GetIfPresent(key); ok {
 			w.Header().Set("Content-Type", "application/json")
@@ -74,6 +76,10 @@ func (a *App) conversationSnapshot(w http.ResponseWriter, r *http.Request, id st
 		return
 	}
 	messages := messagesWithResultData(snapshot.Messages, snapshot.Results, snapshot.Boundaries, snapshot.Efforts)
+	labelModelRequests(snapshot.Events)
+	for _, run := range snapshot.OpeningRuns {
+		labelModelRequests(run.Events)
+	}
 	for i, event := range snapshot.Events {
 		snapshot.Events[i] = summaryOutputEvent(event)
 	}

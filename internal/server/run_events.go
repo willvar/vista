@@ -31,7 +31,7 @@ func (a *App) runEvent(w http.ResponseWriter, r *http.Request, sessionID, runID,
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	jsonOut(w, event)
+	jsonOut(w, (pageLabels{}).request(event))
 }
 
 func (a *App) runTurnEvents(w http.ResponseWriter, r *http.Request, sessionID, runID, rawTurn string) {

@@ -91,7 +91,8 @@ const items = computed<Node[]>(() => projectTraceActivity(trace.value, props.run
     assignment: child && {
       purpose: child.task.title,
       preview: compactTraceText(child.task.title, 90),
-      meta: historicalModelLabel({ key: child.task.modelKey, provider: child.task.modelProvider, id: child.task.modelId }),
+      meta: historicalModelLabel({ key: child.task.modelKey, provider: child.task.modelProvider, id: child.task.modelId,
+        modelName: child.task.modelName, providerName: child.task.providerName }),
     },
     description: [node.input?.directory,
       node.kind !== 'outcome' && !node.turn && node.eventData.status ? statusLabel(node.eventData.status) : '',

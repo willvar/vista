@@ -589,3 +589,23 @@ test('anchors track live user messages while browsing an older window and reset 
   assert.deepEqual(state.anchors.map(anchor => anchor.id), ['u-1'])
   assert.equal(state.hasNewer, false)
 })
+
+test('catalog labels survive live and replayed requests without crossing summary or child boundaries', () => {
+  const events = [
+    event(1, 'model_request', { runId: 'run', provider: 'custom', key: 'main', id: 'google/gemini-4-neon', modelName: 'Gemini 4 Neon' }),
+    event(2, 'model_request', { runId: 'run', provider: 'google-vertex', key: 'summary', id: 'gemini-4-neon', modelName: 'Gemini 4 Neon', providerName: 'Google Vertex AI', purpose: 'summary' }),
+    event(3, 'model_request', { runId: 'run', taskId: 'other', depth: 1, provider: 'custom', key: 'child', id: 'other', modelName: 'Other' }),
+    event(4, 'context_notice', { runId: 'run', summary: 'Summary' }),
+  ]
+  const live = events.reduce(reduceConversationEvent, createConversationState(session))
+  const replay = restoreConversationSnapshot(createConversationState(session), { session, throughSequence: 4, events, messages: [],
+    queuedInputs: [], hasOlder: false, hasOlderEvents: false })
+  for (const state of [live, replay]) {
+    assert.equal(state.modelByRun.run.modelName, 'Gemini 4 Neon')
+    assert.equal(state.modelByRun.run.providerName, undefined)
+    assert.equal(state.modelByRun.run.name, undefined)
+    assert.equal(state.messages[0].providerName, 'Google Vertex AI')
+    assert.equal(state.messages[0].modelName, 'Gemini 4 Neon')
+    assert.equal(state.messages[0].modelKey, 'summary')
+  }
+})

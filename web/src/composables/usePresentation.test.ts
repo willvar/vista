@@ -182,3 +182,19 @@ test('historical reasoning remains unchanged when the next run uses a different 
   assert.equal(messageReasoningEffort(original, updated), 'high')
   assert.equal(messageReasoningEffort({ ...reply, runId: 'next-run' }, updated), 'minimal')
 })
+
+test('historical catalog labels do not borrow another connection or overwrite a live name', () => {
+  const identity = { provider: 'custom', id: 'google/gemini-4-neon', key: 'original', modelName: 'Gemini 4 Neon' }
+  const model = { ...identity, name: 'Live gateway', modelName: 'Live model' }
+  const history = { ...reply, provider: identity.provider, modelId: identity.id, modelKey: identity.key }
+  const request = messageModelIdentity(history, { run: identity })
+  assert.deepEqual(request, identity)
+  assert.equal(messageModelIdentity(history, { run: { ...model, key: 'other' } }).modelName, undefined)
+  const fallback = historicalModelInfo(request, [{ ...model, key: 'other' }])!
+  assert.equal(fallback.name, undefined)
+  assert.equal(displayModelName(fallback), 'Gemini 4 Neon')
+  assert.equal(historicalModelInfo(identity, [model])?.name, 'Live gateway')
+  assert.equal(historicalModelInfo(identity, [model])?.modelName, 'Live model')
+  const builtin = { ...identity, provider: 'google-vertex', providerName: 'Google Vertex AI' }
+  assert.equal(historicalModelInfo(builtin, [])?.providerName, 'Google Vertex AI')
+})
