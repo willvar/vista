@@ -1,8 +1,10 @@
+import { unlinkSync } from 'node:fs'
+import { join } from 'node:path'
 import { test, expect, setWorkspaceDebug } from './fixtures'
 import { openAboutAdvanced } from './settings-navigation'
 import { scrollToConversationEntry } from './conversation-scroll'
 import type { Locator } from '@playwright/test'
-import type { Message, ModelDiagnosticRecord, ModelDiagnosticSummary } from '@vista/client'
+import type { Message, ModelDiagnosticRecord, ModelDiagnosticSummary, RunOverview, StreamEvent } from '@vista/client'
 
 async function searchConversationRequests(select: Locator) {
   await select.click()
@@ -28,7 +30,10 @@ test.describe('captured model HTTP', () => {
       await page.getByRole('button', { name: 'Debug details', exact: true }).click()
       const modal = page.getByRole('dialog', { name: 'Debug details', exact: true })
       await modal.getByRole('tab', { name: 'Model HTTP', exact: true }).click()
-      await expect(modal.locator('.trace-model-record')).toContainText('"purpose": "title"')
+      const recordView = modal.locator('.trace-model-record')
+      const rawRecord = modal.locator('.trace-record-metadata')
+      await rawRecord.getByRole('button', { name: 'Raw record details', exact: true }).click()
+      await expect(rawRecord).toContainText('"purpose": "title"')
       const reads: string[] = []
       page.on('request', request => {
         const path = new URL(request.url()).pathname
@@ -45,10 +50,13 @@ test.describe('captured model HTTP', () => {
       const select = modal.getByRole('combobox', { name: 'Select model request' })
       await searchConversationRequests(select)
       await expect(page.locator('.ui-select-item-option-content').filter({ hasText: /conversation.*main \/ [12]/ })).toHaveCount(2)
-      await expect(modal.locator('.trace-model-record')).toContainText('"purpose": "title"')
+      await expect(rawRecord).toContainText('"purpose": "title"')
       expect(reads).toEqual([])
       await page.locator('.ui-select-item-option-content').filter({ hasText: /conversation.*main \/ 1/ }).click()
-      await expect(modal.locator('.trace-model-record')).toContainText('Keep the diagnostic view live')
+      const requestDetail = modal.locator('.trace-http-request')
+      await expect(requestDetail.getByRole('button')).toHaveAttribute('aria-expanded', 'false')
+      await requestDetail.getByRole('button').click()
+      await expect(requestDetail).toContainText('Keep the diagnostic view live')
       expect(reads).toHaveLength(1)
       await expect(page.locator('.state-sync-error')).toHaveCount(0)
       const messages = await vista.api(`${sessionPath}/messages`)
@@ -64,7 +72,9 @@ test.describe('captured model HTTP', () => {
       await page.locator('.ui-select-item-option-content').filter({ hasText: /conversation.*main \/ 2/ }).click()
       await expect(modal.getByRole('alert')).toContainText('Temporary body read failure')
       await modal.getByRole('button', { name: 'Retry', exact: true }).click()
-      await expect(modal.locator('.trace-model-record')).toContainText(second.id)
+      await expect(recordView).toHaveAttribute('data-record-id', second.id)
+      await rawRecord.getByRole('button', { name: 'Raw record details', exact: true }).click()
+      await expect(rawRecord).toContainText(second.id)
       expect(reads).toHaveLength(3)
       expect(reads.filter(path => path.endsWith('/diagnostics'))).toEqual([])
       await expect(modal.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0)
@@ -100,10 +110,14 @@ test.describe('captured model HTTP', () => {
       await expect.poll(() => reads).toBe(1)
       current = second
       await page.evaluate(() => window.dispatchEvent(new Event('online')))
-      await expect(modal.locator('.trace-model-record')).toContainText(second.id)
+      const recordView = modal.locator('.trace-model-record')
+      await expect(recordView).toHaveAttribute('data-record-id', second.id)
       await expect.poll(() => aborted).toBe(true)
       release()
-      await expect(modal.locator('.trace-model-record')).not.toContainText(first.id)
+      const rawRecord = modal.locator('.trace-record-metadata')
+      await rawRecord.getByRole('button', { name: 'Raw record details', exact: true }).click()
+      await expect(rawRecord).toContainText(second.id)
+      await expect(rawRecord).not.toContainText(first.id)
       await expect(page.locator('.state-sync-error')).toHaveCount(0)
     } finally { release() }
   })
@@ -137,15 +151,42 @@ test.describe('captured model HTTP', () => {
     const select = modal.getByRole('combobox', { name: 'Select model request' })
     await searchConversationRequests(select)
     await page.locator('.ui-select-item-option-content').filter({ hasText: /conversation.*main \/ 1/ }).click()
-    await expect(modal.locator('.trace-model-record')).toContainText('Inspect diagnostic evidence')
-    await expect(modal.locator('.trace-model-record')).toContainText('data: [DONE]')
-    await expect(modal.locator('.trace-model-record')).toContainText('Private progress reasoning.')
-    await expect(modal.locator('.trace-model-record')).toContainText('reasoning_content')
-    await expect(modal.locator('.trace-model-record')).not.toContainText('test-key')
+    const recordView = modal.locator('.trace-model-record')
+    await expect(recordView).toHaveAttribute('data-record-id', first.id)
+    await expect(recordView.locator('details, summary')).toHaveCount(0)
+    const summary = recordView.locator('.trace-diagnostic-summary')
+    await expect(summary).toContainText('HTTP 200')
+    await expect(summary).toContainText('ms')
+    await expect(summary).toContainText('chat')
+    await expect(summary).toContainText('reasoning fragments')
+    await expect(summary).toContainText('reasoning_content')
+    await expect(summary).not.toContainText('test-key')
+
+    const rawRecord = modal.locator('.trace-record-metadata')
+    const requestDetail = modal.locator('.trace-http-request')
+    const responseDetail = modal.locator('.trace-http-response')
     const timings = modal.locator('.trace-http-timings')
-    await expect(timings.locator('details, summary')).toHaveCount(0)
+    for (const section of [rawRecord, requestDetail, responseDetail, timings]) {
+      await expect(section.getByRole('button')).toHaveAttribute('aria-expanded', 'false')
+      await expect(section.locator('.trace-model-body')).toHaveCount(0)
+    }
+    await expect(recordView).not.toContainText('Inspect diagnostic evidence')
+    await expect(recordView).not.toContainText('data: [DONE]')
+
+    await requestDetail.getByRole('button').click()
+    await expect(requestDetail.getByRole('button')).toHaveAttribute('aria-expanded', 'true')
+    await expect(requestDetail.locator('.trace-model-body')).toBeVisible()
+    await expect(requestDetail).toContainText('Inspect diagnostic evidence')
+    await expect(requestDetail).not.toContainText('test-key')
+    await responseDetail.getByRole('button').click()
+    await expect(responseDetail.getByRole('button')).toHaveAttribute('aria-expanded', 'true')
+    await expect(responseDetail.locator('.trace-model-body')).toBeVisible()
+    await expect(responseDetail).toContainText('data: [DONE]')
+    await expect(responseDetail).toContainText('Private progress reasoning.')
+    await expect(responseDetail).not.toContainText('test-key')
+    await rawRecord.getByRole('button', { name: 'Raw record details', exact: true }).click()
+    await expect(rawRecord).toContainText(first.id)
     const timingsTrigger = timings.getByRole('button', { name: 'Receive timing (original byte offsets)', exact: true })
-    await expect(timingsTrigger).toHaveAttribute('aria-expanded', 'false')
     await timingsTrigger.click()
     await expect(timings.locator('.trace-model-body')).toBeVisible()
     await expect(timings).toContainText('offset')
@@ -171,8 +212,117 @@ test.describe('captured model HTTP', () => {
     const failedRead = page.waitForResponse(response => response.url().endsWith(path) && response.status() === 503)
     await modal.getByRole('tab', { name: 'Model HTTP', exact: true }).click()
     await failedRead
-    await expect(modal.locator('.trace-model-record')).toContainText(calls.find(item => item.purpose === 'conversation' && item.turn === 2)!.id)
+    await expect(recordView).toHaveAttribute('data-record-id', calls.find(item => item.purpose === 'conversation' && item.turn === 2)!.id)
     await expect(modal.getByRole('alert')).toHaveCount(0)
+  })
+
+  test('opening debug details during a run copies complete persisted events after finish', async ({ page, context, vista }) => {
+    await setWorkspaceDebug(vista, true)
+    await page.reload()
+    const release = vista.pauseModelReplies()
+    try {
+      await page.locator('.sender-card textarea').fill('Open diagnostics while running')
+      await page.locator('.sender-card textarea').press('Enter')
+      await expect.poll(() => vista.modelRequests.length).toBe(1)
+      await page.getByRole('button', { name: 'Debug details', exact: true }).click()
+      const modal = page.getByRole('dialog', { name: 'Debug details', exact: true })
+      const copyEvents = modal.getByRole('button', { name: 'Copy events', exact: true })
+      await expect(copyEvents).toBeEnabled()
+      await expect(modal.locator('.trace-debug-body')).not.toContainText('"run_finished"')
+
+      release()
+      const sessionPath = new URL(page.url()).pathname
+      await expect.poll(async () => {
+        const messages: Message[] = await vista.api(`${sessionPath}/messages`)
+        return messages.at(-1)?.content
+      }).toBe('Final progress answer.')
+      const messages: Message[] = await vista.api(`${sessionPath}/messages`)
+      const runId = messages[0].runId!
+      let overview!: RunOverview
+      await expect.poll(async () => {
+        overview = await vista.api(`${sessionPath}/runs/${runId}/overview`)
+        return Boolean(overview.finishedAt)
+      }).toBe(true)
+      const persisted: StreamEvent[] = []
+      expect(overview.firstSequence).toBeGreaterThan(0)
+      let cursor = overview.firstSequence! - 1
+      while (cursor < overview.throughSequence) {
+        const pageEvents: StreamEvent[] = await vista.api(`${sessionPath}/event-page?after=${cursor}&through=${overview.throughSequence}`)
+        for (const event of pageEvents) {
+          cursor = event.sequence
+          if (event.data?.runId === runId) persisted.push(event)
+        }
+      }
+      const persistedSummary = persisted.map(event => `${event.sequence}:${event.kind}`)
+      expect(persisted.some(event => event.kind === 'model_history')).toBe(true)
+      expect(persisted.some(event => event.kind === 'context_usage')).toBe(true)
+      expect(persisted.some(event => event.kind === 'run_finished')).toBe(true)
+
+      await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+      const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
+      await copyEvents.click()
+      await expect.poll(async () => {
+        const text = await clipboard()
+        if (!text.startsWith('{')) return []
+        return (JSON.parse(text).events as StreamEvent[]).map(event => `${event.sequence}:${event.kind}`)
+      }).toEqual(persistedSummary)
+      await expect(modal.locator('.trace-debug-body')).toContainText('"run_finished"')
+
+      await modal.getByRole('button', { name: 'Copy diagnostic bundle', exact: true }).click()
+      await expect.poll(async () => {
+        const text = await clipboard()
+        if (!text.startsWith('{')) return null
+        const bundle = JSON.parse(text)
+        return {
+          events: (bundle.events as StreamEvent[]).map(event => `${event.sequence}:${event.kind}`),
+          hasDiagnostics: Array.isArray(bundle.modelDiagnostics) && bundle.modelDiagnostics.length >= 2,
+          leaksKey: text.includes('test-key'),
+        }
+      }).toEqual({ events: persistedSummary, hasDiagnostics: true, leaksKey: false })
+    } finally { release() }
+  })
+
+  test('bundle copy from an open HTTP tab fetches a fresh index after retention pruning', async ({ page, context, vista }) => {
+    await setWorkspaceDebug(vista, true)
+    await page.reload()
+    await page.locator('.sender-card textarea').fill('Prune oldest record while HTTP tab stays open')
+    await page.locator('.sender-card textarea').press('Enter')
+    await expect(page.locator('article.assistant').last()).toContainText('Final progress answer.')
+    const sessionPath = new URL(page.url()).pathname
+    const sessionId = sessionPath.split('/').at(-1)!
+    const messages: Message[] = await vista.api(`${sessionPath}/messages`)
+    const runId = messages[0].runId!
+    const path = `${sessionPath}/runs/${runId}/diagnostics`
+    await expect.poll(async () => (await vista.api(path) as ModelDiagnosticSummary[]).length).toBeGreaterThanOrEqual(2)
+    const initial = await vista.api(path) as ModelDiagnosticSummary[]
+
+    await page.getByRole('button', { name: 'Debug details', exact: true }).click()
+    const modal = page.getByRole('dialog', { name: 'Debug details', exact: true })
+    await modal.getByRole('tab', { name: 'Model HTTP', exact: true }).click()
+    await expect(modal.locator('.trace-model-record')).toBeVisible()
+
+    const pruned = initial[0]!
+    unlinkSync(join(vista.stateDirectory, 'model-diagnostics', sessionId, runId, `${pruned.id}.jsonl`))
+    const survivingIds = (await vista.api(path) as ModelDiagnosticSummary[]).map(item => item.id)
+    expect(survivingIds).not.toContain(pruned.id)
+    expect(survivingIds.length).toBeGreaterThan(0)
+
+    const reads: string[] = []
+    page.on('request', request => {
+      const pathname = new URL(request.url()).pathname
+      if (request.method() === 'GET' && /\/diagnostics(?:\/[^/]+)?$/.test(pathname)) reads.push(pathname)
+    })
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await modal.getByRole('button', { name: 'Copy diagnostic bundle', exact: true }).click()
+    await expect.poll(async () => {
+      const text = await page.evaluate(() => navigator.clipboard.readText())
+      if (!text.startsWith('{')) return null
+      const bundle = JSON.parse(text)
+      return Array.isArray(bundle.modelDiagnostics) ? bundle.modelDiagnostics.map((item: ModelDiagnosticRecord) => item.id) : null
+    }).toEqual(survivingIds)
+    await expect(modal.getByRole('alert')).toHaveCount(0)
+    expect(reads).toContain(`/api${path}`)
+    expect(reads).not.toContain(`/api${path}/${pruned.id}`)
   })
 })
 
@@ -188,9 +338,14 @@ test.describe('early HTTP failure', () => {
     await page.getByRole('button', { name: 'Debug details', exact: true }).click()
     const modal = page.getByRole('dialog', { name: 'Debug details', exact: true })
     await modal.getByRole('tab', { name: 'Model HTTP', exact: true }).click()
-    await expect(modal.locator('.trace-model-record')).toContainText('HTTP 403')
-    await expect(modal.locator('.trace-model-record')).toContainText('Forbidden fixture, key [redacted]')
-    await expect(modal.locator('.trace-model-record')).not.toContainText('test-key')
+    const summary = modal.locator('.trace-diagnostic-summary')
+    await expect(summary).toContainText('HTTP 403')
+    await expect(summary).toContainText('Forbidden fixture, key [redacted]')
+    await expect(summary).not.toContainText('test-key')
+    const responseDetail = modal.locator('.trace-http-response')
+    await responseDetail.getByRole('button').click()
+    await expect(responseDetail).toContainText('Forbidden fixture, key [redacted]')
+    await expect(responseDetail).not.toContainText('test-key')
     await expect(page.getByRole('button', { name: 'Execution process', exact: true })).toHaveCount(0)
   })
 })
@@ -277,4 +432,70 @@ test('diagnostic bundle includes the last request beyond sixteen and never copie
   await copy.click()
   await expect.poll(clipboard).toContain('request-17')
   await expect(modal.getByRole('alert')).toHaveCount(0)
+})
+
+test('copy actions fall back cleanly when navigator.clipboard is unavailable', async ({ page, vista }) => {
+  await setWorkspaceDebug(vista, true)
+  await page.reload()
+  await page.locator('.sender-card textarea').fill('Test plain HTTP clipboard fallback')
+  await page.locator('.sender-card textarea').press('Enter')
+  await expect(page.locator('article.assistant')).toContainText('Mock reply: Hi')
+
+  await page.evaluate(() => {
+    type CopyCapture = { value: string; inDialog: boolean; ok: boolean }
+    const state = { allow: true, calls: [] as CopyCapture[] }
+    Object.assign(window, { __copyFallback: state })
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+    const original = document.execCommand.bind(document)
+    document.execCommand = ((command: string, showUI?: boolean, value?: string) => {
+      if (command !== 'copy') return original(command, showUI, value)
+      const active = document.activeElement as HTMLTextAreaElement | null
+      const ok = state.allow ? original('copy') : false
+      state.calls.push({
+        value: active?.tagName === 'TEXTAREA' ? active.value : '',
+        inDialog: Boolean(active?.closest('dialog,[role="dialog"],[role="alertdialog"]')),
+        ok,
+      })
+      return ok
+    }) as typeof document.execCommand
+  })
+
+  const readCaptures = () => page.evaluate(() => (window as Window & { __copyFallback?: { calls: { value: string; inDialog: boolean; ok: boolean }[] } }).__copyFallback!.calls)
+
+  await page.locator('article.assistant .reply-copy').click()
+  await expect.poll(async () => (await readCaptures()).length).toBe(1)
+  expect((await readCaptures())[0]).toEqual({ value: 'Mock reply: Hi', inDialog: false, ok: true })
+  await expect(page.locator('.ui-result-toast[data-state="open"]')).toHaveText('Copied')
+
+  await page.getByRole('button', { name: 'Debug details', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Debug details', exact: true })
+  const copyEvents = modal.getByRole('button', { name: 'Copy events', exact: true })
+  await expect(copyEvents).toBeEnabled()
+  await copyEvents.click()
+  await expect.poll(async () => (await readCaptures()).length).toBe(2)
+  const eventsCopy = (await readCaptures())[1]!
+  expect(eventsCopy.inDialog).toBe(true)
+  expect(eventsCopy.ok).toBe(true)
+  expect(Array.isArray(JSON.parse(eventsCopy.value).events)).toBe(true)
+
+  await modal.getByRole('tab', { name: 'Model HTTP', exact: true }).click()
+  await expect(modal.locator('.trace-model-record')).toBeVisible()
+  await modal.getByRole('button', { name: 'Copy record', exact: true }).click()
+  await expect.poll(async () => (await readCaptures()).length).toBe(3)
+  const recordCopy = (await readCaptures())[2]!
+  expect(recordCopy.inDialog).toBe(true)
+  expect(recordCopy.ok).toBe(true)
+  expect(Array.isArray(JSON.parse(recordCopy.value).exchanges)).toBe(true)
+
+  await modal.getByRole('button', { name: 'Copy diagnostic bundle', exact: true }).click()
+  await expect.poll(async () => (await readCaptures()).length).toBe(4)
+  const bundleCopy = (await readCaptures())[3]!
+  expect(bundleCopy.inDialog).toBe(true)
+  expect(bundleCopy.ok).toBe(true)
+  expect(Array.isArray(JSON.parse(bundleCopy.value).modelDiagnostics)).toBe(true)
+
+  await page.evaluate(() => { (window as Window & { __copyFallback?: { allow: boolean } }).__copyFallback!.allow = false })
+  await modal.getByRole('button', { name: 'Copy diagnostic bundle', exact: true }).click()
+  await expect(modal.getByRole('alert')).toContainText('Could not copy.')
+  await expect(modal.locator('textarea')).toHaveCount(0)
 })

@@ -225,5 +225,7 @@ export const regionalOverrides = {
     "providerNameExample": "Por predefinição, o nome do anfitrião do endereço",
     "reset": "Repor",
     "aboutSettings": "Acerca do Vista",
+    "traceDiagnosticError": "Erro do pedido",
+    "traceRawRecord": "Dados brutos do registo",
   },
 } satisfies Record<'en-GB' | 'de-CH' | 'es-419' | 'pt-PT', Partial<Record<keyof typeof en, string>>>

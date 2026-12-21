@@ -5,8 +5,9 @@ import { Empty as VEmpty, Alert, Button, Collapsible, Modal, Select, Tabs } from
 import { IconCopy, IconFileExport } from '@tabler/icons-vue'
 import type { StreamEvent, ModelDiagnosticRecord, ModelDiagnosticSummary } from '@vista/client'
 import { buildRunTrace, buildTraceAgentHierarchy } from './state/runTrace'
-import { mergeDiagnosticSummaries, readDiagnosticEvents } from './client/modelDiagnostics'
+import { diagnosticPath, mergeDiagnosticSummaries, readDiagnosticEvents, readDiagnosticRecord, readDiagnosticRecords } from './client/modelDiagnostics'
 import { useWorkspace } from './composables/useWorkspace'
+import { writeClipboardText } from './ui/clipboard'
 import { formatDateTime } from './ui/datetime'
 import { notifyResult } from './ui/resultToast'
 
@@ -24,11 +25,12 @@ const open = defineModel<boolean>('open', { default: false })
 const tab = ref('events')
 const records = ref<ModelDiagnosticSummary[]>([])
 const selectedId = ref('')
-const record = ref<ModelDiagnosticRecord | null>(null)
+const record = shallowRef<ModelDiagnosticRecord | null>(null)
 const indexLoading = ref(false)
 const recordLoading = ref(false)
-const bundleBusy = ref(false)
-const bundleError = ref(false)
+type CopyKind = 'events' | 'record' | 'bundle'
+const copying = ref<CopyKind>()
+const copyError = ref(false)
 const loading = computed(() => indexLoading.value || recordLoading.value)
 const error = ref('')
 const fetchedEvents = shallowRef<StreamEvent[]>([])
@@ -37,13 +39,13 @@ const eventsError = ref('')
 let indexController: AbortController | undefined
 let recordController: AbortController | undefined
 let eventsController: AbortController | undefined
-let bundleController: AbortController | undefined
+let copyController: AbortController | undefined
 let generation = 0
 let recordGeneration = 0
 let eventsGeneration = 0
 let unsubscribe: (() => void) | undefined
 
-const basePath = computed(() => `/sessions/${encodeURIComponent(props.sessionId)}/runs/${encodeURIComponent(props.runId)}/diagnostics`)
+const basePath = computed(() => diagnosticPath(props.sessionId, props.runId))
 const options = computed(() => records.value.map(item => ({
   value: item.id,
   label: `${formatDateTime(item.startedAt, locale.value)} · ${item.purpose || 'conversation'} · ${item.taskId || 'main'}${item.turn ? ` / ${item.turn}` : ''} · ${item.model}${item.error ? ` · ${t('statusFailed')}` : ''}`,
@@ -60,19 +62,20 @@ const runEvents = computed(() => {
   }
   return [...unique.values()].sort((a, b) => a.sequence - b.sequence)
 })
-const agents = computed(() => buildTraceAgentHierarchy(buildRunTrace(runEvents.value, {
-  runId: props.runId,
-  active: !runEvents.value.some(event => event.kind === 'run_finished'),
-}).tasks))
-const eventPayload = computed(() => ({
-  runId: props.runId,
-  synchronization: conversation.syncDiagnostics.value,
-  agents: agents.value.map(({ task, number, depth, parentId }) => ({
-    id: task.id, number, depth, parentId, status: task.status, modelId: task.modelId, reasoningEffort: task.reasoningEffort,
-  })),
-  events: runEvents.value,
-}))
-const details = computed(() => open.value ? JSON.stringify(eventPayload.value, null, 2) : '')
+function eventPayload(runId: string, events: StreamEvent[]) {
+  const agents = buildTraceAgentHierarchy(buildRunTrace(events, {
+    runId, active: !events.some(event => event.kind === 'run_finished'),
+  }).tasks)
+  return {
+    runId,
+    synchronization: conversation.syncDiagnostics.value,
+    agents: agents.map(({ task, number, depth, parentId }) => ({
+      id: task.id, number, depth, parentId, status: task.status, modelId: task.modelId, reasoningEffort: task.reasoningEffort,
+    })),
+    events,
+  }
+}
+const details = computed(() => open.value ? pretty(eventPayload(props.runId, runEvents.value)) : '')
 
 function cancelHttp() {
   generation++; recordGeneration++
@@ -89,8 +92,9 @@ function cancelEvents() {
 function cancelAll() {
   cancelHttp()
   cancelEvents()
-  bundleController?.abort()
-  bundleBusy.value = false
+  copyController?.abort()
+  copyController = undefined
+  copying.value = undefined
 }
 
 async function loadRunEvents() {
@@ -136,7 +140,7 @@ async function load(signal?: AbortSignal, propagate = false) {
   indexLoading.value = true
   error.value = ''
   try {
-    const values = await client.request<ModelDiagnosticSummary[]>(basePath.value, { signal: requestSignal })
+    const values = await client.request<ModelDiagnosticSummary[]>(basePath.value, { signal: requestSignal, cache: 'no-store' })
     if (requestSignal.aborted || revision !== generation) return
     accept(values)
     return true
@@ -155,7 +159,7 @@ async function readRecord() {
   recordLoading.value = true
   error.value = ''
   try {
-    const value = await client.request<ModelDiagnosticRecord>(`${basePath.value}/${encodeURIComponent(id)}`, { signal: controller.signal })
+    const value = await readDiagnosticRecord(client, props.sessionId, props.runId, id, controller.signal)
     if (!controller.signal.aborted && revision === recordGeneration) record.value = value
   } catch (cause) {
     if (!controller.signal.aborted && revision === recordGeneration) error.value = String(cause)
@@ -164,8 +168,18 @@ async function readRecord() {
 
 function select(value: unknown) { selectedId.value = String(value); record.value = null; void readRecord() }
 function pretty(value: unknown) { return JSON.stringify(value, null, 2) }
-function requestBody(content: string) { try { return pretty(JSON.parse(content)) } catch { return content } }
+type CapturedBody = ModelDiagnosticRecord['exchanges'][number]['request']
+function bodyText(body: CapturedBody) { return (body.encoding === 'base64' ? '[base64]\n' : '') + body.content }
 function headers(values: Record<string, string[]> = {}) { return Object.entries(values).map(([name, values]) => `${name}: ${values.join(', ')}`).join('\n') }
+function requestText(exchange: ModelDiagnosticRecord['exchanges'][number]) {
+  const head = [`${exchange.method} ${exchange.url}`, headers(exchange.requestHeaders)].filter(Boolean).join('\n')
+  return `${head}\n\n${bodyText(exchange.request)}`
+}
+function responseText(exchange: ModelDiagnosticRecord['exchanges'][number]) {
+  const head = headers(exchange.responseHeaders)
+  const body = bodyText(exchange.response)
+  return head ? `${head}\n\n${body}` : body
+}
 
 const lastStatus = computed(() => {
   const exchanges = record.value?.exchanges || []
@@ -184,72 +198,84 @@ const cacheTierSummary = computed(() => {
   return cache.actualProcessingTier || cache.requestedProcessingTier || ''
 })
 
-async function copyRecord() {
-  const revision = recordGeneration
-  try {
-    await navigator.clipboard.writeText(pretty(record.value))
-    if (open.value && revision === recordGeneration) notifyResult(t('copiedReply'))
-  } catch (cause) {
-    if (open.value && revision === recordGeneration) { error.value = String(cause); notifyResult(t('resultCopyFailed'), 'error') }
+const rawMetadata = computed(() => {
+  if (!record.value) return ''
+  const { exchanges, ...metadata } = record.value
+  return pretty(metadata)
+})
+const errorSummary = computed(() => {
+  let raw = record.value?.error || ''
+  if (!raw) {
+    const exchanges = record.value?.exchanges || []
+    for (let i = exchanges.length - 1; i >= 0; i--) {
+      raw = exchanges[i]?.error || exchanges[i]?.readError || ''
+      if (raw) break
+    }
   }
-}
+  const text = raw.replace(/\s+/g, ' ').trim()
+  return text.length > 240 ? `${text.slice(0, 240)}…` : text
+})
+function count(value?: number) { return value === undefined ? '—' : n(value) }
 
-async function copyEvents() {
-  try {
-    await navigator.clipboard.writeText(details.value)
-    if (open.value) notifyResult(t('copiedReply'))
-  } catch {
-    if (open.value) notifyResult(t('resultCopyFailed'), 'error')
-  }
-}
-
-async function copyBundle() {
-  if (bundleBusy.value || eventsLoading.value || eventsError.value || !open.value || !props.sessionId || !props.runId) return
-  const controller = bundleController = new AbortController()
+async function copyDiagnostics(kind: CopyKind) {
+  const { sessionId, runId } = props
+  const current = kind === 'record' ? record.value : null
+  if (copying.value || !open.value || !sessionId || !runId || (kind === 'record' && (!current || current.sessionId !== sessionId || current.runId !== runId))) return
+  const controller = copyController = new AbortController()
   const { signal } = controller
-  bundleBusy.value = true
-  bundleError.value = false
+  copying.value = kind
+  copyError.value = false
   try {
-    // Use the live index when inspecting HTTP. Otherwise take a single index
-    // snapshot for this export. Never substitute a summary for a missing body.
-    const path = basePath.value
-    const summaries = tab.value === 'http' && records.value.length && !error.value ? records.value
-      : await client.request<ModelDiagnosticSummary[]>(path, { signal })
-    const loadedRecords: ModelDiagnosticRecord[] = []
-    for (const item of summaries) {
-      signal.throwIfAborted()
-      const body = record.value?.id === item.id ? record.value
-        : await client.request<ModelDiagnosticRecord>(`${path}/${encodeURIComponent(item.id)}`, { signal })
-      if (body?.id !== item.id || body.runId !== props.runId || body.sessionId !== props.sessionId || !('exchanges' in body)) {
-        throw new Error('Invalid diagnostic record')
-      }
-      loadedRecords.push(body)
+    let text: string
+    if (kind === 'record' && current) {
+      text = pretty(current)
+    } else if (kind === 'events') {
+      const events = await readDiagnosticEvents(client, sessionId, runId, signal)
+      if (signal.aborted || !open.value || sessionId !== props.sessionId || runId !== props.runId) return
+      if (!eventsLoading.value) { fetchedEvents.value = events; eventsError.value = '' }
+      text = pretty(eventPayload(runId, events))
+    } else {
+      const capturedAt = new Date().toISOString()
+      const status = serverStatus.value
+      // The dialog can be older than the run or the retention window. Start
+      // both authoritative reads on this click, not from either tab's preview.
+      const [events, modelDiagnostics] = await Promise.all([
+        readDiagnosticEvents(client, sessionId, runId, signal),
+        readDiagnosticRecords(client, sessionId, runId, signal),
+      ])
+      if (signal.aborted || !open.value || sessionId !== props.sessionId || runId !== props.runId) return
+      if (!eventsLoading.value) { fetchedEvents.value = events; eventsError.value = '' }
+      text = JSON.stringify({
+        capturedAt,
+        vista: status ? {
+          version: status.version,
+          sourceCommit: status.sourceCommit,
+          sourceModified: status.sourceModified,
+          hostOS: status.hostOS,
+        } : undefined,
+        sessionId,
+        ...eventPayload(runId, events),
+        modelDiagnostics,
+      })
     }
-    signal.throwIfAborted()
-    const bundle = {
-      capturedAt: new Date().toISOString(),
-      vista: serverStatus.value ? {
-        version: serverStatus.value.version,
-        sourceCommit: serverStatus.value.sourceCommit,
-        sourceModified: serverStatus.value.sourceModified,
-        hostOS: serverStatus.value.hostOS,
-      } : undefined,
-      sessionId: props.sessionId,
-      ...eventPayload.value,
-      modelDiagnostics: loadedRecords,
-    }
-    await navigator.clipboard.writeText(JSON.stringify(bundle))
+    if (signal.aborted || !open.value || sessionId !== props.sessionId || runId !== props.runId) return
+    await writeClipboardText(text, t('resultCopyFailed'))
     if (!signal.aborted) notifyResult(t('copiedReply'))
   } catch {
-    if (!signal.aborted) bundleError.value = true
+    if (!signal.aborted) copyError.value = true
+    // Stop the sibling read if one half of a bundle failed.
+    controller.abort()
   } finally {
-    if (bundleController === controller) bundleBusy.value = false
+    if (copyController === controller) {
+      copyController = undefined
+      copying.value = undefined
+    }
   }
 }
 
 watch([open, () => props.sessionId, () => props.runId], () => {
   cancelAll()
-  bundleError.value = false
+  copyError.value = false
   fetchedEvents.value = []
   eventsError.value = ''
   if (open.value) void loadRunEvents()
@@ -283,11 +309,11 @@ onScopeDispose(() => { unsubscribe?.(); cancelAll() })
     <div class="trace-debug-toolbar">
       <Tabs v-model:active-key="tab" :items="[{ value: 'events', label: t('traceDebugEvents') }, { value: 'http', label: t('traceModelRequests') }]" />
       <div class="trace-debug-toolbar-actions">
-        <Button v-if="tab === 'events'" class="icon-button" :title="t('traceCopyEvents')" :aria-label="t('traceCopyEvents')" :disabled="eventsLoading || !!eventsError" @click="copyEvents"><IconCopy aria-hidden="true" /></Button>
-        <Button :loading="bundleBusy" :disabled="bundleBusy || loading || eventsLoading || !!eventsError" :title="t('traceCopyBundle')" @click="copyBundle"><IconFileExport aria-hidden="true" />{{ t('traceCopyBundle') }}</Button>
+        <Button v-if="tab === 'events'" class="icon-button" :title="t('traceCopyEvents')" :aria-label="t('traceCopyEvents')" :disabled="eventsLoading" :aria-disabled="!!copying || undefined" :aria-busy="copying === 'events' || undefined" @click="copyDiagnostics('events')"><IconCopy aria-hidden="true" /></Button>
+        <Button :disabled="eventsLoading" :aria-disabled="!!copying || undefined" :aria-busy="copying === 'bundle' || undefined" :title="t('traceCopyBundle')" @click="copyDiagnostics('bundle')"><span v-if="copying === 'bundle'" class="ui-spinner" aria-hidden="true" /><IconFileExport v-else aria-hidden="true" />{{ t('traceCopyBundle') }}</Button>
       </div>
     </div>
-    <Alert v-if="bundleError" role="alert" type="error" :message="t('resultCopyFailed')" />
+    <Alert v-if="copyError" role="alert" type="error" :message="t('resultCopyFailed')" />
     <div v-if="eventsError" class="trace-events-error">
       <Alert type="warning" :message="t('traceEventsUnavailable')" :description="eventsError" />
       <Button :disabled="eventsLoading" @click="loadRunEvents()">{{ t('retry') }}</Button>
@@ -301,39 +327,46 @@ onScopeDispose(() => { unsubscribe?.(); cancelAll() })
       <div class="trace-diagnostic-controls">
         <label :for="selectId" class="visually-hidden">{{ t('traceSelectRequest') }}</label>
         <Select :id="selectId" :value="selectedId || undefined" :options="options" :aria-label="t('traceSelectRequest')" :placeholder="t('traceSelectRequest')" show-search option-filter-prop="label" @change="select" />
-        <Button class="icon-button" :disabled="!record || loading" :title="t('traceCopyRecord')" :aria-label="t('traceCopyRecord')" @click="copyRecord"><IconCopy aria-hidden="true" /></Button>
+        <Button class="icon-button" :disabled="!record || loading" :title="t('traceCopyRecord')" :aria-label="t('traceCopyRecord')" :aria-disabled="!!copying || undefined" :aria-busy="copying === 'record' || undefined" @click="copyDiagnostics('record')"><IconCopy aria-hidden="true" /></Button>
       </div>
       <Alert v-if="error" type="error" :message="error" role="alert" />
       <Button v-if="error" :disabled="loading" @click="selectedId && !record ? readRecord() : load()">{{ t('retry') }}</Button>
       <v-empty v-if="!loading && !records.length && !error" class="vista-empty-state" :description="t('traceNoModelRequests')" role="status" />
-      <div v-if="record" class="trace-model-record" :aria-busy="loading">
+      <div v-if="record" :key="record.id" :data-record-id="record.id" class="trace-model-record" :aria-busy="loading">
         <Alert v-if="record.truncated" type="warning" :message="t('traceCaptureTruncated')" show-icon />
-        <Alert v-if="record.error" type="error" :message="record.error" />
         <h4>{{ t('traceSummary') }}</h4>
         <dl class="trace-diagnostic-summary">
-          <div><dt>Status</dt><dd>{{ lastStatus }}</dd></div>
-          <div><dt>Duration</dt><dd>{{ Math.round(record.durationMs) }} ms</dd></div>
-          <div><dt>Finish</dt><dd>{{ record.finishReason || '—' }}</dd></div>
-          <div><dt>Model</dt><dd><code>{{ record.protocol }}</code> · {{ record.model }}</dd></div>
+          <div><dt>{{ t('usageStatus') }}</dt><dd>{{ lastStatus }}</dd></div>
+          <div><dt>{{ t('traceDuration') }}</dt><dd>{{ n(Math.round(record.durationMs)) }} ms</dd></div>
+          <div><dt>{{ t('traceFinishReason') }}</dt><dd>{{ record.finishReason || '—' }}</dd></div>
+          <div><dt>{{ t('model') }}</dt><dd><code>{{ record.protocol }}</code> · {{ record.model }}</dd></div>
+          <div v-if="errorSummary" class="trace-summary-wide">
+            <dt>{{ t('traceDiagnosticError') }}</dt><dd class="trace-diagnostic-warning">{{ errorSummary }}</dd>
+          </div>
+          <div v-if="record.parsing" class="trace-summary-wide">
+            <dt>{{ t('traceParsing') }}</dt>
+            <dd>{{ t('traceParsingCounts', { fragments: n(record.parsing.reasoningFragments ?? 0), blocks: n(record.parsing.reasoningBlocks ?? 0), bytes: n(record.parsing.reasoningBytes ?? 0), visible: n(record.parsing.visibleReasoningBytes ?? 0) }) }}
+              <template v-if="record.parsing.line !== undefined || record.parsing.event !== undefined"> · {{ t('traceParsingPosition', { line: count(record.parsing.line), event: count(record.parsing.event) }) }}</template>
+              <template v-if="record.parsing.reasoningFields?.length"> · <code>{{ record.parsing.reasoningFields.join(', ') }}</code></template>
+            </dd>
+          </div>
           <template v-if="record.cache">
-            <div><dt>{{ t('traceCache') }}</dt><dd :class="{ 'trace-cache-drop': record.cache.cachedDrop }"><code>{{ record.cache.prefixChange }}</code><template v-if="record.cache.cachedDrop"> · drop</template><template v-if="record.cache.firstChangedInput !== undefined"> (#{{ record.cache.firstChangedInput }})</template></dd></div>
-            <div v-if="record.cache.cachedTokens !== undefined || record.cache.inputTokens !== undefined"><dt>Tokens</dt><dd>{{ record.cache.cachedTokens !== undefined ? n(record.cache.cachedTokens) : '—' }} / {{ record.cache.inputTokens !== undefined ? n(record.cache.inputTokens) : '—' }}<template v-if="record.cache.cacheWriteTokens !== undefined"> (+{{ n(record.cache.cacheWriteTokens) }} write)</template></dd></div>
-            <div v-if="cacheTierSummary"><dt>Tier</dt><dd :class="{ 'trace-cache-drop': record.cache.processingTierChanged }">{{ cacheTierSummary }}</dd></div>
+            <div><dt>{{ t('traceCache') }}</dt><dd :class="{ 'trace-diagnostic-warning': record.cache.cachedDrop }"><code>{{ record.cache.prefixChange }}</code><template v-if="record.cache.firstChangedInput !== undefined"> (#{{ n(record.cache.firstChangedInput) }})</template><template v-if="record.cache.cachedDrop"> · {{ t('traceCacheDrop') }}</template></dd></div>
+            <div v-if="record.cache.cachedTokens !== undefined || record.cache.inputTokens !== undefined || record.cache.cacheWriteTokens !== undefined"><dt>{{ t('traceCacheTokens') }}</dt><dd>{{ count(record.cache.cachedTokens) }} / {{ count(record.cache.inputTokens) }}<template v-if="record.cache.cacheWriteTokens !== undefined"> · {{ t('usageCacheWrite') }}: {{ n(record.cache.cacheWriteTokens) }}</template></dd></div>
+            <div v-if="cacheTierSummary"><dt>{{ t('processingTierLabel') }}</dt><dd :class="{ 'trace-diagnostic-warning': record.cache.processingTierChanged }">{{ cacheTierSummary }}</dd></div>
           </template>
         </dl>
-        <h4>{{ t('traceParsing') }}</h4>
-        <pre class="trace-model-body">{{ pretty({ id: record.id, provider: record.provider, protocol: record.protocol, model: record.model, purpose: record.purpose, taskId: record.taskId, turn: record.turn, durationMs: record.durationMs, finishReason: record.finishReason, parsing: record.parsing, cache: record.cache }) }}</pre>
+        <Collapsible class="trace-http-detail trace-record-metadata" :title="t('traceRawRecord')" lazy-mount unmount-on-exit>
+          <pre class="trace-model-body">{{ rawMetadata }}</pre>
+        </Collapsible>
         <section v-for="(exchange, index) in record.exchanges" :key="index" class="trace-http-exchange">
-          <h4>{{ t('traceRequest') }} {{ index + 1 }}</h4>
-          <pre class="trace-model-body">{{ exchange.method }} {{ exchange.url }}
-{{ headers(exchange.requestHeaders) }}
-
-{{ requestBody(exchange.request.content) }}</pre>
-          <h4>{{ t('traceResponse') }} · HTTP {{ exchange.status || '—' }}</h4>
-          <pre class="trace-model-body">{{ headers(exchange.responseHeaders) }}
-
-{{ exchange.response.encoding === 'base64' ? '[base64]\n' : '' }}{{ exchange.response.content }}</pre>
-          <Collapsible class="trace-http-timings" :title="t('traceReceiveTimings')">
+          <Collapsible class="trace-http-detail trace-http-request" :title="`${t('traceRequest')} ${n(index + 1)} · ${exchange.method} · ${t('traceFileBytes', { bytes: n(exchange.request.bytes) })}`" lazy-mount unmount-on-exit>
+            <pre class="trace-model-body">{{ requestText(exchange) }}</pre>
+          </Collapsible>
+          <Collapsible class="trace-http-detail trace-http-response" :title="`${t('traceResponse')} · HTTP ${exchange.status || '—'} · ${t('traceFileBytes', { bytes: n(exchange.response.bytes) })}`" lazy-mount unmount-on-exit>
+            <pre class="trace-model-body">{{ responseText(exchange) }}</pre>
+          </Collapsible>
+          <Collapsible class="trace-http-detail trace-http-timings" :title="t('traceReceiveTimings')" lazy-mount unmount-on-exit>
             <pre class="trace-model-body">{{ pretty({ startedMs: exchange.startedMs, headersMs: exchange.headersMs, durationMs: exchange.durationMs, requestBytes: exchange.request.bytes, responseBytes: exchange.response.bytes, requestTruncated: exchange.request.truncated, responseTruncated: exchange.response.truncated, eof: exchange.eof, readError: exchange.readError, error: exchange.error, timingsTruncated: exchange.timingsTruncated, chunks: exchange.chunks }) }}</pre>
           </Collapsible>
         </section>
@@ -357,10 +390,11 @@ onScopeDispose(() => { unsubscribe?.(); cancelAll() })
 .trace-diagnostic-summary > div{min-width:0}
 .trace-diagnostic-summary dt{color:var(--muted);font-size:12px;margin:0 0 2px}
 .trace-diagnostic-summary dd{margin:0;color:var(--text);overflow-wrap:anywhere}
-.trace-cache-drop{color:var(--danger,#d93025);font-weight:500}
+.trace-summary-wide{grid-column:1/-1}
+.trace-diagnostic-summary .trace-diagnostic-warning{color:var(--danger);font-weight:500}
 .trace-model-record h4{margin:16px 0 8px}
 .trace-model-body{padding:12px;background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;max-height:calc(var(--viewport-height) * .45)}
-.trace-http-timings{margin-top:12px}
-.trace-http-timings :deep(.ui-collapsible-trigger){color:var(--text-secondary);padding:4px 0}
+.trace-http-exchange{margin-top:8px;padding-top:8px;border-top:1px solid var(--border)}
+.trace-http-detail :deep(.ui-collapsible-trigger){color:var(--text-secondary);padding-block:6px}
 .trace-model-record :deep(.ui-alert){margin-top:12px}
 </style>
