@@ -72,7 +72,25 @@ test('scheduled task UI sends a plain message into a new session and updates the
   expect(scheduled.latestReplySequence).toBeGreaterThan(scheduled.readSequence ?? 0)
   await row.getByRole('button', { name: 'Run history' }).click()
   await expect(create).toHaveCount(0)
-  await panel.getByRole('button', { name: 'Open', exact: true }).click()
+  const historyURL = page.url()
+  const resultRead = page.waitForResponse(response => response.request().method() === 'GET' && /\/history\/[^/]+\/result$/.test(new URL(response.url()).pathname))
+  await panel.getByRole('button', { name: 'View result', exact: true }).click()
+  expect((await resultRead).ok()).toBe(true)
+  const result = page.getByRole('dialog', { name: 'Run result', exact: true })
+  await expect(result.locator('.markdown')).toHaveText('Mock reply: Review the project release notes.')
+  await expect(result.getByRole('button', { name: 'Open original conversation', exact: true })).toBeVisible()
+  await expect.poll(() => result.evaluate(el => el.contains(document.activeElement))).toBe(true)
+  await page.screenshot({ path: info.outputPath('schedule-run-result.png'), animations: 'disabled' })
+  const resultURL = page.url()
+  await page.goBack()
+  await expect(result).toBeHidden()
+  await expect(page).toHaveURL(historyURL)
+  await page.goForward()
+  await expect(result.locator('.markdown')).toHaveText('Mock reply: Review the project release notes.')
+  await expect(page).toHaveURL(resultURL)
+  await page.reload()
+  await expect(result.locator('.markdown')).toHaveText('Mock reply: Review the project release notes.')
+  await result.getByRole('button', { name: 'Open original conversation', exact: true }).click()
   await expect(page).toHaveURL(/\/sessions\/[^/?]+\?history=1$/)
   const prompt = 'Review the project release notes.'
   // During first paint the prompt may be in the timeline or in its read-only
@@ -452,4 +470,62 @@ test('schedule cards keep timed, queued and blocked actions aligned on narrow sc
     expect(new Set(row.buttons.map(button => button.center)).size).toBe(1)
     for (const button of row.buttons) expect(button.overflow).toBeLessThanOrEqual(1)
   }
+})
+
+test('scheduled result keeps older history and its scroll position when closed', { tag: '@responsive' }, async ({ page, vista }) => {
+  const plan = await vista.api('/schedules', post({ name: 'Archived runs', prompt: 'Check archived runs.', rule: periodic }))
+  const runs = Array.from({ length: 24 }, (_, i) => ({
+    id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, manual: false,
+    dueAt: Date.UTC(2026, 5, 20, 12, -i), state: 'succeeded' as const,
+  }))
+  const occurrence = runs[23]!
+  const sessionId = '10000000-0000-4000-8000-000000000001'
+  const runId = '10000000-0000-4000-8000-000000000002'
+  const original = '# Saved report\n\n' + 'This is the complete original reply.\n\n'.repeat(120) + 'Last line of the report.'
+  let historyReads = 0, resultReads = 0, bodyReads = 0
+  await page.route(`**/api/schedules/${plan.id}/history*`, async route => {
+    if (new URL(route.request().url()).pathname.endsWith('/result')) return route.fallback()
+    historyReads++
+    const older = new URL(route.request().url()).searchParams.has('before')
+    await route.fulfill({ json: { items: older ? runs.slice(20) : runs.slice(0, 20), nextBefore: older ? 0 : 4 } })
+  })
+  await page.route(`**/api/schedules/${plan.id}/history/${occurrence.id}/result`, async route => {
+    if (++resultReads === 1) return route.fulfill({ status: 503, body: 'Result temporarily unavailable' })
+    await route.fulfill({ json: { run: { ...occurrence, sessionId }, replies: [{ id: 'reply', runId, sequence: 2, content: '# Saved report', outputTurn: 1, outputBytes: Buffer.byteLength(original) }], nextAfter: 0 } })
+  })
+  await page.route(`**/api/sessions/${sessionId}/runs/${runId}/model-output*`, async route => {
+    bodyReads++
+    expect(new URL(route.request().url()).searchParams.get('full')).toBe('1')
+    await route.fulfill({ json: { content: original, complete: true } })
+  })
+  await page.goto(`${vista.origin}/settings/schedules`)
+  const history = page.locator('.schedules-content')
+  await history.getByRole('button', { name: 'Run history', exact: true }).click()
+  const buttons = history.getByRole('button', { name: 'View result', exact: true })
+  await expect(buttons).toHaveCount(20)
+  await history.getByRole('button', { name: /earlier|older/i }).click()
+  await expect(buttons).toHaveCount(24)
+  const last = buttons.last()
+  await last.scrollIntoViewIfNeeded()
+  const position = await history.evaluate(el => el.scrollTop)
+  expect(position).toBeGreaterThan(0)
+  expect(resultReads).toBe(0)
+  await last.click()
+  const result = page.getByRole('dialog', { name: 'Run result', exact: true })
+  await expect(result.getByRole('alert')).toContainText('Result temporarily unavailable')
+  expect(bodyReads).toBe(0)
+  await result.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(result.getByRole('heading', { name: 'Saved report', exact: true })).toBeVisible()
+  await expect(result.locator('.markdown')).toContainText('Last line of the report.')
+  expect(bodyReads).toBe(1)
+  const body = result.locator('.ui-modal-body')
+  expect(await body.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+  await body.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await result.locator('.ui-modal-footer').getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(result).toBeHidden()
+  await expect(buttons).toHaveCount(24)
+  await expect.poll(() => history.evaluate(el => el.scrollTop)).toBe(position)
+  expect(historyReads).toBe(2)
+  expect(resultReads).toBe(2)
+  expect(vista.modelRequests).toHaveLength(0)
 })

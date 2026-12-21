@@ -271,6 +271,8 @@ export type ScheduleRun = {
   state: 'queued' | 'running' | 'waiting_reply' | 'succeeded' | 'failed' | 'interrupted' | 'cancelled' | 'missed'
   reason?: string
 }
+export type ScheduleRunReply = Pick<Message, 'id' | 'runId' | 'sequence' | 'content' | 'outputTurn' | 'outputBytes'>
+export type ScheduleRunResult = { run: ScheduleRun; replies: ScheduleRunReply[]; nextAfter: number }
 export type ScheduleSummary = {
   id: string
   name: string

@@ -181,6 +181,35 @@ func (a *App) schedulesHTTP(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, map[string]any{"items": items, "nextBefore": next})
 		return
 	}
+	if occurrence, ok := strings.CutPrefix(action, "history/"); ok {
+		occurrence, ok = strings.CutSuffix(occurrence, "/result")
+		if _, err := uuid.Parse(occurrence); !ok || err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method", http.StatusMethodNotAllowed)
+			return
+		}
+		var after int64
+		if raw := r.URL.Query().Get("after"); raw != "" {
+			var err error
+			after, err = strconv.ParseInt(raw, 10, 64)
+			if err != nil || after < 1 {
+				http.Error(w, "invalid history cursor", http.StatusBadRequest)
+				return
+			}
+		}
+		result, err := a.store.ScheduleResult(ctx, id, occurrence, after)
+		if err != nil {
+			scheduleHTTPError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		jsonOut(w, result)
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "method", http.StatusMethodNotAllowed)
 		return

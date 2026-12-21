@@ -3,9 +3,10 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { FieldInput, FieldLabel, FieldRoot, FieldTextarea } from '@ark-ui/vue/field'
 import type { RouteLocationNormalized } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { VistaAPIError, type ScheduleRule, type ScheduleRun, type ScheduleSnapshot, type ScheduleSummary } from '@vista/client'
+import { VistaAPIError, needsFullMessageText, type OutputView, type ScheduleRule, type ScheduleRun, type ScheduleRunResult, type ScheduleSnapshot, type ScheduleSummary } from '@vista/client'
 import { IconHistory, IconPencil, IconPlayerPlay, IconPlayerStop } from '@tabler/icons-vue'
 import { Alert, Button, Empty, InputNumber, Modal, Select, Switch } from './ui'
+import MessageMarkdown from './MessageMarkdown.vue'
 import ScheduleClockInput from './ScheduleClockInput.vue'
 import ScheduleDateTimeInput from './ScheduleDateTimeInput.vue'
 import { scheduleClock, scheduleDateTime } from './state/scheduleTiming'
@@ -21,10 +22,11 @@ import { workspaceIdPattern, routeWorkspaceId } from './client/workspaceScope'
 
 const { t, locale } = useI18n({ useScope: 'global' })
 const mobileServiceHint = hostCapabilities.iosApp ? 'scheduleIOSHint' : hostCapabilities.androidApp ? 'scheduleAndroidHint' : undefined
-const { client, stateSync, stateConnection, modelsReady, modelCatalog, modelLabel, settingProviderName, workspaceId, pathInWorkspace, router } = useWorkspace()
+const { client, stateSync, stateConnection, modelsReady, modelCatalog, modelLabel, settingProviderName, workspaceId, pathInWorkspace } = useWorkspace()
 const inScope = (route: RouteLocationNormalized) => route.name === 'settings-schedules' && routeWorkspaceId(route.params) === workspaceId
 const editorLayer = useRouteLayer('schedule-editor', inScope)
 const historyLayer = useRouteLayer('schedule-history', inScope)
+const resultLayer = useRouteLayer('schedule-result', inScope)
 const validId = new RegExp(`^${workspaceIdPattern}$`)
 const { data, loading, error, refresh } = useStateQuery<ScheduleSnapshot>(client, stateSync, '/schedules', ['schedules'], Infinity, point => point.schedules)
 const items = computed(() => data.value?.items ?? [])
@@ -223,6 +225,60 @@ watch(historyId, id => {
   void readHistory()
 }, { immediate: true })
 
+const resultId = resultLayer.current
+const result = shallowRef<ScheduleRunResult>()
+const resultLoading = ref(false), resultError = ref(''), resultMore = ref(false)
+const leavingResult = ref(false)
+let resultOwner: AbortController | undefined
+onScopeDispose(() => resultOwner?.abort())
+async function readResult(more = false) {
+  const id = historyId.value, occurrence = resultId.value
+  if (!id || !occurrence) return
+  resultOwner?.abort()
+  const owner = resultOwner = new AbortController()
+  resultLoading.value = true; resultError.value = ''
+  const previous = more ? result.value : undefined
+  resultMore.value = !!previous?.nextAfter
+  try {
+    const page = await client.request<ScheduleRunResult>(`/schedules/${id}/history/${occurrence}/result${previous?.nextAfter ? `?after=${previous.nextAfter}` : ''}`, { signal: owner.signal })
+    // Fetch full bodies only for the selected run's saved replies that exceed
+    // the inline preview, using the conversation's existing read-only API.
+    const replies = await Promise.all(page.replies.map(async reply => {
+      if (!page.run.sessionId || !needsFullMessageText(reply)) return reply
+      const session = encodeURIComponent(page.run.sessionId)
+      const run = encodeURIComponent(reply.runId)
+      const output = await client.request<OutputView>(`/sessions/${session}/runs/${run}/model-output?turn=${reply.outputTurn}&full=1`, { signal: owner.signal })
+      if (new TextEncoder().encode(output.content).length !== reply.outputBytes) throw new Error(t('scheduleResultIncomplete'))
+      return { ...reply, content: output.content }
+    }))
+    if (!owner.signal.aborted) result.value = { ...page, replies: [...(previous?.replies ?? []), ...replies] }
+  } catch (cause) { if (!owner.signal.aborted) resultError.value = problem(cause) }
+  finally { if (resultOwner === owner) resultLoading.value = false }
+}
+watch([historyId, resultId], ([id, occurrence]) => {
+  resultOwner?.abort()
+  if (occurrence === undefined) return // Keep the content during the close transition.
+  if (!id || !validId.test(id) || !validId.test(occurrence)) { resultLayer.drop(); return }
+  result.value = undefined
+  void readResult()
+}, { immediate: true })
+// A visible, still-running occurrence gets one new read if the existing
+// schedule stream reports a state change. No polling or new stream.
+watch(() => {
+  const latest = historyItem.value?.latest
+  return latest && latest.id === resultId.value ? latest.state : undefined
+}, (state, previous) => { if (state && previous && state !== previous) void readResult() })
+async function openResultConversation() {
+  const id = result.value?.run.sessionId
+  if (!id || leavingResult.value) return
+  leavingResult.value = true
+  try {
+    // Consume the result layer. The workspace exit can move focus out of
+    // this dialog before the route commits; ignore dismissal during the exit.
+    await resultLayer.complete({ path: pathInWorkspace(`/sessions/${id}`), query: { history: '1' } })
+  } finally { leavingResult.value = false }
+}
+
 defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
   label: 'scheduleNew', run: () => editorLayer.open(), disabled: busy.value, loading: false,
 }) })
@@ -240,8 +296,8 @@ defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
       <Empty v-else-if="historyReady && !history.length" :description="t('scheduleNoHistory')" />
       <ul class="schedule-list">
         <li v-for="run in history" :key="run.id" class="schedule-row">
-          <div><strong>{{ format(run.dueAt, historyItem?.rule) }}</strong><p>{{ runLabel(run) }}</p></div>
-          <Button v-if="run.sessionId" @click="router.push({ path: pathInWorkspace(`/sessions/${run.sessionId}`), query: { history: '1' } })">{{ t('open') }}</Button>
+          <div><strong :id="`schedule-run-time-${run.id}`">{{ format(run.dueAt, historyItem?.rule) }}</strong><p>{{ runLabel(run) }}</p></div>
+          <Button :aria-describedby="`schedule-run-time-${run.id}`" @click="resultLayer.open(run.id)">{{ t('scheduleViewResult') }}</Button>
         </li>
       </ul>
       <Button v-if="historyError" @click="readHistory(!!before)">{{ t('retry') }}</Button>
@@ -280,6 +336,27 @@ defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
       </ul>
     </template>
   </section>
+  <Modal mobile-page :mobile-page-exit="resultLayer.pageExit" :open="historyId !== undefined && resultId !== undefined"
+    class="schedule-result-modal" :width="660" :z-index="1100" :title="t('scheduleResultTitle')" :close-label="t('close')"
+    :mask-closable="!leavingResult" :keyboard="!leavingResult" :close-disabled="leavingResult"
+    destroy-on-hidden @cancel="!leavingResult && resultLayer.close()">
+    <div class="schedule-result-content" :aria-busy="resultLoading">
+      <p v-if="result" class="schedule-note">
+        <template v-if="historyItem?.name">{{ historyItem.name }} · </template>{{ format(result.run.dueAt, historyItem?.rule) }} · {{ runLabel(result.run) }}
+      </p>
+      <Alert v-if="resultError" type="error" role="alert" :message="resultError" />
+      <p v-else-if="resultLoading && !result" role="status">{{ t('uiLoading') }}</p>
+      <Empty v-else-if="result && !result.replies.length" :description="t('scheduleNoReply')" />
+      <MessageMarkdown v-for="reply in result?.replies" :key="reply.id" :content="reply.content"
+        role="assistant" :session-id="result?.run.sessionId" allow-html-reply />
+      <Button v-if="resultError" @click="readResult(resultMore)">{{ t('retry') }}</Button>
+      <Button v-else-if="result?.nextAfter" :disabled="resultLoading" @click="readResult(true)">{{ t('scheduleMoreReplies') }}</Button>
+    </div>
+    <template #footer>
+      <Button v-if="result?.run.sessionId" variant="link" class="schedule-original" :disabled="leavingResult" @click="openResultConversation">{{ t('scheduleOpenConversation') }}</Button>
+      <Button :disabled="leavingResult" @click="resultLayer.close">{{ t('close') }}</Button>
+    </template>
+  </Modal>
   <Modal mobile-page :mobile-page-exit="editorLayer.pageExit" :open="editorLayer.current.value !== undefined" class="schedule-editor-modal" :z-index="1100" :title="t(editorTitle)"
     :mask-closable="false" :keyboard="!saving" :close-disabled="saving" destroy-on-hidden @cancel="editorLayer.close">
     <Alert v-if="editorError || editorStale" type="error" :message="editorError || t('scheduleConflict')" />
@@ -374,11 +451,14 @@ defineExpose({ headerAction: computed(() => historyId.value ? undefined : {
 .schedule-field :deep(.ui-input-number), .schedule-field :deep(.ui-select) { width: 100%; }
 .schedule-preview { min-height: 1.4em; margin: 0; color: var(--muted); }
 .schedule-preview-error { color: var(--danger); }
-:global(.schedule-editor-modal .ui-modal-container) { display: flex; flex-direction: column; max-height: calc(var(--viewport-height) - 32px); }
-:global(.schedule-editor-modal .ui-modal-body) { min-height: 0; overflow: auto; overscroll-behavior: contain; }
-:global(.schedule-editor-modal .ui-modal-footer) { flex: none; }
+:global(.schedule-result-modal .ui-modal-container), :global(.schedule-editor-modal .ui-modal-container) { display: flex; flex-direction: column; max-height: calc(var(--viewport-height) - 32px); }
+:global(.schedule-result-modal .ui-modal-body), :global(.schedule-editor-modal .ui-modal-body) { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+:global(.schedule-result-modal .ui-modal-footer), :global(.schedule-editor-modal .ui-modal-footer) { flex: none; }
+.schedule-result-content { display: grid; gap: 14px; overflow-wrap: anywhere; }
+.schedule-result-content > :deep(.markdown) { min-width: 0; }
+.schedule-original { margin-inline-end: auto; }
 @media (pointer: coarse) {
-  .schedule-actions :deep(button), .schedule-heading :deep(button),
+  .schedule-row:not(.settings-card) :deep(button), .schedule-actions :deep(button), .schedule-heading :deep(button),
   .schedule-field .ui-input, .schedule-field :deep(.ui-select-selector), .schedule-field :deep(.ui-input-number) { min-height: 44px; }
 }
 </style>

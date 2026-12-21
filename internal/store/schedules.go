@@ -325,6 +325,59 @@ func (s *Store) ScheduleHistory(ctx context.Context, id string, before int64) ([
 	return items, next, err
 }
 
+type ScheduleRunReply struct {
+	ID          string `json:"id"`
+	RunID       string `json:"runId"`
+	Sequence    int64  `json:"sequence"`
+	Content     string `json:"content"`
+	OutputTurn  int32  `json:"outputTurn,omitempty"`
+	OutputBytes int    `json:"outputBytes,omitempty"`
+}
+
+type ScheduleRunResult struct {
+	Run       ScheduleRun        `json:"run"`
+	Replies   []ScheduleRunReply `json:"replies"`
+	NextAfter int64              `json:"nextAfter"`
+}
+
+func (s *Store) ScheduleResult(ctx context.Context, scheduleID, occurrenceID string, after int64) (ScheduleRunResult, error) {
+	const pageSize = 8
+	result := ScheduleRunResult{Replies: []ScheduleRunReply{}}
+	err := s.readView(ctx, func(view *Store) error {
+		db := view.orm.WithContext(ctx)
+		err := db.Select(scheduleRunColumns).Where("id=? AND schedule_id=?", occurrenceID, scheduleID).Take(&result.Run).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrNotFound
+		}
+		if err != nil || result.Run.SessionID == "" {
+			return err
+		}
+		var exists bool
+		if err := db.Raw("SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?)", result.Run.SessionID).Row().Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			result.Run.SessionID = ""
+			return nil
+		}
+		if result.Run.RunID == "" {
+			return nil
+		}
+		// Use the visible lineage and the original execution, not the session's
+		// latest reply. Server-generated failure notices are not model replies.
+		return db.Table("history_messages AS m").Select("m.id,m.run_id,m.sequence,m.content,m.output_turn,m.output_bytes").
+			Where("m.session_id=? AND m.run_id=? AND m.role='assistant' AND m.sequence>?", result.Run.SessionID, result.Run.RunID, after).
+			Where(`NOT EXISTS(SELECT 1 FROM history_events e WHERE e.session_id=m.session_id AND e.sequence=m.sequence
+				AND e.kind='run_finished' AND json_extract(e.data,'$.status')='failed')`).
+			Order("m.sequence").Limit(pageSize + 1).Find(&result.Replies).Error
+	})
+	if len(result.Replies) > pageSize {
+		result.Replies = result.Replies[:pageSize]
+		result.NextAfter = result.Replies[pageSize-1].Sequence
+	}
+	return result, err
+}
+
 // BeginScheduledRun reuses exactly the ordinary user-message transaction.
 // The durable binding must commit before any Worker can receive the command.
 func (s *Store) BeginScheduledRun(ctx context.Context, item Schedule, occurrence ScheduleRun, sessionID, runID, messageID, modelKey string, now int64) (Message, error) {

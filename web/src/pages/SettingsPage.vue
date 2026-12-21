@@ -118,6 +118,7 @@ const sections = [
 const visibleSections = sections.filter(section => !hostCapabilities.iosApp || section.name !== 'settings-mcp')
 const sessionQuery = computed(() => route.query.session ? { session: route.query.session } : {})
 const hasLayer = computed(() => layerTokens(route).length > 0)
+const scheduleResultOpen = computed(() => route.name === 'settings-schedules' && layerTokens(route).at(-1)?.startsWith('schedule-result:'))
 const settingsIndex = computed(() => route.name === 'settings-index')
 const settingsLayerKinds: Record<string, string[]> = {
   'settings-about': ['advanced', 'catalog-history'],
@@ -137,6 +138,7 @@ watch([() => route.name, () => route.query.layer], ([name, raw]) => {
   const allowed = settingsLayerKinds[String(name)] || []
   const valid = first && allowed.some(kind => first.startsWith(kind + ':')) ? [first] : []
   if (valid[0]?.startsWith('skill:') && tokens[1]?.startsWith('skill-file:')) valid.push(tokens[1])
+  if (valid[0]?.startsWith('schedule-history:') && tokens[1]?.startsWith('schedule-result:')) valid.push(tokens[1])
   if (valid[0] === 'advanced:' && tokens[1]?.startsWith('advanced-section:')) valid.push(tokens[1])
   const count = Array.isArray(raw) ? raw.length : 1
   if (valid.length !== count) void workspace.router.replace(withLayers(route, valid))
@@ -331,7 +333,7 @@ watch([() => route.name, () => route.query.session], () => {
 <template>
 <WorkspaceModal ref="modal" :open="true" width="max-content" :title="settingsTitle" :page-class="settingsIndex ? 'settings-page settings-index' : 'settings-page'"
   :close-label="t('closeSettings')" :back-label="t(settingsIndex ? 'backToConversation' : 'backToSettings')"
-  :keyboard="!hasLayer && !generationWorkflowOpen && !providerChangeOpen && !mcpModalOpen && !skillModalOpen && !searchModalOpen && !networkModalOpen && !providerDiscardOpen && !storageModalOpen && !resetModalOpen && !restartModalOpen && !statisticsModalOpen && !environmentCheckOpen" @cancel="back" @back="back">
+  :keyboard="!hasLayer && !generationWorkflowOpen && !providerChangeOpen && !mcpModalOpen && !skillModalOpen && !searchModalOpen && !networkModalOpen && !providerDiscardOpen && !storageModalOpen && !resetModalOpen && !restartModalOpen && !statisticsModalOpen && !environmentCheckOpen" @cancel="!scheduleResultOpen && back()" @back="back">
         <template #header-actions>
             <v-button v-if="route.name === 'settings-about'" variant="text" class="icon-button" :aria-label="t('advancedSettings')" :title="t('advancedSettings')" @click="advancedLayer.open()"><template #icon><IconAdjustments aria-hidden="true" /></template></v-button>
             <EnvironmentCheckSettings v-if="route.name === 'settings-about'" :client="workspace.client" @modal-open="environmentCheckOpen = $event" />

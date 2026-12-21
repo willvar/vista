@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -246,5 +247,36 @@ func TestScheduledDailyStagesAtTheConfiguredSecond(t *testing.T) {
 	}
 	if _, runs, _, err := db.ScheduleWork(ctx, at); err != nil || len(runs) != 1 || runs[0].DueAt != at || runs[0].Slot != "calendar/2030-01-01T09:30:15" {
 		t.Fatalf("incorrect scheduled occurrence: %+v %v", runs, err)
+	}
+}
+
+func TestScheduleResultPaginatesSavedReplies(t *testing.T) {
+	db, plan := newScheduledStore(t)
+	occurrence, first := beginScheduledStoreRun(t, db, plan)
+	ctx := t.Context()
+	for turn := int32(1); turn <= 9; turn++ {
+		body := fmt.Sprintf("Saved reply %d", turn)
+		if _, err := db.AppendModelDelta(ctx, first.SessionID, first.RunID, turn, 0, body); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SaveCompletedReply(ctx, first.SessionID, first.RunID, CompletedReply{ID: fmt.Sprint(turn), Content: body, Output: ModelOutputRef{Turn: turn, Bytes: len(body)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.FinishRun(ctx, first.SessionID, first.RunID, "failure", "failed", "Server-generated failure notice"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := db.ScheduleResult(ctx, plan.ID, occurrence.ID, 0)
+	if err != nil || page.Run.State != "failed" || len(page.Replies) != 8 || page.NextAfter != page.Replies[7].Sequence {
+		t.Fatalf("first result page: %+v (%v)", page, err)
+	}
+	for i, reply := range page.Replies {
+		if reply.Content != fmt.Sprintf("Saved reply %d", i+1) {
+			t.Fatalf("first page out of order: %+v", reply)
+		}
+	}
+	next, err := db.ScheduleResult(ctx, plan.ID, occurrence.ID, page.NextAfter)
+	if err != nil || next.NextAfter != 0 || len(next.Replies) != 1 || next.Replies[0].Content != "Saved reply 9" {
+		t.Fatalf("last result page (without generated error): %+v (%v)", next, err)
 	}
 }
