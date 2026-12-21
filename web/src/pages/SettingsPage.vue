@@ -729,7 +729,6 @@ watch([() => route.name, () => route.query.session], () => {
   background:var(--surface);
 }
 .delegation-preview{padding:3px 8px;color:var(--accent)}
-.delegation-setting .settings-preview-hint{text-wrap:balance}
 .reply-format-preview{
   display:grid;
   grid-template-rows:6px repeat(2,minmax(0,1fr));
