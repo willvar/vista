@@ -17,6 +17,8 @@ import (
 	"vista/internal/provider"
 )
 
+const maxModelSettingsRequestBytes = 192 << 10
+
 type modelSetting struct {
 	GenerationAdapters map[string][]string     `json:"generationAdapters,omitempty"`
 	ConnectionKey      string                  `json:"connectionKey,omitempty"`
@@ -123,7 +125,7 @@ func (a *App) modelSettings(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		a.writeModelSettings(w)
 	case http.MethodPatch:
-		r.Body = http.MaxBytesReader(w, r.Body, 192<<10)
+		r.Body = http.MaxBytesReader(w, r.Body, maxModelSettingsRequestBytes)
 		var input struct {
 			Key        string                       `json:"key"`
 			Revision   string                       `json:"revision,omitempty"`

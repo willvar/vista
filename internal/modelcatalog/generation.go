@@ -94,7 +94,11 @@ func (c Catalog) EditGeneration(edit GenerationEdit) (Catalog, error) {
 		_ = json.Unmarshal(prior.Generation.Options, &previous)
 		if json.Unmarshal(edit.Options, &next) == nil && next != nil && next["workflow"] == nil && previous["workflow"] != nil {
 			next["workflow"] = previous["workflow"]
-			row.Generation.Options, _ = json.Marshal(next)
+			encoded, err := marshalJSON(next)
+			if err != nil {
+				return c, errors.New("invalid generation binding")
+			}
+			row.Generation.Options = encoded
 		}
 	}
 	if err := validateGeneration(row); err != nil {
@@ -273,6 +277,6 @@ func publicWorkflowOptions(raw json.RawMessage) json.RawMessage {
 			out[field] = value
 		}
 	}
-	result, _ := json.Marshal(out)
+	result, _ := marshalJSON(out)
 	return result
 }

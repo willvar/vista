@@ -159,7 +159,7 @@ const (
 	MaxSavedModelEntries  = 128
 	maxGenerationBindings = 3
 	// MaxModelSettingsBytes bounds serialized models JSON in config.json.
-	MaxModelSettingsBytes = 128 << 10
+	MaxModelSettingsBytes = configstore.MaxModelsBytes
 )
 
 // SavedEntryCount returns the number of saved model and standalone media
@@ -234,7 +234,7 @@ func Read(dir string) (Catalog, bool, error) {
 		return Catalog{}, exists, err
 	}
 	if len(data) > MaxModelSettingsBytes {
-		return Catalog{}, false, errors.New("models section in config.json exceeds 128 KiB")
+		return Catalog{}, false, fmt.Errorf("models section in config.json exceeds %d KiB", MaxModelSettingsBytes>>10)
 	}
 	var catalog Catalog
 	decoder := json.NewDecoder(bytes.NewReader(data))

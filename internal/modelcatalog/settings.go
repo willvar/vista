@@ -1,9 +1,11 @@
 package modelcatalog
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -232,6 +234,18 @@ func SameConnection(first, second Configured) bool {
 	return first.Provider == second.Provider && sameID && first.BaseURL == second.BaseURL
 }
 
+// marshalJSON encodes configuration data without HTML escaping so bounded
+// payloads such as ComfyUI workflows do not expand across save and edit cycles.
+func marshalJSON(value any) ([]byte, error) {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
+}
+
 func prepareSave(dir string, raw Catalog) (Catalog, []byte, error) {
 	raw.Models = slices.Clone(raw.Models)
 	raw.promoteLegacyGenerationConnections()
@@ -239,9 +253,9 @@ func prepareSave(dir string, raw Catalog) (Catalog, []byte, error) {
 	if err != nil {
 		return Catalog{}, nil, err
 	}
-	data, err := json.Marshal(raw)
+	data, err := marshalJSON(raw)
 	if err != nil || len(data) > MaxModelSettingsBytes {
-		return Catalog{}, nil, errors.New("model settings exceed 128 KiB")
+		return Catalog{}, nil, fmt.Errorf("model settings exceed %d KiB", MaxModelSettingsBytes>>10)
 	}
 	return resolved, data, nil
 }

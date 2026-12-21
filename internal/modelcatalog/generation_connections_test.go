@@ -1,6 +1,7 @@
 package modelcatalog
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -145,29 +146,42 @@ func TestComfyUIWorkflowValidationSizeAndOptionsRetention(t *testing.T) {
 		}
 	}
 
-	// Valid large workflow (~96 KiB) with custom fields and randomizeSeed=false persists through configstore.
-	pad := strings.Repeat("x", 90<<10)
-	largeWorkflow := `{"6":{"class_type":"CLIPTextEncodeFlux","inputs":{"t5xxl":"","note":"` + pad + `"}},"7":{"class_type":"LoadImage","inputs":{"ref_image":""}},"9":{"class_type":"SaveVideo","inputs":{}}}`
+	// Keep normal model settings alongside two independent exact 128 KiB workflows.
+	raw.Default = "chat"
+	raw.Models = append(raw.Models, Configured{
+		Key: "chat", ConnectionID: "chat-conn", Provider: "openai-chat", ProviderID: "custom",
+		ID: "chat", BaseURL: "https://chat.example.test/v1", Authentication: "bearer", APIKey: "fixture-chat-key",
+	})
+	exactWorkflow := func(output string, size int) string {
+		const prefix = `{"6":{"class_type":"CLIPTextEncodeFlux","inputs":{"t5xxl":"","note":"猫 <reference>& `
+		suffix := `"}},"7":{"class_type":"LoadImage","inputs":{"ref_image":""}},"9":{"class_type":"` + output + `","inputs":{}}}`
+		return prefix + strings.Repeat("x", size-len(prefix)-len(suffix)) + suffix
+	}
+
+	videoWorkflow := exactWorkflow("SaveVideo", maxComfyWorkflowBytes)
+	if len(videoWorkflow) != maxComfyWorkflowBytes {
+		t.Fatalf("video workflow length = %d, want %d", len(videoWorkflow), maxComfyWorkflowBytes)
+	}
 	saved, err := raw.EditGeneration(GenerationEdit{
 		Kind:       model.VideoOutput,
 		Adapter:    "comfy",
 		Model:      "workflow",
 		Connection: connID,
-		Options:    json.RawMessage(`{"workflow":` + largeWorkflow + `,"promptNode":"6","promptField":"t5xxl","imageNode":"7","imageField":"ref_image","outputNode":"9","randomizeSeed":false}`),
+		Options:    json.RawMessage(`{"workflow":` + videoWorkflow + `,"promptNode":"6","promptField":"t5xxl","imageNode":"7","imageField":"ref_image","outputNode":"9","randomizeSeed":false}`),
 	})
 	if err != nil {
-		t.Fatalf("large valid workflow rejected: %v", err)
+		t.Fatalf("exact 128 KiB workflow rejected: %v", err)
 	}
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Save(dir, saved); err != nil {
-		t.Fatalf("Save large workflow failed: %v", err)
+		t.Fatalf("Save exact 128 KiB workflow failed: %v", err)
 	}
 	reloaded, err := Load(dir)
 	if err != nil {
-		t.Fatalf("Load large workflow failed: %v", err)
+		t.Fatalf("Load exact 128 KiB workflow failed: %v", err)
 	}
 	public := reloaded.GenerationSettings()
 	if len(public) != 1 || !public[0].HasWorkflow || strings.Contains(string(public[0].Options), `"workflow"`) {
@@ -177,7 +191,7 @@ func TestComfyUIWorkflowValidationSizeAndOptionsRetention(t *testing.T) {
 		t.Fatalf("public generation settings lost custom fields: %s", public[0].Options)
 	}
 
-	// Updating fields without re-uploading preserves the saved workflow and re-validates against it.
+	// Updating fields without re-uploading preserves the exact 128 KiB workflow without expanding it.
 	updated, err := reloaded.EditGeneration(GenerationEdit{
 		Kind:       model.VideoOutput,
 		Adapter:    "comfy",
@@ -192,8 +206,48 @@ func TestComfyUIWorkflowValidationSizeAndOptionsRetention(t *testing.T) {
 		t.Fatalf("updated randomizeSeed not retained: %s", updated.GenerationSettings()[0].Options)
 	}
 
-	// Oversized workflow (> 128 KiB) is rejected.
-	tooBig := `{"6":{"inputs":{"text":"` + strings.Repeat("y", 130<<10) + `"}},"9":{"inputs":{}}}`
+	// Two simultaneous exact 128 KiB workflows (image + video) persist alongside normal configs.
+	imageWorkflow := exactWorkflow("SaveImage", maxComfyWorkflowBytes)
+	both, err := updated.EditGeneration(GenerationEdit{
+		Kind:       model.ImageOutput,
+		Adapter:    "comfy",
+		Model:      "workflow",
+		Connection: connID,
+		Options:    json.RawMessage(`{"workflow":` + imageWorkflow + `,"promptNode":"6","promptField":"t5xxl","outputNode":"9","randomizeSeed":false}`),
+	})
+	if err != nil {
+		t.Fatalf("second exact 128 KiB workflow rejected: %v", err)
+	}
+	if _, err := Save(dir, both); err != nil {
+		t.Fatalf("Save two exact 128 KiB workflows failed: %v", err)
+	}
+	reloadedBoth, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load two exact 128 KiB workflows failed: %v", err)
+	}
+	if reloadedBoth.Default != "chat" || len(reloadedBoth.Models) != 4 {
+		t.Fatalf("unexpected reloaded catalog: default=%q models=%d", reloadedBoth.Default, len(reloadedBoth.Models))
+	}
+	want := map[string]string{model.ImageOutput: imageWorkflow, model.VideoOutput: videoWorkflow}
+	for _, row := range reloadedBoth.Models {
+		if row.Generation == nil {
+			continue
+		}
+		var opt struct{ Workflow json.RawMessage }
+		if err := json.Unmarshal(row.Generation.Options, &opt); err != nil {
+			t.Fatal(err)
+		}
+		if len(opt.Workflow) != maxComfyWorkflowBytes || !bytes.Equal(opt.Workflow, []byte(want[row.Generation.Kind])) {
+			t.Fatalf("reloaded %s workflow changed: got %d bytes, want %d", row.Generation.Kind, len(opt.Workflow), maxComfyWorkflowBytes)
+		}
+		delete(want, row.Generation.Kind)
+	}
+	if len(want) != 0 {
+		t.Fatalf("reloaded catalog lost workflows: %v", want)
+	}
+
+	// Oversized workflow (> 128 KiB) is rejected at the exact boundary.
+	tooBig := exactWorkflow("SaveImage", maxComfyWorkflowBytes+1)
 	if _, err := raw.EditGeneration(GenerationEdit{
 		Kind:       model.ImageOutput,
 		Adapter:    "comfy",
@@ -202,5 +256,18 @@ func TestComfyUIWorkflowValidationSizeAndOptionsRetention(t *testing.T) {
 		Options:    json.RawMessage(`{"workflow":` + tooBig + `,"promptNode":"6","outputNode":"9"}`),
 	}); err == nil || !strings.Contains(err.Error(), "128 KiB") {
 		t.Fatalf("expected >128 KiB rejection, got %v", err)
+	}
+
+	// Oversized options envelope (> 160 KiB) is rejected even when the workflow itself is valid.
+	baseOpt := `{"workflow":` + imageWorkflow + `,"promptNode":"6","promptField":"t5xxl","outputNode":"9"}`
+	paddedOpt := baseOpt[:len(baseOpt)-1] + strings.Repeat(" ", maxComfyOptionsBytes+1-len(baseOpt)) + `}`
+	if _, err := raw.EditGeneration(GenerationEdit{
+		Kind:       model.ImageOutput,
+		Adapter:    "comfy",
+		Model:      "workflow",
+		Connection: connID,
+		Options:    json.RawMessage(paddedOpt),
+	}); err == nil || !strings.Contains(err.Error(), "invalid generation binding") {
+		t.Fatalf("expected >160 KiB options rejection, got %v", err)
 	}
 }

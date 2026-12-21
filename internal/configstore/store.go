@@ -39,6 +39,9 @@ const Debug = "debug"
 const Workspaces = "profiles"
 const maxDocumentBytes = 1 << 20
 
+// MaxModelsBytes bounds the compact serialized models section in config.json.
+const MaxModelsBytes = 512 << 10
+
 var ErrConflict = errors.New("configuration changed; read it again before saving")
 var ErrNeedsMigration = errors.New("start Vista to migrate existing configuration before accessing settings")
 
@@ -50,7 +53,7 @@ type binding struct {
 var bindings = []binding{
 	{Server, "server.json", 4 << 10}, {Capacity, "capacity.json", 4 << 10},
 	{Agent, "agent-settings.json", 4 << 10}, {Search, "search.json", 256 << 10},
-	{UserAgent, "user-agent.json", 4 << 10}, {Models, "models.json", 512 << 10}, {MCP, "mcp.json", 8 << 10},
+	{UserAgent, "user-agent.json", 4 << 10}, {Models, "models.json", MaxModelsBytes}, {MCP, "mcp.json", 8 << 10},
 	{Network, "", 128 << 10}, {Storage, "", 256 << 10}, {Debug, "", 4 << 10}, {Workspaces, "", 256 << 10},
 }
 

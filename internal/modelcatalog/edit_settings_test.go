@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"vista/internal/configstore"
 	modelcfg "vista/internal/model"
 	"vista/internal/provider"
 )
@@ -179,6 +180,12 @@ func TestSelectDefaultReusesCopilotPinWhileKeepingAnchor(t *testing.T) {
 }
 
 func TestSavedModelEntryAndSizeLimits(t *testing.T) {
+	if MaxModelSettingsBytes != configstore.MaxModelsBytes {
+		t.Fatalf("MaxModelSettingsBytes = %d, configstore.MaxModelsBytes = %d", MaxModelSettingsBytes, configstore.MaxModelsBytes)
+	}
+	if configstore.MaxModelsBytes != 512<<10 {
+		t.Fatalf("configstore.MaxModelsBytes = %d, want %d", configstore.MaxModelsBytes, 512<<10)
+	}
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -237,9 +244,9 @@ func TestSavedModelEntryAndSizeLimits(t *testing.T) {
 		t.Fatalf("expected overflow validation error for %d entries, got %v", MaxSavedModelEntries, err)
 	}
 
-	oversized := Catalog{Default: "big-000", Models: make([]Configured, 0, 40)}
-	bigKey := strings.Repeat("k", 3500)
-	for i := 0; i < 40; i++ {
+	oversized := Catalog{Default: "big-000", Models: make([]Configured, 0, MaxSavedModelEntries)}
+	bigKey := strings.Repeat("k", 4096)
+	for i := 0; i < MaxSavedModelEntries; i++ {
 		oversized.Models = append(oversized.Models, Configured{
 			Key:            fmt.Sprintf("big-%03d", i),
 			ConnectionID:   fmt.Sprintf("big-conn-%03d", i),
@@ -252,7 +259,17 @@ func TestSavedModelEntryAndSizeLimits(t *testing.T) {
 			ID:             fmt.Sprintf("model-%03d", i),
 		})
 	}
-	if _, err := Save(dir, oversized); err == nil || !strings.Contains(err.Error(), "128 KiB") {
-		t.Fatalf("expected 128 KiB size error, got %v", err)
+	if err := Validate(oversized); err != nil {
+		t.Fatalf("oversized catalog should pass structural validation before byte limit check: %v", err)
+	}
+	if err := ValidateForSave(dir, oversized); err == nil || !strings.Contains(err.Error(), "512 KiB") {
+		t.Fatalf("expected 512 KiB ValidateForSave error, got %v", err)
+	}
+	if _, err := Save(dir, oversized); err == nil || !strings.Contains(err.Error(), "512 KiB") {
+		t.Fatalf("expected 512 KiB size error, got %v", err)
+	}
+	stillSaved, exists, err := Read(dir)
+	if err != nil || !exists || stillSaved.Default != full.Default || SavedEntryCount(stillSaved) != MaxSavedModelEntries {
+		t.Fatalf("rejected oversized save altered existing catalog: exists=%t default=%q saved=%d err=%v", exists, stillSaved.Default, SavedEntryCount(stillSaved), err)
 	}
 }

@@ -176,3 +176,24 @@ func TestReadDetectsSameSizeAndTimestampEdits(t *testing.T) {
 		t.Fatalf("stale cache after an external edit: %s %v", got, err)
 	}
 }
+
+func TestModelsSectionSizeLimit(t *testing.T) {
+	dir := privateConfigDir(t)
+	const prefix = `{"models":[{"key":"example","note":"猫 <reference>& `
+	const suffix = `"}]}`
+	exact := []byte(prefix + strings.Repeat("x", configstore.MaxModelsBytes-len(prefix)-len(suffix)) + suffix)
+	if len(exact) != configstore.MaxModelsBytes {
+		t.Fatalf("exact fixture length = %d, want %d", len(exact), configstore.MaxModelsBytes)
+	}
+	if err := configstore.Write(dir, configstore.Models, exact); err != nil {
+		t.Fatalf("Write at MaxModelsBytes failed: %v", err)
+	}
+	oversized := []byte(prefix + strings.Repeat("x", configstore.MaxModelsBytes+1-len(prefix)-len(suffix)) + suffix)
+	if err := configstore.Write(dir, configstore.Models, oversized); err == nil {
+		t.Fatal("Write accepted models section above MaxModelsBytes")
+	}
+	got, present, err := configstore.Read(dir, configstore.Models)
+	if err != nil || !present || !bytes.Equal(got, exact) {
+		t.Fatalf("Read after limit check changed saved models section: present=%t len=%d err=%v", present, len(got), err)
+	}
+}
