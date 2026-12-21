@@ -11,6 +11,7 @@ import {
   settleRevealElement,
   shouldAnimateInitialFragment,
 } from '../ui/streamingMarkdown.ts'
+import { createLiveEntryTracker } from './useLiveEntryMotion.ts'
 import { mountStreamHtml, unmountStreamHtml, updateStreamHtml } from './useStreamingHtml.ts'
 
 class FakeNode {
@@ -404,4 +405,80 @@ test('streamHtml directive animates synchronously on mount and final chunk on co
   for (const span of reveals()) span.dispatchAnimationEnd()
   assert.equal(reveals().length, 0)
   assert.equal(doc.root.innerHTML, '<p>你好，世界！</p>')
+})
+
+test('mountStreamHtml skips initial reveal when animateInitial is false and still reveals appended Markdown suffixes', t => {
+  const doc = new FakeDocument()
+  const el = doc.root as unknown as HTMLElement
+  t.after(() => unmountStreamHtml(el))
+  const reveals = () => doc.root.querySelectorAll(`[${STREAM_REVEAL_ATTR}]`)
+
+  mountStreamHtml(el, { html: '<p>Start **clear</p>', streaming: true, animateInitial: false })
+  assert.equal(doc.root.innerHTML, '<p>Start **clear</p>')
+  assert.equal(reveals().length, 0)
+
+  updateStreamHtml(el, { html: '<p>Start <strong>clearly</strong> now.</p>', streaming: true, animateInitial: false })
+  assert.deepEqual(reveals().map(node => node.textContent), ['ly', ' now.'])
+  for (const span of reveals()) span.dispatchAnimationEnd()
+  assert.equal(reveals().length, 0)
+  assert.equal(doc.root.innerHTML, '<p>Start <strong>clearly</strong> now.</p>')
+})
+
+test('remounting a previously rendered live stream block does not replay initial reveal, while new suffixes animate', t => {
+  const tracker = createLiveEntryTracker()
+  tracker.arm(10)
+
+  // First live mount animates initial short fragment.
+  const firstDoc = new FakeDocument()
+  const firstEl = firstDoc.root as unknown as HTMLElement
+  t.after(() => unmountStreamHtml(firstEl))
+  mountStreamHtml(firstEl, {
+    html: '<p>Start **clear</p>',
+    streaming: true,
+    animateInitial: tracker.claimStream('msg:output/r1/main/1', 11),
+  })
+  assert.deepEqual(
+    firstDoc.root.querySelectorAll(`[${STREAM_REVEAL_ATTR}]`).map(node => node.textContent),
+    ['Start **clear'],
+  )
+  unmountStreamHtml(firstEl)
+
+  // Virtual remount of the same streaming block renders intact without fading again.
+  const remountDoc = new FakeDocument()
+  const remountEl = remountDoc.root as unknown as HTMLElement
+  t.after(() => unmountStreamHtml(remountEl))
+  mountStreamHtml(remountEl, {
+    html: '<p>Start **clear</p>',
+    streaming: true,
+    animateInitial: tracker.claimStream('msg:output/r1/main/1', 11),
+  })
+  assert.equal(remountDoc.root.innerHTML, '<p>Start **clear</p>')
+  assert.equal(remountDoc.root.querySelectorAll(`[${STREAM_REVEAL_ATTR}]`).length, 0)
+
+  // Subsequent appended text still fades in cleanly.
+  updateStreamHtml(remountEl, { html: '<p>Start <strong>clearly</strong> now.</p>', streaming: true })
+  assert.deepEqual(
+    remountDoc.root.querySelectorAll(`[${STREAM_REVEAL_ATTR}]`).map(node => node.textContent),
+    ['ly', ' now.'],
+  )
+})
+
+test('one-shot animateInitial callback is consumed even under reduced motion so toggling motion never replays on remount', t => {
+  const origWindow = globalThis.window
+  let reduce = true
+  ;(globalThis as unknown as { window?: { matchMedia: () => { matches: boolean } } }).window = {
+    matchMedia: () => ({ matches: reduce }),
+  }
+  t.after(() => { (globalThis as unknown as { window?: Window }).window = origWindow })
+
+  let pending = true
+  const consume = () => { if (!pending) return false; pending = false; return true }
+  const doc = new FakeDocument()
+  const el = doc.root as unknown as HTMLElement
+  t.after(() => unmountStreamHtml(el))
+  mountStreamHtml(el, { html: '<p>Hello</p>', streaming: true, animateInitial: consume })
+  assert.equal(doc.root.querySelectorAll(`[${STREAM_REVEAL_ATTR}]`).length, 0)
+  reduce = false
+  mountStreamHtml(el, { html: '<p>Hello</p>', streaming: true, animateInitial: consume })
+  assert.equal(doc.root.querySelectorAll(`[${STREAM_REVEAL_ATTR}]`).length, 0)
 })

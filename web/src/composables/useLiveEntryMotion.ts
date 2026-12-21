@@ -1,10 +1,13 @@
-import type { InjectionKey, ObjectDirective } from 'vue'
+import { ref, type InjectionKey, type ObjectDirective } from 'vue'
 import { prefersReducedMotion } from '../ui/streamingMarkdown.ts'
 
 export type LiveEntryKind = 'user' | 'step' | 'card' | 'footer' | 'meta' | 'status'
 
 export const LIVE_ENTER_ATTR = 'data-vista-live-enter'
 export const LIVE_ENTER_SETTLE_MS = 420
+
+export const DEFAULT_MAX_TRACKED_ENTRIES = 2048
+export const DEFAULT_MAX_TRACKED_STREAMS = 512
 
 export interface LiveEntryTracker {
   readonly armed: boolean
@@ -13,6 +16,7 @@ export interface LiveEntryTracker {
   arm: (maxSequence: number) => void
   markWelcomeSend: () => void
   claim: (key: string, sequence: number, kind: LiveEntryKind) => LiveEntryKind | ''
+  claimStream: (key: string, sequence?: number) => boolean
 }
 
 export interface LiveEntryBinding {
@@ -29,41 +33,65 @@ export function liveEntryClass(kind: LiveEntryKind): string {
   return `vista-live-enter-${kind}`
 }
 
-export function createLiveEntryTracker(): LiveEntryTracker {
-  let armed = false
+export interface LiveEntryTrackerOptions {
+  maxEntries?: number
+  maxStreams?: number
+}
+
+export function createLiveEntryTracker(options?: LiveEntryTrackerOptions): LiveEntryTracker {
+  const maxEntries = Math.max(1, options?.maxEntries ?? DEFAULT_MAX_TRACKED_ENTRIES)
+  const maxStreams = Math.max(1, options?.maxStreams ?? DEFAULT_MAX_TRACKED_STREAMS)
+  const armed = ref(false)
   let watermark = 0
+  let streamWatermark = 0
   let pendingWelcomeSend = false
-  const seen = new Set<string>()
+  const seenEntries = new Map<string, number>()
+  const seenStreams = new Map<string, number>()
+
+  function recordSeen(map: Map<string, number>, limit: number, key: string, seq: number, onEvict: (evictedSeq: number) => void) {
+    map.set(key, seq)
+    if (map.size > limit) {
+      const oldest = map.entries().next().value
+      if (oldest) {
+        map.delete(oldest[0])
+        if (oldest[1] > 0) onEvict(oldest[1])
+      }
+    }
+  }
 
   return {
-    get armed() { return armed },
+    get armed() { return armed.value },
     get watermark() { return watermark },
     markWelcomeSend() {
       pendingWelcomeSend = true
     },
     reset(options) {
-      seen.clear()
+      seenEntries.clear()
+      seenStreams.clear()
       watermark = 0
+      streamWatermark = 0
       if (options?.immediate || pendingWelcomeSend) {
         pendingWelcomeSend = false
-        armed = true
+        armed.value = true
       } else {
-        armed = false
+        armed.value = false
       }
     },
     arm(maxSequence: number) {
-      if (armed) return
+      if (armed.value) return
       if (Number.isFinite(maxSequence) && maxSequence > watermark) {
         watermark = maxSequence
       }
-      armed = true
+      armed.value = true
     },
     claim(key: string, sequence: number, kind: LiveEntryKind): LiveEntryKind | '' {
       if (!key) return ''
-      if (seen.has(key)) return ''
-      seen.add(key)
+      if (seenEntries.has(key)) return ''
       const seq = Number.isFinite(sequence) && sequence > 0 ? sequence : 0
-      if (!armed) {
+      recordSeen(seenEntries, maxEntries, key, seq, evicted => {
+        if (evicted > watermark) watermark = evicted
+      })
+      if (!armed.value) {
         if (seq > watermark) watermark = seq
         return ''
       }
@@ -71,6 +99,22 @@ export function createLiveEntryTracker(): LiveEntryTracker {
         return ''
       }
       return kind
+    },
+    claimStream(key: string, sequence = 0): boolean {
+      if (!key) return false
+      if (seenStreams.has(key)) return false
+      const seq = Number.isFinite(sequence) && sequence > 0 ? sequence : 0
+      recordSeen(seenStreams, maxStreams, key, seq, evicted => {
+        if (evicted > streamWatermark) streamWatermark = evicted
+      })
+      if (!armed.value) {
+        if (seq > watermark) watermark = seq
+        return false
+      }
+      if (seq > 0 && (seq <= watermark || seq <= streamWatermark)) {
+        return false
+      }
+      return true
     },
   }
 }

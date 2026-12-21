@@ -12,6 +12,7 @@ import {
 export interface StreamHtmlBinding {
   html: string
   streaming: boolean
+  animateInitial?: boolean | (() => boolean)
   onAfterSync?: (container: HTMLElement) => void
 }
 
@@ -23,6 +24,11 @@ type StreamHtmlState = {
 }
 
 const states = new WeakMap<HTMLElement, StreamHtmlState>()
+
+function allowsInitialAnimation(animateInitial: StreamHtmlBinding['animateInitial']): boolean {
+  if (typeof animateInitial === 'function') return animateInitial()
+  return animateInitial !== false
+}
 
 function clearTimer(state: StreamHtmlState) {
   if (state.timer !== undefined) {
@@ -70,8 +76,9 @@ export function mountStreamHtml(el: HTMLElement, binding: StreamHtmlBinding) {
     state.pending.set(node, createdAt)
     scheduleCleanup(state)
   }
+  const allowInitial = allowsInitialAnimation(binding.animateInitial)
   const reduced = prefersReducedMotion()
-  if (binding.streaming && binding.html && !reduced) {
+  if (binding.streaming && binding.html && !reduced && allowInitial) {
     const fragment = parseHtmlFragment(el.ownerDocument, binding.html)
     if (shouldAnimateInitialFragment(fragment)) {
       el.textContent = ''

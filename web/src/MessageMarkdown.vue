@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watchPostEffect } from 'vue'
+import { computed, inject, ref, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { imageSource, markdownImageKey, useMessageImageRoute } from './composables/useMessageImageRoute'
 import { useWorkspace } from './composables/useWorkspace'
@@ -7,12 +7,13 @@ import type { ReplyImageNames } from './composables/useReplyImageNames'
 import { useMessageFileRoute } from './composables/useMessageFileRoute'
 import { usePacedText } from './composables/usePacedText'
 import { vStreamHtml } from './composables/useStreamingHtml'
+import { liveEntryTrackerKey } from './composables/useLiveEntryMotion'
 import { renderMarkdown } from './ui/markdown'
 import { parseHTMLReply } from './ui/htmlReply'
 import MessageHTML from './MessageHTML.vue'
 import './ui/messageFile.css'
 import './ui/streamingMarkdown.css'
-const props = defineProps<{ content: string; role: string; previewId?: string; sessionId?: string; imageNames?: ReplyImageNames; allowHtmlReply?: boolean; allowInteractiveReply?: boolean; streaming?: boolean }>()
+const props = defineProps<{ content: string; role: string; previewId?: string; sessionId?: string; imageNames?: ReplyImageNames; allowHtmlReply?: boolean; allowInteractiveReply?: boolean; streaming?: boolean; streamSequence?: number }>()
 const html = computed(() => props.allowHtmlReply && props.role === 'assistant' ? parseHTMLReply(props.content) : undefined)
 const emit = defineEmits<{ failure: [error: unknown] }>()
 const { t } = useI18n()
@@ -36,7 +37,17 @@ function openMedia(event: MouseEvent) {
   const caption = trigger.dataset.imageResource ? image?.alt.trim() : undefined
   void preview.open(key, false, { vistaImageKey: key, vistaImageSource: src, vistaImageCaption: caption && caption.length <= 8192 ? caption : undefined })
 }
-const displayedContent = usePacedText(() => props.content, () => !!props.streaming)
+const liveEntry = inject(liveEntryTrackerKey, undefined)
+const streamKey = props.previewId ? `msg:${props.previewId}` : ''
+const animateInitial = !!props.streaming
+  && (liveEntry ? liveEntry.claimStream(streamKey, props.streamSequence ?? 0) : true)
+let initialRevealPending = animateInitial
+const consumeInitialReveal = () => {
+  if (!initialRevealPending) return false
+  initialRevealPending = false
+  return true
+}
+const displayedContent = usePacedText(() => props.content, () => !!props.streaming, { animateInitial })
 const rendered = computed(() => {
   const files = props.role === 'assistant' && props.sessionId
     ? new URL(client.url(`/sessions/${encodeURIComponent(props.sessionId)}/resources/`), location.href) : undefined
@@ -66,6 +77,7 @@ function syncImageNames(container: HTMLElement | undefined) {
 const streamHtml = computed(() => ({
   html: rendered.value.failed ? '' : rendered.value.html,
   streaming: !!props.streaming,
+  animateInitial: consumeInitialReveal,
   onAfterSync: syncImageNames,
 }))
 watchPostEffect(() => {

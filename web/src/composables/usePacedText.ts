@@ -33,7 +33,11 @@ export function advancePacedCursor(text: string, from: number, count: number): n
   return cursor
 }
 
-export function usePacedText(source: () => string, streaming: () => boolean): Ref<string> {
+export interface PacedTextOptions {
+  animateInitial?: boolean
+}
+
+export function usePacedText(source: () => string, streaming: () => boolean, options?: PacedTextOptions): Ref<string> {
   const canPace = () =>
     streaming()
     && !prefersReducedMotion()
@@ -41,7 +45,7 @@ export function usePacedText(source: () => string, streaming: () => boolean): Re
     && typeof requestAnimationFrame === 'function'
 
   const initial = source()
-  const paceInitial = canPace() && initial.length > INITIAL_VISIBLE_CHARS && initial.length <= INITIAL_PACE_MAX_CHARS
+  const paceInitial = options?.animateInitial !== false && canPace() && initial.length > INITIAL_VISIBLE_CHARS && initial.length <= INITIAL_PACE_MAX_CHARS
   const displayed = ref(paceInitial ? initial.slice(0, advancePacedCursor(initial, 0, INITIAL_VISIBLE_CHARS)) : initial)
 
   let frame = 0

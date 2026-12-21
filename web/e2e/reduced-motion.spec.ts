@@ -49,6 +49,70 @@ test('system changes update existing controls, dropdowns and both modal levels w
   await expect.poll(duration).toBeGreaterThan(0.001)
 })
 
+for (const { label, field, selector } of [
+  { label: 'reply', field: 'content', selector: '.main-output .markdown' },
+  { label: 'reasoning', field: 'reasoning_content', selector: '.trace-reasoning' },
+] as const) {
+  test(`short streaming ${label} opens intact after reload and still reveals its Markdown suffix`, async ({ page, vista }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    type MotionLog = { mounts: string[]; fades: { text: string; animation: string; mask: string; transform: string }[] }
+    await page.addInitScript(selector => {
+      const log: MotionLog = { mounts: [], fades: [] }
+      Object.assign(window, { markdownMotionLog: log })
+      const reveal = '[data-vista-stream-reveal], [data-vista-stream-reveal-inline], .vista-stream-reveal-block'
+      const seen = new WeakSet<Element>()
+      function visit(added: Element, match: string, record: (element: Element) => void) {
+        if (added.matches(match)) record(added)
+        added.querySelectorAll(match).forEach(record)
+      }
+      new MutationObserver(records => {
+        for (const mutation of records) for (const added of mutation.addedNodes) {
+          if (!(added instanceof Element)) continue
+          visit(added, selector, node => { log.mounts.push(node.textContent!.trim()) })
+          visit(added, reveal, node => {
+            if (seen.has(node) || !node.closest(selector)) return
+            seen.add(node)
+            const { animationName, maskImage, transform } = getComputedStyle(node)
+            log.fades.push({ text: node.textContent!, animation: animationName, mask: maskImage, transform })
+          })
+        }
+      }).observe(document, { childList: true, subtree: true })
+    }, selector)
+    const motion = () => page.evaluate(() => (window as unknown as { markdownMotionLog: MotionLog }).markdownMotionLog)
+    const { id } = await vista.api('/sessions', { method: 'POST', body: '{}' })
+    await page.goto(`${vista.origin}/sessions/${id}`)
+    const stream = vista.streamNextChatReply()
+    try {
+      await page.locator('.sender-card textarea').fill('Show Markdown as it arrives')
+      await page.getByRole('button', { name: 'Send', exact: true }).click()
+      await expect(page.getByRole('button', { name: 'Stop current execution', exact: true })).toBeEnabled()
+      const body = page.locator(selector)
+      const prefix = 'Start **clear'
+      stream.write({ [field]: prefix })
+      await expect(body).toHaveText(prefix)
+      expect((await motion()).fades.some(fade => fade.animation === 'vista-stream-fade')).toBe(true)
+
+      // Keep the very first, short fragment in flight. Waiting for completion
+      // (or just checking the eventual text) would miss a replay at mount.
+      await page.reload()
+      await expect(body).toHaveText(prefix)
+      const restored = await motion()
+      expect.soft(restored.mounts[0], 'Recovered prefix is complete on first render').toBe(prefix)
+      expect.soft(restored.fades, 'The recovered prefix does not fade again').toEqual([])
+
+      stream.write({ [field]: 'ly** now.' })
+      await expect(body.locator('strong')).toHaveText('clearly')
+      await expect(body).toHaveText('Start clearly now.')
+      const suffix = (await motion()).fades.slice(restored.fades.length)
+      expect(suffix.map(fade => fade.text).join('')).toBe('ly now.')
+      for (const fade of suffix) expect(fade).toMatchObject({ animation: 'vista-stream-fade', mask: 'none', transform: 'none' })
+      await expect(body.locator('[data-vista-stream-reveal]')).toHaveCount(0)
+    } finally {
+      stream.finish()
+    }
+  })
+}
+
 test.describe('conversation motion', () => {
   test.use({ progressCalls: 1 })
 
@@ -171,7 +235,7 @@ test.describe('conversation motion', () => {
               for (const nested of added.querySelectorAll('[data-vista-live-enter]')) reloadEnters.push(nested.getAttribute('data-vista-live-enter') || '')
             }
           }
-        }).observe(document.documentElement, { childList: true, subtree: true })
+        }).observe(document, { childList: true, subtree: true })
       })
       await page.reload()
       await expect(page.locator('article.assistant').last()).toContainText('Final progress answer.')

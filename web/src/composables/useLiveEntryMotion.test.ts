@@ -117,3 +117,56 @@ test('enabled=false does not mark key seen so a deferred state cannot consume th
   assert.equal(el.getAttribute(LIVE_ENTER_ATTR), null)
   assert.equal(tracker.claim('card:1', 6, 'card'), 'card')
 })
+
+test('claimStream suppresses recovered or remounted streams and allows live first-arrival streams once', () => {
+  const tracker = createLiveEntryTracker()
+  // Snapshot recovery before arming: existing in-flight reply and reasoning do not animate.
+  assert.equal(tracker.claimStream('msg:output/r1/main/1', 8), false)
+  assert.equal(tracker.claimStream('trace:trace-r1-0-reasoning%2Fmain%2F1', 7), false)
+  tracker.arm(10)
+
+  // Late mount of an item at or below the presented watermark never replays.
+  assert.equal(tracker.claimStream('msg:output/r1/main/0', 10), false)
+  assert.equal(tracker.claimStream('msg:output/r1/main/1', 8), false)
+
+  // Genuinely new live reply and reasoning blocks animate exactly once.
+  assert.equal(tracker.claimStream('trace:trace-r2-0-reasoning%2Fmain%2F1', 11), true)
+  assert.equal(tracker.claimStream('msg:output/r2/main/1', 12), true)
+
+  // Virtual/DOM remounts of already-rendered live blocks do not replay.
+  assert.equal(tracker.claimStream('trace:trace-r2-0-reasoning%2Fmain%2F1', 11), false)
+  assert.equal(tracker.claimStream('msg:output/r2/main/1', 12), false)
+
+  // Entry and stream tracking namespaces do not collide, and reset clears state on session switch.
+  assert.equal(tracker.claim('msg:output/r2/main/1', 12, 'card'), 'card')
+  tracker.reset()
+  assert.equal(tracker.armed, false)
+  assert.equal(tracker.claimStream('msg:output/r2/main/1', 12), false)
+  tracker.arm(12)
+  assert.equal(tracker.claimStream('msg:output/r2/main/1', 12), false)
+  assert.equal(tracker.claimStream('msg:output/r3/main/1', 13), true)
+})
+
+test('bounded tracker eviction advances sequence watermarks without replaying evicted blocks', () => {
+  const tracker = createLiveEntryTracker({ maxEntries: 2, maxStreams: 2 })
+  tracker.arm(0)
+  assert.equal(tracker.claimStream('s1', 1), true)
+  assert.equal(tracker.claimStream('s2', 2), true)
+  assert.equal(tracker.claimStream('s3', 3), true)
+  // s1 was evicted from the bounded map, but its sequence is still covered by the stream watermark.
+  assert.equal(tracker.claimStream('s1', 1), false)
+  assert.equal(tracker.claimStream('s2', 2), false)
+  assert.equal(tracker.claimStream('s4', 4), true)
+
+  assert.equal(tracker.claim('e1', 10, 'step'), 'step')
+  assert.equal(tracker.claim('e2', 11, 'step'), 'step')
+  assert.equal(tracker.claim('e3', 12, 'step'), 'step')
+  assert.equal(tracker.claim('e1', 10, 'step'), '')
+  assert.equal(tracker.claim('e4', 13, 'step'), 'step')
+})
+
+test('claimStream rejects empty keys', () => {
+  const tracker = createLiveEntryTracker()
+  tracker.arm(0)
+  assert.equal(tracker.claimStream('', 1), false)
+})

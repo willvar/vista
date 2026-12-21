@@ -6,6 +6,7 @@ import { createServer } from 'node:http'
 import { createServer as createPortReservation } from 'node:net'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve, join, parse } from 'node:path'
+import { PassThrough } from 'node:stream'
 import type { DebugSettings } from '@vista/client'
 import { restoreHistoryState } from './history-state'
 import { projectRulesFixture } from '../../scripts/test_config.mjs'
@@ -19,6 +20,7 @@ export type VistaFixture = {
   modelRequests: ModelRequest[]
   modelUserAgents: string[]
   pauseModelReplies: (afterText?: boolean, summaryOnly?: boolean) => () => void
+  streamNextChatReply: () => { write: (delta: { content?: string; reasoning_content?: string }) => void; finish: () => void }
   finishDetachedTask: () => void
   restart: () => Promise<void>
   api: (path: string, options?: RequestInit) => Promise<any>
@@ -124,6 +126,15 @@ export const nativeFixture = {
       replyGate = new Promise<void>(done => { releaseReplies = done })
       return () => { releaseReplies(); replyGate = undefined }
     }
+    let nextChatReply: PassThrough | undefined
+    const streamNextChatReply: VistaFixture['streamNextChatReply'] = () => {
+      const stream = nextChatReply = new PassThrough()
+      const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ choices: [{ delta, finish_reason }] })}\n\n`
+      return {
+        write: delta => { stream.write(chunk(delta, null)) },
+        finish: () => { if (!stream.writableEnded) stream.end(chunk({}, 'stop') + 'data: [DONE]\n\n') },
+      }
+    }
     const failures = !modelFailure ? [] : 'sequence' in modelFailure ? modelFailure.sequence : [modelFailure]
     const upstream = createServer(async (request, response) => {
       const path = new URL(request.url || '/', 'http://127.0.0.1').pathname
@@ -190,6 +201,13 @@ export const nativeFixture = {
         return
       }
       response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      if (nextChatReply && !titleRequest && !providerOutput) {
+        const stream = nextChatReply
+        nextChatReply = undefined
+        response.on('close', () => stream.destroy())
+        stream.pipe(response)
+        return
+      }
       if (providerOutput) {
         const event = (value: object) => `data: ${JSON.stringify(value)}\n\n`
         const source = 'https://example.com/source'
@@ -499,7 +517,7 @@ export const nativeFixture = {
       started = true
       const info = JSON.parse(readFileSync(join(configDirectory, 'state', 'instance.json'), 'utf8')) as { address: string }
       const origin = info.address.startsWith('http') ? info.address : 'http://' + info.address
-      await use({ origin, modelEndpoint, modelId, workspacePath, stateDirectory: join(configDirectory, 'state'), modelRequests, modelUserAgents, pauseModelReplies, finishDetachedTask, restart: async () => { await execute(binary, ['restart'], { env, timeout: 15_000 }) }, api: async (path, options = {}) => {
+      await use({ origin, modelEndpoint, modelId, workspacePath, stateDirectory: join(configDirectory, 'state'), modelRequests, modelUserAgents, pauseModelReplies, streamNextChatReply, finishDetachedTask, restart: async () => { await execute(binary, ['restart'], { env, timeout: 15_000 }) }, api: async (path, options = {}) => {
         const response = await fetch(origin + '/api' + path, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } })
         if (!response.ok) throw new Error(`Fixture API ${path}: HTTP ${response.status}`)
         const body = await response.text()

@@ -81,3 +81,37 @@ test('usePacedText does not pace long mid-stream rejoins, huge bursts, or non-st
   source.value += '大'.repeat(600)
   assert.equal(burst.value, source.value)
 })
+
+test('usePacedText renders recovered or remounted initial text intact when animateInitial is false, then paces appended suffixes', t => {
+  const queue: Array<(now: number) => void> = []
+  const origRaf = globalThis.requestAnimationFrame
+  const origCancel = globalThis.cancelAnimationFrame
+  globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => { queue.push(cb); return queue.length }
+  globalThis.cancelAnimationFrame = () => { queue.length = 0 }
+  t.after(() => {
+    globalThis.requestAnimationFrame = origRaf
+    globalThis.cancelAnimationFrame = origCancel
+  })
+
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const source = ref('Start **clear')
+  const streaming = ref(true)
+  const paced = scope.run(() => usePacedText(() => source.value, () => streaming.value, { animateInitial: false }))!
+
+  // Recovered short text renders completely on first render without scheduling pacing.
+  assert.equal(paced.value, 'Start **clear')
+  assert.equal(queue.length, 0)
+
+  // Appended suffix still paces smoothly across frames.
+  source.value = 'Start **clearly** now.'
+  assert.equal(paced.value, 'Start **clear')
+  assert.equal(queue.length, 1)
+  let now = 100
+  while (queue.length) {
+    const cb = queue.shift()!
+    now += 30
+    cb(now)
+  }
+  assert.equal(paced.value, 'Start **clearly** now.')
+})

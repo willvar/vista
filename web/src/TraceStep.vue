@@ -28,7 +28,16 @@ const markdownSource = computed(() =>
   props.item.kind === 'reasoning' ? reasoningDisplayText(props.item.body)
     : props.item.kind === 'text' || props.item.markdown ? props.item.body : '',
 )
-const displayedMarkdown = usePacedText(() => markdownSource.value, () => markdownStreaming.value)
+const hasMarkdown = props.item.kind === 'reasoning' || props.item.kind === 'text' || !!props.item.markdown
+const animateInitial = hasMarkdown && markdownStreaming.value
+  && (liveEntry ? liveEntry.claimStream(`trace:${props.nodeId(props.item.key)}`, props.item.sequence) : true)
+let initialRevealPending = animateInitial
+const consumeInitialReveal = () => {
+  if (!initialRevealPending) return false
+  initialRevealPending = false
+  return true
+}
+const displayedMarkdown = usePacedText(() => markdownSource.value, () => markdownStreaming.value, { animateInitial })
 const markdown = computed(() =>
   props.item.kind === 'reasoning' || props.item.kind === 'text' || props.item.markdown
     ? renderMarkdown(displayedMarkdown.value)
@@ -37,6 +46,7 @@ const markdown = computed(() =>
 const streamHtml = computed(() => ({
   html: markdown.value,
   streaming: markdownStreaming.value,
+  animateInitial: consumeInitialReveal,
 }))
 const inputText = computed(() => props.item.kind === 'tool' ? props.item.input?.command || props.item.summary || '' : props.item.kind === 'source' ? props.item.body : '')
 const inputPreview = computed(() => {
