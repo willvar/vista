@@ -67,7 +67,7 @@ const consumers: [RegExp, string[]][] = [
   [/^internal\/server\/(?:run_overview|run_events)\.go$/, ['conversation']],
   [/^web\/src\/(?:composables\/useInteractionPreferences\.ts|pages\/SettingsPage\.vue)|^internal\/store\/model_selection(?:_reset)?\.go$/, ['models', 'conversation']],
   [/^web\/src\/(?:AppProvider\.vue|ui\/(?:ResultToaster\.vue|resultToast\.ts))$/, ['controls', 'personalization', 'models', 'skills', 'mcp', 'search', 'sessions', 'schedules', 'replyUsage']],
-  [/^web\/src\/ui\/CopyAction\.vue$/, ['controls', 'conversation', 'models', 'mcp']],
+  [/^web\/src\/ui\/(?:CopyAction\.vue|clipboard\.ts)$/, ['controls', 'conversation', 'models', 'mcp']],
   [/^web\/src\/composables\/attachmentUploads\.ts$|^sdk\/src\/(?:uploads|messageBody)\.ts$|^internal\/(?:server|store)\/(?:uploads?|resource_transfers|message_text|long_message).*\.go$/, ['conversation', 'sidebar']],
   [/^web\/src\/ResourceStorage(?:Settings|Destination)\.vue$|^internal\/(?:server|store|resources)\/.*(?:capacity|reservation).*\.go$|^internal\/(?:resources\/(?:pool|quota)|server\/resource_storage_config).*\.go$/, ['about', 'conversation']],
   [/^web\/src\/(?:DesktopTitlebar\.vue|ui\/appearance\.ts)$/, ['desktopCaption']],
