@@ -457,6 +457,7 @@ export default {
   "debugModeHint": "이 워크스페이스의 연결된 클라이언트와 예약 실행에 적용됩니다. 실행 진단, 작업 프로세스 메모리와 개수를 표시하고 새 모델 요청의 HTTP 헤더, 프롬프트와 응답을 인증 정보를 가린 채 기록합니다.",
   "debugModeLoading": "디버그 설정 불러오는 중…",
   "debugDiagnosticsStorage": "저장된 모델 HTTP 기록",
+  "debugDiagnosticsUnavailable": "저장 공간 사용량을 확인할 수 없습니다.",
   "debugDiagnosticsUsage": "{records}개 기록 · {used} / {limit} · 최대 {days}일 보관",
   "debugDiagnosticsClear": "기록 지우기",
   "debugDiagnosticsClearConfirm": "이 워크스페이스에 저장된 모든 모델 HTTP 진단 기록을 삭제할까요?",

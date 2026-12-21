@@ -457,6 +457,7 @@ export default {
   "debugModeHint": "按当前空间生效并同步到各端及定时任务。显示执行调试详情、工作进程内存及进程数，并为新的模型请求记录 HTTP 请求头、提示词和响应，认证信息会脱敏。",
   "debugModeLoading": "正在读取调试设置…",
   "debugDiagnosticsStorage": "已保存的模型 HTTP 记录",
+  "debugDiagnosticsUnavailable": "暂时无法读取存储用量。",
   "debugDiagnosticsUsage": "{records} 条记录 · {used} / {limit} · 最多保留 {days} 天",
   "debugDiagnosticsClear": "清空记录",
   "debugDiagnosticsClearConfirm": "删除当前空间所有已保存的模型 HTTP 诊断记录？",

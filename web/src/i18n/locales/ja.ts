@@ -457,6 +457,7 @@ export default {
   "debugModeHint": "このワークスペースの接続中クライアントとスケジュール実行に適用されます。実行診断、ワーカーのメモリとプロセス数を表示し、新しいモデルリクエストのHTTPヘッダー、プロンプト、レスポンスを認証情報を伏せて記録します。",
   "debugModeLoading": "デバッグ設定を読み込み中…",
   "debugDiagnosticsStorage": "保存済みのモデルHTTP記録",
+  "debugDiagnosticsUnavailable": "ストレージ使用量を取得できません。",
   "debugDiagnosticsUsage": "{records} 件 · {used} / {limit} · 最大 {days} 日保存",
   "debugDiagnosticsClear": "記録を消去",
   "debugDiagnosticsClearConfirm": "このワークスペースに保存されているモデルHTTP診断記録をすべて削除しますか？",

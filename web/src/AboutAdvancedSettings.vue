@@ -60,11 +60,11 @@ const tabs = computed(() => [
   { value: 'debug', label: t('debugMode'), icon: IconBug, invalid: false },
 ].map(item => ({ ...item, disabled: locked.value && item.value !== activeTab.value })))
 const dirty = computed(() => debugSettings.dirty.value || editors.value.some(({ editor }) => editor?.dirty))
-const ready = computed(() => debugSettings.ready.value && editors.value.every(({ editor }) => editor?.ready))
+const ready = computed(() => (!debugSettings.dirty.value || debugSettings.ready.value) && editors.value.every(({ editor }) => editor?.ready))
 const busy = computed(() => saving.value || childOpen.value || discardOpen.value || debugOpen.value || debugSettings.clearing.value)
 const diagnosticsSummary = computed(() => {
   const stats = debugSettings.diagnostics.value
-  if (!stats) return ''
+  if (!stats) return t('debugDiagnosticsUnavailable')
   return t('debugDiagnosticsUsage', {
     records: n(stats.records),
     used: formatDiagnosticBytes(stats.bytes),
@@ -185,16 +185,16 @@ async function save() {
             <div><label for="debug-mode">{{ t('debugMode') }}</label><p id="debug-mode-hint">{{ t('debugModeHint') }}</p></div>
             <Switch id="debug-mode" v-model:checked="debug" :disabled="saving || !debugSettings.ready.value" :aria-label="t('debugMode')" aria-describedby="debug-mode-hint" />
           </div>
-          <div v-if="debugSettings.diagnostics.value" class="debug-diagnostics-storage general-setting">
+          <div v-if="debugSettings.settings.value" class="debug-diagnostics-storage general-setting">
             <div>
               <strong>{{ t('debugDiagnosticsStorage') }}</strong>
               <p class="debug-diagnostics-usage">{{ diagnosticsSummary }}</p>
             </div>
-            <ConfirmPopover :show="clearConfirmOpen" :message="t('debugDiagnosticsClearConfirm')" :cancel-text="t('cancel')" :confirm-text="t('debugDiagnosticsClear')"
+            <ConfirmPopover :show="clearConfirmOpen && !debugOpen" :message="t('debugDiagnosticsClearConfirm')" :cancel-text="t('cancel')" :confirm-text="t('debugDiagnosticsClear')"
               :busy="debugSettings.clearing.value" :error="debugSettings.clearError.value" :z-index="1300" popover-class="debug-clear-popover"
               @update:show="clearConfirmOpen = $event; if (!$event) debugSettings.clearError.value = ''" @confirm="debugSettings.clearDiagnostics">
               <template #trigger>
-                <Button danger :disabled="saving || debugSettings.clearing.value || debugSettings.diagnostics.value.records === 0" :loading="debugSettings.clearing.value">
+                <Button danger :disabled="saving || debugSettings.clearing.value || debugSettings.diagnostics.value?.records === 0" :loading="debugSettings.clearing.value">
                   <IconTrash aria-hidden="true" />{{ t('debugDiagnosticsClear') }}
                 </Button>
               </template>
@@ -224,16 +224,16 @@ async function save() {
         <Switch id="advanced-debug-toggle" :checked="debugDraft" :disabled="!debugSettings.ready.value || debugSettings.clearing.value"
           :aria-label="t('debugMode')" aria-describedby="advanced-debug-hint" @update:checked="setDebugDraft($event === true)" />
       </div>
-      <div v-if="debugSettings.diagnostics.value" class="debug-diagnostics-storage narrow-debug-storage">
+      <div v-if="debugSettings.settings.value" class="debug-diagnostics-storage narrow-debug-storage">
         <div>
           <strong>{{ t('debugDiagnosticsStorage') }}</strong>
           <p class="debug-diagnostics-usage">{{ diagnosticsSummary }}</p>
         </div>
-        <ConfirmPopover :show="clearConfirmOpen" :message="t('debugDiagnosticsClearConfirm')" :cancel-text="t('cancel')" :confirm-text="t('debugDiagnosticsClear')"
+        <ConfirmPopover :show="clearConfirmOpen && debugOpen" :message="t('debugDiagnosticsClearConfirm')" :cancel-text="t('cancel')" :confirm-text="t('debugDiagnosticsClear')"
           :busy="debugSettings.clearing.value" :error="debugSettings.clearError.value" :z-index="1300" popover-class="debug-clear-popover"
           @update:show="clearConfirmOpen = $event; if (!$event) debugSettings.clearError.value = ''" @confirm="debugSettings.clearDiagnostics">
           <template #trigger>
-            <Button danger :disabled="debugSettings.clearing.value || debugSettings.diagnostics.value.records === 0" :loading="debugSettings.clearing.value">
+            <Button danger :disabled="debugSettings.clearing.value || debugSettings.diagnostics.value?.records === 0" :loading="debugSettings.clearing.value">
               <IconTrash aria-hidden="true" />{{ t('debugDiagnosticsClear') }}
             </Button>
           </template>

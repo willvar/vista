@@ -457,6 +457,7 @@ export default {
   "debugModeHint": "Aplica-se a este espaço de trabalho em todos os clientes conectados e execuções agendadas. Mostra diagnósticos de execução, memória e número de processos, e registra cabeçalhos HTTP, instruções e respostas de novas solicitações com credenciais ocultadas.",
   "debugModeLoading": "Carregando configurações de depuração…",
   "debugDiagnosticsStorage": "Registros HTTP de modelo salvos",
+  "debugDiagnosticsUnavailable": "O uso do armazenamento está indisponível.",
   "debugDiagnosticsUsage": "{records} registros · {used} / {limit} · mantidos por até {days} dias",
   "debugDiagnosticsClear": "Limpar registros",
   "debugDiagnosticsClearConfirm": "Excluir todos os registros HTTP de diagnóstico salvos neste espaço de trabalho?",

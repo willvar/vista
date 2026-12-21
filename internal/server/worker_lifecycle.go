@@ -152,6 +152,9 @@ func (a *App) startWorkerUsing(id string, launch func(context.Context, string) (
 }
 
 func (a *App) launchWorker(ctx context.Context, id string) (*worker, *bufio.Scanner, error) {
+	if a.workerLauncher != nil {
+		return a.workerLauncher(ctx, id)
+	}
 	if runtime.GOOS == "ios" {
 		return a.launchInProcessWorker(ctx, id)
 	}

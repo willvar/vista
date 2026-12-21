@@ -454,6 +454,7 @@ export default {
   "debugModeHint": "Applies to this workspace across connected clients and scheduled runs. Show execution diagnostics, worker memory and process counts. New model requests also record HTTP headers, prompts and responses, with credentials redacted.",
   "debugModeLoading": "Loading debug settings…",
   "debugDiagnosticsStorage": "Saved model HTTP records",
+  "debugDiagnosticsUnavailable": "Storage usage is unavailable.",
   "debugDiagnosticsUsage": "{records} records · {used} / {limit} · kept up to {days} days",
   "debugDiagnosticsClear": "Clear records",
   "debugDiagnosticsClearConfirm": "Delete all saved model HTTP diagnostic records in this workspace?",

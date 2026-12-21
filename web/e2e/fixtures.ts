@@ -6,6 +6,7 @@ import { createServer } from 'node:http'
 import { createServer as createPortReservation } from 'node:net'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve, join, parse } from 'node:path'
+import type { DebugSettings } from '@vista/client'
 import { restoreHistoryState } from './history-state'
 import { projectRulesFixture } from '../../scripts/test_config.mjs'
 
@@ -23,7 +24,7 @@ export type VistaFixture = {
   api: (path: string, options?: RequestInit) => Promise<any>
 }
 
-export async function setWorkspaceDebug(vista: VistaFixture, enabled: boolean) {
+export async function setWorkspaceDebug(vista: VistaFixture, enabled: boolean): Promise<DebugSettings> {
   const { revision } = await vista.api('/debug')
   return vista.api('/debug', { method: 'PUT', body: JSON.stringify({ enabled, revision }) })
 }

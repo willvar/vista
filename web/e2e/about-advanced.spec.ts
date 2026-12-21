@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect, setWorkspaceDebug } from './fixtures'
 import { confirmAdvancedDebugDraft, openAboutAdvanced } from './settings-navigation'
@@ -469,4 +469,48 @@ test('debug settings reject stale edits and reload the workspace value @responsi
   await expect(editor.getByRole('alert')).toHaveCount(0)
   await confirmAdvancedDebugDraft(page)
   await expect(save).toBeDisabled()
+})
+
+test('unavailable diagnostic counters do not block Advanced settings or turning off debug @responsive', async ({ page, vista }) => {
+  const initial = await setWorkspaceDebug(vista, true)
+  const blocked = join(vista.stateDirectory, 'model-diagnostics')
+  writeFileSync(blocked, '', { flag: 'wx' })
+  try {
+    await page.goto(vista.origin + '/settings/about')
+
+    const editor = await openAboutAdvanced(page, 'Debug mode')
+    const toggle = editor.getByRole('switch', { name: 'Debug mode', exact: true })
+    const usage = editor.locator('.debug-diagnostics-usage')
+    await expect(usage).toHaveText('Storage usage is unavailable.')
+    await expect(toggle).toBeChecked()
+    await expect(toggle).toBeEnabled()
+
+    // Unknown usage isn't an empty store; a real clear error remains visible.
+    const clear = editor.getByRole('button', { name: 'Clear records', exact: true })
+    const confirm = page.locator('.debug-clear-popover')
+    await clear.click()
+    await confirm.getByRole('button', { name: 'Clear records', exact: true }).click()
+    await expect(confirm).toContainText('could not clear model diagnostics')
+    await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+    const save = footer(page).getByRole('button', { name: 'Save changes', exact: true })
+    const ua = await openAboutAdvanced(page, 'User-Agent')
+    await ua.getByRole('combobox', { name: 'Preset', exact: true }).click()
+    await page.getByRole('option', { name: 'Custom', exact: true }).click()
+    await ua.getByRole('textbox', { name: 'Custom UA', exact: true }).fill('WithoutStorageStats/1')
+    await save.click()
+    await expect.poll(async () => (await vista.api('/user-agent')).value).toBe('WithoutStorageStats/1')
+
+    await openAboutAdvanced(page, 'Debug mode')
+    await toggle.uncheck()
+    await confirmAdvancedDebugDraft(page)
+    await save.click()
+    await expect.poll(async () => (await vista.api('/debug')).enabled).toBe(false)
+    const { enabled, revision, diagnostics } = await vista.api('/debug')
+    expect({ enabled, diagnostics }).toEqual({ enabled: false, diagnostics: null })
+    expect(revision).not.toBe(initial.revision)
+    await expect(save).toBeDisabled()
+  } finally {
+    rmSync(blocked, { force: true })
+  }
 })

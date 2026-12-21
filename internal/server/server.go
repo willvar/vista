@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,7 @@ import (
 	"vista/internal/instance"
 	"vista/internal/mcphost"
 	"vista/internal/modelcatalog"
+	"vista/internal/modeltrace"
 	"vista/internal/network"
 	"vista/internal/platform"
 	"vista/internal/provider"
@@ -76,6 +78,7 @@ type App struct {
 	agentSettingsMu        sync.Mutex
 	debugMu                sync.Mutex
 	debugConfig            debugconfig.Config
+	diagnosticStats        func(string) (modeltrace.StorageStats, error)
 	serverConfigMu         sync.Mutex
 	environmentCheck       environmentCheck
 	listenerPort           func() int
@@ -98,6 +101,7 @@ type App struct {
 	mu                     sync.Mutex
 	admissionMu            sync.Mutex
 	workers                map[string]*worker
+	workerLauncher         func(context.Context, string) (*worker, *bufio.Scanner, error)
 	workerOperations       map[string]*workerOperation
 	workerStarting         int
 	workersStopping        bool

@@ -457,6 +457,7 @@ export default {
   "debugModeHint": "S’applique à cet espace de travail sur tous les clients connectés et les tâches planifiées. Affiche les diagnostics d’exécution, la mémoire et le nombre de processus, et enregistre les en-têtes HTTP, instructions et réponses des nouvelles requêtes avec les identifiants masqués.",
   "debugModeLoading": "Chargement des paramètres de débogage…",
   "debugDiagnosticsStorage": "Enregistrements HTTP de modèle conservés",
+  "debugDiagnosticsUnavailable": "L’utilisation du stockage est indisponible.",
   "debugDiagnosticsUsage": "{records} enregistrements · {used} / {limit} · jusqu’à {days} jours",
   "debugDiagnosticsClear": "Effacer les enregistrements",
   "debugDiagnosticsClearConfirm": "Supprimer tous les enregistrements HTTP de diagnostic conservés dans cet espace de travail ?",

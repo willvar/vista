@@ -120,7 +120,7 @@ export function useDebugSettings(options: {
     clearing.value = true
     clearError.value = ''
     try {
-      const result = await options.client.request<{ diagnostics: DiagnosticStorageStats }>('/diagnostics', {
+      const result = await options.client.request<Pick<DebugSettings, 'diagnostics'>>('/diagnostics', {
         method: 'DELETE',
         signal: controller.signal,
       })

@@ -217,7 +217,8 @@ export type DiagnosticStorageStats = {
 export type DebugSettings = {
   revision: string
   enabled: boolean
-  diagnostics: DiagnosticStorageStats
+  /** Null when storage usage could not be measured; the setting is still authoritative. */
+  diagnostics: DiagnosticStorageStats | null
 }
 export type ModelDiagnosticCacheObservation = {
   requestedProcessingTier?: string

@@ -15,9 +15,9 @@ import (
 )
 
 type debugSettingsResponse struct {
-	Enabled     bool                    `json:"enabled"`
-	Revision    string                  `json:"revision"`
-	Diagnostics modeltrace.StorageStats `json:"diagnostics"`
+	Enabled     bool                     `json:"enabled"`
+	Revision    string                   `json:"revision"`
+	Diagnostics *modeltrace.StorageStats `json:"diagnostics"`
 }
 
 func (a *App) currentDebugConfig() debugconfig.Config {
@@ -57,15 +57,9 @@ func (a *App) debugSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "debug settings unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	// Do not report a failed write after a successful commit just because a
-	// later statistics read failed. Stats are not part of the edit revision.
-	stats, err := modeltrace.Stats(a.dir)
-	if err != nil {
-		http.Error(w, "could not read diagnostic storage", http.StatusInternalServerError)
-		return
-	}
 	a.debugMu.Lock()
 	var cfg debugconfig.Config
+	var err error
 	if r.Method == http.MethodPut {
 		cfg, err = debugconfig.Save(a.configDir, debugconfig.Config{Enabled: *input.Enabled, Revision: input.Revision})
 	} else {
@@ -86,7 +80,7 @@ func (a *App) debugSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPut {
 		a.updates.notify("status")
 	}
-	jsonOut(w, debugSettingsResponse{Enabled: cfg.Enabled, Revision: cfg.Revision, Diagnostics: stats})
+	jsonOut(w, debugSettingsResponse{Enabled: cfg.Enabled, Revision: cfg.Revision, Diagnostics: a.diagnosticStorageStats()})
 }
 
 func (a *App) clearModelDiagnostics(w http.ResponseWriter, r *http.Request) {
@@ -99,15 +93,24 @@ func (a *App) clearModelDiagnostics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.updates.diagnosticsCleared()
-	stats, err := modeltrace.Stats(a.dir)
-	if err != nil {
-		http.Error(w, "could not read diagnostic storage", http.StatusInternalServerError)
-		return
-	}
 	w.Header().Set("Cache-Control", "no-store")
 	jsonOut(w, struct {
-		Diagnostics modeltrace.StorageStats `json:"diagnostics"`
-	}{Diagnostics: stats})
+		Diagnostics *modeltrace.StorageStats `json:"diagnostics"`
+	}{Diagnostics: a.diagnosticStorageStats()})
+}
+
+// A failed scan says nothing about the amount stored or whether the preceding
+// write or clear succeeded. Never serialize partial counts as known usage.
+func (a *App) diagnosticStorageStats() *modeltrace.StorageStats {
+	read := a.diagnosticStats
+	if read == nil {
+		read = modeltrace.Stats
+	}
+	stats, err := read(a.dir)
+	if err != nil {
+		return nil
+	}
+	return &stats
 }
 
 func (a *App) cleanModelDiagnostics() {

@@ -12,10 +12,8 @@ test('formatDiagnosticBytes formats B, KiB, and MiB boundaries cleanly', () => {
 })
 
 test('useDebugSettings loads, saves, clears, and preserves unsaved toggle across live diagnostic updates', async () => {
-  let state: DebugSettings = {
-    enabled: false, revision: 'off',
-    diagnostics: { records: 2, bytes: 4096, maxBytes: 128 << 20, maxRecords: 256, retentionDays: 7 },
-  }
+  const stats: DiagnosticStorageStats = { records: 2, bytes: 4096, maxBytes: 128 << 20, maxRecords: 256, retentionDays: 7 }
+  let state: DebugSettings = { enabled: false, revision: 'off', diagnostics: stats }
   const requests: string[] = []
   const savedCallbacks: boolean[] = []
   let clearedCount = 0
@@ -33,9 +31,8 @@ test('useDebugSettings loads, saves, clears, and preserves unsaved toggle across
         return structuredClone(state) as T
       }
       if (method === 'DELETE' && path === '/diagnostics') {
-        const diagnostics: DiagnosticStorageStats = { ...state.diagnostics, records: 0, bytes: 0 }
-        state = { ...state, diagnostics }
-        return { diagnostics } as T
+        state = { ...state, diagnostics: null }
+        return { diagnostics: null } as T
       }
       throw new Error(`Unexpected ${method} ${path}`)
     },
@@ -74,7 +71,7 @@ test('useDebugSettings loads, saves, clears, and preserves unsaved toggle across
     // storage stats refresh while the user's unsaved toggle draft stays intact.
     model.enabled.value = true
     assert.equal(model.dirty.value, true)
-    state = { ...state, diagnostics: { ...state.diagnostics, records: 3, bytes: 8192 } }
+    state = { ...state, diagnostics: { ...stats, records: 3, bytes: 8192 } }
     const revisions = { diagnostics: 1 } as Record<StateTopic, number>
     await subscriber?.(['diagnostics'], new AbortController().signal, {}, revisions)
     await subscriber?.(['diagnostics'], new AbortController().signal, {}, { diagnostics: 2 } as Record<StateTopic, number>)
@@ -82,22 +79,31 @@ test('useDebugSettings loads, saves, clears, and preserves unsaved toggle across
     assert.equal(model.enabled.value, true)
     assert.equal(model.dirty.value, true)
 
-    // Save writes PUT /api/debug and notifies caller.
+    // A failed scan in a live refresh must neither turn usage into zero nor lock an editor.
+    state = { ...state, diagnostics: null }
+    await subscriber?.(['diagnostics'], new AbortController().signal, {}, { diagnostics: 3 } as Record<StateTopic, number>)
+    assert.equal(model.diagnostics.value, null)
+    assert.equal(model.ready.value, true)
+    assert.equal(model.dirty.value, true)
     assert.equal(await model.save(), true)
     assert.deepEqual(savedCallbacks, [true])
     assert.equal(model.dirty.value, false)
 
-    // Clear deletes diagnostics and updates storage stats.
+    // Successful clear does not depend on obtaining new counters.
     assert.equal(await model.clearDiagnostics(), true)
     assert.equal(clearedCount, 1)
-    assert.equal(model.diagnostics.value?.records, 0)
-    assert.equal(model.diagnostics.value?.bytes, 0)
+    assert.equal(model.diagnostics.value, null)
+    assert.equal(model.clearError.value, '')
+    // Subsequent SSE refresh recovers authoritative usage without affecting the setting.
+    state = { ...state, diagnostics: { ...stats, records: 0, bytes: 0 } }
+    await subscriber?.(['diagnostics'], new AbortController().signal, {}, { diagnostics: 4 } as Record<StateTopic, number>)
+    assert.deepEqual(model.diagnostics.value, { ...stats, records: 0, bytes: 0 })
     assert.ok(requests.includes('PUT /debug'))
     assert.ok(requests.includes('DELETE /diagnostics'))
     status.value = { debugMode: false, debugRevision: 'off-2' }
     assert.equal(model.enabled.value, false)
     assert.equal(model.settings.value?.revision, 'off-2')
-    assert.deepEqual(requests, ['GET /debug', 'GET /debug', 'PUT /debug', 'DELETE /diagnostics'])
+    assert.deepEqual(requests, ['GET /debug', 'GET /debug', 'GET /debug', 'PUT /debug', 'DELETE /diagnostics', 'GET /debug'])
   } finally {
     scope.stop()
   }

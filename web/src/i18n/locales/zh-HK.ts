@@ -201,6 +201,7 @@ export default { ...base, ...{
   "debugModeHint": "按當前空間生效並同步到各端及定時任務。顯示執行調試詳情、工作進程內存及進程數，併為新的模型請求記錄 HTTP 請求頭、提示詞和響應，認證信息會脱敏。",
   "debugModeLoading": "正在讀取調試設置…",
   "debugDiagnosticsStorage": "已保存的模型 HTTP 記錄",
+  "debugDiagnosticsUnavailable": "暫時無法讀取存儲用量。",
   "debugDiagnosticsClearConfirm": "刪除當前空間所有已保存的模型 HTTP 診斷記錄？",
   "resetVistaWarning": "此操作無法撤銷。將停止所有正在執行的任務和後台進程，並永久刪除：",
   "resetVistaConversations": "所有會話、消息及附加資源",

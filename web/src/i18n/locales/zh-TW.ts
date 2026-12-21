@@ -417,6 +417,7 @@ export default { ...base, ...{
   "debugModeHint": "按當前空間生效並同步到各端及定時任務。顯示執行除錯詳情、工作程序記憶體及程序數，併為新的模型請求記錄 HTTP 請求頭、提示詞和響應，認證資訊會脫敏。",
   "debugModeLoading": "正在讀取除錯設定…",
   "debugDiagnosticsStorage": "已儲存的模型 HTTP 記錄",
+  "debugDiagnosticsUnavailable": "暫時無法讀取儲存用量。",
   "debugDiagnosticsUsage": "{records} 條記錄 · {used} / {limit} · 最多保留 {days} 天",
   "debugDiagnosticsClear": "清空記錄",
   "debugDiagnosticsClearConfirm": "刪除當前空間所有已儲存的模型 HTTP 診斷記錄？",

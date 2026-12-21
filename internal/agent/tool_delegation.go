@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"vista/internal/appdirs"
+	"vista/internal/debugconfig"
 	"vista/internal/provider"
 	"vista/internal/toolinput"
 	"vista/internal/workerproto"
@@ -51,6 +53,7 @@ func (r *toolRuntime) delegate(ctx context.Context, call provider.ToolCall) (str
 		child.ProjectRules = r.instructions.inherited()
 	}
 	child.Join = input.Join
+	child.Debug = delegatedDebugMode(ctx, r.parent.Debug)
 	// Persist registration before returning the task ID. The parent may finish
 	// immediately after delegate, before the child's goroutine gets scheduled.
 	prepare := func(taskID string) error {
@@ -95,6 +98,21 @@ func (r *toolRuntime) delegate(ctx context.Context, call provider.ToolCall) (str
 		return "", err
 	}
 	return marshalResult(result)
+}
+
+// Sample the workspace's persisted debug setting when dispatching a new child
+// task rather than inheriting a stale parent snapshot. Active calls keep their
+// original setting; unreadable configuration falls back to the parent's flag.
+func delegatedDebugMode(ctx context.Context, fallback bool) bool {
+	configDir, err := appdirs.ConfigFor(ctx)
+	if err != nil {
+		return fallback
+	}
+	cfg, err := debugconfig.Read(configDir)
+	if err != nil {
+		return fallback
+	}
+	return cfg.Enabled
 }
 
 var cancelAgentSchema = map[string]any{"type": "function", "function": map[string]any{"name": "cancel_agent", "description": "Cancel one of your delegated tasks and its descendants when no longer needed. Waits for it to stop and returns its final status, or its report if it already finished.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"taskId": map[string]any{"type": "string"}}, "required": []string{"taskId"}}}}

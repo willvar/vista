@@ -457,6 +457,7 @@ export default {
   "debugModeHint": "Gilt für diesen Arbeitsbereich über verbundene Clients und geplante Aufgaben hinweg. Zeigt Ausführungsdiagnosen, Worker-Speicher und Prozessanzahl und zeichnet HTTP-Header, Prompts und Antworten für neue Modellanfragen mit unkenntlich gemachten Zugangsdaten auf.",
   "debugModeLoading": "Debug-Einstellungen werden geladen…",
   "debugDiagnosticsStorage": "Gespeicherte Modell-HTTP-Einträge",
+  "debugDiagnosticsUnavailable": "Die Speichernutzung ist nicht verfügbar.",
   "debugDiagnosticsUsage": "{records} Einträge · {used} / {limit} · bis zu {days} Tage",
   "debugDiagnosticsClear": "Einträge löschen",
   "debugDiagnosticsClearConfirm": "Alle gespeicherten Modell-HTTP-Diagnoseeinträge in diesem Arbeitsbereich löschen?",
