@@ -440,6 +440,46 @@ test('a custom connection saves before discovery and accepts explicit model IDs 
   }
 })
 
+test('a discovered default stays automatic when editing, saving and reopening a custom connection', { tag: '@responsive' }, async ({ page, vista }) => {
+  const name = 'Automatic gateway'
+  const settings = await vista.api('/provider-config', { method: 'POST', body: JSON.stringify({
+    name, provider: 'openai-chat', providerId: 'custom', baseUrl: vista.modelEndpoint, credentialMode: 'none',
+  }) })
+  const anchor = settings.models.find((model: { name: string }) => model.name === name)
+  const match = async () => (await vista.api('/models')).models.find((model: { connectionId?: string; id: string }) =>
+    model.connectionId === anchor.connectionId && model.id === vista.modelId)
+  await expect.poll(match).toBeTruthy()
+  const { key } = await match()
+  await vista.api('/model-config', { method: 'PATCH', body: JSON.stringify({ key }) })
+
+  const form = page.locator('.provider-connection-modal .model-form')
+  const manual = form.getByRole('switch', { name: 'Specify model IDs manually', exact: true })
+  const tags = form.locator('.model-list-field')
+  const edit = (label: string) => page.getByRole('article', { name: label, exact: true }).getByRole('button', { name: 'Edit', exact: true }).click()
+  const renamed = `${name} renamed`
+  await page.goto(vista.origin + '/settings/models')
+  await edit(name)
+  await expect(manual).not.toBeChecked()
+  await expect(tags).toHaveCount(0)
+  await form.getByLabel(/^Provider name/).fill(renamed)
+  const save = page.waitForResponse(response => new URL(response.url()).pathname === '/api/provider-config' && response.request().method() === 'PUT')
+  await form.getByRole('button', { name: 'Save changes', exact: true }).click()
+  const result = await save
+  expect(result.request().postDataJSON()).toMatchObject({ key: anchor.key, ids: [], clearManualModels: true })
+  expect(result.ok()).toBe(true)
+  await expect(form).toHaveCount(0)
+  await edit(renamed)
+  await expect(manual).not.toBeChecked()
+  await page.reload()
+  await expect(manual).not.toBeChecked()
+  await expect(form.getByLabel(/^Provider name/)).toHaveValue(renamed)
+  const stored = await vista.api('/model-config')
+  expect(stored.default).toBe(key)
+  expect(stored.models.filter((model: { connectionId: string }) => model.connectionId === anchor.connectionId)).toMatchObject([
+    { key: anchor.key, id: '', name: renamed }, { key, id: vista.modelId, name: renamed, discoveredDefaultPin: true },
+  ])
+})
+
 test('connect Z.ai with only a key, then choose models in the conversation', async ({ page, vista }, testInfo) => {
   const setups = await vista.api('/provider-config')
   const ids = setups.map((setup: { id: string }) => setup.id)

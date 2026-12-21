@@ -15,7 +15,7 @@ export type ModelInfo = ModelLabels & { kind?: string; disabled?: boolean; proxy
 export type CopilotAuthOptions = { enterpriseUrl?: string; clientId?: string }
 export type PromptCaching = { format?: 'auto' | 'none' | 'openai' | 'anthropic' | 'alibaba' | 'bedrock' | 'gemini'; key?: boolean; retention?: 'in_memory' | '24h'; ttl?: '5m' | '1h' | '30m' | '12h'; cachedContent?: { name: string; sha256: string; messages: number } }
 export type ModelSetting = {
-  disabled?: boolean; connectionKey?: string; generationAdapters?: Partial<Record<GenerationKind, string[]>>;
+  disabled?: boolean; discoveredDefaultPin?: boolean; connectionKey?: string; generationAdapters?: Partial<Record<GenerationKind, string[]>>;
   promptCaching?: PromptCaching; responsesRoute?: '' | 'codex-compatible' | 'codex';
   proxyId?: string; headerNames?: string[]; copilotAuth?: CopilotAuthOptions; key: string; connectionId?: string; kind?: string; name?: string; provider: string; providerId?: string; id: string; baseUrl?: string; hasApiKey: boolean; hasAccessToken?: boolean; credentialMode?: string; region?: string; project?: string; location?: string; resourceName?: string; deploymentId?: string; apiVersion?: string; editable: boolean }
 export type GenerationKind = 'image' | 'video' | 'decision'

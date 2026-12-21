@@ -6,6 +6,7 @@ import type { VistaClient, createWorkspaceSync, WorkspaceSnapshots, AgentSetting
 import { languages } from '../i18n/languages.ts'
 import { notifyResult } from '../ui/resultToast'
 import { readLanguagePreference, setLanguagePreference, type LanguagePreference } from '../i18n'
+import { explicitConnectionModelIDs } from '../state/modelSettings.ts'
 
 type ProviderImpact = {
   settingsRevision: string
@@ -529,7 +530,7 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
   function editProvider(model: ModelSetting) {
     clearCustomModels()
     modelDraft.value = { ...emptyDraft(), promptCaching: JSON.parse(JSON.stringify(model.promptCaching || {})) as PromptCaching, proxyId: model.proxyId || '', key: model.key, kind: model.kind || '', apiFormat: model.provider, headers: (model.headerNames || []).map(name => ({ name, value: '' })), copilotAuth: { enterpriseUrl: model.copilotAuth?.enterpriseUrl || '', clientId: model.copilotAuth?.clientId || '' }, name: model.name || '', providerId: model.providerId || '', baseUrl: model.baseUrl || '', credentialMode: model.credentialMode || 'apiKey', region: model.region || '', project: model.project || '', location: model.location || '', resourceName: model.resourceName || '', deploymentId: model.deploymentId || '', apiVersion: model.apiVersion || '' }
-    chosenModels.value = settings.value.models.filter(item => model.connectionId ? item.connectionId === model.connectionId : item.key === model.key).map(item => item.id).filter(Boolean)
+    chosenModels.value = explicitConnectionModelIDs(settings.value.models, model)
     manualModelIDs.value = modelDraft.value.kind === 'custom' && chosenModels.value.length > 0
     settingsError.value = ''
     resetModelConfigEditor()

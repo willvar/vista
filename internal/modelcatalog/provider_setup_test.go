@@ -379,3 +379,72 @@ func TestCustomProviderClearManualModelsRestoresAutomaticDiscovery(t *testing.T)
 		t.Fatalf("expected removed manual default to clear, got %q", cleared.Default)
 	}
 }
+
+func TestCustomProviderPreservesAndPromotesDiscoveredDefaultPins(t *testing.T) {
+	ctx := context.Background()
+	input := ConnectionInput{
+		Provider: "openai-chat", ProviderID: "custom", Name: "Custom Gateway",
+		BaseURL: "http://127.0.0.1:1/v1", CredentialMode: "bearer", APIKey: "secret",
+	}
+	raw, err := ChangeConnection(ctx, Catalog{}, false, http.MethodPost, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchor := raw.Models[0]
+	discovered := anchor.DiscoveryTemplate().WithInventoryModel(InventoryModel{ID: "discovered-model", status: "active", discoverySource: "provider"})
+	pinned, err := SelectDefault(raw, Catalog{Models: []Configured{discovered}}, discovered.Key)
+	if err != nil {
+		t.Fatalf("SelectDefault(discovered): %v", err)
+	}
+	if len(pinned.Models) != 2 || IsDiscoveredDefaultPin(pinned.Models[0]) || !IsDiscoveredDefaultPin(pinned.Models[1]) {
+		t.Fatalf("unexpected pin classification: %+v", pinned.Models)
+	}
+
+	// Renaming an auto-discovered connection with ClearManualModels keeps its anchor and active discovered default pin.
+	edit := input
+	edit.Key, edit.Name, edit.APIKey, edit.ClearManualModels = anchor.Key, "Renamed Gateway", "", true
+	renamed, err := ChangeConnection(ctx, pinned, true, http.MethodPut, edit)
+	if err != nil {
+		t.Fatalf("rename auto-discovered connection: %v", err)
+	}
+	if len(renamed.Models) != 2 || renamed.Models[0].Key != anchor.Key || renamed.Models[0].ID != "" || renamed.Models[1].Key != discovered.Key || !IsDiscoveredDefaultPin(renamed.Models[1]) || renamed.Default != discovered.Key {
+		t.Fatalf("auto-discovered edit lost anchor or default pin: default=%q models=%+v", renamed.Default, renamed.Models)
+	}
+
+	// Adding a different manual model retains the active discovered default pin alongside manual IDs.
+	edit.ClearManualModels = false
+	edit.IDs = []string{"manual-a"}
+	mixed, err := ChangeConnection(ctx, renamed, true, http.MethodPut, edit)
+	if err != nil {
+		t.Fatalf("add manual model alongside discovered default: %v", err)
+	}
+	if len(mixed.Models) != 2 || mixed.Models[0].ID != "manual-a" || IsDiscoveredDefaultPin(mixed.Models[0]) || mixed.Models[1].Key != discovered.Key || !IsDiscoveredDefaultPin(mixed.Models[1]) || mixed.Default != discovered.Key {
+		t.Fatalf("mixed connection lost manual row or discovered pin: default=%q models=%+v", mixed.Default, mixed.Models)
+	}
+
+	// Editing a mixed connection back to automatic discovery clears manual IDs, restores an anchor, and preserves the active discovered default pin.
+	edit.Key, edit.IDs, edit.ClearManualModels = mixed.Models[0].Key, nil, true
+	backToAuto, err := ChangeConnection(ctx, mixed, true, http.MethodPut, edit)
+	if err != nil {
+		t.Fatalf("clear manual models on mixed connection: %v", err)
+	}
+	if len(backToAuto.Models) != 2 || backToAuto.Models[0].ID != "" || IsDiscoveredDefaultPin(backToAuto.Models[0]) || backToAuto.Models[1].Key != discovered.Key || !IsDiscoveredDefaultPin(backToAuto.Models[1]) || backToAuto.Default != discovered.Key {
+		t.Fatalf("mixed -> auto edit lost anchor or discovered pin: default=%q models=%+v", backToAuto.Default, backToAuto.Models)
+	}
+
+	// Explicitly saving the discovered model ID as manual promotes it to a non-pin manual key and preserves the default choice.
+	edit.Key, edit.IDs, edit.ClearManualModels = backToAuto.Models[0].Key, []string{"manual-b", "discovered-model"}, false
+	promoted, err := ChangeConnection(ctx, backToAuto, true, http.MethodPut, edit)
+	if err != nil {
+		t.Fatalf("promote discovered pin ID to manual model: %v", err)
+	}
+	if len(promoted.Models) != 2 || promoted.Models[0].ID != "manual-b" || promoted.Models[1].ID != "discovered-model" {
+		t.Fatalf("unexpected promoted manual models: %+v", promoted.Models)
+	}
+	if IsDiscoveredDefaultPin(promoted.Models[1]) || promoted.Models[1].Key == discovered.Key {
+		t.Fatalf("explicit manual ID kept discovered pin key: %+v", promoted.Models[1])
+	}
+	if promoted.Default != promoted.Models[1].Key {
+		t.Fatalf("expected default to migrate to promoted manual key %q, got %q", promoted.Models[1].Key, promoted.Default)
+	}
+}

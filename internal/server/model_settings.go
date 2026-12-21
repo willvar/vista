@@ -20,12 +20,13 @@ import (
 const maxModelSettingsRequestBytes = 192 << 10
 
 type modelSetting struct {
-	GenerationAdapters map[string][]string     `json:"generationAdapters,omitempty"`
-	ConnectionKey      string                  `json:"connectionKey,omitempty"`
-	Disabled           bool                    `json:"disabled,omitempty"`
-	PromptCaching      *modelcfg.PromptCaching `json:"promptCaching,omitempty"`
-	ResponsesRoute     modelcfg.ResponsesRoute `json:"responsesRoute,omitempty"`
-	ProxyID            string                  `json:"proxyId,omitempty"`
+	GenerationAdapters   map[string][]string     `json:"generationAdapters,omitempty"`
+	ConnectionKey        string                  `json:"connectionKey,omitempty"`
+	Disabled             bool                    `json:"disabled,omitempty"`
+	DiscoveredDefaultPin bool                    `json:"discoveredDefaultPin,omitempty"`
+	PromptCaching        *modelcfg.PromptCaching `json:"promptCaching,omitempty"`
+	ResponsesRoute       modelcfg.ResponsesRoute `json:"responsesRoute,omitempty"`
+	ProxyID              string                  `json:"proxyId,omitempty"`
 	Kind               string                  `json:"kind,omitempty"`
 	Key                string                  `json:"key"`
 	ConnectionID       string                  `json:"connectionId,omitempty"`
@@ -105,7 +106,7 @@ func (a *App) writeModelSettings(w http.ResponseWriter) {
 				}
 			}
 		}
-		items = append(items, modelSetting{GenerationAdapters: adapters, ConnectionKey: connectionKey, Disabled: model.Disabled, PromptCaching: model.PromptCaching, ResponsesRoute: model.ResponsesRoute, ProxyID: model.ProxyID, Kind: modelcatalog.SetupID(model), Key: model.Key, ConnectionID: model.ConnectionID, Name: model.Name, Provider: model.Provider, ProviderID: model.ProviderID, ID: model.ID, BaseURL: model.BaseURL, HasAPIKey: model.APIKey != "", Editable: exists && modelcatalog.Editable(model),
+		items = append(items, modelSetting{GenerationAdapters: adapters, ConnectionKey: connectionKey, Disabled: model.Disabled, DiscoveredDefaultPin: modelcatalog.IsDiscoveredDefaultPin(model), PromptCaching: model.PromptCaching, ResponsesRoute: model.ResponsesRoute, ProxyID: model.ProxyID, Kind: modelcatalog.SetupID(model), Key: model.Key, ConnectionID: model.ConnectionID, Name: model.Name, Provider: model.Provider, ProviderID: model.ProviderID, ID: model.ID, BaseURL: model.BaseURL, HasAPIKey: model.APIKey != "", Editable: exists && modelcatalog.Editable(model),
 			HeaderNames: headerNames, CopilotAuth: model.CopilotAuth, HasAccessToken: model.AccessToken != "", CredentialMode: mode, Region: model.Region, Project: model.Project, Location: model.Location, ResourceName: model.ResourceName, DeploymentID: model.DeploymentID, APIVersion: model.APIVersion})
 	}
 	// Stable within each connection: its first row is still the action anchor.

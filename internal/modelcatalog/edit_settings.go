@@ -54,20 +54,24 @@ func NewSettingsError(code, message string, details map[string]any) *SettingsErr
 	return &SettingsError{Code: code, Message: message, Details: details}
 }
 
-// isDiscoveredDefaultPin identifies a saved row whose key matches the
-// deterministic hash generated for a live-discovered or catalog-expanded model.
-func isDiscoveredDefaultPin(row Configured) bool {
-	if row.Generation != nil || row.ID == "" {
-		return false
-	}
+func discoveredDefaultPinKey(row Configured) string {
 	if row.ProviderID == "github-copilot" {
 		identity := cmp.Or(row.ConnectionID, CopilotSourceID(row))
 		hash := sha256.Sum256([]byte(identity + "\x00" + row.ID))
-		return row.Key == fmt.Sprintf("copilot-%x", hash[:6])
+		return fmt.Sprintf("copilot-%x", hash[:6])
 	}
 	identity := cmp.Or(row.ConnectionID, row.Provider+"\x00"+row.ProviderID+"\x00"+row.BaseURL)
 	hash := sha256.Sum256([]byte(identity + "\x00" + row.ID))
-	return row.Key == fmt.Sprintf("remote-%x", hash[:10])
+	return fmt.Sprintf("remote-%x", hash[:10])
+}
+
+// IsDiscoveredDefaultPin identifies a saved row whose key matches the
+// deterministic hash generated for a live-discovered or catalog-expanded model.
+func IsDiscoveredDefaultPin(row Configured) bool {
+	if row.Generation != nil || row.ID == "" {
+		return false
+	}
+	return row.Key == discoveredDefaultPinKey(row)
 }
 
 func migrateGenerationConnectionKey(models []Configured, oldKey, target string) {
@@ -94,7 +98,7 @@ func pruneStaleDefaultPin(models []Configured, previousDefault, nextDefault stri
 			break
 		}
 	}
-	if index < 0 || !isDiscoveredDefaultPin(models[index]) {
+	if index < 0 || !IsDiscoveredDefaultPin(models[index]) {
 		return models
 	}
 	stale := models[index]
@@ -160,7 +164,7 @@ func SelectDefault(raw, live Catalog, key string) (Catalog, error) {
 			if anchorIdx < 0 {
 				anchorIdx = i
 			}
-			if pinIdx < 0 && isDiscoveredDefaultPin(row) {
+			if pinIdx < 0 && IsDiscoveredDefaultPin(row) {
 				pinIdx = i
 			}
 		}

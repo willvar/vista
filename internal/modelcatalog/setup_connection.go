@@ -3,6 +3,7 @@ package modelcatalog
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -12,6 +13,7 @@ import (
 func replaceConnection(ctx context.Context, raw Catalog, previous *Configured, setup ProviderSetup, input ConnectionInput) (Catalog, error) {
 	connectionID := uuid.NewString()
 	old := map[string]Configured{}
+	var discoveredPins []Configured
 	retained := make([]Configured, 0, len(raw.Models))
 	used := map[string]bool{}
 	replacingDefault := false
@@ -21,7 +23,12 @@ func replaceConnection(ctx context.Context, raw Catalog, previous *Configured, s
 			if !Editable(model) {
 				return Catalog{}, errors.New("provider has advanced settings managed outside the WebUI")
 			}
-			old[model.ID] = model
+			if _, exists := old[model.ID]; !exists || !IsDiscoveredDefaultPin(model) {
+				old[model.ID] = model
+			}
+			if IsDiscoveredDefaultPin(model) {
+				discoveredPins = append(discoveredPins, model)
+			}
 			replacingDefault = replacingDefault || raw.Default == model.Key
 			if previous.ConnectionID != "" {
 				connectionID = previous.ConnectionID
@@ -36,12 +43,30 @@ func replaceConnection(ctx context.Context, raw Catalog, previous *Configured, s
 	}
 	ids := input.IDs
 	standalone := len(ids) == 0 && setup.ID != "azure"
-	if len(ids) == 0 && previous != nil && !(setup.ID == "custom" && input.ClearManualModels) {
-		// Keep saved model keys/choices on edits, even if a model has been
-		// withdrawn. They are not needed to connect or to discover models.
-		for _, model := range raw.Models {
-			if SameConnection(*previous, model) {
-				ids = append(ids, model.ID)
+	var preservedPins []Configured
+	if len(ids) == 0 && previous != nil {
+		if setup.ID == "custom" && input.ClearManualModels {
+			// Automatic discovery mode drops manual model rows while keeping
+			// the connection anchor and any active discovered default pin.
+			ids = []string{""}
+			for _, pin := range discoveredPins {
+				if raw.Default == pin.Key {
+					preservedPins = append(preservedPins, pin)
+				}
+			}
+		} else {
+			// Keep saved model keys/choices on edits, even if a model has been
+			// withdrawn. They are not needed to connect or to discover models.
+			for _, model := range raw.Models {
+				if SameConnection(*previous, model) {
+					ids = append(ids, model.ID)
+				}
+			}
+		}
+	} else if setup.ID == "custom" && previous != nil {
+		for _, pin := range discoveredPins {
+			if raw.Default == pin.Key && !slices.Contains(ids, pin.ID) {
+				preservedPins = append(preservedPins, pin)
 			}
 		}
 	}
@@ -95,7 +120,7 @@ func replaceConnection(ctx context.Context, raw Catalog, previous *Configured, s
 				return Catalog{}, errors.New("choose a model supported by this provider's catalog")
 			}
 		}
-		if saved, ok := old[id]; ok {
+		if saved, ok := old[id]; ok && !(setup.ID == "custom" && !standalone && IsDiscoveredDefaultPin(saved)) {
 			model.Key = saved.Key
 		} else {
 			keyName := id
@@ -104,9 +129,27 @@ func replaceConnection(ctx context.Context, raw Catalog, previous *Configured, s
 			}
 			model.Key = GeneratedModelKey(input.Name, keyName, used)
 			used[model.Key] = true
+			if ok && raw.Default == saved.Key {
+				raw.Default = model.Key
+			}
 		}
 		if firstReplacement == "" && id != "" {
 			firstReplacement = model.Key
+		}
+		retained = append(retained, model)
+	}
+	for _, pin := range preservedPins {
+		if seen[pin.ID] {
+			continue
+		}
+		seen[pin.ID] = true
+		model := prototype
+		model.ID, model.ConnectionID, model.Key = pin.ID, connectionID, pin.Key
+		if pin.ConnectionID == "" {
+			model.Key = discoveredDefaultPinKey(model)
+			if raw.Default == pin.Key {
+				raw.Default = model.Key
+			}
 		}
 		retained = append(retained, model)
 	}

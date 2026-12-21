@@ -212,7 +212,20 @@ func TestProviderConnectionLifecycle(t *testing.T) {
 	if app.modelsSnapshot().Default != discoveredKey {
 		t.Fatal("discovered default was not applied")
 	}
+	settingsResp := httptest.NewRecorder()
+	app.modelSettings(settingsResp, httptest.NewRequest(http.MethodGet, "/api/model-config", nil))
+	var projected struct {
+		Default string         `json:"default"`
+		Models  []modelSetting `json:"models"`
+	}
+	if settingsResp.Code != http.StatusOK || json.Unmarshal(settingsResp.Body.Bytes(), &projected) != nil || len(projected.Models) != 2 {
+		t.Fatalf("projected settings after pin: %d %s", settingsResp.Code, settingsResp.Body.String())
+	}
+	if projected.Models[0].Key != anchor || projected.Models[0].DiscoveredDefaultPin || projected.Models[1].Key != discoveredKey || !projected.Models[1].DiscoveredDefaultPin {
+		t.Fatalf("unexpected discoveredDefaultPin projection: %+v", projected.Models)
+	}
 	input.Key, input.Name, input.Provider, input.APIKey = anchor, "Renamed", "openai-chat", ""
+	input.ClearManualModels = true // The auto-discovery editor submits no manual IDs.
 	if response := call(app.providerSettings, http.MethodPut, input); response.Code != http.StatusOK {
 		t.Fatalf("edit with saved credential: %d %s", response.Code, response.Body.String())
 	}
@@ -229,6 +242,16 @@ func TestProviderConnectionLifecycle(t *testing.T) {
 		t.Fatalf("default did not survive reload: %v", err)
 	}
 	fallback := addProviderTestFallback(t, app)
+	settingsResp = httptest.NewRecorder()
+	app.modelSettings(settingsResp, httptest.NewRequest(http.MethodGet, "/api/model-config", nil))
+	if settingsResp.Code != http.StatusOK || json.Unmarshal(settingsResp.Body.Bytes(), &projected) != nil {
+		t.Fatalf("projected settings with manual fallback: %d %s", settingsResp.Code, settingsResp.Body.String())
+	}
+	for _, row := range projected.Models {
+		if row.Key == fallback && row.DiscoveredDefaultPin {
+			t.Fatalf("manual custom model was flagged as discoveredDefaultPin: %+v", row)
+		}
+	}
 	if response := call(app.providerSettings, http.MethodDelete, providerSettingsInput{Key: anchor}); response.Code != http.StatusNoContent {
 		t.Fatalf("disconnect: %d %s", response.Code, response.Body.String())
 	}
