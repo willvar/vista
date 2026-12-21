@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"vista/internal/provider"
 	"vista/internal/workerproto"
 )
 
@@ -116,7 +115,7 @@ func TestChildRequestsDelegationFromWaitingParent(t *testing.T) {
 	}
 }
 
-func TestDelegationBudgetAndAncestry(t *testing.T) {
+func TestDelegationCapacityAndAncestry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	registry := newDelegationRegistry()
@@ -153,22 +152,13 @@ func TestDelegationBudgetAndAncestry(t *testing.T) {
 		}
 		r.wg.Wait()
 	}
-	if _, err := r.start(ctx, "main", "excess", immediate); err == nil || !strings.Contains(err.Error(), "budget") {
+	if _, err := r.start(ctx, "main", "excess", immediate); err == nil || !strings.Contains(err.Error(), "start limit") {
 		t.Fatalf("run limit bypass: %v", err)
 	}
 	if _, err := next.start(ctx, "main", "fresh", immediate); err != nil {
 		t.Fatal(err)
 	}
 	next.wg.Wait()
-	scope := &runScope{delegations: next}
-	scope.accountTurn(ctx, provider.Turn{Usage: &provider.ModelUsage{InputTokens: maxDelegationTokens - 2, OutputTokens: 1, CacheReadTokens: 10}}, nil, nil)
-	if next.tokens != maxDelegationTokens-1 {
-		t.Fatalf("incorrect usage: %d", next.tokens)
-	}
-	scope.accountTurn(ctx, provider.Turn{Text: "unreported"}, nil, nil)
-	if _, err := next.start(ctx, "main", "over-budget", immediate); err == nil || !strings.Contains(err.Error(), "budget") {
-		t.Fatalf("token limit bypass: %v", err)
-	}
 }
 
 // Hold two child requests across different parent decision boundaries. Only

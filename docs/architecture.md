@@ -243,7 +243,9 @@ Each root run snapshots the switch. Off removes delegation tools and blocks dire
 
 With delegation on, `delegate` permits a child to subdivide its own work only when granted `allowDelegation: true`. Explicit false makes the child a leaf.
 Omitting the grant allows a `required` child to call `request_delegation` once. The waiting parent wakes and sees its own pending plans at the next decision boundary. It can call `resolve_delegation` for each; unanswered requests in that batch are declined. Decisions are synchronous tool results, not user questions or replayable grants. Other join policies cannot rely on a live parent and must receive any grant at creation.
-[Admission](../internal/agent/delegation_policy.go) rejects forwarding a delegated ancestor's unchanged task, ignores whitespace differences, and limits active children across a Session to 12 (including detached work). Each run shares 32 child starts, a depth ceiling of 8 below the root and a 2,000,000-token admission threshold across branches. Completed conversation and compaction turns use input plus output, estimated when unavailable. These guards refuse new work without queuing or interrupting existing tasks; they are not billing limits.
+[Admission](../internal/agent/delegation_policy.go) rejects forwarding a delegated ancestor's unchanged task (ignoring whitespace differences) and limits active children across a Session to 12, including detached work.
+Each run shares 32 child starts across branches, with a depth ceiling of 8 below the root.
+These guards refuse new work without queuing or interrupting existing tasks; model token usage is recorded independently and does not affect admission.
 
 The [delegation registry](../internal/agent/delegation.go) associates stable task IDs with the parent and original run:
 

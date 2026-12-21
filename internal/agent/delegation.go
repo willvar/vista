@@ -52,7 +52,6 @@ type delegationRegistry struct {
 	sessionCtx context.Context
 	wg         sync.WaitGroup
 	started    int
-	tokens     int64
 	requests   map[string]*delegationRequest
 }
 

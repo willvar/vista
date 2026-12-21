@@ -1,21 +1,18 @@
 package agent
 
 import (
-	"context"
 	"crypto/sha256"
 	"errors"
 	"strings"
 
 	"vista/internal/agentconfig"
-	"vista/internal/provider"
 )
 
 // Admission limits, not targets or cancellation conditions. A saturated tree
 // must always be able to finish its existing work and deliver reports.
 const (
-	maxActiveSubagents  = 12
-	maxRunSubagents     = 32
-	maxDelegationTokens = 2_000_000
+	maxActiveSubagents = 12
+	maxRunSubagents    = 32
 )
 
 type delegationAccess uint8
@@ -73,8 +70,8 @@ func planDelegation(task, join string, grant *bool, depth int) delegationPlan {
 
 func (r *delegationRegistry) capacityLocked() error {
 	switch {
-	case r.started >= maxRunSubagents || r.tokens >= maxDelegationTokens:
-		return errors.New("delegation budget exhausted; finish the work directly, do not retry")
+	case r.started >= maxRunSubagents:
+		return errors.New("delegation start limit reached; finish the work directly, do not retry")
 	case r.active >= maxActiveSubagents:
 		return errors.New("subagent concurrency limit reached; continue directly, do not poll")
 	}
@@ -93,23 +90,4 @@ func (r *delegationRegistry) admitLocked(parentID string, plan delegationPlan) e
 		}
 	}
 	return nil
-}
-
-// Count completed model turns (including compaction) across the original run.
-// Estimates are only used for admission, never for reported usage statistics.
-func (s *runScope) accountTurn(ctx context.Context, turn provider.Turn, messages []provider.ChatMessage, schemas []map[string]any) {
-	r := s.delegations
-	if s.delegationDisabled || r == nil {
-		return
-	}
-	var tokens int64
-	if usage := turn.Usage; usage != nil && provider.ValidModelUsage(*usage) {
-		tokens = usage.InputTokens + usage.OutputTokens
-	}
-	if tokens == 0 {
-		tokens = provider.EstimateRequestTokens(ctx, messages, schemas) + turn.AssistantMessage(turn.Text).EstimateTokens()
-	}
-	r.mu.Lock()
-	r.tokens = min(maxDelegationTokens, r.tokens+tokens)
-	r.mu.Unlock()
 }

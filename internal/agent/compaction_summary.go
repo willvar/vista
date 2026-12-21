@@ -55,9 +55,6 @@ func (r *summaryRequests) request(instructions, prompt string, refinement bool) 
 	ctx = withModelDiagnostics(ctx, modeltrace.Scope{Enabled: r.command.Debug, SessionID: r.command.SessionID, RunID: r.command.RunID, TaskID: r.command.TaskID, Turn: turnID, Purpose: "summary"}, r.emit)
 	messages := []provider.ChatMessage{{Role: "system", Content: instructions}, {Role: "user", Content: prompt}}
 	turn, requestErr := provider.ModelTurnStreamWithReasoning(ctx, model, messages, nil, nil, func(string) error { return nil })
-	if requestErr == nil || turn.Usage != nil {
-		r.scope.accountTurn(ctx, turn, messages, nil)
-	}
 	validation, err := validateCompactionSummary(turn, requestErr)
 	result := &workerproto.ModelResult{Provider: providerID, ID: model.ID, Purpose: "summary", FinishReason: turn.FinishReason, DurationMS: turn.DurationMS, FirstTokenMS: turn.FirstTokenMS, ReasoningEffort: provider.ModelReasoningEffort(model), Summary: &workerproto.SummaryResult{
 		Refinement: refinement, UpstreamFinishReason: turn.FinishReason, Validation: validation,

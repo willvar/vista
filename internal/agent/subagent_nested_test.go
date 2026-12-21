@@ -29,6 +29,7 @@ func TestParallelSubagentsCanDelegateNestedWork(t *testing.T) {
 	}
 	const children, leavesPerChild = 3, 2
 	const finalAnswer = "all nested reports returned"
+	const inputTokens, cachedTokens, outputTokens = 2_100_000, 2_080_000, 80
 	allLeavesEntered := make(chan struct{})
 	var enteredLeaves atomic.Int32
 	expectedReports := map[string]string{}
@@ -145,7 +146,14 @@ func TestParallelSubagentsCanDelegateNestedWork(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		continuationEvent(w, map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": calls}, "finish_reason": "tool_calls"}}})
+		// Large, mostly cached usage must not block the main or child delegate calls.
+		continuationEvent(w, map[string]any{
+			"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": calls}, "finish_reason": "tool_calls"}},
+			"usage": map[string]any{
+				"prompt_tokens": inputTokens, "completion_tokens": outputTokens,
+				"prompt_tokens_details": map[string]int{"cached_tokens": cachedTokens},
+			},
+		})
 	}))
 	defer model.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -163,6 +171,7 @@ func TestParallelSubagentsCanDelegateNestedWork(t *testing.T) {
 	turns := map[int32]bool{}
 	started, succeeded := map[string]bool{}, map[string]bool{}
 	completedDelegates := map[string]bool{}
+	reportedUsage := map[string]bool{}
 	for _, event := range events {
 		switch event.Kind {
 		case "model_request":
@@ -170,6 +179,13 @@ func TestParallelSubagentsCanDelegateNestedWork(t *testing.T) {
 				t.Errorf("model request has nonunique turn %d", event.Turn)
 			}
 			turns[event.Turn] = true
+		case "model_result":
+			if usage := event.ModelResult.Usage; usage != nil {
+				if usage.InputTokens != inputTokens || usage.CacheReadTokens != cachedTokens || usage.OutputTokens != outputTokens {
+					t.Errorf("incorrect reported usage for %s: %+v", event.TaskID, usage)
+				}
+				reportedUsage[event.TaskID] = true
+			}
 		case "agent_task":
 			parent, ok := expectedParents[event.Task.ID]
 			if !ok || event.Task.ParentID != parent || event.TaskID != event.Task.ID || event.ParentTaskID != parent {
@@ -203,7 +219,10 @@ func TestParallelSubagentsCanDelegateNestedWork(t *testing.T) {
 	if len(turns) < 2+children*2+children*leavesPerChild || len(completedDelegates) != children+children*leavesPerChild {
 		t.Errorf("incomplete execution: unique turns=%d delegates=%d", len(turns), len(completedDelegates))
 	}
-	for id := range expectedParents {
+	for id, parent := range expectedParents {
+		if (id == "main" || parent == "main") && !reportedUsage[id] {
+			t.Errorf("task %s is missing its reported usage", id)
+		}
 		if !started[id] || !succeeded[id] {
 			t.Errorf("task %s is missing lifecycle events: started=%v succeeded=%v", id, started[id], succeeded[id])
 		}

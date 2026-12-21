@@ -460,9 +460,6 @@ turnLoop:
 		turn, err := provider.ModelTurnStreamWithReasoning(requestCtx, command.Model, requestMessages, offeredTools,
 			func(fragment string) error { return appendStream("model_delta", fragment) },
 			func(fragment string) error { return appendStream("model_reasoning_delta", fragment) })
-		if err == nil || turn.Usage != nil {
-			scope.accountTurn(requestCtx, turn, requestMessages, offeredTools)
-		}
 		if flushErr := flushStream(); flushErr != nil {
 			return "", flushErr
 		}
