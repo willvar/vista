@@ -51,7 +51,7 @@ func TestBranchWorkspacePreferenceAndGroupActivity(t *testing.T) {
 		}
 		return result
 	}
-	if g := group(root); g.UnreadID != "" {
+	if g := group(sibling); g.UnreadID != "" {
 		t.Fatalf("inherited reply was counted as new activity: %+v", g)
 	}
 	if changed, err := s.PreferBranch(ctx, child); err != nil || !changed {
@@ -112,6 +112,100 @@ func TestBranchWorkspacePreferenceAndGroupActivity(t *testing.T) {
 	group(sibling)
 	must(s.SetOpen(ctx, root, true))
 	group(root)
+}
+
+func TestBranchListStatusFollowsCurrentBranchWhileKeepingLiveWorkReachable(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "branch-status.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, child, sibling := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	_, err = s.Create(ctx, root, "Failed root")
+	must(err)
+	point, _, err := s.BeginRun(ctx, root, "root-fail", "u1", "Try once")
+	must(err)
+	_, err = s.FinishRun(ctx, root, "root-fail", "a1", "failed", "Upstream error")
+	must(err)
+	// Forking from a failed branch automatically selects the new branch and clears failed/unread indicators.
+	_, err = s.Fork(ctx, root, child, point.ID)
+	must(err)
+	readGroup := func(workers []string) (SessionBranchGroup, int) {
+		t.Helper()
+		page, err := s.SessionPage(ctx, Pagination{Page: 1, PageSize: 10}, SessionSearch{AttentionWorkers: workers}, true)
+		if err != nil || len(page.Items) != 1 || page.Items[0].BranchGroup == nil || page.Attention == nil {
+			t.Fatalf("unexpected page: %+v %v", page, err)
+		}
+		return *page.Items[0].BranchGroup, *page.Attention
+	}
+	g, attention := readGroup([]string{child})
+	if g.EntryID != child || g.FailedID != "" || g.UnreadID != "" || g.PausedID != "" || attention != 0 {
+		t.Fatalf("forked healthy branch leaked old root failure/unread: group=%+v attention=%d", g, attention)
+	}
+	// Missing worker on the current entry branch triggers attention even when root has a worker.
+	if _, att := readGroup([]string{root}); att != 1 {
+		t.Fatalf("missing current-branch worker not counted in attention: got %d, want 1", att)
+	}
+	// Switching back to the failed root restores its failure and unread indicators.
+	if changed, err := s.PreferBranch(ctx, root); err != nil || !changed {
+		t.Fatalf("prefer root: changed=%t err=%v", changed, err)
+	}
+	g, attention = readGroup([]string{root})
+	if g.EntryID != root || g.FailedID != root || g.UnreadID != root || attention != 1 {
+		t.Fatalf("failed root indicators missing when current: group=%+v attention=%d", g, attention)
+	}
+	// Forking a third branch and pausing its queue only affects attention when that branch is current.
+	_, err = s.Fork(ctx, root, sibling, point.ID)
+	must(err)
+	_, _, err = s.BeginRun(ctx, sibling, "sib-pause", "u-pause", "Pause queue")
+	must(err)
+	_, _, err = s.QueueInput(ctx, sibling, "q1", "queued")
+	must(err)
+	_, err = s.FinishRun(ctx, sibling, "sib-pause", "", "interrupted", "")
+	must(err)
+	g, attention = readGroup([]string{sibling})
+	if g.EntryID != sibling || g.PausedID != sibling || g.FailedID != "" || attention != 1 {
+		t.Fatalf("current sibling paused queue state mismatch: group=%+v attention=%d", g, attention)
+	}
+	// Switch to child (clean); neither root's failure/unread nor sibling's paused queue pollutes child.
+	if changed, err := s.PreferBranch(ctx, child); err != nil || !changed {
+		t.Fatalf("prefer child: changed=%t err=%v", changed, err)
+	}
+	g, attention = readGroup([]string{child})
+	if g.EntryID != child || g.FailedID != "" || g.UnreadID != "" || g.PausedID != "" || attention != 0 {
+		t.Fatalf("clean current branch polluted by non-current branches: group=%+v attention=%d", g, attention)
+	}
+	// Live work (executing and awaiting answer) on another open branch stays reachable.
+	_, _, err = s.BeginRun(ctx, sibling, "sib-run", "u2", "Ask question")
+	must(err)
+	g, attention = readGroup([]string{child})
+	if g.EntryID != child || g.ExecutingID != sibling || g.RunningID != sibling || attention != 0 {
+		t.Fatalf("other branch executing state not exposed: group=%+v attention=%d", g, attention)
+	}
+	questions := []question.Question{{Question: "Proceed?", Options: []question.Option{{Label: "Yes"}}}}
+	pending := &PendingReply{CallID: "ask", Kind: "question", Content: question.Format(questions), Questions: questions}
+	_, err = s.FinishRunWithPending(ctx, sibling, "sib-run", "a2", "succeeded", pending.Content, pending)
+	must(err)
+	g, attention = readGroup([]string{child})
+	if g.EntryID != child || g.AwaitingID != sibling || g.UnreadID != "" || attention != 1 {
+		t.Fatalf("other branch awaiting question should stay reachable without leaking unread: group=%+v attention=%d", g, attention)
+	}
+	// Closing root leaves current branch child open and worker attention bound to child.
+	must(s.SetOpen(ctx, root, false))
+	must(s.SetOpen(ctx, sibling, false))
+	if _, att := readGroup([]string{child}); att != 0 {
+		t.Fatalf("open child with running worker should not need attention: got %d", att)
+	}
+	if _, att := readGroup([]string{}); att != 1 {
+		t.Fatalf("open child of closed root without worker should need attention: got %d", att)
+	}
 }
 
 func TestBranchTitleBelongsToRoot(t *testing.T) {

@@ -113,6 +113,13 @@ func (s *Store) fork(ctx context.Context, source, child, messageID string, chang
 	if _, err = execSQL(ctx, tx, `INSERT INTO conversation_branches(branch_id,root_id,parent_id,fork_message_id,fork_before) VALUES(?,?,?,?,?)`, child, branch.RootID, source, messageID, branch.ForkBefore); err != nil {
 		return branch, err
 	}
+	if branch.Open {
+		if _, err = execSQL(ctx, tx, `INSERT INTO conversation_branch_preferences(root_id,branch_id) VALUES(?,?)
+ ON CONFLICT(root_id) DO UPDATE SET branch_id=excluded.branch_id
+ WHERE conversation_branch_preferences.branch_id<>excluded.branch_id`, branch.RootID, child); err != nil {
+			return branch, err
+		}
+	}
 	// Flatten only the ancestry ranges. A nested fork at an inherited message
 	// may shorten an ancestor and omit the immediate parent's entire own tail.
 	cut := branch.ForkBefore

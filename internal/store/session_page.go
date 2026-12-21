@@ -207,19 +207,38 @@ func sessionMessageMatches(ctx context.Context, tx *gorm.DB, text string) ([]str
 // Match the sidebar badges: pending replies, unread assistant messages and
 // paused inputs may come from any open branch. Only roots have a worker badge.
 func countSessionAttention(tx *gorm.DB, workers []string, count *int) error {
-	missingWorker := "b.branch_id IS NULL"
+	missingWorker := "1=1"
 	var args []any
 	if len(workers) != 0 {
-		missingWorker += " AND s.id NOT IN ?"
+		missingWorker = "e.id NOT IN ?"
 		args = []any{workers}
 	}
-	return tx.Raw(`SELECT COUNT(DISTINCT COALESCE(b.root_id,s.id))
- FROM sessions s LEFT JOIN conversation_branches b ON b.branch_id=s.id
- WHERE s.is_open=1 AND ((`+missingWorker+`) OR s.pending_kind<>'' OR EXISTS (
-  SELECT 1 FROM messages m WHERE m.session_id=s.id AND m.sequence>s.read_sequence AND m.role='assistant'
-    AND (NOT EXISTS(SELECT 1 FROM live_history_starts l WHERE l.session_id=s.id)
-      OR EXISTS(SELECT 1 FROM history_messages h WHERE h.session_id=s.id AND h.id=m.id))
- ) OR (s.input_queue_paused=1 AND EXISTS (
-  SELECT 1 FROM queued_inputs q WHERE q.session_id=s.id AND q.status IN ('queued','paused')
- )))`, args...).Row().Scan(count)
+	return tx.Raw(`WITH open_groups AS (
+ SELECT r.id AS root_id, COALESCE(
+  (SELECT pref.branch_id FROM conversation_branch_preferences pref
+    JOIN sessions ps ON ps.id=pref.branch_id AND ps.is_open=1
+    WHERE pref.root_id=r.id
+      AND (ps.id=r.id OR EXISTS(SELECT 1 FROM conversation_branches cb WHERE cb.root_id=r.id AND cb.branch_id=ps.id))),
+  CASE WHEN r.is_open=1 THEN r.id END,
+  (SELECT cb.branch_id FROM conversation_branches cb
+    JOIN sessions cs ON cs.id=cb.branch_id AND cs.is_open=1
+    WHERE cb.root_id=r.id ORDER BY julianday(cs.created_at) DESC, cs.id DESC LIMIT 1)
+ ) AS entry_id
+ FROM sessions r
+ WHERE NOT EXISTS(SELECT 1 FROM conversation_branches WHERE branch_id=r.id)
+)
+SELECT COUNT(*) FROM open_groups g
+ JOIN sessions e ON e.id=g.entry_id
+ WHERE (`+missingWorker+`) OR e.pending_kind<>'' OR EXISTS (
+  SELECT 1 FROM messages m WHERE m.session_id=e.id AND m.sequence>e.read_sequence AND m.role='assistant'
+    AND (NOT EXISTS(SELECT 1 FROM live_history_starts l WHERE l.session_id=e.id)
+      OR EXISTS(SELECT 1 FROM history_messages h WHERE h.session_id=e.id AND h.id=m.id))
+ ) OR (e.input_queue_paused=1 AND EXISTS (
+  SELECT 1 FROM queued_inputs q WHERE q.session_id=e.id AND q.status IN ('queued','paused')
+ )) OR EXISTS (
+  SELECT 1 FROM sessions rs WHERE rs.id=g.root_id AND rs.is_open=1 AND rs.pending_kind<>''
+ ) OR EXISTS (
+  SELECT 1 FROM conversation_branches cb JOIN sessions cs ON cs.id=cb.branch_id AND cs.is_open=1
+  WHERE cb.root_id=g.root_id AND cs.pending_kind<>''
+ )`, args...).Row().Scan(count)
 }

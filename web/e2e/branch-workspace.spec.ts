@@ -81,7 +81,7 @@ test('a saved branch preference follows the Profile while group activity opens i
     await other.goto(url(root.id))
     await scrollToMessage(other, sent.message.sequence)
     await expect(other.locator('article.user')).toContainText('A message with alternatives')
-    await expect.poll(entryId).toBe(root.id) // Forking didn't select a preference.
+    await expect.poll(entryId).toBe(attention.id) // Forking made the newest branch current.
     await scrollToMessage(page, sent.message.sequence)
     await page.locator('article.user').getByRole('button', { name: 'Next branch', exact: true }).click()
     await expect(page).toHaveURL(url(preferred.id))
@@ -270,4 +270,55 @@ test('all branches display and edit one title across clients and reconnects', { 
   } finally {
     await otherContext.close()
   }
+})
+
+test.describe('current branch list status after failure', () => {
+  test.use({
+    questionTool: false,
+    replyWithPrompt: true,
+    modelFailure: { status: 403, attempts: 1, body: { error: { message: 'Synthetic initial failure' } } },
+  })
+
+  test('forking from a failed branch updates the current branch and clears the sidebar failure badge @responsive', async ({ page, vista, isMobile }) => {
+    const post = (path: string, body: object = {}) => vista.api(path, { method: 'POST', body: JSON.stringify(body) })
+    const root = await post('/sessions', { title: 'Recover by branching' })
+    await post(`/sessions/${root.id}/messages`, { content: 'Trigger initial failure' })
+    await expect.poll(async () => (await vista.api(`/sessions/${root.id}/checkpoint`)).session.latestRunStatus).toBe('failed')
+
+    const showSidebar = async () => {
+      if (isMobile && !await page.locator('#sessions-panel.mobile-open').count()) {
+        await page.getByRole('button', { name: 'Open sessions', exact: true }).click()
+      }
+    }
+    await page.goto(`${vista.origin}/sessions/${root.id}`)
+    const row = page.locator(`.session-card[data-session-id="${root.id}"]`)
+    await showSidebar()
+    await expect(row.locator('.session-indicator.failed')).toHaveText('Execution failed')
+    if (isMobile) await page.getByRole('button', { name: 'Close session list', exact: true }).click()
+
+    // Edit and resend the failed user prompt to fork a healthy branch.
+    await page.locator('article.user').getByRole('button', { name: 'Edit message', exact: true }).click()
+    await page.locator('.sender-card textarea').fill('Healthy forked prompt')
+    await page.locator('.sender-card .composer-send').click()
+    await expect(page).not.toHaveURL(`${vista.origin}/sessions/${root.id}`)
+    const healthyId = new URL(page.url()).pathname.split('/').pop()!
+    await expect(page.locator('article.assistant')).toContainText('Mock reply: Healthy forked prompt')
+
+    // Sidebar switches entryId to the new branch and clears the old root's Execution failed badge.
+    await expect.poll(async () => (await vista.api('/sessions?open=true')).find((item: { id: string }) => item.id === root.id)?.branchGroup?.entryId).toBe(healthyId)
+    await showSidebar()
+    await expect(row.locator('.session-indicator.failed')).toHaveCount(0)
+    if (isMobile) await page.getByRole('button', { name: 'Close session list', exact: true }).click()
+
+    // Switching back to the failed root via branch arrows restores its failure badge; switching forward clears it again.
+    await page.locator('article.user').getByRole('button', { name: 'Previous branch', exact: true }).click()
+    await expect(page).toHaveURL(`${vista.origin}/sessions/${root.id}`)
+    await showSidebar()
+    await expect(row.locator('.session-indicator.failed')).toHaveText('Execution failed')
+    if (isMobile) await page.getByRole('button', { name: 'Close session list', exact: true }).click()
+    await page.locator('article.user').getByRole('button', { name: 'Next branch', exact: true }).click()
+    await expect(page).toHaveURL(`${vista.origin}/sessions/${healthyId}`)
+    await showSidebar()
+    await expect(row.locator('.session-indicator.failed')).toHaveCount(0)
+  })
 })

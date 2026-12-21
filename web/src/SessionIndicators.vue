@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { sessionListActivity, type Session } from '@vista/client'
+import { sessionEntryId, sessionListActivity, type Session } from '@vista/client'
 
 const props = withDefaults(defineProps<{ session: Session; workerAvailable?: boolean; links?: boolean }>(), { links: true, workerAvailable: undefined })
 const emit = defineEmits<{ open: [id: string] }>()
@@ -16,7 +16,7 @@ const badges = computed(() => {
     { key: 'unreadReply', kind: 'unread', show: !!state.unreadId, target: target(state.unreadId) },
     { key: 'awaitingAnswer', kind: 'waiting', show: !!state.awaitingId, target: target(state.awaitingId) },
     { key: 'queuePaused', kind: 'waiting', show: !!state.pausedId, target: target(state.pausedId) },
-    { key: 'workerUnavailable', kind: 'unavailable', show: session.open && workerAvailable === false, target: undefined },
+    { key: 'workerUnavailable', kind: 'unavailable', show: !!sessionEntryId(session) && workerAvailable === false, target: undefined },
     { key: 'executionFailed', kind: 'failed', show: !!state.failedId, target: target(state.failedId) },
     { key: runningLabel, kind: 'running', show: !!running, target: target(running) },
   ].filter(badge => badge.show)

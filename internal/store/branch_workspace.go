@@ -8,7 +8,9 @@ import (
 
 // SessionBranchGroup is a list projection, not the state of the root Worker.
 // Each badge names one open branch. It never exposes other branches' histories
-// or compares sequence numbers across branches.
+// or compares sequence numbers across branches. Terminal/local indicators
+// (unread, paused, failed) reflect EntryID; live work (executing, running,
+// awaiting) prefers EntryID and retains cross-branch links for other open branches.
 type SessionBranchGroup struct {
 	EntryID              string `json:"entryId"`
 	ExecutingID          string `json:"executingId,omitempty"`
@@ -80,6 +82,10 @@ func readSessionGroups(db, query *gorm.DB, limit, offset int, search SessionSear
 		ids = append(ids, items[i].ID)
 		roots[items[i].ID] = &items[i]
 	}
+	type branchMember struct {
+		ID                                                                         string
+		Executing, Running, WaitingForBackground, Awaiting, Unread, Paused, Failed bool
+	}
 	var branches []struct {
 		RootID, ID, PreferredID                                                    string
 		Executing, Running, WaitingForBackground, Awaiting, Unread, Paused, Failed bool
@@ -104,27 +110,75 @@ func readSessionGroups(db, query *gorm.DB, limit, offset int, search SessionSear
  WHERE b.root_id IN ? ORDER BY b.root_id,julianday(s.created_at) DESC,s.id DESC`, ids).Scan(&branches).Error; err != nil {
 		return nil, err
 	}
+	grouped := make(map[string][]branchMember)
+	preferred := make(map[string]string)
+	order := make([]string, 0)
 	for _, branch := range branches {
-		root := roots[branch.RootID]
-		if root.BranchGroup == nil {
-			group := &SessionBranchGroup{EntryID: branch.ID}
-			if root.Open {
-				group.EntryID = root.ID
-				group.add(root.ID, root.Executing, root.Running, root.WaitingForBackground, root.Pending != nil, root.LatestReplySequence > root.ReadSequence,
-					root.InputQueuePaused && root.PendingInputCount > 0, root.LatestRunStatus == "failed")
+		if _, seen := grouped[branch.RootID]; !seen {
+			order = append(order, branch.RootID)
+			preferred[branch.RootID] = branch.PreferredID
+		}
+		grouped[branch.RootID] = append(grouped[branch.RootID], branchMember{
+			ID:                   branch.ID,
+			Executing:            branch.Executing,
+			Running:              branch.Running,
+			WaitingForBackground: branch.WaitingForBackground,
+			Awaiting:             branch.Awaiting,
+			Unread:               branch.Unread,
+			Paused:               branch.Paused,
+			Failed:               branch.Failed,
+		})
+	}
+	for _, rootID := range order {
+		root := roots[rootID]
+		children := grouped[rootID]
+		members := make([]branchMember, 0, len(children)+1)
+		if root.Open {
+			members = append(members, branchMember{
+				ID:                   root.ID,
+				Executing:            root.Executing,
+				Running:              root.Running,
+				WaitingForBackground: root.WaitingForBackground,
+				Awaiting:             root.Pending != nil,
+				Unread:               root.LatestReplySequence > root.ReadSequence,
+				Paused:               root.InputQueuePaused && root.PendingInputCount > 0,
+				Failed:               root.LatestRunStatus == "failed",
+			})
+		}
+		members = append(members, children...)
+		entry := members[0]
+		if pref := preferred[rootID]; pref != "" {
+			for _, member := range members {
+				if member.ID == pref {
+					entry = member
+					break
+				}
 			}
-			root.BranchGroup = group
 		}
-		if branch.ID == branch.PreferredID {
-			root.BranchGroup.EntryID = branch.ID
+		group := &SessionBranchGroup{EntryID: entry.ID}
+		if entry.Unread {
+			group.UnreadID = entry.ID
 		}
-		root.BranchGroup.add(branch.ID, branch.Executing, branch.Running, branch.WaitingForBackground, branch.Awaiting, branch.Unread, branch.Paused, branch.Failed)
+		if entry.Paused {
+			group.PausedID = entry.ID
+		}
+		if entry.Failed {
+			group.FailedID = entry.ID
+		}
+		group.addLive(entry.ID, entry.Executing, entry.Running, entry.WaitingForBackground, entry.Awaiting)
+		for _, member := range members {
+			if member.ID == entry.ID {
+				continue
+			}
+			group.addLive(member.ID, member.Executing, member.Running, member.WaitingForBackground, member.Awaiting)
+		}
+		root.BranchGroup = group
 	}
 	return items, nil
 }
 
-func (group *SessionBranchGroup) add(id string, executing, running, waitingForBackground, awaiting, unread, paused, failed bool) {
-	if executing {
+func (group *SessionBranchGroup) addLive(id string, executing, running, waitingForBackground, awaiting bool) {
+	if executing && group.ExecutingID == "" {
 		group.ExecutingID = id
 		group.WaitingForBackground = waitingForBackground
 	}
@@ -133,14 +187,5 @@ func (group *SessionBranchGroup) add(id string, executing, running, waitingForBa
 	}
 	if awaiting && group.AwaitingID == "" {
 		group.AwaitingID = id
-	}
-	if unread && group.UnreadID == "" {
-		group.UnreadID = id
-	}
-	if paused && group.PausedID == "" {
-		group.PausedID = id
-	}
-	if failed && group.FailedID == "" {
-		group.FailedID = id
 	}
 }

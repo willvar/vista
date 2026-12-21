@@ -126,11 +126,19 @@ func TestBranchPreferencePublishesWorkspaceSnapshot(t *testing.T) {
 		return w.Code
 	}
 	before := a.updates.snapshot()
+	// Forking already made child the current branch; switching back to root publishes an update.
+	if status := put(root); status != http.StatusNoContent {
+		t.Fatalf("save root preference status: %d", status)
+	}
+	afterRoot := a.updates.snapshot()
+	if afterRoot.Revisions["sessions"] != before.Revisions["sessions"]+1 {
+		t.Fatalf("root preference did not advance sessions revision")
+	}
 	if status := put(child); status != http.StatusNoContent {
 		t.Fatalf("save preference status: %d", status)
 	}
-	point, err := a.stateUpdateScoped(ctx, "", before, map[string]bool{"sessions": true}, nil)
-	if err != nil || point.Revisions["sessions"] != before.Revisions["sessions"]+1 || point.Sessions == nil ||
+	point, err := a.stateUpdateScoped(ctx, "", afterRoot, map[string]bool{"sessions": true}, nil)
+	if err != nil || point.Revisions["sessions"] != afterRoot.Revisions["sessions"]+1 || point.Sessions == nil ||
 		len(point.Sessions.Items) != 1 || point.Sessions.Items[0].BranchGroup == nil || point.Sessions.Items[0].BranchGroup.EntryID != child {
 		t.Fatalf("preference not published in list snapshot: %+v, %v", point, err)
 	}

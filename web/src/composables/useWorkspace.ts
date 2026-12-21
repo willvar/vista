@@ -311,7 +311,8 @@ function createWorkspace(workspaceId: string, desktop: Readonly<Ref<boolean>>, c
       if (kind === 'close' || kind === 'delete') {
         await leaveChangedSessions(new Set(await changeSessionGroup(item, kind)))
       } else {
-        await client.request(`/sessions/${item.id}/${kind}`, { method: 'POST' })
+        const target = kind === 'retry' ? (sessionEntryId(item) || item.id) : item.id
+        await client.request(`/sessions/${target}/${kind}`, { method: 'POST' })
         if (scopeActive() && kind === 'open' && sessionManagerOpen.value) await router.push(pathInWorkspace(`/sessions/${item.id}`))
       }
       if (scopeActive() && kind !== 'retry') notifyResult(t({ open: 'resultSessionReopened', close: 'resultSessionClosed', delete: 'resultSessionDeleted' }[kind]))

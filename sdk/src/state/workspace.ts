@@ -29,7 +29,7 @@ export function sessionListActivity(session: Session): SessionBranchGroup {
 
 export function sessionNeedsAttention(session: Session, workerAvailable?: boolean) {
   const activity = sessionListActivity(session)
-  return !!(activity.unreadId || activity.awaitingId || activity.pausedId || session.open && workerAvailable === false)
+  return !!(activity.unreadId || activity.awaitingId || activity.pausedId || sessionEntryId(session) && workerAvailable === false)
 }
 
 export function sessionSnapshotIsCurrent(selected: Session | null, started: SessionSnapshotBoundary | null) {

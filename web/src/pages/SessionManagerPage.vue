@@ -310,7 +310,7 @@ function localTime(utc: string) {
             <strong v-else class="session-name" :title="displaySessionTitle(item)">{{ displaySessionTitle(item) }}</strong>
           </InlineSessionTitle>
           <div class="managed-session-meta"><time :datetime="sortingByUpdate ? item.updatedAt ?? item.createdAt : item.createdAt">{{ localTime(sortingByUpdate ? item.updatedAt ?? item.createdAt : item.createdAt) }}</time><template v-if="!sessionEntryId(item)"><span aria-hidden="true">·</span><span>{{ t('closed') }}</span></template></div>
-          <SessionIndicators :session="item" :worker-available="managedWorkerAvailable(item.id)" :links="!busy && !selecting && !renamingSessionID" @open="id => router.push(pathInWorkspace(`/sessions/${id}`))" />
+          <SessionIndicators :session="item" :worker-available="sessionEntryId(item) ? managedWorkerAvailable(sessionEntryId(item)!) : undefined" :links="!busy && !selecting && !renamingSessionID" @open="id => router.push(pathInWorkspace(`/sessions/${id}`))" />
         </div>
         <div v-if="!selecting" class="managed-session-actions">
           <SessionPin :session="item" />

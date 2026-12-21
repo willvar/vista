@@ -136,6 +136,10 @@ test('list activity uses the group projection without changing branch read curso
   assert.equal(sessionEntryId({ ...root, branchGroup: undefined }), undefined)
   assert.equal(sessionHasUnread(root), false)
   assert.equal(sessionNeedsAttention(root), true)
+  const openChildOnly: Session = { ...session, open: false, running: false, branchGroup: { entryId: 'b' } }
+  assert.equal(sessionNeedsAttention(openChildOnly, true), false)
+  assert.equal(sessionNeedsAttention(openChildOnly, false), true)
+  assert.equal(sessionNeedsAttention({ ...session, open: false, branchGroup: undefined }, false), false)
   assert.deepEqual(sessionListActivity(root), root.branchGroup)
   const merged = mergeSessionSnapshot([root], { ...root, branchGroup: undefined, readSequence: 40 }, { sessionId: 'a', eventSequence: 30 }, 40)[0]!
   assert.deepEqual(merged.branchGroup, root.branchGroup)

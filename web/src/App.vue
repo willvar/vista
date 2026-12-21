@@ -188,8 +188,8 @@ function isExecuting(item: Session) {
             <v-dropdown :menu="sessionMenu(item)"><v-button variant="text" class="icon-button session-menu" :aria-label="t('sessionMenu')" :disabled="busy"><IconDots /></v-button></v-dropdown>
             <SessionPin :session="item" />
           </div>
-          <SessionIndicators :session="item" :worker-available="serverStatus ? workerAvailable(item.id) : undefined" @open="openBranch" />
-          <v-button v-if="item.open && serverStatus && !workerAvailable(item.id)" variant="text" class="session-retry" :disabled="busy" @click.stop="action(item,'retry')" @keydown.enter.stop @keydown.space.stop>{{ t('retryWorker') }}</v-button>
+          <SessionIndicators :session="item" :worker-available="serverStatus && sessionEntryId(item) ? workerAvailable(sessionEntryId(item)!) : undefined" @open="openBranch" />
+          <v-button v-if="sessionEntryId(item) && serverStatus && !workerAvailable(sessionEntryId(item)!)" variant="text" class="session-retry" :disabled="busy" @click.stop="action(item,'retry')" @keydown.enter.stop @keydown.space.stop>{{ t('retryWorker') }}</v-button>
         </li>
           <li v-if="sidebarFailed" class="sidebar-page-status">
             <span role="status">{{ t('sessionPageLoadFailed') }}</span>
