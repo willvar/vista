@@ -1128,7 +1128,6 @@ export default {
   "executionDetailsUnavailable": "Не удалось отобразить сведения о выполнении.",
   "messagePlainTextFallback": "Ответ показан как обычный текст из-за ошибки форматирования.",
   "htmlReplyPreview": "Форматированный ответ",
-  "htmlReplyText": "Читать как текст",
   "htmlReplyNoText": "У этого ответа нет текстового описания.",
   "conversationEmpty": "Опишите, что должен сделать Vista: путь к файлу, вопрос или конкретный результат.",
   "zoomImage": "Увеличить изображение {index}",

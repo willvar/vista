@@ -1128,7 +1128,6 @@ export default {
   "executionDetailsUnavailable": "実行の詳細を表示できませんでした。",
   "messagePlainTextFallback": "書式付きの表示に失敗したため、この返信をプレーンテキストで表示しています。",
   "htmlReplyPreview": "書式付き返信",
-  "htmlReplyText": "テキストで読む",
   "htmlReplyNoText": "この返信にテキストの説明はありません。",
   "conversationEmpty": "Vista にしてほしいことを説明してください。ファイルパスや質問、具体的な目標も指定できます。",
   "zoomImage": "画像 {index} を拡大",

@@ -1,5 +1,6 @@
 import frameScript from './htmlReplyFrame.js?raw'
 import interactiveScript from './htmlInteractiveFrame.js?raw'
+import selectionScript from './htmlReplySelection.js?raw'
 import { conversationResourceLink } from './messageFile.ts'
 import { hostCapabilities } from '../state/hostCapabilities.ts'
 import { readClientRuntime } from '../state/clientRuntime.ts'
@@ -7,7 +8,8 @@ import { readClientRuntime } from '../state/clientRuntime.ts'
 const marker = '<!--vista:html-->'
 const interactiveMarker = '<!--vista:html-interactive-->'
 export const maxHTMLReplyHeight = 32_768
-export const frameScriptHash = 'sha256-4KUOC6/r/DDyfxEAEOQ2/0+zJRX7/rjdO5phFkaCOYo='
+const withSelection = (shell: string) => `${selectionScript}\n;\n${shell}`.replace(/\r\n?/g, '\n')
+export const frameScriptHash = 'sha256-9USPAcLibPpxwsOk6tPkB+JNVcGUdfujOM7c1p/Xco4='
 
 export function parseHTMLReply(content: string) {
   const start = content.trimStart()
@@ -175,7 +177,7 @@ export function htmlReplyDocument(resources: URL) {
   // Only this fixed script is permitted. The browser receives the trusted
   // shell first; model content arrives later on its private MessagePort.
   return replyDocument(resources, `script-src '${frameScriptHash}'; script-src-attr 'none'`,
-    `<main id="vista-reply-content"></main><script>${frameScript.replace(/\r\n?/g, '\n')}</script>`)
+    `<main id="vista-reply-content"></main><script>${withSelection(frameScript)}</script>`)
 }
 
 export function htmlInteractiveReplyDocument(html: string, resources: URL, linkProof: string) {
@@ -185,5 +187,5 @@ export function htmlInteractiveReplyDocument(html: string, resources: URL, linkP
   // The template stays inert until the prelude binds its links. This document
   // never connects to the static viewer's trusted bridge.
   return replyDocument(resources, "script-src 'unsafe-inline'",
-    `<main id="vista-reply-content"></main><template id="vista-reply-markup">${template.innerHTML}</template><script>${interactiveScript}</script>`, linkProof)
+    `<main id="vista-reply-content"></main><template id="vista-reply-markup">${template.innerHTML}</template><script>${withSelection(interactiveScript)}</script>`, linkProof)
 }

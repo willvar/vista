@@ -59,7 +59,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <iframe ref="frame" class="message-html-frame message-html-interactive" sandbox="allow-scripts" :allow="denied" referrerpolicy="no-referrer"
+  <iframe ref="frame" class="message-html-frame message-html-interactive" data-quote-ready sandbox="allow-scripts" :allow="denied" referrerpolicy="no-referrer"
     :title="t('htmlReplyPreview')" :srcdoc="rendered.srcdoc" :style="{ height: `${height}px` }" @load="loaded" />
 </template>
 

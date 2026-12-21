@@ -1128,7 +1128,6 @@ export default {
   "executionDetailsUnavailable": "Ausführungsdetails konnten nicht angezeigt werden.",
   "messagePlainTextFallback": "Diese Antwort wird als Klartext angezeigt, da die Formatierung fehlgeschlagen ist.",
   "htmlReplyPreview": "Formatierte Antwort",
-  "htmlReplyText": "Als Text lesen",
   "htmlReplyNoText": "Diese Antwort enthält keine Textbeschreibung.",
   "conversationEmpty": "Beschreibe, was Vista tun soll. Zum Beispiel einen Dateipfad, eine Frage oder ein konkretes Ziel.",
   "zoomImage": "Bild {index} vergrößern",

@@ -1128,7 +1128,6 @@ export default {
   "executionDetailsUnavailable": "No se pudieron mostrar los detalles de ejecución.",
   "messagePlainTextFallback": "Esta respuesta se muestra como texto sin formato porque falló la visualización del formato.",
   "htmlReplyPreview": "Respuesta con formato",
-  "htmlReplyText": "Leer como texto",
   "htmlReplyNoText": "Esta respuesta no tiene descripción de texto.",
   "conversationEmpty": "Describe lo que quieres que haga Vista. Puedes incluir una ruta, una pregunta o un resultado concreto.",
   "zoomImage": "Ampliar imagen {index}",

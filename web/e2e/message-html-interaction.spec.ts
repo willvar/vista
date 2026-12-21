@@ -101,7 +101,7 @@ test('completed HTML runs its inline controls directly without the trusted bridg
   await expect(interactive).toBeFocused()
   await value.evaluate(node => {
     const { left, top, right, bottom } = node.getBoundingClientRect()
-    parent.postMessage({ kind: 'vista-interactive-selection', text: 'Unconfirmed candidate',
+    parent.postMessage({ kind: 'vista-html-reply-selection', text: 'Unconfirmed candidate',
       rect: [left, top, right, bottom], source: { key: 'forged' } }, '*')
   })
   await expect(popover).toHaveText(/^“\s*Quote selection$/)
@@ -242,7 +242,7 @@ test('long interactive selection remains quotable with its endpoint off-screen',
   await scroller.evaluate(list => {
     const frame = list.querySelector<HTMLIFrameElement>('.message-html-interactive')
     function moveDuringQuoteDelay(event: MessageEvent) {
-      if (event.source !== frame?.contentWindow || event.data?.kind !== 'vista-interactive-selection' || !event.data.text) return
+      if (event.source !== frame?.contentWindow || event.data?.kind !== 'vista-html-reply-selection' || !event.data.text) return
       window.removeEventListener('message', moveDuringQuoteDelay)
       requestAnimationFrame(() => {
         const before = list.scrollTop
@@ -327,17 +327,20 @@ test('scrolling over an interactive reply keeps the reader in place through refl
   await expect(jump).toHaveCount(0)
 })
 
-test('interactive HTML still displays its text when the preview is unavailable', async ({ page, vista }) => {
-  await vista.api('/agent-settings', { method: 'PUT', body: JSON.stringify({ htmlReplies: true }) })
-  const { id } = await vista.api('/sessions', { method: 'POST', body: '{}' })
-  await page.addInitScript(() => { Reflect.deleteProperty(HTMLIFrameElement.prototype, 'srcdoc') })
-  await page.goto(vista.origin + `/sessions/${id}`)
-  await page.locator('.sender-card textarea').fill('Fixture HTML reply:' + JSON.stringify([
-    '<!--vista:html-interactive--><p>Text available without the preview.</p>',
-    '<script>document.querySelector("p").textContent = "Script ran"</script>',
-  ]))
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
-  const row = page.locator('article.assistant:not(.main-output)')
-  await expect(row.locator('.message-html-text')).toHaveText('Text available without the preview.')
-  await expect(row.locator('iframe')).toHaveCount(0)
-})
+for (const marker of ['html', 'html-interactive']) {
+  test(`${marker} displays its text when the preview is unavailable`, async ({ page, vista }) => {
+    await vista.api('/agent-settings', { method: 'PUT', body: JSON.stringify({ htmlReplies: true }) })
+    const { id } = await vista.api('/sessions', { method: 'POST', body: '{}' })
+    await page.addInitScript(() => { Reflect.deleteProperty(HTMLIFrameElement.prototype, 'srcdoc') })
+    await page.goto(vista.origin + `/sessions/${id}`)
+    await page.locator('.sender-card textarea').fill('Fixture HTML reply:' + JSON.stringify([
+      `<!--vista:${marker}--><p>Text available without the preview.</p>`,
+      '<script>document.querySelector("p").textContent = "Script ran"</script>',
+    ]))
+    await page.getByRole('button', { name: 'Send', exact: true }).click()
+    const row = page.locator('article.assistant:not(.main-output)')
+    await expect(row.locator('.message-html-text')).toHaveText('Text available without the preview.')
+    await expect(row.locator('iframe')).toHaveCount(0)
+    await expect(row.getByRole('button', { name: 'Read as text', exact: true })).toHaveCount(0)
+  })
+}

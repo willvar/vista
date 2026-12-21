@@ -1035,7 +1035,6 @@ export default { ...base, ...{
   "executionDetailsUnavailable": "執行詳情暫時無法顯示。",
   "messagePlainTextFallback": "此回覆的格式顯示失敗，已改為純文本。",
   "htmlReplyPreview": "圖文回覆",
-  "htmlReplyText": "閱讀文字版",
   "htmlReplyNoText": "此回覆沒有文字說明。",
   "conversationEmpty": "描述你希望 Vista 完成的任務。可以附上檔案路徑、問題或預期結果。",
   "zoomImage": "放大圖片 {index}",

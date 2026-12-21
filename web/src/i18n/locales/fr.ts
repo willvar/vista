@@ -1128,7 +1128,6 @@ export default {
   "executionDetailsUnavailable": "Les détails d’exécution n’ont pas pu être affichés.",
   "messagePlainTextFallback": "Cette réponse est affichée en texte brut, car sa mise en forme a échoué.",
   "htmlReplyPreview": "Réponse mise en forme",
-  "htmlReplyText": "Lire en texte",
   "htmlReplyNoText": "Cette réponse ne contient pas de description textuelle.",
   "conversationEmpty": "Décrivez ce que Vista doit faire. Vous pouvez inclure un chemin de fichier, une question ou un résultat précis.",
   "zoomImage": "Agrandir l’image {index}",

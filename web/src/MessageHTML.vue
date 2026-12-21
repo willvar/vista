@@ -18,13 +18,8 @@ const frameFailed = ref(false)
 const frame = ref<HTMLIFrameElement>()
 const height = ref(28)
 const manualLink = ref<HTMLReplyLink>()
-function toggleText() {
-  textOnly.value = !textOnly.value
-  manualLink.value = undefined
-}
 const resources = computed(() => new URL(client.url(`/sessions/${encodeURIComponent(props.sessionId)}/resources/`), location.href))
 const view = computed(() => prepareHTMLReply(props.body, resources.value, location.href))
-const canToggleText = computed(() => !props.interactive && canFrame && !frameFailed.value)
 const active = computed(() => props.interactive && !props.streaming && canFrame && !frameFailed.value && !textOnly.value)
 const srcdoc = computed(() => htmlReplyDocument(resources.value))
 
@@ -117,11 +112,10 @@ onBeforeUnmount(close)
   <div class="message-html">
     <MessageInteractiveFrame v-if="active" :html="view.html" :resources="resources" :links="view.links" @link="activateInteractive" />
     <div v-else-if="textOnly" class="markdown message-html-text" data-quote-role="assistant">{{ view.text || t('htmlReplyNoText') }}</div>
-    <iframe v-else ref="frame" :key="resources.href" class="message-html-frame" sandbox="allow-scripts" referrerpolicy="no-referrer"
+    <iframe v-else ref="frame" :key="resources.href" class="message-html-frame" :data-quote-ready="streaming ? undefined : ''" sandbox="allow-scripts" referrerpolicy="no-referrer"
       :title="t('htmlReplyPreview')" :srcdoc="srcdoc" :style="{ height: `${height}px` }" @load="connect" />
     <small v-if="frameFailed" role="status">{{ t('messagePlainTextFallback') }}</small>
-    <div v-if="!streaming && (canToggleText || textOnly && view.links.length || manualLink)" class="message-html-tools">
-      <button v-if="canToggleText" type="button" class="message-html-switch" @click="toggleText">{{ t(textOnly ? 'htmlReplyPreview' : 'htmlReplyText') }}</button>
+    <div v-if="!streaming && (textOnly && view.links.length || manualLink)" class="message-html-tools">
       <template v-for="link in textOnly ? view.links : manualLink ? [manualLink] : []" :key="link.href">
         <MessageFile v-if="link.resource" :href="link.href" :name="link.label" />
         <a v-else :href="link.href" target="_blank" rel="noopener noreferrer" @click="manualLink = undefined">{{ link.label }}</a>
@@ -135,5 +129,4 @@ onBeforeUnmount(close)
 .message-html-text{white-space:pre-wrap;tab-size:4;overflow-wrap:anywhere}
 .message-html-tools{display:flex;align-items:center;gap:.4rem .8rem;flex-wrap:wrap;margin-top:.4rem;font-size:.8rem}
 .message-html-tools>a{overflow-wrap:anywhere}
-.message-html-switch{font:inherit;border:1px solid var(--border);border-radius:.35rem;padding:.2rem .45rem;background:transparent;color:var(--muted);cursor:pointer}
 </style>

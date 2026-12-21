@@ -1128,7 +1128,6 @@ export default {
   "executionDetailsUnavailable": "执行详情暂时无法显示。",
   "messagePlainTextFallback": "此回复的格式显示失败，已改为纯文本。",
   "htmlReplyPreview": "图文回复",
-  "htmlReplyText": "阅读文字版",
   "htmlReplyNoText": "此回复没有文字说明。",
   "conversationEmpty": "描述你希望 Vista 完成的任务。可以附上文件路径、问题或预期结果。",
   "zoomImage": "放大图片 {index}",

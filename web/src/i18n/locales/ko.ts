@@ -1128,7 +1128,6 @@ export default {
   "executionDetailsUnavailable": "실행 세부 정보를 표시하지 못했습니다.",
   "messagePlainTextFallback": "서식 표시에 실패하여 이 응답을 일반 텍스트로 표시합니다.",
   "htmlReplyPreview": "서식 있는 응답",
-  "htmlReplyText": "텍스트로 읽기",
   "htmlReplyNoText": "이 응답에는 텍스트 설명이 없습니다.",
   "conversationEmpty": "Vista가 무엇을 하면 좋을지 알려 주세요. 파일 경로, 질문 또는 원하는 결과를 입력할 수 있습니다.",
   "zoomImage": "이미지 {index} 확대",

@@ -130,9 +130,9 @@ function readFrameRect(value: unknown): FrameRect | undefined {
   }
 }
 function receiveFrameSelection(event: MessageEvent) {
-  if (event.origin !== 'null' || event.data?.kind !== 'vista-interactive-selection' || props.disabled) return
+  if (event.origin !== 'null' || event.data?.kind !== 'vista-html-reply-selection' || props.disabled) return
   const frame = document.activeElement
-  if (!(frame instanceof HTMLIFrameElement) || !frame.classList.contains('message-html-interactive')
+  if (!(frame instanceof HTMLIFrameElement) || !frame.matches('iframe.message-html-frame[data-quote-ready]')
       || !props.root?.contains(frame) || event.source !== frame.contentWindow) return
   hideAction()
   const text = event.data.text
@@ -218,7 +218,7 @@ function quoteSelection(event: MouseEvent) {
   window.getSelection()?.removeAllRanges()
   if (current.frame && current.source instanceof HTMLIFrameElement) {
     // The opaque document owns its selection. This command carries no text.
-    current.source.contentWindow?.postMessage({ kind: 'vista-interactive-clear-selection' }, '*')
+    current.source.contentWindow?.postMessage({ kind: 'vista-html-reply-clear-selection' }, '*')
     current.source.blur()
   }
 }

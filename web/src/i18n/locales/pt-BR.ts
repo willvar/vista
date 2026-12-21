@@ -1128,7 +1128,6 @@ export default {
   "executionDetailsUnavailable": "Não foi possível exibir os detalhes da execução.",
   "messagePlainTextFallback": "Esta resposta é exibida como texto simples porque a formatação falhou.",
   "htmlReplyPreview": "Resposta formatada",
-  "htmlReplyText": "Ler como texto",
   "htmlReplyNoText": "Esta resposta não tem descrição em texto.",
   "conversationEmpty": "Descreva o que você quer que o Vista faça. Pode incluir um caminho de arquivo, uma pergunta ou um resultado concreto.",
   "zoomImage": "Ampliar imagem {index}",

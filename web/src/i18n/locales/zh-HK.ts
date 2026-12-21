@@ -487,7 +487,6 @@ export default { ...base, ...{
   "conversationAnchors": "消息導航",
   "anchorTurnLabel": "第 {index} 條消息",
   "stateSyncSlow": "加載時間比平時更長，仍在等待 Vista 響應…",
-  "htmlReplyText": "閲讀文字版",
   "htmlReplyNoText": "此回覆沒有文字説明。",
   "conversationEmpty": "描述你希望 Vista 完成的任務。可以附上文件路徑、問題或預期結果。",
   "filePreviewTitle": "文件預覽",

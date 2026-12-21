@@ -1125,7 +1125,6 @@ export default {
   "executionDetailsUnavailable": "Execution details could not be displayed.",
   "messagePlainTextFallback": "This reply is displayed as plain text because formatted rendering failed.",
   "htmlReplyPreview": "Formatted reply",
-  "htmlReplyText": "Read as text",
   "htmlReplyNoText": "This reply has no text description.",
   "conversationEmpty": "Describe what you want Vista to do. You can include a file path, a question, or a concrete outcome.",
   "zoomImage": "Enlarge image {index}",
