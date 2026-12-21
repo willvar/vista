@@ -115,3 +115,83 @@ func TestUserMessageAnchorsAndDisplayMessagesAround(t *testing.T) {
 		t.Fatalf("branched anchors: %+v", branchSnap.Anchors)
 	}
 }
+
+func TestDisplayMessageWindowDirectionsRevisionsAndEmptySession(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "vista.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Create(ctx, "empty", "Empty"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		dir    string
+		cursor int64
+	}{
+		{"latest", 0},
+		{"before", 10},
+		{"after", 0},
+		{"around", 5},
+	} {
+		w, err := s.DisplayMessageWindow(ctx, "empty", tc.dir, tc.cursor, 6)
+		if err != nil {
+			t.Fatalf("empty %s(%d): %v", tc.dir, tc.cursor, err)
+		}
+		if len(w.Messages) != 0 || w.HasOlder || w.HasNewer || w.RevertedSequence != 0 {
+			t.Fatalf("empty %s(%d): %+v", tc.dir, tc.cursor, w)
+		}
+	}
+	if _, err := s.DisplayMessageWindow(ctx, "missing", "latest", 0, 6); err != ErrNotFound {
+		t.Fatalf("missing session err=%v, want ErrNotFound", err)
+	}
+	for _, bad := range []struct {
+		dir    string
+		cursor int64
+		limit  int
+	}{
+		{"latest", 1, 6},
+		{"before", 0, 6},
+		{"after", -1, 6},
+		{"around", 0, 6},
+		{"sideways", 1, 6},
+		{"latest", 0, 0},
+		{"latest", 0, MaxConversationSnapshotLimit + 1},
+	} {
+		if _, err := s.DisplayMessageWindow(ctx, "empty", bad.dir, bad.cursor, bad.limit); err == nil {
+			t.Fatalf("accepted invalid window params: %+v", bad)
+		}
+	}
+
+	if _, err := s.Create(ctx, "s", "Paged"); err != nil {
+		t.Fatal(err)
+	}
+	var seqs []int64
+	for i := 1; i <= 6; i++ {
+		u, _, err := s.BeginRun(ctx, "s", fmt.Sprintf("r-%d", i), fmt.Sprintf("u-%d", i), fmt.Sprintf("Q%d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := s.FinishRun(ctx, "s", fmt.Sprintf("r-%d", i), fmt.Sprintf("a-%d", i), "succeeded", fmt.Sprintf("A%d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		seqs = append(seqs, u.Sequence, f.Sequence)
+	}
+	// Revert from turn #5 onward and verify RevertedSequence and pruned window bounds.
+	reverted, err := s.Revert(ctx, "s", "u-5", seqs[8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	tail, err := s.DisplayMessageWindow(ctx, "s", "latest", 0, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tail.RevertedSequence != reverted.Sequence || len(tail.Messages) != 4 || !tail.HasOlder || tail.HasNewer {
+		t.Fatalf("post-revert latest: %+v (want reverted=%d)", tail, reverted.Sequence)
+	}
+	if tail.Messages[0].ID != "u-3" || tail.Messages[3].ID != "a-4" {
+		t.Fatalf("post-revert bounds: first=%s last=%s", tail.Messages[0].ID, tail.Messages[3].ID)
+	}
+}

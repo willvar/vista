@@ -40,9 +40,9 @@ export function useConversationHistory(options: {
   text: (item: ConversationItem) => string
   release?: (item: ConversationItem) => void
   hasOlder: () => boolean
-  older: () => Promise<boolean | void>
+  older: (signal?: AbortSignal) => Promise<boolean | void>
   hasNewer?: () => boolean
-  newer?: () => Promise<boolean | void>
+  newer?: (signal?: AbortSignal) => Promise<boolean | void>
 }) {
   const start = ref<number>()
   const items = shallowRef<ConversationItem[]>([])
@@ -67,8 +67,8 @@ export function useConversationHistory(options: {
   let generation = 0
   let disposed = false
   let request: Promise<void> | undefined
-  let olderRequest: Promise<false | void> | undefined
-  let newerRequest: Promise<false | void> | undefined
+  let olderRequest: { pending: Promise<false | void>; signal?: AbortSignal } | undefined
+  let newerRequest: { pending: Promise<false | void>; signal?: AbortSignal } | undefined
   let changed = false
   let initialized = false
   let sessionIdentity: string | undefined
@@ -278,36 +278,46 @@ export function useConversationHistory(options: {
     publish()
     void prepare()
   }
-  async function newer() {
-    if (newerRequest || appending.value || !hasLater.value || !options.newer) return newerRequest
+  async function newer(signal?: AbortSignal) {
+    if (newerRequest && !newerRequest.signal?.aborted) return newerRequest.pending
+    if (!hasLater.value || !options.newer || signal?.aborted) return false
     retainWindow()
     const current = generation
     appending.value = true
-    newerRequest = (async () => {
-      if (await options.newer!() === false) return false
-      if (disposed || current !== generation) return
+    const pending = (async () => {
+      if (await options.newer!(signal) === false || signal?.aborted || disposed || current !== generation) return false
+      syncStart(options.items.value)
       sourceChanged = true
       void prepare()
     })().finally(() => {
-      if (current === generation) { newerRequest = undefined; appending.value = false }
+      if (newerRequest?.pending === pending) { newerRequest = undefined; appending.value = false }
     })
-    return newerRequest
+    newerRequest = { pending, signal }
+    return pending
   }
-  async function earlier() {
-    if (olderRequest || prepending.value || !hasEarlier.value) return olderRequest
+  async function earlier(signal?: AbortSignal) {
+    if (olderRequest && !olderRequest.signal?.aborted) return olderRequest.pending
+    if (!hasEarlier.value || signal?.aborted) return false
     retainWindow()
     const current = generation
     prepending.value = true
-    olderRequest = (async () => {
+    const pending = (async () => {
       const before = start.value ?? Infinity
-      if (!options.items.value.some(item => item.displaySequence < before) && await options.older() === false) return false
-      if (disposed || current !== generation) return
+      if (!options.items.value.some(item => item.displaySequence < before) && await options.older(signal) === false) return false
+      if (signal?.aborted || disposed || current !== generation) return false
       const preceding = options.items.value.filter(item => item.displaySequence < before).slice(-batchSize)
       if (preceding.length) { sourceChanged = true; start.value = preceding[0]!.displaySequence; void prepare() }
     })().finally(() => {
-      if (current === generation) { olderRequest = undefined; prepending.value = false }
+      if (olderRequest?.pending === pending) { olderRequest = undefined; prepending.value = false }
     })
-    return olderRequest
+    olderRequest = { pending, signal }
+    return pending
+  }
+  function syncStart(next: readonly ConversationItem[]) {
+    if (start.value === undefined) return
+    const first = next.find(row => row.displayKey === items.value[0]?.displayKey)
+    if (first && first.displaySequence < start.value) start.value = first.displaySequence
+    if (next.length && next[0]!.displaySequence > start.value) start.value = next[0]!.displaySequence
   }
   watch([options.session, options.revision], () => {
     const changedSession = !initialized || sessionIdentity !== options.session()
@@ -332,8 +342,7 @@ export function useConversationHistory(options: {
   watch(options.items, next => {
     // An output inferred from a recent event can start earlier once its index
     // arrives. Keep the displayed window's first row by key, not its old offset.
-    const first = next.find(row => row.displayKey === items.value[0]?.displayKey)
-    if (first && start.value !== undefined && first.displaySequence < start.value) start.value = first.displaySequence
+    syncStart(next)
     sourceChanged = true
     void prepare()
   }, { flush: 'post' })

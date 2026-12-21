@@ -493,3 +493,100 @@ func TestSnapshotAnchorsAndMessageWindowHTTP(t *testing.T) {
 		}
 	}
 }
+
+func TestMessageWindowDirectionsPreserveLegacyMessagesAPI(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "vista.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	id := uuid.NewString()
+	if _, err := st.Create(ctx, id, "Window"); err != nil {
+		t.Fatal(err)
+	}
+	var sequences []int64
+	for i := 0; i < 8; i++ {
+		run := uuid.NewString()
+		input, _, err := st.BeginRun(ctx, id, run, uuid.NewString(), "input")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.AppendRunEvent(ctx, id, run, "model_result", workerproto.Result{RunID: run, Turn: 1, ModelResult: &workerproto.ModelResult{ID: "model"}}); err != nil {
+			t.Fatal(err)
+		}
+		finish, err := st.FinishRun(ctx, id, run, uuid.NewString(), "succeeded", "reply")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct{ Message store.Message }
+		if err := json.Unmarshal(finish.Data, &result); err != nil {
+			t.Fatal(err)
+		}
+		sequences = append(sequences, input.Sequence, result.Message.Sequence)
+	}
+	app := &App{store: st}
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		app.session(w, httptest.NewRequest(http.MethodGet, "/api/sessions/"+id+"/"+path, nil))
+		return w
+	}
+	for _, test := range []struct {
+		query        string
+		start, end   int
+		older, newer bool
+	}{
+		{"latest=1&limit=10", 6, 16, true, false},
+		{fmt.Sprintf("before=%d&limit=3", sequences[6]), 3, 6, true, true},
+		{fmt.Sprintf("before=%d&limit=3", sequences[3]), 0, 3, false, true},
+		{fmt.Sprintf("after=%d&limit=3", sequences[12]), 13, 16, true, false},
+		{fmt.Sprintf("after=%d&limit=3", sequences[15]), 16, 16, true, false},
+		{fmt.Sprintf("around=%d&limit=6", sequences[8]), 6, 12, true, true},
+	} {
+		t.Run(test.query, func(t *testing.T) {
+			w := get("message-window?" + test.query)
+			var window struct {
+				Messages           []messageWithResults
+				HasOlder, HasNewer bool
+				RevertedSequence   int64
+			}
+			if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &window) != nil || window.Messages == nil || len(window.Messages) != test.end-test.start || window.HasOlder != test.older || window.HasNewer != test.newer || window.RevertedSequence != 0 {
+				t.Fatalf("unexpected window: %d %s", w.Code, w.Body.String())
+			}
+			for i, item := range window.Messages {
+				if item.Sequence != sequences[test.start+i] || (item.Role == "assistant" && len(item.ModelResults) != 1) {
+					t.Fatalf("unexpected message at offset %d: %+v", i, item)
+				}
+			}
+		})
+	}
+	for _, query := range []string{"", "latest=0", "latest=1&around=3", "before=3&after=1", "after=-1", "before=0", "before=1&before=2", "latest=1&limit=101"} {
+		if w := get("message-window?" + query); w.Code != http.StatusBadRequest {
+			t.Errorf("%q: got %d", query, w.Code)
+		}
+	}
+	w := get(fmt.Sprintf("messages?before=%d", sequences[15]))
+	var legacy []messageWithResults
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &legacy) != nil || len(legacy) != 15 {
+		t.Fatalf("legacy array API changed: %d %s", w.Code, w.Body.String())
+	}
+	// Revert from turn #7 onward and verify message-window reports the new revertedSequence.
+	reverted, err := st.Revert(ctx, id, legacy[12].ID, sequences[12])
+	if err != nil {
+		t.Fatal(err)
+	}
+	rw := get("message-window?latest=1&limit=4")
+	var postRevert struct {
+		Messages           []messageWithResults
+		HasOlder, HasNewer bool
+		RevertedSequence   int64
+	}
+	if rw.Code != http.StatusOK || json.Unmarshal(rw.Body.Bytes(), &postRevert) != nil || postRevert.RevertedSequence != reverted.Sequence || len(postRevert.Messages) != 4 || !postRevert.HasOlder || postRevert.HasNewer {
+		t.Fatalf("unexpected post-revert window: %d %s", rw.Code, rw.Body.String())
+	}
+	missing := httptest.NewRecorder()
+	app.session(missing, httptest.NewRequest(http.MethodGet, "/api/sessions/"+uuid.NewString()+"/message-window?latest=1&limit=4", nil))
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("missing session status=%d, want 404", missing.Code)
+	}
+}

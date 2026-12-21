@@ -142,21 +142,25 @@ test('a small opening snapshot keeps earlier saved history reachable', { tag: '@
   const messages: Message[] = await vista.api(`${path}/messages`)
   expect(messages).toHaveLength(22)
   const earlier = messages[0]!
-  const olderReads: string[] = []
+  const olderReads: { before: string; limit: string | null }[] = []
+  const legacyOlderReads: string[] = []
   page.on('request', request => {
     const url = new URL(request.url())
-    if (url.pathname === `/api${path}/messages` && url.searchParams.has('before')) olderReads.push(url.searchParams.get('before')!)
+    if (url.pathname === `/api${path}/message-window` && url.searchParams.has('before')) {
+      olderReads.push({ before: url.searchParams.get('before')!, limit: url.searchParams.get('limit') })
+    }
+    if (url.pathname === `/api${path}/messages` && url.searchParams.has('before')) legacyOlderReads.push(url.search)
   })
   const response = page.waitForResponse(res => new URL(res.url()).pathname === `/api${path}/snapshot`)
   await page.goto(vista.origin + path)
   const snapshot = await response
-  expect(new URL(snapshot.url()).searchParams.get('limit')).toBe('20')
+  expect(new URL(snapshot.url()).searchParams.get('limit')).toBe('10')
   expect(snapshot.ok()).toBe(true)
   const saved: ConversationSnapshot = await snapshot.json()
-  expect(saved.messages.map(message => message.id)).toEqual(messages.slice(-20).map(message => message.id))
+  expect(saved.messages.map(message => message.id)).toEqual(messages.slice(-10).map(message => message.id))
   expect(saved.hasOlder).toBe(true)
   expect(saved.hasOlderEvents).toBe(true)
-  expect(saved.events.filter(event => event.sequence >= saved.eventsBefore!).length).toBe(20)
+  expect(saved.events.filter(event => event.sequence >= saved.eventsBefore!).length).toBe(10)
   expect(saved.throughSequence).toBe((await vista.api(`${path}/checkpoint`)).throughSequence)
   await expect(page.locator('.messages')).toHaveAttribute('aria-busy', 'false')
   await expect(page.getByText('Mock reply: Question 11', { exact: true })).toBeVisible()
@@ -165,7 +169,9 @@ test('a small opening snapshot keeps earlier saved history reachable', { tag: '@
   expect(JSON.stringify(saved).length).toBeLessThan(JSON.stringify(full).length)
   const row = await scrollToMessage(page, earlier.sequence)
   await expect(row).toContainText('First archived question.')
-  expect(olderReads).toEqual([String(saved.messages[0]!.sequence)])
+  expect(legacyOlderReads).toEqual([])
+  expect(olderReads[0]).toEqual({ before: String(saved.messages[0]!.sequence), limit: '3' })
+  expect(olderReads.every(read => read.limit === '3')).toBe(true)
 })
 
 test('reopening a conversation closed by another client restores delivery and preserves its draft', async ({ page, vista }) => {
@@ -198,7 +204,7 @@ test('a valid checkpoint detects withheld records and replay failure falls back 
   await send(page, vista, id, 2)
   await expect(page.locator('.messages article.assistant .markdown')).toHaveText(['Mock reply: Recovery round 1', 'Mock reply: Recovery round 2'])
   await expect(page.locator('.conversation-sync-notice')).toHaveCount(0)
-  expect(snapshotSizes).toEqual(['20', '20'])
+  expect(snapshotSizes).toEqual(['10', '10'])
   expect(failedReplay).toBe(1)
   expect(vista.modelRequests).toHaveLength(2)
 })

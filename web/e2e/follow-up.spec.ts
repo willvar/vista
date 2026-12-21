@@ -1,4 +1,4 @@
-import { coreSnapshot, installConversationStream, patchSessionPage } from './conversation-fixture'
+import { coreSnapshot, installConversationStream, messageWindowResponse, patchSessionPage } from './conversation-fixture'
 import { scrollToConversationEntry } from './conversation-scroll'
 import { closeSettings } from './settings-navigation'
 import type { Page } from '@playwright/test'
@@ -95,6 +95,7 @@ async function mockConversation(page: Page, vista: FixtureAPI, options: { cancel
       return route.fulfill({ json: { modelCalls: visible.filter(event => event.kind === 'model_request').length,
         throughSequence: sequence, startedAt: user.createdAt, events: visible } })
     }
+    if (path === `/api/sessions/${session.id}/message-window`) return route.fulfill({ json: messageWindowResponse(messages, searchParams) })
     if (path === `/api/sessions/${session.id}/messages`) return route.fulfill({ json: messages })
     if (path.includes('/runs/') && path.endsWith('/main-outputs')) return route.fulfill({ json: [] })
     if (options.compactionStatus && path === `/api/sessions/${session.id}/context`) return route.fulfill({ json: { runId, manual: false, phase: 'compacted', sequence: 2 } })

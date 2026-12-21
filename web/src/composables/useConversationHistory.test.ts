@@ -455,3 +455,38 @@ test('changed metadata and text still replace the affected row once', async () =
   assert.equal(history.items.value[1]!.provider, 'identified-provider')
   scope.stop()
 })
+
+test('newer history eviction advances start so subsequent earlier paging works cleanly', async () => {
+  const scope = effectScope()
+  const source = ref(Array.from({ length: 10 }, (_, index) => item(index + 1)))
+  const hasOlder = ref(false), hasNewer = ref(true)
+  let olderCalls = 0, newerCalls = 0
+  const history = scope.run(() => useConversationHistory({
+    ...defaults(source),
+    hasOlder: () => hasOlder.value,
+    hasNewer: () => hasNewer.value,
+    older: async () => {
+      olderCalls++
+      source.value = [item(1), item(2), item(3), ...source.value.slice(0, 7)]
+      hasOlder.value = false; hasNewer.value = true
+    },
+    newer: async () => {
+      newerCalls++
+      source.value = [...source.value.slice(3), item(11), item(12), item(13)]
+      hasOlder.value = true; hasNewer.value = false
+    },
+  }))!
+  await settle()
+  assert.equal(history.start.value, 1)
+  await history.newer()
+  await settle()
+  assert.equal(newerCalls, 1)
+  assert.equal(history.start.value, 4)
+  assert.deepEqual(history.items.value.map(row => row.sequence), [4, 5, 6, 7, 8, 9, 10, 11, 12, 13])
+  await history.earlier()
+  await settle()
+  assert.equal(olderCalls, 1)
+  assert.equal(history.start.value, 1)
+  assert.deepEqual(history.items.value.map(row => row.sequence), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  scope.stop()
+})

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"unicode/utf8"
 )
@@ -17,12 +18,16 @@ type ConversationAnchor struct {
 	CreatedAt string `json:"createdAt"`
 }
 
-// ConversationMessageWindow is a bounded contiguous message slice centered on a
-// requested sequence, with exact boundary flags for further paging.
+// ConversationMessageWindow is a contiguous display slice with exact boundaries
+// at one history revision. It does not advance the durable event stream.
 type ConversationMessageWindow struct {
-	Messages []Message `json:"messages"`
-	HasOlder bool      `json:"hasOlder"`
-	HasNewer bool      `json:"hasNewer"`
+	Messages         []Message         `json:"messages"`
+	HasOlder         bool              `json:"hasOlder"`
+	HasNewer         bool              `json:"hasNewer"`
+	RevertedSequence int64             `json:"revertedSequence"`
+	Results          []Event           `json:"-"`
+	Boundaries       map[string]int64  `json:"-"`
+	Efforts          map[string]string `json:"-"`
 }
 
 const maxAnchorPreviewRunes = 120
@@ -58,75 +63,138 @@ func (s *Store) UserMessageAnchors(ctx context.Context, sessionID string) ([]Con
 // anchored near sequence, keeping the requested turn near the top of the window
 // while filling the budget from the opposite side when near either edge.
 func (s *Store) DisplayMessagesAround(ctx context.Context, sessionID string, around int64, limit int) (ConversationMessageWindow, error) {
-	if around <= 0 {
-		return ConversationMessageWindow{}, errors.New("invalid around sequence")
-	}
-	if limit < 1 || limit > MaxConversationSnapshotLimit {
-		return ConversationMessageWindow{}, errors.New("invalid message window limit")
-	}
+	return s.DisplayMessageWindow(ctx, sessionID, "around", around, limit)
+}
+
+// DisplayMessageWindow reads page rows, flags and reply metadata together. The
+// directed pages are exclusive at the cursor and need only one lookahead row.
+func (s *Store) DisplayMessageWindow(ctx context.Context, sessionID, direction string, cursor int64, limit int) (ConversationMessageWindow, error) {
 	var window ConversationMessageWindow
-	err := s.readView(ctx, func(view *Store) error {
+	if limit < 1 || limit > MaxConversationSnapshotLimit {
+		return window, errors.New("invalid message window limit")
+	}
+	if direction == "latest" && cursor != 0 || direction == "after" && cursor < 0 || (direction == "around" || direction == "before") && cursor <= 0 {
+		return window, errors.New("invalid message window cursor")
+	}
+	err := s.readView(ctx, func(view *Store) (err error) {
 		if _, err := view.Get(ctx, sessionID); err != nil {
 			return err
 		}
-		beforeCap := limit / 4
-		if limit >= 4 && beforeCap < 2 {
-			beforeCap = 2
+		switch direction {
+		case "around":
+			window, err = view.displayMessagesAround(ctx, sessionID, cursor, limit)
+		case "latest", "before", "after":
+			window, err = view.displayMessageNeighbors(ctx, sessionID, cursor, limit, direction == "after")
+		default:
+			return errors.New("invalid message window direction")
 		}
-		var beforeRows []Message
-		var hasOlder bool
-		if beforeCap > 0 {
-			rows, err := view.DisplayMessagesBefore(ctx, sessionID, around, beforeCap+1)
-			if err != nil {
-				return err
-			}
-			hasOlder = len(rows) > beforeCap
-			if hasOlder {
-				rows = rows[1:]
-			}
-			beforeRows = rows
-		} else {
-			rows, err := view.DisplayMessagesBefore(ctx, sessionID, around, 1)
-			if err != nil {
-				return err
-			}
-			hasOlder = len(rows) > 0
-		}
-		afterCap := limit - len(beforeRows)
-		if afterCap < 1 {
-			afterCap = 1
-		}
-		afterRows, err := view.DisplayMessagesAfter(ctx, sessionID, around-1, afterCap+1)
 		if err != nil {
 			return err
 		}
-		hasNewer := len(afterRows) > afterCap
-		if hasNewer {
-			afterRows = afterRows[:afterCap]
+		if err = view.orm.WithContext(ctx).Raw(`SELECT COALESCE(MAX(sequence),0) FROM events WHERE session_id=? AND kind='conversation_reverted'`, sessionID).Scan(&window.RevertedSequence).Error; err != nil {
+			return err
 		}
-		if !hasNewer && hasOlder && len(beforeRows)+len(afterRows) < limit {
-			refill := limit - len(afterRows)
-			rows, err := view.DisplayMessagesBefore(ctx, sessionID, around, refill+1)
-			if err != nil {
-				return err
-			}
-			hasOlder = len(rows) > refill
-			if hasOlder {
-				rows = rows[1:]
-			}
-			beforeRows = rows
-		}
-		combined := make([]Message, 0, len(beforeRows)+len(afterRows))
-		combined = append(combined, beforeRows...)
-		combined = append(combined, afterRows...)
-		window = ConversationMessageWindow{
-			Messages: combined,
-			HasOlder: hasOlder,
-			HasNewer: hasNewer,
-		}
-		return nil
+		window.Results, window.Boundaries, window.Efforts, err = view.MessagePageResults(ctx, sessionID, window.Messages)
+		return err
 	})
 	return window, err
+}
+
+func (s *Store) displayMessageNeighbors(ctx context.Context, id string, cursor int64, limit int, forward bool) (ConversationMessageWindow, error) {
+	var window ConversationMessageWindow
+	if forward {
+		rows, err := s.DisplayMessagesAfter(ctx, id, cursor, limit+1)
+		if err != nil {
+			return window, err
+		}
+		window.HasNewer = len(rows) > limit
+		if window.HasNewer {
+			rows = rows[:limit]
+		}
+		// Probe strictly before the page, or at/before the cursor if empty.
+		before := int64(0)
+		if len(rows) > 0 {
+			before = rows[0].Sequence
+		} else if cursor < math.MaxInt64 {
+			before = cursor + 1
+		}
+		older, err := s.DisplayMessagesBefore(ctx, id, before, 1)
+		window.Messages, window.HasOlder = rows, len(older) != 0
+		return window, err
+	}
+	rows, err := s.DisplayMessagesBefore(ctx, id, cursor, limit+1)
+	if err != nil {
+		return window, err
+	}
+	window.HasOlder = len(rows) > limit
+	if window.HasOlder {
+		rows = rows[1:]
+	}
+	window.Messages = rows
+	if cursor > 0 {
+		after := cursor - 1
+		if len(rows) > 0 {
+			after = rows[len(rows)-1].Sequence
+		}
+		newer, err := s.DisplayMessagesAfter(ctx, id, after, 1)
+		window.HasNewer = len(newer) != 0
+		return window, err
+	}
+	return window, nil
+}
+
+func (s *Store) displayMessagesAround(ctx context.Context, sessionID string, around int64, limit int) (ConversationMessageWindow, error) {
+	beforeCap := limit / 4
+	if limit >= 4 && beforeCap < 2 {
+		beforeCap = 2
+	}
+	var beforeRows []Message
+	var hasOlder bool
+	if beforeCap > 0 {
+		rows, err := s.DisplayMessagesBefore(ctx, sessionID, around, beforeCap+1)
+		if err != nil {
+			return ConversationMessageWindow{}, err
+		}
+		hasOlder = len(rows) > beforeCap
+		if hasOlder {
+			rows = rows[1:]
+		}
+		beforeRows = rows
+	} else {
+		rows, err := s.DisplayMessagesBefore(ctx, sessionID, around, 1)
+		if err != nil {
+			return ConversationMessageWindow{}, err
+		}
+		hasOlder = len(rows) > 0
+	}
+	afterCap := limit - len(beforeRows)
+	if afterCap < 1 {
+		afterCap = 1
+	}
+	afterRows, err := s.DisplayMessagesAfter(ctx, sessionID, around-1, afterCap+1)
+	if err != nil {
+		return ConversationMessageWindow{}, err
+	}
+	hasNewer := len(afterRows) > afterCap
+	if hasNewer {
+		afterRows = afterRows[:afterCap]
+	}
+	if !hasNewer && hasOlder && len(beforeRows)+len(afterRows) < limit {
+		refill := limit - len(afterRows)
+		rows, err := s.DisplayMessagesBefore(ctx, sessionID, around, refill+1)
+		if err != nil {
+			return ConversationMessageWindow{}, err
+		}
+		hasOlder = len(rows) > refill
+		if hasOlder {
+			rows = rows[1:]
+		}
+		beforeRows = rows
+	}
+	combined := make([]Message, 0, len(beforeRows)+len(afterRows))
+	combined = append(combined, beforeRows...)
+	combined = append(combined, afterRows...)
+	return ConversationMessageWindow{Messages: combined, HasOlder: hasOlder, HasNewer: hasNewer}, nil
 }
 
 func anchorPreview(content string) string {

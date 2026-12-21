@@ -83,6 +83,7 @@ export function trailingTraceSegment(segments: ReadonlyMap<string, ReplyTraceSeg
 export type ConversationState = {
   selected: Session | null
   messages: Message[]
+  messageLimit?: number
   anchors: ConversationAnchor[]
   processEvents: StreamEvent[]
   modelDrafts: ModelDraft[]
@@ -107,9 +108,9 @@ export type ConversationState = {
   finishedRuns: Record<string, boolean>
 }
 
-export function createConversationState(selected: Session | null = null): ConversationState {
+export function createConversationState(selected: Session | null = null, messageLimit?: number): ConversationState {
   return {
-    selected, messages: [], anchors: [], processEvents: [], modelDrafts: [], mainOutputs: [], modelResults: [], modelOutput: {},
+    selected, messageLimit, messages: [], anchors: [], processEvents: [], modelDrafts: [], mainOutputs: [], modelResults: [], modelOutput: {},
     queuedInputs: [], inputQueuePaused: !!selected?.inputQueuePaused, inputConfirmations: [], activeRunID: '', activeRunSequence: 0,
     runProgress: null, runClock: null, summaryStart: null, jobs: [], artifacts: [], modelByRun: {},
     lastEvent: 0, latestMessageSequence: 0, hasOlder: false, hasNewer: false, finishedRuns: {},
@@ -167,30 +168,39 @@ function messageAnchor(message: Message): ConversationAnchor {
   return { id: message.id, sequence: message.sequence, preview: formatAnchorPreview(message.content), createdAt: message.createdAt }
 }
 
-// Replace the loaded display window when jumping to an anchor or returning to
-// the live tail, freeing caches outside the new bounded slice while keeping the
-// session's lightweight anchor index intact.
-export function replaceConversationWindow(state: ConversationState, window: ConversationMessageWindow): ConversationState {
-  const messages = [...window.messages]
-    .sort((a, b) => a.sequence - b.sequence)
-    .map(message => message.role === 'assistant' && !message.modelResults?.length
-      ? { ...message, modelResults: messageResults(message, state.modelResults) }
-      : message)
-  let anchors = state.anchors
-  for (const message of messages) {
-    if (message.role === 'user' && !anchors.some(anchor => anchor.id === message.id)) {
-      anchors = upsertAnchor(anchors, messageAnchor(message))
-    }
-  }
-  const lastSequence = messages.at(-1)?.sequence || 0
-  return pruneConversationWindow({
-    ...state,
-    messages,
-    anchors,
-    latestMessageSequence: Math.max(state.latestMessageSequence, lastSequence),
-    hasOlder: window.hasOlder,
-    hasNewer: window.hasNewer,
+// An explicit destination replaces the window. A directed page moves the
+// window by its immediate neighbours, keeping the shared side by identity.
+export function replaceConversationWindow(state: ConversationState, window: ConversationMessageWindow, direction?: 'before' | 'after'): ConversationState {
+  const byId = new Map(window.messages.map(message => [message.id, message]))
+  if (direction) for (const message of state.messages) byId.set(message.id, message)
+  const messages = [...byId.values()].sort((a, b) => a.sequence - b.sequence).map(message => {
+    if (message.role !== 'assistant' || message.modelResults?.length) return message
+    const results = messageResults(message, state.modelResults)
+    return results.length ? { ...message, modelResults: results } : message
   })
+  let anchors = state.anchors
+  for (const message of window.messages) {
+    if (message.role === 'user' && !anchors.some(anchor => anchor.id === message.id)) anchors = upsertAnchor(anchors, messageAnchor(message))
+  }
+  const last = messages.at(-1)?.sequence || 0
+  return pruneConversationWindow(boundMessages({
+    ...state, messages, anchors,
+    latestMessageSequence: Math.max(state.latestMessageSequence, last),
+    hasOlder: direction === 'after' ? state.hasOlder : window.hasOlder,
+    hasNewer: (direction === 'before' ? state.hasNewer : window.hasNewer) || last < state.latestMessageSequence,
+  }, direction === 'before'))
+}
+
+function shouldBoundMessages(state: ConversationState): boolean {
+  return !!state.messageLimit && state.anchors.length >= 2
+}
+
+function boundMessages(state: ConversationState, retainOlder = false): ConversationState {
+  const { messageLimit, messages } = state
+  if (!shouldBoundMessages(state) || !messageLimit || messages.length <= messageLimit) return state
+  return retainOlder
+    ? { ...state, messages: messages.slice(0, messageLimit), hasNewer: true }
+    : { ...state, messages: messages.slice(-messageLimit), hasOlder: true }
 }
 
 // The database owns history. Keep loaded message indexes at both ends;
@@ -201,10 +211,15 @@ export function pruneConversationWindow(state: ConversationState): ConversationS
   const replies = new Set(state.messages.filter(message => message.outputTurn).map(message => `${message.runId}/${message.outputTurn}`))
   const first = state.hasOlder ? state.messages[0]?.sequence || 0 : 0
   const last = state.hasNewer ? state.messages.at(-1)?.sequence || 0 : Infinity
-  const metadataRuns = new Set([...runs, state.activeRunID])
+  const metadataRuns = new Set(runs)
+  if (state.activeRunID) metadataRuns.add(state.activeRunID)
+  const bounded = shouldBoundMessages(state)
   return { ...state,
+    processEvents: bounded ? state.processEvents.filter(event => metadataRuns.has(event.data?.runId)
+      || event.sequence >= first && event.sequence <= last) : state.processEvents,
     mainOutputs: state.mainOutputs.filter(output => metadataRuns.has(output.runId)).map(output =>
       output.sequence >= first && output.sequence <= last || replies.has(`${output.runId}/${output.turn}`)
+        || bounded && output.runId === state.activeRunID && !output.complete
         ? output : { ...output, content: '', contentSequence: 0, loaded: false, deltas: [] }),
     modelOutput: Object.fromEntries(Object.entries(state.modelOutput).filter(([id]) => messages.has(id))),
     modelResults: state.modelResults.filter(result => metadataRuns.has(result.runId)),
@@ -214,7 +229,7 @@ export function pruneConversationWindow(state: ConversationState): ConversationS
   }
 }
 
-export function appendMessage(state: ConversationState, message: Message | null | undefined): ConversationState {
+export function appendMessage(state: ConversationState, message: Message | null | undefined, followLatest = true): ConversationState {
   if (!message) return state
   const next = { ...state, latestMessageSequence: Math.max(state.latestMessageSequence, message.sequence) }
   if (message.role === 'user') next.anchors = upsertAnchor(next.anchors, messageAnchor(message))
@@ -227,7 +242,7 @@ export function appendMessage(state: ConversationState, message: Message | null 
   if (next.hasNewer || next.messages.some(item => item.id === message.id)) return next
   const results = messageResults(message, next.modelResults)
   const messages = [...next.messages, message.role === 'assistant' ? { ...message, modelResults: results } : message].sort((a, b) => a.sequence - b.sequence)
-  return pruneConversationWindow({ ...next, messages })
+  return pruneConversationWindow(boundMessages({ ...next, messages }, !followLatest))
 }
 
 function applyReplyTiming(messages: Message[], runId: string, timing?: { sequence: number; durationMs: number }): Message[] {
@@ -262,7 +277,7 @@ function requestModel(data: ModelInfo): ModelInfo {
 
 // Events are ordered by the server's sequence, independently of model turn/depth.
 // Return the original object for duplicate replay, so callers can skip side effects too.
-export function reduceConversationEvent(state: ConversationState, event: StreamEvent): ConversationState {
+export function applyConversationEvent(state: ConversationState, event: StreamEvent, followLatest = true): ConversationState {
   if (event.sequence <= state.lastEvent) return state
   let next: ConversationState = { ...state, lastEvent: event.sequence }
   if (state.inputConfirmations[0] && state.inputConfirmations[0].sequence <= event.sequence) {
@@ -304,14 +319,14 @@ export function reduceConversationEvent(state: ConversationState, event: StreamE
     if (title.titleThroughSequence !== undefined) title.titleThroughSequence = event.sequence
     next.selected = title
   }
-  if (event.kind === 'message') next = appendMessage(next, data as Message)
+  if (event.kind === 'message') next = appendMessage(next, data as Message, followLatest)
   if (event.kind === 'run_finished' && runId) {
     next.finishedRuns = { ...next.finishedRuns, [runId]: true }
     if (runId === next.activeRunID) {
       next.runProgress = { runId, phase: 'finished' }
       if (next.selected) next.selected = { ...next.selected, pendingReply: data?.pendingReply || undefined, executing: false, latestRunStatus: data?.status }
     }
-    next = appendMessage(next, data?.message as Message | null)
+    next = appendMessage(next, data?.message as Message | null, followLatest)
     next.messages = applyReplyTiming(next.messages, runId, data.replyTiming)
     next.modelDrafts = next.modelDrafts.map(draft => draft.runId === runId ? { ...draft, finished: true } : draft)
   }
@@ -347,7 +362,7 @@ export function reduceConversationEvent(state: ConversationState, event: StreamE
       ...(data.outputTurn > 0 && data.outputBytes > 0 ? { outputTurn: data.outputTurn, outputBytes: data.outputBytes } : {}),
       ...(model ? { modelKey: model.key, provider: model.provider, modelId: model.id,
         ...(model.modelName && { modelName: model.modelName }), ...(model.providerName && { providerName: model.providerName }) } : {}),
-    })
+    }, followLatest)
     if (runId) next.summaryStart = { runId, sequence: event.sequence }
   }
   if (event.kind === 'job' && data?.id) next.jobs = [data as Job, ...next.jobs.filter(item => item.id !== data.id)].sort((a, b) => Number(jobActive(b)) - Number(jobActive(a))).slice(0, 200)
@@ -357,11 +372,15 @@ export function reduceConversationEvent(state: ConversationState, event: StreamE
   return next.messages.length ? pruneConversationWindow(next) : next
 }
 
+export function reduceConversationEvent(state: ConversationState, event: StreamEvent): ConversationState {
+  return applyConversationEvent(state, event)
+}
+
 // Rebuild the cached conversation at the server boundary without discarding
 // a newer local send acknowledgement or the consumer's current history window.
 export function restoreConversationSnapshot(old: ConversationState, snapshot: ConversationSnapshot, session = snapshot.session, preferLatest = false): ConversationState {
   if (snapshot.throughSequence < old.lastEvent) return old
-  let next = createConversationState(session)
+  let next = createConversationState(session, old.messageLimit)
   next.messages = snapshot.messages
   const rollback = (snapshot.revertedSequence || 0) > old.lastEvent
   if (snapshot.anchors !== undefined) {
@@ -401,7 +420,21 @@ export function restoreConversationSnapshot(old: ConversationState, snapshot: Co
     next.finishedRuns = { ...next.finishedRuns, [next.activeRunID]: true }
     next.runProgress = { runId: next.activeRunID, phase: 'finished' }
   }
-  if (old.hasNewer && !rollback) {
+  const snapshotLatest = next.latestMessageSequence
+  if (old.messageLimit && !rollback) {
+    const kept = old.messages.filter(message => message.sequence <= snapshot.throughSequence)
+    if (kept.length && (old.hasNewer || !preferLatest)) {
+      const recent = new Map(next.messages.map(message => [message.id, message]))
+      const last = kept.at(-1)!
+      // Keep a browsed slice, while filling available room if the snapshot
+      // actually touches its end. Never join two disjoint intervals.
+      next.messages = kept.map(message => recent.get(message.id) || message)
+      if (recent.has(last.id)) next.messages.push(...[...recent.values()].filter(message => message.sequence > last.sequence))
+      next.hasOlder = old.hasOlder
+      next = boundMessages(next, true)
+      next.hasNewer = next.hasNewer || (next.messages.at(-1)?.sequence || 0) < snapshotLatest
+    }
+  } else if (!old.messageLimit && old.hasNewer && !rollback) {
     const durations = new Map(next.messages.map(message => [message.id, message.runDurationMs]))
     next.messages = old.messages.map(message => {
       const runDurationMs = durations.get(message.id)
@@ -409,7 +442,7 @@ export function restoreConversationSnapshot(old: ConversationState, snapshot: Co
     })
     next.hasOlder = old.hasOlder
     next.hasNewer = (next.messages.at(-1)?.sequence || 0) < next.latestMessageSequence
-  } else if (!rollback && !(preferLatest && snapshot.hasOlder &&
+  } else if (!old.messageLimit && !rollback && !(preferLatest && snapshot.hasOlder &&
     (old.messages.at(-1)?.sequence || 0) < (snapshot.messages[0]?.sequence || 0))) {
     const window = new Map(old.messages.filter(message => message.sequence < (snapshot.messages[0]?.sequence || 0)).map(message => [message.id, message]))
     if (window.size) next.hasOlder = old.hasOlder
@@ -422,7 +455,11 @@ export function restoreConversationSnapshot(old: ConversationState, snapshot: Co
   }
   // A POST acknowledgement can finish after the snapshot's read boundary.
   for (const anchor of old.anchors.filter(item => item.sequence > snapshot.throughSequence)) next.anchors = upsertAnchor(next.anchors, anchor)
-  for (const message of old.messages.filter(message => message.sequence > snapshot.throughSequence)) next = appendMessage(next, message)
+  for (const message of old.messages.filter(message => message.sequence > snapshot.throughSequence)) next = appendMessage(next, message, preferLatest || !old.messageLimit)
+  if (old.messageLimit && !rollback) {
+    next.latestMessageSequence = Math.max(next.latestMessageSequence, old.latestMessageSequence)
+    next.hasNewer = next.hasNewer || (next.messages.at(-1)?.sequence || 0) < next.latestMessageSequence
+  }
   if (old.activeRunSequence > snapshot.throughSequence) {
     next.activeRunID = old.activeRunID; next.activeRunSequence = old.activeRunSequence
     next.runProgress = old.runProgress
@@ -432,5 +469,5 @@ export function restoreConversationSnapshot(old: ConversationState, snapshot: Co
   const unchanged = new Set(next.messages.filter(message => old.messages.some(previous => previous.id === message.id
     && previous.content === message.content && previous.outputTurn === message.outputTurn && previous.outputBytes === message.outputBytes)).map(message => message.id))
   next.modelOutput = Object.fromEntries(Object.entries(old.modelOutput).filter(([id]) => unchanged.has(id)))
-  return pruneConversationWindow(next)
+  return pruneConversationWindow(boundMessages(next))
 }

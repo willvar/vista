@@ -1970,35 +1970,40 @@ for (const fail of [false, true]) {
 }
 
 test('loading the latest evicted window catches up messages received during its read', async t => {
-  const latest = deferred<Message[]>()
-  let loading = false
+  const latest = deferred<unknown>()
+  let loading = false, calls = 0
   const reads: string[] = []
   const { conversation, streams } = fixture(t, path => {
     if (!loading) return
-    if (path === '/sessions/a/messages') { reads.push(path); return latest.promise }
-    if (path === '/sessions/a/messages?after=10') { reads.push(path); return Promise.resolve([message('newest', 12, 'new-run', 'assistant')]) }
+    if (path === '/sessions/a/message-window?latest=1&limit=10') {
+      reads.push(path)
+      return ++calls === 1 ? latest.promise : Promise.resolve({
+        messages: [message('latest-page', 10, 'new-run', 'assistant'), message('newest', 12, 'new-run', 'assistant')],
+        hasOlder: true, hasNewer: false, revertedSequence: 0,
+      })
+    }
   })
   await conversation.selectSession(session('a'))
   conversation.hasNewer.value = true
   loading = true
   const request = conversation.loadLatest()
   streams.get('a')!.onEvent({ sequence: 12, kind: 'message', data: message('newest', 12, 'new-run', 'assistant') })
-  latest.resolve([message('latest-page', 10, 'new-run', 'assistant')])
+  latest.resolve({ messages: [message('latest-page', 10, 'new-run', 'assistant')], hasOlder: true, hasNewer: false, revertedSequence: 0 })
   assert.equal(await request, true)
-  assert.deepEqual(reads, ['/sessions/a/messages', '/sessions/a/messages?after=10'])
+  assert.deepEqual(reads, ['/sessions/a/message-window?latest=1&limit=10', '/sessions/a/message-window?latest=1&limit=10'])
   assert.equal(conversation.messages.value.at(-1)?.id, 'newest')
   assert.equal(conversation.hasNewer.value, false)
 })
 
 test('a late latest-window read cannot replace another selected conversation', async t => {
-  const latest = deferred<Message[]>()
+  const latest = deferred<unknown>()
   let loading = false
-  const { conversation } = fixture(t, path => loading && path === '/sessions/a/messages' ? latest.promise : undefined)
+  const { conversation } = fixture(t, path => loading && path === '/sessions/a/message-window?latest=1&limit=10' ? latest.promise : undefined)
   await conversation.selectSession(session('a'))
   loading = true
   const request = conversation.loadLatest()
   await conversation.selectSession(session('b'))
-  latest.resolve([message('obsolete', 10, 'old-run', 'assistant')])
+  latest.resolve({ messages: [message('obsolete', 10, 'old-run', 'assistant')], hasOlder: false, hasNewer: false, revertedSequence: 0 })
   assert.equal(await request, false)
   assert.equal(conversation.selected.value?.id, 'b')
   assert.deepEqual(conversation.messages.value.map(message => message.id), ['b-history'])
@@ -2360,25 +2365,39 @@ test('a late recovery snapshot cannot modify another conversation or the same co
 
 test('recovery retains browsed history and the latest tail without acknowledging unseen replies', async t => {
   let reads = 0, receipts = 0
+  const all = Array.from({ length: 24 }, (_, i) => message(`msg-${i + 1}`, i + 1, `r-${Math.floor(i / 2) + 1}`, i % 2 ? 'assistant' : 'user'))
+  const anchors = all.filter(item => item.role === 'user').map(item => ({ id: item.id, sequence: item.sequence, preview: item.content, createdAt: item.createdAt }))
   const { conversation, streams } = fixture(t, (path, options) => {
-    if (path.endsWith('/snapshot')) return Promise.resolve({ session: { ...session('a'), latestReplySequence: reads++ ? 500 : 400 }, throughSequence: reads > 1 ? 500 : 400,
-      messages: Array.from({ length: 100 }, (_, i) => message(`latest-${i}`, (reads > 1 ? 401 : 301) + i, 'r', 'assistant')), events: [], hasOlder: true, queuedInputs: [], hasOlderEvents: false })
-    if (path.includes('/messages?before=')) {
-      const before = Number(path.split('before=')[1])
-      return Promise.resolve(Array.from({ length: 100 }, (_, i) => message(`older-${before}-${i}`, before - 100 + i, 'r', 'assistant')))
+    if (path.endsWith('/snapshot')) {
+      const second = reads++ > 0
+      const slice = second ? all.slice(-10) : all.slice(10, 20)
+      const through = slice.at(-1)!.sequence
+      return Promise.resolve({
+        session: { ...session('a'), latestReplySequence: through }, throughSequence: through,
+        messages: slice, anchors: anchors.filter(anchor => anchor.sequence <= through),
+        events: [], hasOlder: true, queuedInputs: [], hasOlderEvents: false,
+      })
+    }
+    const match = /\/message-window\?before=(\d+)&limit=(\d+)$/.exec(path)
+    if (match) {
+      const before = Number(match[1]), limit = Number(match[2])
+      const older = all.filter(item => item.sequence < before)
+      const page = older.slice(-limit)
+      return Promise.resolve({ messages: page, hasOlder: older.length > limit, hasNewer: true, revertedSequence: 0 })
     }
     if (path.endsWith('/read') && options?.method === 'POST') { receipts++; return Promise.resolve({ readSequence: 500 }) }
   })
   await conversation.selectSession(session('a'))
-  await conversation.loadOlder(); await conversation.loadOlder(); await conversation.loadOlder()
-  assert.equal(conversation.hasNewer.value, false)
+  assert.equal(await conversation.loadOlder(), true)
+  assert.equal(await conversation.loadOlder(), true)
+  assert.equal(conversation.messages.value.length, 10)
+  assert.equal(conversation.hasNewer.value, true)
   const window = conversation.messages.value.map(item => item.id)
   conversation.resynchronize()
   await streams.get('a')!.beforeConnect!()
-  assert.deepEqual(conversation.messages.value.slice(0, window.length).map(item => item.id), window)
-  assert.equal(conversation.messages.value.at(-1)!.sequence, 500)
-  assert.equal(conversation.hasNewer.value, false)
-  assert.equal(conversation.latestMessageSequence.value, 500)
+  assert.deepEqual(conversation.messages.value.map(item => item.id), window)
+  assert.equal(conversation.hasNewer.value, true)
+  assert.equal(conversation.latestMessageSequence.value, 24)
   assert.equal(receipts, 0)
 })
 
@@ -2693,10 +2712,10 @@ test('queued text is fetched only for editing and never replaces the queue previ
 })
 
 test('loadAround replaces the loaded window with a bounded anchor slice and supersedes stale older reads', async t => {
-  const older = deferred<Message[]>()
+  const older = deferred<unknown>()
   const reads: string[] = []
   const { conversation } = fixture(t, path => {
-    if (path.startsWith('/sessions/a/messages?before=')) { reads.push(path); return older.promise }
+    if (path.startsWith('/sessions/a/message-window?before=')) { reads.push(path); return older.promise }
     if (path === '/sessions/a/message-window?around=5&limit=10') {
       reads.push(path)
       return Promise.resolve({
@@ -2716,31 +2735,118 @@ test('loadAround replaces the loaded window with a bounded anchor slice and supe
   const staleOlder = conversation.loadOlder()
   const jumped = await conversation.loadAround(5)
   assert.equal(jumped, true)
-  older.resolve([message('stale', 1, 'r-1', 'user')])
+  older.resolve({ messages: [message('stale', 1, 'r-1', 'user')], hasOlder: false, hasNewer: true, revertedSequence: 0 })
   assert.equal(await staleOlder, false)
-  assert.deepEqual(reads, ['/sessions/a/messages?before=1', '/sessions/a/message-window?around=5&limit=10'])
+  assert.deepEqual(reads, ['/sessions/a/message-window?before=1&limit=3', '/sessions/a/message-window?around=5&limit=10'])
   assert.deepEqual(conversation.messages.value.map(item => item.id), ['u-2', 'a-2', 'u-3', 'a-3'])
   assert.equal(conversation.hasOlder.value, true)
   assert.equal(conversation.hasNewer.value, true)
 })
 
 test('loadLatest replaces a disjoint anchor window instead of joining a missing gap', async t => {
-  const latestPage = Array.from({ length: 100 }, (_, i) => message(`m-${101 + i}`, 101 + i, `r-${101 + i}`, i % 2 ? 'assistant' : 'user'))
+  const latestPage = Array.from({ length: 10 }, (_, i) => message(`m-${191 + i}`, 191 + i, `r-${191 + i}`, i % 2 ? 'assistant' : 'user'))
   let jumping = false
   const { conversation } = fixture(t, path => {
     if (!jumping) return
     if (path === '/sessions/a/message-window?around=5&limit=10') {
       return Promise.resolve({ messages: [message('u-3', 5, 'r-3', 'user'), message('a-3', 6, 'r-3', 'assistant')], hasOlder: true, hasNewer: true })
     }
-    if (path === '/sessions/a/messages') return Promise.resolve(latestPage)
+    if (path === '/sessions/a/message-window?latest=1&limit=10') {
+      return Promise.resolve({ messages: latestPage, hasOlder: true, hasNewer: false, revertedSequence: 0 })
+    }
   })
   await conversation.selectSession(session('a'))
   jumping = true
   assert.equal(await conversation.loadAround(5), true)
   assert.equal(await conversation.loadLatest(), true)
-  assert.equal(conversation.messages.value.length, 100)
-  assert.equal(conversation.messages.value[0]?.id, 'm-101')
+  assert.equal(conversation.messages.value.length, 10)
+  assert.equal(conversation.messages.value[0]?.id, 'm-191')
   assert.equal(conversation.messages.value.at(-1)?.id, 'm-200')
   assert.equal(conversation.hasOlder.value, true)
   assert.equal(conversation.hasNewer.value, false)
+})
+
+test('bidirectional paging uses bounded 3-message neighbour reads, evicts opposite ends, and cancels on direction reversal or rollback', async t => {
+  const all = Array.from({ length: 24 }, (_, i) => message(`m-${i + 1}`, i + 1, `r-${Math.floor(i / 2) + 1}`, i % 2 ? 'assistant' : 'user'))
+  const anchors = all.filter(item => item.role === 'user').map(item => ({ id: item.id, sequence: item.sequence, preview: item.content, createdAt: item.createdAt }))
+  const reads: string[] = []
+  let heldOlder: ReturnType<typeof deferred<unknown>> | undefined
+  let windowRevertedSequence = 0
+  let snapshotCount = 0
+  const { conversation, streams, error } = fixture(t, path => {
+    if (path.endsWith('/snapshot')) {
+      snapshotCount++
+      return Promise.resolve({
+        session: session('a'), throughSequence: 24 + windowRevertedSequence, revertedSequence: windowRevertedSequence,
+        messages: all.slice(-10), anchors, events: [], queuedInputs: [], hasOlder: true, hasOlderEvents: true,
+      })
+    }
+    if (path.startsWith('/sessions/a/message-window?')) {
+      reads.push(path)
+      const params = new URLSearchParams(path.split('?')[1])
+      const limit = Number(params.get('limit'))
+      if (params.has('before')) {
+        const before = Number(params.get('before'))
+        if (heldOlder) return heldOlder.promise
+        const older = all.filter(item => item.sequence < before)
+        const page = older.slice(-limit)
+        return Promise.resolve({ messages: page, hasOlder: older.length > limit, hasNewer: true, revertedSequence: windowRevertedSequence })
+      }
+      if (params.has('after')) {
+        const after = Number(params.get('after'))
+        const newer = all.filter(item => item.sequence > after)
+        const page = newer.slice(0, limit)
+        return Promise.resolve({ messages: page, hasOlder: true, hasNewer: newer.length > limit, revertedSequence: windowRevertedSequence })
+      }
+    }
+  })
+  await conversation.selectSession(session('a'))
+  assert.equal(conversation.messages.value.length, 10)
+  assert.equal(conversation.messages.value[0]?.id, 'm-15')
+  assert.equal(conversation.messages.value.at(-1)?.id, 'm-24')
+
+  // Two older steps pull 3 messages each and evict 3 from the tail each time.
+  assert.equal(await conversation.loadOlder(), true)
+  assert.equal(conversation.messages.value.length, 10)
+  assert.deepEqual([conversation.messages.value[0]?.id, conversation.messages.value.at(-1)?.id], ['m-12', 'm-21'])
+  assert.equal(conversation.hasOlder.value, true)
+  assert.equal(conversation.hasNewer.value, true)
+
+  assert.equal(await conversation.loadOlder(), true)
+  assert.equal(conversation.messages.value.length, 10)
+  assert.deepEqual([conversation.messages.value[0]?.id, conversation.messages.value.at(-1)?.id], ['m-9', 'm-18'])
+
+  // Abort an in-flight older read via intent signal (direction reversal) and immediately page newer without error.
+  heldOlder = deferred<unknown>()
+  const abort = new AbortController()
+  const cancelled = conversation.loadOlder(abort.signal)
+  abort.abort()
+  const forward = await conversation.loadNewer()
+  heldOlder.resolve({ messages: all.slice(5, 8), hasOlder: true, hasNewer: true, revertedSequence: 0 })
+  heldOlder = undefined
+  assert.equal(await cancelled, false)
+  assert.equal(forward, true)
+  assert.equal(error.value, '')
+  assert.equal(conversation.messages.value.length, 10)
+  assert.deepEqual([conversation.messages.value[0]?.id, conversation.messages.value.at(-1)?.id], ['m-12', 'm-21'])
+
+  assert.equal(await conversation.loadNewer(), true)
+  assert.equal(conversation.messages.value.length, 10)
+  assert.deepEqual([conversation.messages.value[0]?.id, conversation.messages.value.at(-1)?.id], ['m-15', 'm-24'])
+  assert.equal(conversation.hasOlder.value, true)
+  assert.equal(conversation.hasNewer.value, false)
+  assert.deepEqual(reads, [
+    '/sessions/a/message-window?before=15&limit=3',
+    '/sessions/a/message-window?before=12&limit=3',
+    '/sessions/a/message-window?before=9&limit=3',
+    '/sessions/a/message-window?after=18&limit=3',
+    '/sessions/a/message-window?after=21&limit=3',
+  ])
+
+  // A higher revertedSequence rejects the stale window splice and triggers reconnect recovery.
+  windowRevertedSequence = 5
+  assert.equal(await conversation.loadOlder(), false)
+  await streams.get('a')!.beforeConnect!()
+  assert.equal(snapshotCount, 2)
+  assert.equal(conversation.messages.value.length, 10)
 })

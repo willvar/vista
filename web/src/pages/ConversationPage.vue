@@ -493,7 +493,8 @@ watch([selected, () => route.name, mobileSessionsOpen, scrolling.loading], markV
 onMounted(() => document.addEventListener('visibilitychange', markVisibleReplies))
 function prepareForSend() {
   if (!selected.value) liveEntry.markWelcomeSend()
-  scrolling.follow()
+  if (hasNewer.value) void jumpToLatest()
+  else scrolling.follow()
 }
 watch(messageList, async element => {
   readObserver?.disconnect()
@@ -518,11 +519,14 @@ function observeReply(element: unknown) {
 }
 async function jumpToLatest() {
   selectedAnchorId.value = ''
-  scrolling.beginJump()
+  const signal = scrolling.beginJump()
   const sessionId = selected.value?.id
   const returningFromWindow = hasNewer.value
-  if (returningFromWindow && !await workspace.conversation.loadLatest()) { scrolling.inspect(); return }
-  if (selected.value?.id !== sessionId) return
+  if (returningFromWindow && !await workspace.conversation.loadLatest(signal)) {
+    if (!signal.aborted) scrolling.inspect()
+    return
+  }
+  if (signal.aborted || selected.value?.id !== sessionId) return
   // prepare() publishes the window synchronously, then reads its demanded
   // bodies. Let the jump select that demand before waiting for any body.
   if (returningFromWindow) {
@@ -536,7 +540,7 @@ async function jumpToLatest() {
     scrolling.showLatest()
   }
   await nextTick()
-  if (selected.value?.id === sessionId && scrolling.following.value) scrolling.jump()
+  if (!signal.aborted && selected.value?.id === sessionId && scrolling.following.value) scrolling.jump()
 }
 const quoteSourceKey = ref('')
 function locateQuote(quote: QuotedExcerpt) {
@@ -565,7 +569,7 @@ async function locateSource(source: Pick<QuoteSource, 'key' | 'sequence'>, unava
       || (hasNewer.value && source.sequence > lastLoaded)
     const run = /^output\/([^/]+)\//.exec(source.key)?.[1]
     if (outsideLoaded) {
-      if (!await loadAround(source.sequence)) throw new Error('Could not read the requested message window')
+      if (!await loadAround(source.sequence, signal)) throw new Error('Could not read the requested message window')
       if (signal.aborted) return
       if (run && (conversation.messages.value.some(message => message.runId === run) || activeRunID.value === run)) {
         if (!await readOutputIndexes([run])) throw new Error('Could not read the referenced output index')
@@ -611,7 +615,7 @@ async function locateSource(source: Pick<QuoteSource, 'key' | 'sequence'>, unava
         }
         if (covered() || !history.hasEarlier.value) break
         const before = history.start.value
-        if (await history.earlier() === false) throw new Error('Could not read earlier messages')
+        if (await history.earlier(signal) === false) throw new Error('Could not read earlier messages')
         if (history.start.value === before) break
       }
     }

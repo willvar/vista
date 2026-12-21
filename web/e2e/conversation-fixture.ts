@@ -17,6 +17,40 @@ export function coreSnapshot(session: Session, messages: Message[] = [], events:
     messages, events, queuedInputs: inputs.filter(item => ['queued', 'paused'].includes(item.status)), hasOlder: false, hasOlderEvents: false }
 }
 
+export function messageWindowResponse(messages: Message[], params: URLSearchParams, revertedSequence = 0) {
+  const limit = Number(params.get('limit')) || 20
+  const sorted = [...messages].sort((a, b) => a.sequence - b.sequence)
+  if (params.has('latest')) {
+    const page = sorted.slice(-limit)
+    return { messages: page, hasOlder: sorted.length > page.length, hasNewer: false, revertedSequence }
+  }
+  if (params.has('before')) {
+    const before = Number(params.get('before'))
+    const older = sorted.filter(message => message.sequence < before)
+    const page = older.slice(-limit)
+    const last = page.at(-1)?.sequence ?? (before - 1)
+    return { messages: page, hasOlder: older.length > page.length, hasNewer: sorted.some(message => message.sequence > last), revertedSequence }
+  }
+  if (params.has('after')) {
+    const after = Number(params.get('after'))
+    const newer = sorted.filter(message => message.sequence > after)
+    const page = newer.slice(0, limit)
+    const first = page[0]?.sequence ?? (after + 1)
+    return { messages: page, hasOlder: sorted.some(message => message.sequence < first), hasNewer: newer.length > page.length, revertedSequence }
+  }
+  const around = Number(params.get('around'))
+  const beforeCap = limit >= 4 ? Math.max(2, Math.floor(limit / 4)) : Math.floor(limit / 4)
+  const older = sorted.filter(message => message.sequence < around)
+  let beforeRows = older.slice(-beforeCap), hasOlder = older.length > beforeRows.length
+  const afterCap = Math.max(1, limit - beforeRows.length)
+  const newer = sorted.filter(message => message.sequence >= around)
+  const afterRows = newer.slice(0, afterCap), hasNewer = newer.length > afterRows.length
+  if (!hasNewer && hasOlder && beforeRows.length + afterRows.length < limit) {
+    beforeRows = older.slice(-(limit - afterRows.length)); hasOlder = older.length > beforeRows.length
+  }
+  return { messages: [...beforeRows, ...afterRows], hasOlder, hasNewer, revertedSequence }
+}
+
 // Keep fixture streams open with valid checkpoints. Deliberate mutations can
 // publish events through the returned sender, just as the real server does.
 export async function installConversationStream(page: Page, snapshot: ConversationSnapshot | (() => ConversationSnapshot)) {

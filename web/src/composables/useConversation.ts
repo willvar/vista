@@ -2,7 +2,7 @@ import { workspaceStorageKey } from '../client/workspaceScope.ts'
 import { attachmentPaths, nativeAttachment, nativeAttachmentPath, previewImage, serviceDrafts, type DraftInput } from './serviceDrafts.ts'
 import { computed, onScopeDispose, reactive, ref, shallowRef, toRefs, watch, type Ref } from 'vue'
 import { attachmentUploads, UploadInterrupted } from './attachmentUploads.ts'
-import { messageBecomesFile, VistaAPIError, mergeSessionMetadata, restoreConversationSnapshot, createConversationSync, appendMessage, createConversationState, messageResults, replaceConversationWindow, runResults, pruneConversationWindow, reduceConversationEvent, replyTraceSegments, trailingTraceSegment, conversationItems, displayBodyVersion, displayOutputKey, hydrateMainOutput, mainOutputKey, mainOutputText, mergeMainOutputs, confirmInputEvent, projectInputQueue, jobActive } from '@vista/client'
+import { messageBecomesFile, VistaAPIError, mergeSessionMetadata, restoreConversationSnapshot, createConversationSync, appendMessage, applyConversationEvent, createConversationState, messageResults, replaceConversationWindow, runResults, pruneConversationWindow, replyTraceSegments, trailingTraceSegment, conversationItems, displayBodyVersion, displayOutputKey, hydrateMainOutput, mainOutputKey, mainOutputText, mergeMainOutputs, confirmInputEvent, projectInputQueue, jobActive } from '@vista/client'
 import type { VistaClient, MessageDraft, HistoryChange, ImageRef, ConversationMessageWindow, ConversationSyncStatus, ConversationSyncDiagnostics, Artifact, ConversationSnapshot, CompactionStatus, ContextUsage, Job, MainOutput, Message, ModelCatalog, OutputView, QuestionAnswer, QueuedInput, SendMessageResult, Session, SessionActionPreview, StreamEvent, ReplyTraceSegment, ConversationItem, MainOutputRecord } from '@vista/client'
 import { toolOperationLabelKey, compactTraceText, toolSummaryText } from '../state/runTrace.ts'
 import { useInteractionPreferences, type InteractionPreferences } from './useInteractionPreferences.ts'
@@ -31,6 +31,9 @@ type Scope = {
   id: string; generation: number; controller: AbortController; initialSelectionVersion?: number; sync?: ReturnType<typeof createConversationSync>
   pendingAuxiliary?: { usageRequested?: boolean }
 }
+const messageWindowSize = 10
+const messageNeighborSize = 3
+
 export const draftStoragePrefix = 'vista-session-draft:'
 export const welcomeDraftStorageKey = 'vista-home-draft'
 
@@ -48,7 +51,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   function readDraft(id: string) {
     try { return localStorage.getItem(draftPrefix + id) || '' } catch { return '' }
   }
-  const state = reactive(createConversationState())
+  const state = reactive(createConversationState(null, messageWindowSize))
   const synchronization = ref<ConversationSyncStatus>({ phase: 'ready' })
   const syncDiagnostics = ref<ConversationSyncDiagnostics | null>(null)
   const snapshotReady = ref(false)
@@ -295,7 +298,15 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   let recentHasOlderActivity = false
   let olderActivityCursor = 0
   let readingSequence = 0
-  let windowRequest = 0
+  let windowRead: { controller: AbortController; signal: AbortSignal } | undefined
+  let revertedSequence = 0
+
+  function cancelWindowRead() {
+    const pending = windowRead
+    windowRead = undefined
+    pending?.controller.abort()
+    paging.value = false
+  }
 
   function ownsScope(scope: Scope): boolean {
     return currentScope === scope && generation === scope.generation && !scope.controller.signal.aborted
@@ -309,7 +320,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
   function report(scope: Scope, failure: unknown) { if (current(scope)) error.value = String(failure) }
   function startBusy() { const owner = Symbol(); busyOwner = owner; busy.value = true; return owner }
   function endBusy(scope: Scope, owner: symbol) { if (current(scope) && busyOwner === owner) { busyOwner = null; busy.value = false } }
-  function addMessage(message: Message | null | undefined) { Object.assign(state, appendMessage(state, message)) }
+  function addMessage(message: Message | null | undefined) { Object.assign(state, appendMessage(state, message, followsLatest())) }
   async function markRead(sequence: number) {
     const scope = currentScope
     if (!scope || !current(scope) || sequence <= Math.max(selected.value?.readSequence || 0, readingSequence)) return
@@ -393,7 +404,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (event.sequence <= state.lastEvent) return
     const scope = currentScope
     if (!Number.isSafeInteger(event.sequence) || typeof event.kind !== 'string' || !event.data || typeof event.data !== 'object') throw new Error('Invalid conversation event')
-    const next = reduceConversationEvent(state, event)
+    const next = applyConversationEvent(state, event, followsLatest())
     Object.assign(state, next)
     const reply = event.kind === 'run_finished' ? event.data.message : event.kind === 'message' ? event.data : null
     if (reply?.role === 'assistant') acknowledgedReplySequence = Math.max(acknowledgedReplySequence, reply.sequence)
@@ -421,12 +432,12 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
       if (live && (event.kind === 'run_finished' || event.kind === 'context_status' && event.data?.manual && event.data?.phase !== 'compacting')) void refreshContextUsage()
     } catch (failure) { scope?.sync?.diagnostic('event side effect failed', failure) }
   }
-  let followsLatest = () => false
+  let followsLatest = () => true
   function setFollowLatest(reader: () => boolean) {
     followsLatest = reader
-    return () => { if (followsLatest === reader) followsLatest = () => false }
+    return () => { if (followsLatest === reader) followsLatest = () => true }
   }
-  function applySnapshot(scope: Scope, snapshot: ConversationSnapshot, preferLatest = false) {
+  function applySnapshot(scope: Scope, snapshot: ConversationSnapshot) {
     if (!ownsScope(scope) || snapshot.throughSequence < state.lastEvent) return
     if (openingSessionId.value === scope.id) {
       if (acceptResolvedSession?.(snapshot.session) === false) {
@@ -447,7 +458,9 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     const updated = { ...saved, readSequence: Math.max(snapshot.session.readSequence || 0, selected.value?.readSequence || 0),
       manualModelKey: choice?.manualModelKey, manualReasoningEffort: choice?.manualReasoningEffort, processingTier: choice?.processingTier }
     const rollback = (snapshot.revertedSequence || 0) > old.lastEvent
-    const next = restoreConversationSnapshot(old, snapshot, updated, preferLatest && followsLatest())
+    cancelWindowRead()
+    revertedSequence = snapshot.revertedSequence || 0
+    const next = restoreConversationSnapshot(old, snapshot, updated, followsLatest() && !old.hasNewer)
     // In-flight indexes/bodies belong to the view they started from. Reload
     // indexes after replacement, including runs whose IDs have not changed.
     indexedRuns.clear(); modelOutputRequests.clear(); mainOutputRequests.clear()
@@ -479,11 +492,11 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (scope.sync) return scope.sync.start()
     const sync = scope.sync = createConversationSync({
       client, sessionId: scope.id, scope: scope.generation, signal: scope.controller.signal,
-      snapshotLimit: 20, seedOpening: true,
+      snapshotLimit: messageWindowSize, seedOpening: true,
       cursor: () => state.lastEvent, replySequence: () => acknowledgedReplySequence,
       inputQueue: () => ({ count: state.queuedInputs.length, paused: state.inputQueuePaused }),
       applyEvent: (event, live) => { if (current(scope)) handleEvent(event, live) },
-      applySnapshot: (snapshot, preferLatest) => applySnapshot(scope, snapshot, preferLatest),
+      applySnapshot: snapshot => applySnapshot(scope, snapshot),
       applySessionAction: action => { if (current(scope)) sessionAction.value = action },
       applyCheckpoint: point => {
         if (!current(scope) || !selected.value) return
@@ -576,6 +589,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (!scope || !current(scope)) return
     const retained = new Set(runs)
     for (const run of indexedRuns.keys()) if (!retained.has(run)) indexedRuns.delete(run)
+    if (openingRuns.value.some(run => !retained.has(run.runId))) openingRuns.value = openingRuns.value.filter(run => retained.has(run.runId))
     Object.assign(state, pruneConversationWindow(state))
     const keys = new Set([...messages.value.map(message => message.id), ...state.mainOutputs.map(mainOutputKey)])
     for (const key of modelOutputRequests.keys()) if (!keys.has(key)) modelOutputRequests.delete(key)
@@ -645,7 +659,7 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     if (busyOwner) { busyOwner = null; busy.value = false }
     attachedImages.value = [...welcomeImages]
     restoringDraft = true
-    Object.assign(state, createConversationState())
+    Object.assign(state, createConversationState(null, messageWindowSize))
     quotedReply.value = null
     modelOutputLoading.value = {}
     modelOutputFailure.value = {}
@@ -665,7 +679,8 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     olderActivity.value = []
     hasOlderActivity.value = false
     activityPaging.value = false
-    paging.value = false
+    cancelWindowRead()
+    revertedSequence = 0
     recentOldestEvent = olderActivityCursor = 0
     recentHasOlderActivity = false
     if (loadDraft) selectDraft()
@@ -758,95 +773,51 @@ export function useConversation({ client, sessions, modelCatalog, error, busy, r
     olderActivityCursor = recentOldestEvent
     hasOlderActivity.value = recentHasOlderActivity
   }
-  async function loadOlder() {
-    const scope = currentScope
-    const first = state.messages[0]
-    if (!scope || !current(scope) || !first || paging.value) return false
-    const view = viewRevision.value
-    const token = ++windowRequest
-    paging.value = true
-    try {
-      const page = await request<Message[]>(scope, `/sessions/${scope.id}/messages?before=${first.sequence}`)
-      if (!current(scope) || view !== viewRevision.value || token !== windowRequest) return false
-      const next = [...page, ...state.messages]
-      state.messages = [...new Map(next.map(message => [message.id, message])).values()].sort((a, b) => a.sequence - b.sequence)
-      state.hasOlder = page.length === 100
-      return true
-    } catch (failure) { report(scope, failure); return false }
-    finally { if (current(scope) && token === windowRequest) paging.value = false }
+  function loadOlder(intent?: AbortSignal) {
+    return state.hasOlder ? readWindow('before', state.messages[0]?.sequence, intent) : Promise.resolve(false)
   }
-  async function loadNewer(): Promise<boolean> {
-    const scope = currentScope
-    const last = state.messages.at(-1)
-    if (!scope || !current(scope) || !last || !state.hasNewer || paging.value) return false
-    const view = viewRevision.value
-    const token = ++windowRequest
-    paging.value = true
-    try {
-      const page = await request<Message[]>(scope, `/sessions/${scope.id}/messages?after=${last.sequence}`)
-      if (!current(scope) || view !== viewRevision.value || token !== windowRequest) return false
-      const next = [...state.messages, ...page]
-      state.messages = [...new Map(next.map(message => [message.id, message])).values()].sort((a, b) => a.sequence - b.sequence)
-      state.hasNewer = page.length === 100 || (state.messages.at(-1)?.sequence || 0) < state.latestMessageSequence
-      return true
-    } catch (failure) { report(scope, failure); return false }
-    finally { if (current(scope) && token === windowRequest) paging.value = false }
+  function loadNewer(intent?: AbortSignal) {
+    return state.hasNewer ? readWindow('after', state.messages.at(-1)?.sequence, intent) : Promise.resolve(false)
   }
-  async function loadAround(sequence: number, limit = 10): Promise<boolean> {
+  function loadAround(sequence: number, intent?: AbortSignal) { return readWindow('around', sequence, intent) }
+  function loadLatest(intent?: AbortSignal) { return readWindow('latest', 1, intent) }
+
+  async function readWindow(direction: 'before' | 'after' | 'around' | 'latest', cursor?: number, intent?: AbortSignal): Promise<boolean> {
     const scope = currentScope
-    if (!scope || !current(scope) || !Number.isSafeInteger(sequence) || sequence <= 0) return false
-    const view = viewRevision.value
-    const token = ++windowRequest
+    const neighbor = direction === 'before' || direction === 'after'
+    if (!scope || !current(scope) || !cursor || !Number.isSafeInteger(cursor) || cursor < 0 || intent?.aborted
+      || neighbor && windowRead && !windowRead.signal.aborted) return false
+    cancelWindowRead()
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, scope.controller.signal, ...(intent ? [intent] : [])])
+    const pending = windowRead = { controller, signal }
+    const ownsRead = () => windowRead === pending && current(scope) && !signal.aborted
     paging.value = true
+    const limit = neighbor ? messageNeighborSize : messageWindowSize
+    const path = `/sessions/${encodeURIComponent(scope.id)}/message-window?${direction}=${cursor}&limit=${limit}`
     try {
-      const window = await request<ConversationMessageWindow>(scope, `/sessions/${scope.id}/message-window?around=${sequence}&limit=${limit}`)
-      if (!current(scope) || view !== viewRevision.value || token !== windowRequest) return false
-      Object.assign(state, replaceConversationWindow(state, window))
-      indexedRuns.clear(); modelOutputRequests.clear(); mainOutputRequests.clear()
-      modelOutputLoading.value = {}; modelOutputFailure.value = {}
-      return true
-    } catch (failure) { report(scope, failure); return false }
-    finally { if (current(scope) && token === windowRequest) paging.value = false }
-  }
-  async function loadLatest() {
-    const scope = currentScope
-    if (!scope || !current(scope)) return false
-    const view = viewRevision.value
-    const token = ++windowRequest
-    paging.value = true
-    try {
-      const page = await request<Message[]>(scope, `/sessions/${scope.id}/messages`)
-      if (!current(scope) || view !== viewRevision.value || token !== windowRequest) return false
-      let window = page
-      let last = window.at(-1)?.sequence || 0
-      // Reading an older retained window stops appending new SSE messages.
-      // Catch up to its observed watermark before declaring this the tail.
-      while (last < state.latestMessageSequence) {
-        const received = state.messages.filter(message => message.sequence > last)
-        const newer = received.length && received.at(-1)!.sequence >= state.latestMessageSequence ? received
-          : await request<Message[]>(scope, `/sessions/${scope.id}/messages?after=${last}`)
-        if (!current(scope) || view !== viewRevision.value || token !== windowRequest) return false
-        const next = newer.at(-1)?.sequence || 0
-        if (next <= last) throw new Error('Latest message page did not advance')
-        window = [...window, ...newer]
-        last = next
+      const read = () => client.request<ConversationMessageWindow>(path, { signal })
+      let page = await read()
+      // A held tail response can lose to SSE while browsing. Re-read only
+      // the bounded tail, never scan forward through the skipped history.
+      const behindTail = () => (page.messages.at(-1)?.sequence || 0) < state.latestMessageSequence
+      for (let attempt = 0; attempt < 3 && ownsRead() && direction === 'latest' && (page.revertedSequence || 0) === revertedSequence && behindTail(); attempt++) {
+        page = await read()
       }
-      const disjoint = page.length === 100 && state.messages.length > 0 && window.length > 0
-        && state.messages.at(-1)!.sequence < window[0]!.sequence
-      if (disjoint) {
-        Object.assign(state, replaceConversationWindow(state, { messages: window, hasOlder: true, hasNewer: false }))
-        indexedRuns.clear(); modelOutputRequests.clear(); mainOutputRequests.clear()
-        modelOutputLoading.value = {}; modelOutputFailure.value = {}
-      } else {
-        const retained = new Map(state.messages.map(message => [message.id, message]))
-        for (const message of window) retained.set(message.id, message)
-        state.messages = [...retained.values()].sort((a, b) => a.sequence - b.sequence)
-        state.hasOlder &&= page.length === 100
-        state.hasNewer = false
+      if (!ownsRead()) return false
+      if ((page.revertedSequence || 0) !== revertedSequence) {
+        if ((page.revertedSequence || 0) > revertedSequence) scope.sync?.reconnect('history window revision changed', true)
+        return false
       }
+      if (direction === 'latest' && behindTail()) return false
+      // The window edge can move while a live message or send acknowledgement
+      // arrives. Only splice a page into the same boundary it was read from.
+      if (direction === 'before' && state.messages[0]?.sequence !== cursor
+        || direction === 'after' && state.messages.at(-1)?.sequence !== cursor) return false
+      Object.assign(state, replaceConversationWindow(state, page, neighbor ? direction : undefined))
       return true
-    } catch (failure) { report(scope, failure); return false }
-    finally { if (current(scope) && token === windowRequest) paging.value = false }
+    } catch (failure) { if (ownsRead()) report(scope, failure); return false }
+    finally { if (windowRead === pending) { windowRead = undefined; paging.value = false } }
   }
 
   function hasVisibleRun(runId: string) { return !!runId && (messages.value.some(message => message.runId === runId) || !state.hasNewer && activeRunID.value === runId) }

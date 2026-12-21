@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { appendMessage, createConversationState, formatAnchorPreview, messageResults, replaceConversationWindow, runResults, reduceConversationEvent, replyTraceSegments, restoreConversationSnapshot, trailingTraceSegment } from '../dist/state/conversation.js'
+import { appendMessage, applyConversationEvent, createConversationState, formatAnchorPreview, messageResults, replaceConversationWindow, runResults, reduceConversationEvent, replyTraceSegments, restoreConversationSnapshot, trailingTraceSegment } from '../dist/state/conversation.js'
+import { mainOutputText } from '../dist/state/mainOutputs.js'
 import type { Message, Session, StreamEvent } from '../dist/types.js'
 
 const session: Session = { id: 'session-a', title: 'Example', modelKey: '', open: true, running: true, executing: true, createdAt: '' }
@@ -608,4 +609,126 @@ test('catalog labels survive live and replayed requests without crossing summary
     assert.equal(state.messages[0].modelName, 'Gemini 4 Neon')
     assert.equal(state.messages[0].modelKey, 'summary')
   }
+})
+
+test('bounded multi-turn window evicts far-end messages and caches on bidirectional paging while preserving active streaming', () => {
+  const all: Message[] = []
+  const anchors = []
+  for (let turn = 1; turn <= 12; turn++) {
+    const uSeq = turn * 2 - 1, aSeq = turn * 2, runId = `run-${turn}`
+    all.push(message(`u-${turn}`, uSeq, runId, 'user'), message(`a-${turn}`, aSeq, runId, 'assistant'))
+    anchors.push({ id: `u-${turn}`, sequence: uSeq, preview: `u-${turn}`, createdAt: '' })
+  }
+  let state = restoreConversationSnapshot(createConversationState(session, 8), {
+    session, throughSequence: 24,
+    messages: all.slice(-8),
+    anchors,
+    events: [
+      event(21, 'tool', { runId: 'run-11', status: 'succeeded', tool: { name: 'read_file' } }),
+      event(23, 'model_delta', { runId: 'run-12', turn: 1, content: 'streaming live output' }),
+    ],
+    queuedInputs: [], hasOlder: true, hasOlderEvents: true,
+  })
+  state.modelOutput['a-12'] = { content: 'cached a-12', offset: 0, nextOffset: 11, availableBytes: 11 }
+  assert.deepEqual(state.messages.map(m => m.id), ['u-9', 'a-9', 'u-10', 'a-10', 'u-11', 'a-11', 'u-12', 'a-12'])
+  assert.equal(state.hasOlder, true)
+  assert.equal(state.hasNewer, false)
+
+  // Page older by 3: evicts 3 from newest end, flips hasNewer=true, prunes off-window modelOutput, keeps activeRunID live output.
+  state = replaceConversationWindow(state, { messages: all.slice(13, 16), hasOlder: true, hasNewer: true }, 'before')
+  assert.equal(state.messages.length, 8)
+  assert.deepEqual(state.messages.map(m => m.id), ['a-7', 'u-8', 'a-8', 'u-9', 'a-9', 'u-10', 'a-10', 'u-11'])
+  assert.equal(state.hasOlder, true)
+  assert.equal(state.hasNewer, true)
+  assert.equal(state.modelOutput['a-12'], undefined)
+  assert.equal(mainOutputText(state.mainOutputs.find(o => o.runId === 'run-12')!), 'streaming live output')
+
+  // Page newer by 3 back to tail: evicts 3 from oldest end, restores hasOlder=true and hasNewer=false.
+  state = replaceConversationWindow(state, { messages: all.slice(21, 24), hasOlder: true, hasNewer: false }, 'after')
+  assert.equal(state.messages.length, 8)
+  assert.deepEqual(state.messages.map(m => m.id), ['u-9', 'a-9', 'u-10', 'a-10', 'u-11', 'a-11', 'u-12', 'a-12'])
+  assert.equal(state.hasOlder, true)
+  assert.equal(state.hasNewer, false)
+
+  // Live SSE while NOT following at a full tail window retains the reader's slice and flips hasNewer=true.
+  state = applyConversationEvent(state, event(25, 'message', message('u-13', 25, 'run-13', 'user')), false)
+  assert.equal(state.messages.length, 8)
+  assert.deepEqual(state.messages.map(m => m.id), ['u-9', 'a-9', 'u-10', 'a-10', 'u-11', 'a-11', 'u-12', 'a-12'])
+  assert.equal(state.hasNewer, true)
+  assert.equal(state.latestMessageSequence, 25)
+  assert.equal(state.anchors.at(-1)?.id, 'u-13')
+
+  // Jump to latest restores the tail including u-13 and clears hasNewer.
+  state = replaceConversationWindow(state, { messages: [...all.slice(-7), message('u-13', 25, 'run-13', 'user')], hasOlder: true, hasNewer: false })
+  assert.equal(state.messages.length, 8)
+  assert.equal(state.messages.at(-1)?.id, 'u-13')
+  assert.equal(state.hasNewer, false)
+
+  // Live SSE while following slides the window forward by 1 and keeps hasNewer=false.
+  state = applyConversationEvent(state, event(26, 'run_finished', { runId: 'run-13', status: 'succeeded', message: message('a-13', 26, 'run-13', 'assistant') }), true)
+  assert.equal(state.messages.length, 8)
+  assert.equal(state.messages[0]?.id, 'u-10')
+  assert.equal(state.messages.at(-1)?.id, 'a-13')
+  assert.equal(state.hasOlder, true)
+  assert.equal(state.hasNewer, false)
+})
+
+test('bounded snapshot recovery preserves post-boundary sends, browsed slices, rollbacks, and long single-turn runs', () => {
+  const turns: Message[] = []
+  const anchors = []
+  for (let turn = 1; turn <= 10; turn++) {
+    const uSeq = turn * 2 - 1, aSeq = turn * 2, runId = `r-${turn}`
+    turns.push(message(`u-${turn}`, uSeq, runId, 'user'), message(`a-${turn}`, aSeq, runId, 'assistant'))
+    anchors.push({ id: `u-${turn}`, sequence: uSeq, preview: `u-${turn}`, createdAt: '' })
+  }
+  // 1. Post-boundary send ack survives recovery when following latest.
+  let following = restoreConversationSnapshot(createConversationState(session, 6), {
+    session, throughSequence: 20, messages: turns.slice(-6), anchors, events: [], queuedInputs: [], hasOlder: true, hasOlderEvents: true,
+  })
+  following = appendMessage(following, message('u-11', 25, 'r-11', 'user'), true)
+  const recoveredFollow = restoreConversationSnapshot(following, {
+    session, throughSequence: 20, messages: turns.slice(-6), anchors, events: [], queuedInputs: [], hasOlder: true, hasOlderEvents: true,
+  }, session, true)
+  assert.equal(recoveredFollow.messages.length, 6)
+  assert.equal(recoveredFollow.messages.at(-1)?.id, 'u-11')
+  assert.equal(recoveredFollow.hasNewer, false)
+
+  // 2. Browsing an older slice survives a disjoint recovery snapshot without splicing a gap.
+  const browsing = replaceConversationWindow(following, { messages: turns.slice(0, 6), hasOlder: false, hasNewer: true })
+  const recoveredBrowsing = restoreConversationSnapshot(browsing, {
+    session, throughSequence: 26, messages: turns.slice(-6), anchors, events: [], queuedInputs: [], hasOlder: true, hasOlderEvents: true,
+  }, session, false)
+  assert.deepEqual(recoveredBrowsing.messages.map(m => m.id), turns.slice(0, 6).map(m => m.id))
+  assert.equal(recoveredBrowsing.hasOlder, false)
+  assert.equal(recoveredBrowsing.hasNewer, true)
+
+  // 3. Contiguous non-following recovery fills available room up to messageLimit and marks hasNewer.
+  const partial = replaceConversationWindow(createConversationState(session, 6), {
+    messages: turns.slice(12, 16), hasOlder: true, hasNewer: false,
+  })
+  partial.anchors = anchors
+  const recoveredPartial = restoreConversationSnapshot(partial, {
+    session, throughSequence: 20, messages: turns.slice(14, 20), anchors, events: [], queuedInputs: [], hasOlder: true, hasOlderEvents: true,
+  }, session, false)
+  assert.deepEqual(recoveredPartial.messages.map(m => m.id), turns.slice(12, 18).map(m => m.id))
+  assert.equal(recoveredPartial.hasNewer, true)
+
+  // 4. Rollback replaces the browsed window authoritatively and clears hasNewer.
+  const rolledBack = restoreConversationSnapshot(browsing, {
+    session, throughSequence: 30, revertedSequence: 29,
+    messages: turns.slice(0, 4), anchors: anchors.slice(0, 2),
+    events: [], queuedInputs: [], hasOlder: false, hasOlderEvents: false,
+  }, session, false)
+  assert.deepEqual(rolledBack.messages.map(m => m.id), turns.slice(0, 4).map(m => m.id))
+  assert.equal(rolledBack.hasNewer, false)
+
+  // 5. Long single-turn conversations (anchors.length < 2) retain all messages without evicting.
+  const singleTurn: Message[] = Array.from({ length: 24 }, (_, i) => message(`s-${i}`, i + 1, 'single', i ? 'assistant' : 'user'))
+  let singleState = restoreConversationSnapshot(createConversationState(session, 6), {
+    session, throughSequence: 24, messages: singleTurn, events: [], queuedInputs: [], hasOlder: false, hasOlderEvents: false,
+  })
+  assert.equal(singleState.messages.length, 24)
+  assert.equal(singleState.hasOlder, false)
+  singleState = [event(25, 'message', message('s-24', 25, 'single', 'assistant'))].reduce(reduceConversationEvent, singleState)
+  assert.equal(singleState.messages.length, 25)
 })

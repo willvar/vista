@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Artifact, ImageRef, Job, Message, ModelResultView, RunOverview, Session, StreamEvent } from '@vista/client'
-import { coreSnapshot } from './conversation-fixture'
+import { coreSnapshot, messageWindowResponse } from './conversation-fixture'
 import { scrollConversationTo, scrollToConversationEntry, scrollToMessage } from './conversation-scroll'
 import { buildRunTrace, projectTraceActivity } from '../src/state/runTrace'
 import { controlAssets, startFrontend, startSourceFrontend } from './frontend-server'
@@ -409,6 +409,7 @@ async function mockExecution(page: Page, origin: string, source = replayEvents()
       const runtimeStart = [...events].reverse().find(event => event.kind === 'run_started')
       return reply({ ...checkpoint(), ...(url.searchParams.get('opening') === '1' ? { openingRuns: options.openingRuns } : {}), ...(runtimeStart ? { currentRun: { id: runtimeStart.data.runId, startedAt: runtimeStart.createdAt } } : {}), messages: displayMessages(), events: options.compactSnapshot ? recent.map(compactToolEvent) : recent, queuedInputs: [], hasOlder: false, hasOlderEvents: events.length >= 100 })
     }
+    if (path.endsWith('/message-window')) return reply(messageWindowResponse(displayMessages(), url.searchParams))
     if (path.endsWith('/messages')) return reply(displayMessages())
     if (path.endsWith('/artifacts')) return reply(artifacts.slice(-200))
     if (path.endsWith('/jobs')) return reply(jobs)

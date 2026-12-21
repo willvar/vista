@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -334,10 +335,31 @@ func (a *App) messages(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func (a *App) messageWindow(w http.ResponseWriter, r *http.Request, id string) {
-	aroundRaw := r.URL.Query().Get("around")
-	around, err := strconv.ParseInt(aroundRaw, 10, 64)
-	if aroundRaw == "" || err != nil || around <= 0 {
-		http.Error(w, "invalid around sequence", http.StatusBadRequest)
+	query := r.URL.Query()
+	var direction string
+	var cursor int64
+	for _, key := range []string{"around", "before", "after", "latest"} {
+		values, present := query[key]
+		if !present {
+			continue
+		}
+		if len(values) != 1 || direction != "" {
+			http.Error(w, "expected one message window selector", http.StatusBadRequest)
+			return
+		}
+		direction = key
+		if key == "latest" && values[0] == "1" {
+			continue
+		}
+		n, err := strconv.ParseInt(values[0], 10, 64)
+		if key == "latest" || err != nil || n < 0 || (n == 0 && key != "after") {
+			http.Error(w, "invalid message window selector", http.StatusBadRequest)
+			return
+		}
+		cursor = n
+	}
+	if direction == "" {
+		http.Error(w, "expected one message window selector", http.StatusBadRequest)
 		return
 	}
 	limit := 20
@@ -349,22 +371,23 @@ func (a *App) messageWindow(w http.ResponseWriter, r *http.Request, id string) {
 		}
 		limit = n
 	}
-	window, err := a.store.DisplayMessagesAround(r.Context(), id, around, limit)
+	window, err := a.store.DisplayMessageWindow(r.Context(), id, direction, cursor, limit)
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	withResults, err := a.messagesWithResults(r, id, window.Messages)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
+	messages := messagesWithResultData(window.Messages, window.Results, window.Boundaries, window.Efforts)
 	w.Header().Set("Cache-Control", "no-store")
 	jsonOut(w, struct {
-		Messages []messageWithResults `json:"messages"`
-		HasOlder bool                 `json:"hasOlder"`
-		HasNewer bool                 `json:"hasNewer"`
-	}{withResults, window.HasOlder, window.HasNewer})
+		Messages         []messageWithResults `json:"messages"`
+		HasOlder         bool                 `json:"hasOlder"`
+		HasNewer         bool                 `json:"hasNewer"`
+		RevertedSequence int64                `json:"revertedSequence"`
+	}{messages, window.HasOlder, window.HasNewer, window.RevertedSequence})
 }
 
 // Summary bodies stay in durable events for canonical output reads. Automatic
