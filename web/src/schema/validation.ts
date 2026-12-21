@@ -79,11 +79,8 @@ export function validationMessage(error: ErrorObject, t: (key: string, values?: 
     case 'maxItems': return t('configFieldMaxItems', { limit })
     case 'uniqueItems': return t('configFieldUniqueItems')
     case 'enum': case 'const': return t('configFieldOption')
-    case 'pattern': {
-      if (error.data === '' && (error.parentSchema as { minLength?: number } | undefined)?.minLength) return ''
-      const pattern = String(error.params.pattern ?? '')
-      return pattern === '\\S' || pattern === '[^ ]' ? t('configFieldRequired') : t('configFieldInvalid')
-    }
+    case 'pattern':
+      return error.data === '' && (error.parentSchema as { minLength?: number } | undefined)?.minLength ? '' : t('configFieldInvalid')
     case 'if': return '' // The failing branch already supplies its specific field errors.
     default: return t('configFieldInvalid')
   }

@@ -600,7 +600,7 @@ watch([() => route.name, () => route.query.session], () => {
       <p v-if="modelDraft.kind && modelDraft.kind !== 'custom' && modelDraft.credentialMode !== 'oauth'" class="provider-help">{{ t(deploymentModelSelection ? 'azureModelHint' : 'providerModelsAutomatic') }}</p>
       <SchemaForm v-if="modelDraft.kind" id="model-connection-config" class="provider-public-config" v-model="modelConfig"
         :schema="modelConfigSchema" :uischema="modelConfigUISchema" :disabled="settingsBusy || loginBusy" :reset-key="modelConfigResetKey" :normalize-draft="normalizeModelConfigDraft"
-        @validity="modelConfigValid = $event" @dirty="modelConfigDirty = $event" />
+        draft-updates @validity="modelConfigValid = $event" @dirty="modelConfigDirty = $event" />
       <p v-if="hostCapabilities.iosApp && modelConfigSchema.properties?.baseUrl" class="provider-help">{{ t('iosLocalNetworkHint') }}</p>
       <p v-if="modelDraft.kind" class="provider-help">{{ t('configEditorPrivateHint') }}</p>
       <div v-if="modelDraft.kind" class="provider-proxy-field">

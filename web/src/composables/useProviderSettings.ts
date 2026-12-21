@@ -303,11 +303,15 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
   const modelConfigFields = computed(() => ['name', ...(selectedSetup.value?.fields || [])]
     .filter((field): field is PublicModelField => Object.hasOwn(publicModelFields, field)
       && (field !== 'baseUrl' || modelDraft.value.credentialMode !== 'oauth')))
+  const vertexProjectRequired = computed(() => modelDraft.value.kind === 'google-vertex' && modelDraft.value.credentialMode !== 'apiKey')
   const modelConfigSchema = computed<JsonSchema7>(() => {
     const properties: Record<string, JsonSchema7> = {}
     for (const field of modelConfigFields.value) {
       properties[field] = { type: 'string', title: t(publicModelFields[field].label), maxLength: publicModelFields[field].maxLength }
-      if (field === 'baseUrl' || field === 'resourceName' || field === 'deploymentId') properties[field]!.pattern = '\\S'
+      if (field === 'baseUrl' || field === 'resourceName' || field === 'deploymentId' || field === 'project' && vertexProjectRequired.value) {
+        properties[field]!.minLength = 1
+        properties[field]!.pattern = '\\S'
+      }
     }
     if (modelDraft.value.kind === 'custom') properties.apiFormat = { type: 'string', title: t('conversationAPIFormat'), enum: apiFormatOptions.value.length ? apiFormatOptions.value.map(option => option.value) : [modelDraft.value.apiFormat] }
     if (credentialOptions.value.length && modelDraft.value.credentialMode !== 'oauth') {
@@ -323,13 +327,7 @@ export function useProviderSettings({ client, scopeActive, stateSync, modelCatal
         clientId: { type: 'string', title: 'OAuth Client ID', maxLength: 200 },
       },
     }
-    return {
-      type: 'object', additionalProperties: false, properties, required: Object.keys(properties),
-      ...(modelDraft.value.kind === 'google-vertex' ? {
-        if: { properties: { credentialMode: { not: { const: 'apiKey' } } }, required: ['credentialMode'] },
-        then: { properties: { project: { pattern: '\\S' } } },
-      } : {}),
-    }
+    return { type: 'object', additionalProperties: false, properties, required: Object.keys(properties) }
   })
   const modelConfigUISchema = computed<UISchemaElement>(() => {
     const control = (field: string, options?: Record<string, unknown>): ControlElement => ({ type: 'Control', scope: `#/properties/${field}`, ...(options ? { options } : {}) })

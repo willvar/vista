@@ -155,6 +155,45 @@ func TestProviderSetupReadbackMasksCredentials(t *testing.T) {
 	}
 }
 
+func TestVertexProviderSettingsValidateProjectByCredentialMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, project, wantError string
+	}{
+		{"default missing", "default", "", "Google Cloud project is required"},
+		{"implicit default missing", "", "", "Google Cloud project is required"},
+		{"default whitespace", "default", " \t ", "Google Cloud project does not match the required format"},
+		{"access token missing", "accessToken", "", "Google Cloud project is required"},
+		{"access token whitespace", "accessToken", " \t ", "Google Cloud project does not match the required format"},
+		{"access token valid", "accessToken", "test-project", ""},
+		{"API key without project", "apiKey", "", ""},
+		{"API key whitespace", "apiKey", " \t ", "Google Cloud project does not match the required format"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &App{configDir: t.TempDir()}
+			if err := os.Chmod(app.configDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			input := providerSettingsInput{Provider: "catalog", ProviderID: "google-vertex", CredentialMode: tc.mode, Project: tc.project}
+			switch tc.mode {
+			case "accessToken":
+				input.AccessToken = "fixture-token"
+			case "apiKey":
+				input.APIKey = "fixture-key"
+			}
+			body, err := json.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := httptest.NewRecorder()
+			app.providerSettings(response, httptest.NewRequest(http.MethodPost, "/api/provider-config", strings.NewReader(string(body))))
+			if tc.wantError == "" && response.Code != http.StatusOK || tc.wantError != "" &&
+				(response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), tc.wantError)) {
+				t.Fatalf("unexpected save result: %d %s", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
 func TestProviderConnectionLifecycle(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-key" {

@@ -332,6 +332,14 @@ func prepareSetup(input *ConnectionInput, previous *Configured) (ProviderSetup, 
 		return setup, errors.New("credential does not match the selected authentication method")
 	}
 	input.CredentialMode = mode
+	if id == "google-vertex" {
+		if input.Project == "" && mode != "apiKey" {
+			return setup, errors.New("Google Cloud project is required")
+		}
+		if input.Project != "" && strings.TrimSpace(input.Project) == "" {
+			return setup, errors.New("Google Cloud project does not match the required format")
+		}
+	}
 	if id != "custom" && len(input.Headers) > 0 {
 		return setup, errors.New("custom headers are only supported for custom connections")
 	}

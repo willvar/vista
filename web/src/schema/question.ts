@@ -28,7 +28,7 @@ export function questionDefinition(questions: QuestionPrompt[]) {
       ...base,
       allOf: [{
         if: { required: ['custom'], properties: { custom: { const: true } } },
-        then: { properties: { text: { type: 'string', pattern: '\\S' }, ...(!prompt.multiple ? { options: { maxItems: 0 } } : {}) } },
+        then: { properties: { text: { type: 'string', minLength: 1, pattern: '\\S' }, ...(!prompt.multiple ? { options: { maxItems: 0 } } : {}) } },
         else: { properties: { options: { minItems: 1 } } },
       }],
     }

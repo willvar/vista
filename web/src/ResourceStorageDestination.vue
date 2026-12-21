@@ -110,7 +110,7 @@ function chooseType(value: unknown) {
 onBeforeUnmount(() => { controller.abort(); finishDiscard(false); emit('modal-open', false) })
 
 const dofsSchema = computed(() => ({ type: 'object' as const, additionalProperties: false, required: ['name', 'endpoint', 'bucket'], properties: {
-  name: { type: 'string' as const, title: t('networkProfileName'), maxLength: 128, pattern: '\\S' },
+  name: { type: 'string' as const, title: t('networkProfileName'), minLength: 1, maxLength: 128, pattern: '\\S' },
   endpoint: { type: 'string' as const, title: t('storageEndpoint'), maxLength: 2048, pattern: '^https?://' },
   bucket: { type: 'string' as const, title: t('storageBucket'), minLength: 1, maxLength: 255 },
   region: { type: 'string' as const, title: t('storageRegion'), maxLength: 255 },
