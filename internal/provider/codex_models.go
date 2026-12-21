@@ -2,8 +2,10 @@ package provider
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -12,6 +14,7 @@ import (
 
 	"vista/internal/codexauth"
 	modelcfg "vista/internal/model"
+	"vista/internal/network"
 )
 
 // CodexBaseURL returns the default ChatGPT Codex backend origin.
@@ -31,6 +34,64 @@ type CodexCatalogModel struct {
 	ProcessingTiers  []string
 }
 
+// CodexCatalogSnapshot is the scoped result of one live /codex/models request.
+type CodexCatalogSnapshot struct {
+	Models []CodexCatalogModel
+	Scope  string
+}
+
+func codexCredentialDigest(credPath, accountID, accessToken, apiKey string) string {
+	var payload string
+	if credPath != "" {
+		payload = "oauth\x00" + credPath + "\x00" + accountID + "\x00" + accessToken
+	} else if apiKey != "" {
+		payload = "apikey\x00" + apiKey
+	} else {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(payload))
+	return fmt.Sprintf("%x", sum)
+}
+
+// CodexCredentialDigest returns an opaque digest of m's current Codex credential
+// without refreshing tokens or exposing secret material.
+func CodexCredentialDigest(ctx context.Context, m modelcfg.Model) (string, bool) {
+	if m.CodexCredentialPath != "" {
+		cred, err := codexauth.Read(ctx, m.CodexCredentialPath)
+		if err != nil {
+			return "", false
+		}
+		return codexCredentialDigest(m.CodexCredentialPath, cred.AccountID, cred.AccessToken, ""), true
+	}
+	if m.APIKey != "" {
+		return codexCredentialDigest("", "", "", m.APIKey), true
+	}
+	return "", false
+}
+
+func codexCatalogScope(connectionID, baseURL, credDigest, proxyID, networkFingerprint string) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		base = codexBaseURL
+	}
+	sum := sha256.Sum256([]byte(strings.Join([]string{connectionID, base, credDigest, proxyID, networkFingerprint}, "\x00")))
+	return fmt.Sprintf("%x", sum)
+}
+
+// CodexCatalogScope returns the cache/reuse identity for m's current
+// connection, credential, endpoint, and effective network policy.
+func CodexCatalogScope(ctx context.Context, m modelcfg.Model) (string, modelcfg.Model, bool) {
+	ctx, bound, err := m.BindNetwork(ctx)
+	if err != nil {
+		return "", m, false
+	}
+	credDigest, ok := CodexCredentialDigest(ctx, bound)
+	if !ok {
+		return "", bound, false
+	}
+	return codexCatalogScope(bound.ConnectionID, bound.BaseURL, credDigest, bound.ProxyID, network.Fingerprint(*bound.Network)), bound, true
+}
+
 type codexModelRow struct {
 	Slug                    string            `json:"slug"`
 	DisplayName             string            `json:"display_name"`
@@ -44,29 +105,33 @@ type codexModelRow struct {
 	Tiers                   []json.RawMessage `json:"service_tiers"`
 }
 
-func fetchCodexCatalogRows(ctx context.Context, m modelcfg.Model) ([]codexModelRow, error) {
+func fetchCodexCatalogRows(ctx context.Context, m modelcfg.Model) ([]codexModelRow, string, error) {
 	accountID := ""
+	credDigest := ""
 	if m.CodexCredentialPath != "" {
 		auth, err := codexauth.NewClient().Token(ctx, m.CodexCredentialPath, "")
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		m.APIKey = auth.AccessToken
 		accountID = auth.AccountID
+		credDigest = codexCredentialDigest(m.CodexCredentialPath, auth.AccountID, auth.AccessToken, "")
+	} else if m.APIKey != "" {
+		credDigest = codexCredentialDigest("", "", "", m.APIKey)
 	}
 	if m.APIKey == "" {
-		return nil, errors.New("Codex model discovery requires an authenticated account")
+		return nil, "", errors.New("Codex model discovery requires an authenticated account")
 	}
 	base := strings.TrimRight(strings.TrimSpace(m.BaseURL), "/")
 	if base == "" {
 		base = codexBaseURL
 	}
 	if !ValidProviderBaseURL(base) {
-		return nil, errors.New("Codex model endpoint requires HTTPS or loopback HTTP")
+		return nil, "", errors.New("Codex model endpoint requires HTTPS or loopback HTTP")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/codex/models?client_version="+url.QueryEscape(codexClientVersion), nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	setCodexHeaders(request, m)
 	if accountID != "" {
@@ -76,25 +141,35 @@ func fetchCodexCatalogRows(ctx context.Context, m modelcfg.Model) ([]codexModelR
 		Models []codexModelRow `json:"models"`
 	}
 	if err := readProcessingInventory(request, m.APIKey, &payload); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if payload.Models == nil {
-		return nil, errors.New("Codex model response has no models array")
+		return nil, "", errors.New("Codex model response has no models array")
 	}
-	return payload.Models, nil
+	return payload.Models, credDigest, nil
 }
 
 // DiscoverCodexCatalog queries the live ChatGPT Codex model inventory for the
 // authenticated account, parsing supported_reasoning_levels and service_tiers
 // while enriching missing display names, limits, and modalities from models.dev["openai"].
 func DiscoverCodexCatalog(ctx context.Context, m modelcfg.Model) ([]CodexCatalogModel, error) {
-	ctx, m, err := m.BindNetwork(ctx)
+	snapshot, err := DiscoverCodexCatalogSnapshot(ctx, m)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := fetchCodexCatalogRows(ctx, m)
+	return snapshot.Models, nil
+}
+
+// DiscoverCodexCatalogSnapshot returns live Codex models together with the
+// connection/credential/endpoint/network scope that produced them.
+func DiscoverCodexCatalogSnapshot(ctx context.Context, m modelcfg.Model) (CodexCatalogSnapshot, error) {
+	ctx, m, err := m.BindNetwork(ctx)
 	if err != nil {
-		return nil, err
+		return CodexCatalogSnapshot{}, err
+	}
+	rows, credDigest, err := fetchCodexCatalogRows(ctx, m)
+	if err != nil {
+		return CodexCatalogSnapshot{}, err
 	}
 	models := make([]CodexCatalogModel, 0, len(rows))
 	seen := map[string]bool{}
@@ -171,7 +246,10 @@ func DiscoverCodexCatalog(ctx context.Context, m modelcfg.Model) ([]CodexCatalog
 		})
 	}
 	sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
-	return models, nil
+	return CodexCatalogSnapshot{
+		Models: models,
+		Scope:  codexCatalogScope(m.ConnectionID, m.BaseURL, credDigest, m.ProxyID, network.Fingerprint(*m.Network)),
+	}, nil
 }
 
 func validCodexEffort(value string) bool {

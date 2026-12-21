@@ -1,9 +1,12 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -133,5 +136,78 @@ func TestProcessingMetadataAndNonBodyTransport(t *testing.T) {
 	turn, err := parseResponses(strings.NewReader(`data: {"type":"response.completed","response":{"status":"completed","service_tier":"default","output":[{"id":"message-1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok"}]}]}}` + "\n\n"))
 	if err != nil || turn.ReportedProcessingTier != "default" || normalizeProcessingTier(modelcfg.Model{ProviderID: "openai"}, turn.ReportedProcessingTier) != "standard" {
 		t.Fatalf("response tier: %+v %v", turn, err)
+	}
+}
+
+func TestParseAdvertisedTiersAndFallbackDiscovery(t *testing.T) {
+	if got := parseAdvertisedTiers(nil); got != nil {
+		t.Fatalf("nil tiers = %#v, want nil", got)
+	}
+	if got := parseAdvertisedTiers([]json.RawMessage{}); got == nil || len(got) != 0 {
+		t.Fatalf("empty tiers = %#v, want non-nil empty slice", got)
+	}
+	if got := parseAdvertisedTiers([]json.RawMessage{[]byte(`"other"`)}); got == nil || len(got) != 0 {
+		t.Fatalf("unrecognized tiers = %#v, want non-nil empty slice", got)
+	}
+
+	original := http.DefaultTransport
+	http.DefaultTransport = catalogTestTransportFunc(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case r.URL.Host == "openrouter.ai" && r.URL.Path == "/api/v1/models/openai/gpt-6-astra/endpoints":
+			body := `{"data":{"endpoints":[{"tag":"openai/ultrafast","service_tier":"ultrafast"}]}}`
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{"Content-Type": {"application/json"}}}, nil
+		case r.URL.Host == "chatgpt.com" && r.URL.Path == "/backend-api/codex/models":
+			body := `{"models":[
+				{"slug":"gpt-5.4","visibility":"list","service_tiers":["priority"]},
+				{"slug":"gpt-5.4-empty","visibility":"list","service_tiers":[]},
+				{"slug":"gpt-6-luna","visibility":"list"},
+				{"slug":"hidden","visibility":"hide","service_tiers":["priority"]}
+			]}`
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{"Content-Type": {"application/json"}}}, nil
+		default:
+			return original.RoundTrip(r)
+		}
+	})
+	t.Cleanup(func() { http.DefaultTransport = original })
+
+	orModel := modelcfg.Model{
+		Key:        "or-astra",
+		Provider:   "openai-chat",
+		ProviderID: "openrouter",
+		ID:         "openai/gpt-6-astra",
+		BaseURL:    "https://openrouter.ai/api/v1",
+		APIKey:     "or-key",
+	}
+	orTiers, err := DiscoverProcessingTiers(context.Background(), orModel)
+	if err != nil || !slices.Equal(orTiers["openai/gpt-6-astra"], []string{"ultrafast"}) {
+		t.Fatalf("OpenRouter DiscoverProcessingTiers = %#v, err=%v", orTiers, err)
+	}
+	orModel.AdvertisedProcessingTiers = orTiers[orModel.ID]
+	if got := ProcessingOptions(orModel); !slices.Equal(got, []string{"standard", "ultrafast"}) {
+		t.Fatalf("OpenRouter ProcessingOptions = %v", got)
+	}
+
+	codexModel := modelcfg.Model{
+		Provider:       "openai-responses",
+		ProviderID:     "openai-codex",
+		ConnectionID:   "conn-fallback",
+		ResponsesRoute: modelcfg.ResponsesRouteCodex,
+		APIKey:         "codex-key",
+	}
+	codexTiers, err := DiscoverProcessingTiers(context.Background(), codexModel)
+	if err != nil {
+		t.Fatalf("Codex fallback DiscoverProcessingTiers err=%v", err)
+	}
+	if !slices.Equal(codexTiers["gpt-5.4"], []string{"priority"}) {
+		t.Fatalf("Codex gpt-5.4 tiers = %#v", codexTiers["gpt-5.4"])
+	}
+	if got := codexTiers["gpt-5.4-empty"]; got == nil || len(got) != 0 {
+		t.Fatalf("Codex declared-empty tiers = %#v, want non-nil empty", got)
+	}
+	if got, ok := codexTiers["gpt-6-luna"]; !ok || got != nil {
+		t.Fatalf("Codex omitted tiers = (%#v, %v), want (nil, true)", got, ok)
+	}
+	if _, hidden := codexTiers["hidden"]; hidden {
+		t.Fatal("hidden Codex model entered fallback tier map")
 	}
 }

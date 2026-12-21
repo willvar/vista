@@ -96,6 +96,7 @@ type Configured struct {
 	metadataKnown       bool
 	discoveredName      string
 	discoveredReasoning *modelcfg.ReasoningCapabilities
+	processingTiers     []string
 	azureCatalog        bool
 	azureNative         bool
 	codexCredentialPath string
@@ -578,6 +579,12 @@ func (c Catalog) CredentialEnvironment() []string { return slices.Clone(c.creden
 func (m Configured) WithDiscoverySource(source string) Configured {
 	m.discoverySource = source
 	return m
+}
+
+// DiscoveredProcessingTiers returns live-discovered processing tier
+// declarations, preserving nil (absent/unknown) vs empty (declared none).
+func (m Configured) DiscoveredProcessingTiers() []string {
+	return slices.Clone(m.processingTiers)
 }
 
 // WithStatus updates inventory availability without changing the saved configuration.

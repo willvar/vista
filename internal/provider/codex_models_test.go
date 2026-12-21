@@ -8,8 +8,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"vista/internal/codexauth"
 	modelcfg "vista/internal/model"
+	"vista/internal/network"
 )
 
 func TestDiscoverCodexCatalogParsesReasoningVisibilityAndOpenAIEnrichment(t *testing.T) {
@@ -143,5 +146,128 @@ func TestDiscoverCodexCatalogParsesReasoningVisibilityAndOpenAIEnrichment(t *tes
 		ProviderID: "openai-codex", BaseURL: "http://example.com", APIKey: "tok",
 	}); err == nil || !strings.Contains(err.Error(), "HTTPS") {
 		t.Fatalf("expected HTTPS validation error, got: %v", err)
+	}
+}
+
+func TestDiscoverCodexCatalogDistinguishesAbsentAndDeclaredEmptyTiersAndScope(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"models":[
+			{"slug":"gpt-5.4","visibility":"list","service_tiers":["priority","fast"]},
+			{"slug":"gpt-5.4-empty","visibility":"list","service_tiers":[]},
+			{"slug":"gpt-5.4-unrecognized","visibility":"list","service_tiers":["unknown-only"]},
+			{"slug":"gpt-6-luna","visibility":"list"},
+			{"slug":"gpt-6-null","visibility":"list","service_tiers":null}
+		]}`))
+	}))
+	defer upstream.Close()
+
+	req := modelcfg.Model{
+		Provider:     "openai-responses",
+		ProviderID:   "openai-codex",
+		ConnectionID: "conn-1",
+		BaseURL:      upstream.URL,
+		APIKey:       "token-a",
+	}
+	snapshot, err := DiscoverCodexCatalogSnapshot(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Scope == "" {
+		t.Fatal("expected non-empty Codex catalog scope")
+	}
+	byID := map[string]CodexCatalogModel{}
+	for _, m := range snapshot.Models {
+		byID[m.ID] = m
+	}
+	if !slices.Equal(byID["gpt-5.4"].ProcessingTiers, []string{"priority", "fast"}) {
+		t.Fatalf("gpt-5.4 tiers = %#v", byID["gpt-5.4"].ProcessingTiers)
+	}
+	if tiers := byID["gpt-5.4-empty"].ProcessingTiers; tiers == nil || len(tiers) != 0 {
+		t.Fatalf("declared-empty tiers = %#v, want non-nil empty slice", tiers)
+	}
+	if tiers := byID["gpt-5.4-unrecognized"].ProcessingTiers; tiers == nil || len(tiers) != 0 {
+		t.Fatalf("declared-unrecognized tiers = %#v, want non-nil empty slice", tiers)
+	}
+	if tiers := byID["gpt-6-luna"].ProcessingTiers; tiers != nil {
+		t.Fatalf("omitted service_tiers = %#v, want nil", tiers)
+	}
+	if tiers := byID["gpt-6-null"].ProcessingTiers; tiers != nil {
+		t.Fatalf("null service_tiers = %#v, want nil", tiers)
+	}
+
+	gotScope, _, ok := CodexCatalogScope(context.Background(), req)
+	if !ok || gotScope != snapshot.Scope {
+		t.Fatalf("CodexCatalogScope = (%q, %v), want (%q, true)", gotScope, ok, snapshot.Scope)
+	}
+
+	// Default endpoint normalization matches empty BaseURL, codexBaseURL, and trailing slash.
+	defaultA := modelcfg.Model{ProviderID: "openai-codex", ConnectionID: "conn-1", APIKey: "token-a"}
+	defaultB := modelcfg.Model{ProviderID: "openai-codex", ConnectionID: "conn-1", BaseURL: codexBaseURL + "/", APIKey: "token-a"}
+	scopeA, _, okA := CodexCatalogScope(context.Background(), defaultA)
+	scopeB, _, okB := CodexCatalogScope(context.Background(), defaultB)
+	if !okA || !okB || scopeA != scopeB {
+		t.Fatalf("canonical endpoint scopes diverged: %q vs %q", scopeA, scopeB)
+	}
+
+	// Changing connection, credential, endpoint, or network policy changes scope.
+	changedConn := req
+	changedConn.ConnectionID = "conn-2"
+	if s, _, ok := CodexCatalogScope(context.Background(), changedConn); !ok || s == snapshot.Scope {
+		t.Fatal("different connection reused Codex scope")
+	}
+	changedKey := req
+	changedKey.APIKey = "token-b"
+	if s, _, ok := CodexCatalogScope(context.Background(), changedKey); !ok || s == snapshot.Scope {
+		t.Fatal("different credential reused Codex scope")
+	}
+	changedURL := req
+	changedURL.BaseURL = upstream.URL + "/other"
+	if s, _, ok := CodexCatalogScope(context.Background(), changedURL); !ok || s == snapshot.Scope {
+		t.Fatal("different endpoint reused Codex scope")
+	}
+	proxyA := network.Policy{Profile: &network.Profile{ID: "p1", Name: "Proxy 1", Protocol: "http", Server: "proxy-a.example", Port: 8080, Authentication: "none"}}
+	proxyB := network.Policy{Profile: &network.Profile{ID: "p1", Name: "Proxy 1", Protocol: "http", Server: "proxy-b.example", Port: 8080, Authentication: "none"}}
+	netA := req
+	netA.ProxyID = "p1"
+	netA.Network = &proxyA
+	netB := req
+	netB.ProxyID = "p1"
+	netB.Network = &proxyB
+	sNetA, _, okNetA := CodexCatalogScope(context.Background(), netA)
+	sNetB, _, okNetB := CodexCatalogScope(context.Background(), netB)
+	if !okNetA || !okNetB {
+		t.Fatalf("expected valid proxied scopes: okA=%v okB=%v", okNetA, okNetB)
+	}
+	if sNetA == sNetB || sNetA == snapshot.Scope {
+		t.Fatal("network policy change reused Codex scope")
+	}
+
+	// OAuth credential file digest changes when account/token changes.
+	credPath := codexauth.Path(t.TempDir(), "11111111-1111-4111-8111-111111111111")
+	if err := codexauth.Save(context.Background(), credPath, codexauth.Credential{
+		AccessToken:  "access-a",
+		RefreshToken: "refresh-a",
+		AccountID:    "acct-a",
+		ExpiresAt:    time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	oauthModel := modelcfg.Model{ProviderID: "openai-codex", ConnectionID: "11111111-1111-4111-8111-111111111111", CodexCredentialPath: credPath}
+	oauthScopeA, _, ok := CodexCatalogScope(context.Background(), oauthModel)
+	if !ok || oauthScopeA == "" {
+		t.Fatal("missing OAuth Codex scope")
+	}
+	if err := codexauth.Save(context.Background(), credPath, codexauth.Credential{
+		AccessToken:  "access-b",
+		RefreshToken: "refresh-b",
+		AccountID:    "acct-b",
+		ExpiresAt:    time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	oauthScopeB, _, ok := CodexCatalogScope(context.Background(), oauthModel)
+	if !ok || oauthScopeB == oauthScopeA {
+		t.Fatal("OAuth credential replacement reused Codex scope")
 	}
 }

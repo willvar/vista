@@ -86,7 +86,7 @@ func (a *App) rebuildModelsLocked() bool {
 		}
 		if model.ProviderID == "openai-codex" {
 			if inventory, ready := a.codexInventories[modelcatalog.CodexSourceID(model)]; ready {
-				if remote, ok := inventoryModel(inventory, model.ID); ok {
+				if remote, ok := inventoryModel(inventory.models, model.ID); ok {
 					model = model.WithInventoryModel(remote)
 				} else {
 					continue
@@ -165,7 +165,7 @@ func (a *App) rebuildModelsLocked() bool {
 		}
 	}
 	for _, source := range codexSources(a.baseModels) {
-		for _, remote := range a.codexInventories[modelcatalog.CodexSourceID(source)] {
+		for _, remote := range a.codexInventories[modelcatalog.CodexSourceID(source)].models {
 			model := source.DiscoveryTemplate().WithInventoryModel(remote)
 			identity := modelcatalog.Identity(model)
 			if seenKeys[model.Key] || seenModels[identity] {

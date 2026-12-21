@@ -326,7 +326,23 @@ func (a *App) connectCodexAccount(ctx context.Context, input modelcatalog.Connec
 	if err := codexauth.Save(ctx, path, credential); err != nil {
 		return errors.New("could not save Codex account")
 	}
+	savedInventories := map[string]codexInventory{}
+	for _, model := range a.baseModels.Models {
+		if model.ProviderID == "openai-codex" && model.ConnectionID == connectionID {
+			id := modelcatalog.CodexSourceID(model)
+			if inventory, ok := a.codexInventories[id]; ok {
+				savedInventories[id] = inventory
+				delete(a.codexInventories, id)
+			}
+		}
+	}
 	if err := a.commitModelSettingsLocked(ctx, snapshot, raw, true); err != nil {
+		for id, inventory := range savedInventories {
+			if a.codexInventories == nil {
+				a.codexInventories = map[string]codexInventory{}
+			}
+			a.codexInventories[id] = inventory
+		}
 		rollback, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if previousErr == nil {

@@ -17,6 +17,7 @@ import (
 
 	"vista/internal/appdirs"
 	"vista/internal/configstore"
+	"vista/internal/modelcatalog"
 	"vista/internal/network"
 	"vista/internal/workerproto"
 )
@@ -139,6 +140,7 @@ func (a *App) networkConfigHTTP(w http.ResponseWriter, r *http.Request) {
 	a.modelMu.Lock()
 	var references []networkReference
 	globalChanged := false
+	var invalidatedCodex []string
 	err := configstore.Update(a.configDir, configstore.Network, func(data []byte, present bool) ([]byte, error) {
 		if a.networkRevision(data, present) != input.Revision {
 			return nil, configstore.ErrConflict
@@ -190,8 +192,23 @@ func (a *App) networkConfigHTTP(w http.ResponseWriter, r *http.Request) {
 		before, _ := previous.Select(previous.GlobalProxy)
 		after, _ := candidate.Select(candidate.GlobalProxy)
 		globalChanged = network.Fingerprint(before) != network.Fingerprint(after)
+		invalidatedCodex = nil
+		for _, source := range codexSources(a.baseModels) {
+			beforePolicy, errBefore := previous.Select(source.ProxyID)
+			afterPolicy, errAfter := candidate.Select(source.ProxyID)
+			if errBefore != nil || errAfter != nil || network.Fingerprint(beforePolicy) != network.Fingerprint(afterPolicy) {
+				invalidatedCodex = append(invalidatedCodex, modelcatalog.CodexSourceID(source))
+			}
+		}
 		return json.Marshal(candidate)
 	})
+	if err == nil && len(invalidatedCodex) > 0 {
+		for _, id := range invalidatedCodex {
+			delete(a.codexInventories, id)
+			delete(a.modelDiscoveries, "codex:"+id)
+		}
+		a.rebuildModelsLocked()
+	}
 	a.modelMu.Unlock()
 	if err != nil {
 		if len(references) > 0 {
@@ -207,6 +224,9 @@ func (a *App) networkConfigHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.updates.notify("network")
+	if len(invalidatedCodex) > 0 && a.ctx != nil {
+		a.background.Go(func() { a.refreshCodexModels(a.ctx) })
+	}
 	if globalChanged {
 		a.mcpMu.Lock()
 		for _, server := range a.mcpServers {

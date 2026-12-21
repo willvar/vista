@@ -31,6 +31,7 @@ type InventoryModel struct {
 	metadataKnown       bool
 	discoveredName      string
 	discoveredReasoning *modelcfg.ReasoningCapabilities
+	processingTiers     []string
 }
 
 // InventoryMetadata projects a one-shot discovery result into cacheable facts.
@@ -46,7 +47,14 @@ func (m Configured) InventoryMetadata() InventoryModel {
 		inputModalities: m.inputModalities, outputModalities: m.outputModalities,
 		discoverySource: m.discoverySource, metadataKnown: m.metadataKnown,
 		discoveredName: m.discoveredName, discoveredReasoning: m.discoveredReasoning,
+		processingTiers: slices.Clone(m.processingTiers),
 	}
+}
+
+// ProcessingTiers returns provider-advertised tier declarations from live
+// discovery. Nil means absent/unknown; a non-nil empty slice means declared none.
+func (m InventoryModel) ProcessingTiers() []string {
+	return slices.Clone(m.processingTiers)
 }
 
 func Inventory(models []Configured) []InventoryModel {

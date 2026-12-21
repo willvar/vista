@@ -4,12 +4,30 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"sync"
 	"time"
 
 	"vista/internal/modelcatalog"
 	"vista/internal/network"
 )
+
+type codexInventory struct {
+	models []modelcatalog.InventoryModel
+	tiers  map[string][]string
+	scope  string
+}
+
+func (a *App) codexDiscoveredTiers(scope, modelID string) ([]string, bool) {
+	a.modelMu.RLock()
+	defer a.modelMu.RUnlock()
+	for _, inventory := range a.codexInventories {
+		if inventory.scope != "" && inventory.scope == scope && inventory.tiers != nil {
+			return slices.Clone(inventory.tiers[modelID]), true
+		}
+	}
+	return nil, false
+}
 
 func codexSources(catalog modelCatalog) []configuredModel {
 	var sources []configuredModel
@@ -41,9 +59,9 @@ func (a *App) pollCodexModels(ctx context.Context) {
 
 func (a *App) refreshCodexModels(ctx context.Context) {
 	type result struct {
-		source configuredModel
-		models []configuredModel
-		err    error
+		source     configuredModel
+		discovered modelcatalog.CodexDiscovery
+		err        error
 	}
 	a.modelMu.Lock()
 	sources := codexSources(a.baseModels)
@@ -70,8 +88,8 @@ func (a *App) refreshCodexModels(ctx context.Context) {
 				return
 			}
 			defer func() { <-parallel }()
-			models, err := modelcatalog.DiscoverModels(discoveryCtx, source)
-			results <- result{source: source, models: models, err: err}
+			discovered, err := modelcatalog.DiscoverCodexModels(discoveryCtx, source)
+			results <- result{source: source, discovered: discovered, err: err}
 		}(source)
 	}
 	group.Wait()
@@ -94,9 +112,13 @@ func (a *App) refreshCodexModels(ctx context.Context) {
 			continue // Retain this source's last successful inventory.
 		}
 		if a.codexInventories == nil {
-			a.codexInventories = map[string][]modelcatalog.InventoryModel{}
+			a.codexInventories = map[string]codexInventory{}
 		}
-		a.codexInventories[id] = modelcatalog.Inventory(discovered.models)
+		a.codexInventories[id] = codexInventory{
+			models: modelcatalog.Inventory(discovered.discovered.Models),
+			tiers:  discovered.discovered.Tiers,
+			scope:  discovered.discovered.Scope,
+		}
 	}
 	a.rebuildModelsLocked()
 }

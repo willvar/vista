@@ -1,6 +1,8 @@
 package modelcatalog
 
 import (
+	"slices"
+
 	modelcfg "vista/internal/model"
 	"vista/internal/provider"
 )
@@ -68,19 +70,20 @@ func (m Configured) providerConfig() provider.CatalogConfig {
 
 func (m Configured) providerMetadata() provider.CatalogMetadata {
 	return provider.CatalogMetadata{
-		BaseURLExplicit:     m.baseURLExplicit,
-		ResponsesRoute:      m.ResponsesRoute,
-		WireID:              m.wireID,
-		InputLimit:          m.inputLimit,
-		OutputLimit:         m.outputLimit,
-		Reasoning:           m.catalogReasoning,
-		DiscoveredReasoning: m.discoveredReasoning,
-		Resolved:            m.catalogResolved,
-		Status:              m.status,
-		InputModalities:     m.inputModalities,
-		OutputModalities:    m.outputModalities,
-		AzureCatalog:        m.azureCatalog,
-		AzureNative:         m.azureNative,
+		BaseURLExplicit:           m.baseURLExplicit,
+		ResponsesRoute:            m.ResponsesRoute,
+		WireID:                    m.wireID,
+		InputLimit:                m.inputLimit,
+		OutputLimit:               m.outputLimit,
+		Reasoning:                 m.catalogReasoning,
+		DiscoveredReasoning:       m.discoveredReasoning,
+		AdvertisedProcessingTiers: slices.Clone(m.processingTiers),
+		Resolved:                  m.catalogResolved,
+		Status:                    m.status,
+		InputModalities:           m.inputModalities,
+		OutputModalities:          m.outputModalities,
+		AzureCatalog:              m.azureCatalog,
+		AzureNative:               m.azureNative,
 	}
 }
 

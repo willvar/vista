@@ -63,6 +63,7 @@ func renewableCredentials(model modelcfg.Model) bool {
 func CredentialReference(source modelcfg.Model) string {
 	source.Network = nil // Routing snapshots do not change credential identity.
 	source.ProxyID = ""
+	source.AdvertisedProcessingTiers = nil
 	data, _ := json.Marshal(source)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }

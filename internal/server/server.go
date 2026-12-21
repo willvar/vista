@@ -130,7 +130,7 @@ type App struct {
 	localModels            map[string][]modelcatalog.InventoryModel
 	customInventories      map[string][]modelcatalog.InventoryModel
 	copilotInventories     map[string][]modelcatalog.InventoryModel
-	codexInventories       map[string][]modelcatalog.InventoryModel
+	codexInventories       map[string]codexInventory
 	mcpMu                  sync.Mutex
 	mcpServers             []workerproto.MCPServer
 	mcpChecks              map[string]mcpCheck

@@ -26,7 +26,8 @@ func DiscoverModels(ctx context.Context, source Configured) ([]Configured, error
 	case source.ProviderID == "github-copilot":
 		return discoverCopilotModels(ctx, source)
 	case source.ProviderID == "openai-codex":
-		return discoverCodexModels(ctx, source)
+		discovered, err := DiscoverCodexModels(ctx, source)
+		return discovered.Models, err
 	case LocalProvider(source.ProviderID):
 		models, err := discoverLocalModels(ctx, LocalSource{kind: source.ProviderID, baseURL: source.BaseURL, apiKey: source.APIKey})
 		for index := range models {

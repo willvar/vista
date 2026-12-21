@@ -208,6 +208,7 @@ func (m Configured) DiscoveryTemplate() Configured {
 	m.modelKind, m.mediaAdapter = "", ""
 	m.discoverySource, m.discoveredName = "", ""
 	m.metadataKnown, m.discoveredReasoning = false, nil
+	m.processingTiers = nil
 	m.azureCatalog, m.azureNative = false, false
 	return m
 }
@@ -227,6 +228,7 @@ func (m Configured) WithDiscoveryMetadata(remote InventoryModel) Configured {
 		m.inputModalities = slices.DeleteFunc(m.inputModalities, func(value string) bool { return !slices.Contains(m.InputModalities, value) })
 	}
 	m.discoveredName, m.discoveredReasoning = remote.discoveredName, remote.discoveredReasoning
+	m.processingTiers = slices.Clone(remote.processingTiers)
 	m.metadataKnown, m.discoverySource = remote.metadataKnown, remote.discoverySource
 	m.modelKind, m.mediaAdapter = remote.modelKind, remote.mediaAdapter
 	m.catalogReasoning, m.status = remote.catalogReasoning, remote.status

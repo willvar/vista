@@ -24,8 +24,12 @@ func ProcessingInventoryKey(m modelcfg.Model) string {
 	}
 	switch m.ProviderID {
 	case "openai-codex":
-		if m.CodexCredentialPath != "" && m.ConnectionID != "" && (m.BaseURL == codexBaseURL || m.BaseURL == "") {
-			return "codex:" + m.ConnectionID
+		base := strings.TrimRight(strings.TrimSpace(m.BaseURL), "/")
+		if (m.CodexCredentialPath != "" || m.APIKey != "") && (base == "" || base == codexBaseURL) {
+			if m.ConnectionID != "" {
+				return "codex:" + m.ConnectionID
+			}
+			return "codex"
 		}
 	case "openrouter":
 		if m.APIKey != "" && strings.TrimRight(m.BaseURL, "/") == "https://openrouter.ai/api/v1" {
@@ -52,14 +56,25 @@ func DiscoverProcessingTiers(ctx context.Context, m modelcfg.Model) (map[string]
 	}
 	switch m.ProviderID {
 	case "openai-codex":
-		rows, err := fetchCodexCatalogRows(ctx, m)
+		rows, _, err := fetchCodexCatalogRows(ctx, m)
 		if err != nil {
 			return nil, err
 		}
 		result := make(map[string][]string, len(rows))
 		for _, row := range rows {
-			if row.Slug != "" && len(row.Slug) <= 512 {
-				result[row.Slug] = parseAdvertisedTiers(row.Tiers)
+			id := strings.TrimSpace(row.Slug)
+			if id == "" || len(id) > 512 {
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(row.Visibility)) {
+			case "hide", "none":
+				continue
+			}
+			if row.SupportedInAPI != nil && !*row.SupportedInAPI {
+				continue
+			}
+			if _, exists := result[id]; !exists {
+				result[id] = parseAdvertisedTiers(row.Tiers)
 			}
 		}
 		return result, nil
@@ -162,7 +177,10 @@ func readProcessingInventory(request *http.Request, key string, value any) error
 }
 
 func parseAdvertisedTiers(rows []json.RawMessage) []string {
-	var result []string
+	if rows == nil {
+		return nil // No declaration, distinct from a list with no supported tiers.
+	}
+	result := []string{}
 	for _, row := range rows {
 		var id string
 		if json.Unmarshal(row, &id) != nil {

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -25,10 +26,48 @@ type processingInventoryCache struct {
 }
 
 func (a *App) processingTierMetadata(ctx context.Context, m modelcfg.Model) modelcfg.Model {
+	if m.Custom {
+		return m
+	}
+	if m.ProviderID == "openai-codex" {
+		return a.codexProcessingTierMetadata(ctx, m)
+	}
 	key := provider.ProcessingInventoryKey(m)
 	if key == "" {
 		return m
 	}
+	_, bound, err := m.BindNetwork(network.WithConfigDir(ctx, a.configDir))
+	if err != nil {
+		return m
+	}
+	key += ":" + provider.CredentialReference(m) + ":" + m.ProxyID + ":" + network.Fingerprint(*bound.Network)
+	m.AdvertisedProcessingTiers = a.fetchProcessingTierMetadata(ctx, bound, key)
+	return m
+}
+
+func (a *App) codexProcessingTierMetadata(ctx context.Context, m modelcfg.Model) modelcfg.Model {
+	scope, bound, ok := provider.CodexCatalogScope(network.WithConfigDir(ctx, a.configDir), m)
+	if !ok {
+		m.AdvertisedProcessingTiers = nil
+		return m
+	}
+	if tiers, discovered := a.codexDiscoveredTiers(scope, m.ID); discovered {
+		m.AdvertisedProcessingTiers = tiers
+		return m
+	}
+	// No live Codex discovery matches this connection/credential/endpoint/network
+	// scope yet (e.g., before startup discovery completes or after a failure).
+	// Clear any tiers from an earlier scope before falling back to standalone lookup.
+	m.AdvertisedProcessingTiers = nil
+	bound.AdvertisedProcessingTiers = nil
+	if provider.ProcessingInventoryKey(bound) == "" {
+		return m
+	}
+	m.AdvertisedProcessingTiers = a.fetchProcessingTierMetadata(ctx, bound, "codex:"+scope)
+	return m
+}
+
+func (a *App) fetchProcessingTierMetadata(ctx context.Context, m modelcfg.Model, key string) []string {
 	a.modelMu.RLock()
 	revision := a.modelRevision
 	a.modelMu.RUnlock()
@@ -38,15 +77,10 @@ func (a *App) processingTierMetadata(ctx context.Context, m modelcfg.Model) mode
 		cache.entries = nil
 		cache.revision = revision
 	}
-	if m.ProviderID != "openai-codex" {
-		key += ":" + provider.CredentialReference(m)
-	}
-	key += ":" + m.ProxyID
 	entry := cache.entries[key]
 	cache.mu.Unlock()
 	if time.Now().Before(entry.expires) {
-		m.AdvertisedProcessingTiers = entry.tiers[m.ID]
-		return m
+		return slices.Clone(entry.tiers[m.ID])
 	}
 	// The request owns no mutable client state. One cancelling browser should
 	// not abort another browser's lookup; the upstream deadline stays bounded.
@@ -58,7 +92,11 @@ func (a *App) processingTierMetadata(ctx context.Context, m modelcfg.Model) mode
 		if same && time.Now().Before(cached.expires) {
 			return cached.tiers, nil
 		}
-		work, cancel := context.WithTimeout(network.WithConfigDir(a.ctx, a.configDir), 6*time.Second)
+		parent := a.ctx
+		if parent == nil {
+			parent = context.Background()
+		}
+		work, cancel := context.WithTimeout(network.WithConfigDir(parent, a.configDir), 6*time.Second)
 		defer cancel()
 		tiers, err := provider.DiscoverProcessingTiers(work, m)
 		ttl := 5 * time.Minute
@@ -82,10 +120,10 @@ func (a *App) processingTierMetadata(ctx context.Context, m modelcfg.Model) mode
 		same := a.modelRevision == revision
 		a.modelMu.RUnlock()
 		if tiers, ok := value.Val.(map[string][]string); same && ok {
-			m.AdvertisedProcessingTiers = tiers[m.ID]
+			return slices.Clone(tiers[m.ID])
 		}
 	}
-	return m
+	return nil
 }
 
 func (a *App) modelProcessingTiers(w http.ResponseWriter, r *http.Request) {
