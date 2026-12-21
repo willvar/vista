@@ -9,7 +9,8 @@ import { useEscapeDismiss } from './composables/useEscape'
 import { useWorkspace } from './composables/useWorkspace'
 import type { CompactionStatus, RunClock } from '@vista/client'
 
-const props = defineProps<{ status: string; clock?: RunClock | null; compacting?: boolean; manual?: boolean; compaction?: CompactionStatus | null }>()
+const props = defineProps<{ status: string; clock?: RunClock | null; compacting?: boolean; manual?: boolean; compaction?: CompactionStatus | null; debugRunId?: string }>()
+const emit = defineEmits<{ debug: [runId: string] }>()
 const { t } = useI18n()
 const { localTime } = useWorkspace()
 const detailsOpen = ref(false)
@@ -46,6 +47,8 @@ const activityAge = computed(() => duration(props.clock?.lastActivityAt))
         </div></template>
         <button type="button" class="compaction-details" :aria-label="t('contextDetails')" :aria-expanded="detailsOpen">{{ t('contextDetails') }}<IconChevronUp aria-hidden="true" /></button>
       </Popover>
+      <MessageActions v-if="debugRunId" class="execution-debug-action" :show-copy="false" show-debug
+        :debug-run-id="debugRunId" @debug="emit('debug', debugRunId)" />
     </div>
     <p v-if="compacting" class="compaction-description">{{ t(manual ? 'manualCompactionProgress' : 'autoCompactionProgress') }}</p>
     <p v-else-if="terminal" class="compaction-description">{{ t('compactionRetryHint') }}</p>
@@ -59,6 +62,7 @@ const activityAge = computed(() => duration(props.clock?.lastActivityAt))
 <style scoped>
 .conversation-execution{min-width:0;color:var(--muted);font-size:13px;line-height:1.5}
 .conversation-execution-current{display:flex;align-items:baseline;gap:.5rem;min-width:0}.conversation-execution-current>svg{align-self:center;flex:none}.conversation-execution-current strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary);font-size:13px;font-weight:500}
+.execution-debug-action{margin-inline-start:auto;align-self:center;flex:none}
 .conversation-execution-elapsed{flex:none;font-size:12px;font-variant-numeric:tabular-nums}
 .conversation-execution-metadata{display:flex;align-items:baseline;flex-wrap:wrap;gap:.25rem .6rem;margin:.2rem 0 0 1.4rem;font-size:12px}
 .trace-last-activity{display:inline-flex;flex-wrap:wrap;gap:.25rem .6rem;min-width:0}.trace-last-activity small{font:inherit}

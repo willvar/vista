@@ -244,6 +244,11 @@ const runsWithReplyFooter = computed(() => new Set(
     .filter(message => message.role === 'assistant' && !message.progress && !!message.runId)
     .map(message => message.runId),
 ))
+const executionDebugRun = computed(() => {
+  if (!debugMode.value || !selected.value?.open || !showExecution.value) return ''
+  const runId = compactionResult.value?.runId || (compacting.value ? compaction.value?.runId : '') || activeRunID.value
+  return runId && !runsWithReplyFooter.value.has(runId) ? runId : ''
+})
 const traceSources = computed(() => availableTraces.value
   .filter(source => requestedTraces.value.has(source.segment.key) || openingEvents.value.has(source.segment.runId))
   .map(source => ({ ...source, replyTurns: runReplyTurns(source.segment.runId), modelResults: resultsForTrace(source.segment) })))
@@ -676,7 +681,7 @@ onUnmounted(() => {
             :after="source.segment.after"
             :through="source.segment.through"
             :has-reply="source.segment.hasReply"
-            :has-footer-debug="runsWithReplyFooter.has(source.segment.runId)"
+            :has-external-debug="runsWithReplyFooter.has(source.segment.runId) || executionDebugRun === source.segment.runId"
             :before="Math.max(source.message?.sequence ?? 0, lastEvent) + 1"
             :first="source.segment.firstSequence ?? firstRunSequence(source.segment.runId)"
             :reply-turns="source.replyTurns"
@@ -723,7 +728,7 @@ onUnmounted(() => {
         <PendingInputs :items="pendingInputs" :paused="inputQueuePaused" :busy="pendingBusy" :mutate="mutateInput" @resume="resumeInputs" />
         <ConversationSender v-if="selected.open" @send="prepareForSend" @locate-quote="locateQuote">
           <template v-if="showExecution" #execution>
-            <ConversationExecution :key="selected.id" v-live-enter="{ tracker: liveEntry, key: `exec:${activeRunID || compaction?.sequence || 'active'}`, kind: 'status' }" :status="agentStatus" :clock="executionClock" :compacting="compacting" :manual="manualCompacting || compactionRequestPending" :compaction="compactionResult || (compacting ? compaction : null)" />
+            <ConversationExecution :key="selected.id" v-live-enter="{ tracker: liveEntry, key: `exec:${activeRunID || compaction?.sequence || 'active'}`, kind: 'status' }" :status="agentStatus" :clock="executionClock" :compacting="compacting" :manual="manualCompacting || compactionRequestPending" :compaction="compactionResult || (compacting ? compaction : null)" :debug-run-id="executionDebugRun" @debug="openDiagnostics" />
           </template>
         </ConversationSender>
         </div></div>

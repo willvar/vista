@@ -351,7 +351,7 @@ Deleting a conversation, clearing diagnostics via `DELETE /api/diagnostics`, or 
 
 `GET /api/sessions/<session>/runs/<run>/diagnostics` lists saved call summaries; appending `/<record>` reads one record.
 Both endpoints check run ownership and disable caching.
-The execution's debug dialog opens from the reply footer (or the execution trace while no completed reply footer exists), loads runtime events and HTTP diagnostics on demand independently of conversation SSE, and provides summary/cache/parser metadata, original response display, and record/event/bundle copy controls.
+The execution's debug dialog opens from the reply footer (or an existing execution status or trace action while no completed reply footer exists, never a separate timeline row), loads runtime events and HTTP diagnostics on demand independently of conversation SSE, and provides summary/cache/parser metadata, original response display, and record/event/bundle copy controls.
 The runtime view reads public event pages from the first sequence through the execution checkpoint returned by the overview. Bundle copy includes the records from the execution’s saved HTTP index, subject to capture and retention limits. A failed page or record read does not silently produce a partial copy.
 After an atomic file save, Workers report the record ID; the Server verifies its small summary before publishing an index update on the shared state stream.
 Title requests publish through the same path, and compaction/child requests retain their execution scope.

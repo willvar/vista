@@ -113,8 +113,8 @@ function toggle() { if (collapsible.value) emit('expand', !props.expanded) }
 .trace-agent-purpose,.trace-agent-error{margin:.25rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 .trace-agent-error{padding-inline-start:24px}
 @media(max-width:600px){
-  .trace-step-head:has(.trace-step-actions:not(:empty)){flex-wrap:wrap}
-  .trace-step-head:has(.trace-step-actions:not(:empty))>.ui-thought-chain-node-header{flex-basis:100%}
+  .trace-step-head:has(.trace-step-actions > :not(.trace-inline-debug)){flex-wrap:wrap}
+  .trace-step-head:has(.trace-step-actions > :not(.trace-inline-debug))>.ui-thought-chain-node-header{flex-basis:100%}
   .trace-step-head .trace-step-actions:not(:empty){margin-inline-start:auto}
 }
 .trace-process-message{color:var(--muted);font-size:var(--font-size-body)}

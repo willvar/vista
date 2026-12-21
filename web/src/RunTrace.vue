@@ -2,7 +2,7 @@
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Alert, Button } from './ui'
-import { IconBug } from '@tabler/icons-vue'
+import MessageActions from './MessageActions.vue'
 import type { TraceNodeView as Node } from './ui/traceTypes'
 import type { ModelResultView, StreamEvent } from '@vista/client'
 import { useWorkspace } from './composables/useWorkspace'
@@ -17,7 +17,7 @@ import { isGenerationEvent } from './state/generationCards'
 
 const props = defineProps<{
   sessionId: string; runId: string; events: StreamEvent[]; active: boolean; before: number; first: number
-  after?: number; through?: number; hasReply?: boolean; hasFooterDebug?: boolean
+  after?: number; through?: number; hasReply?: boolean; hasExternalDebug?: boolean
   replyTurns?: number[]
   modelResults?: ModelResultView[]
   viewState?: RunTraceViewState
@@ -138,8 +138,12 @@ function expandNode(node: RunTraceNode, open: boolean) {
 // Reading this segment keeps its cursor when the visible rows change. A tail
 // view reads one page; deliberate history navigation can extend it.
 watch([hasDetails, () => props.detailed], ([details, visible]) => { if (details && visible) expanded.value = true }, { immediate: true })
-const showDebugTrigger = computed(() => debugMode.value && !props.hasFooterDebug)
-const showStatus = computed(() => !!overviewFailure.value || showDebugTrigger.value || !!failure.value || emptyReply.value)
+// A diagnostic action can share a row that exists for another purpose, but
+// it must not introduce a timeline entry or change the scroll geometry alone.
+const canAttachDebug = computed(() => debugMode.value && !props.hasExternalDebug)
+const showStatus = computed(() => !!overviewFailure.value || !!failure.value || emptyReply.value)
+const debugStepKey = computed(() => canAttachDebug.value && !showStatus.value
+  ? items.value.find(item => item.kind !== 'reasoning' && item.kind !== 'report')?.key : undefined)
 const timelineReady = computed(() => !!props.openingEvents || segmentActive.value || (!overviewLoading.value && (!!overview.value || !!overviewFailure.value)
   && (!props.detailed || !hasDetails.value || ready.value)))
 const showLoading = computed(() => props.detailed && !timelineReady.value)
@@ -163,19 +167,24 @@ function retryPage() { emit('inspect'); void load() }
 </script>
 
 <template>
-  <section v-if="showLoading || hasDetails || overviewFailure || showDebugTrigger" class="run-trace trace-messages" :data-run-id="runId" :data-run-status="runStatusCode" :data-after-sequence="after ?? 0" :data-through-sequence="through" @click.capture="emit('inspect', $event)">
+  <section v-if="showLoading || hasDetails || showStatus" class="run-trace trace-messages" :data-run-id="runId" :data-run-status="runStatusCode" :data-after-sequence="after ?? 0" :data-through-sequence="through" @click.capture="emit('inspect', $event)">
     <TimelineItem v-if="layout['!status']" :layout="layout['!status']" :paused="paused" @measure="element => emit('measure', element)" class="trace-status-row">
       <p v-if="showLoading" class="trace-loading" role="status">{{ t('uiLoading') }}</p>
-      <div v-if="overviewFailure || showDebugTrigger" class="trace-overview-error">
-        <template v-if="overviewFailure"><small role="alert">{{ t('traceOverviewUnavailable') }}</small><Button @click="loadOverview">{{ t('retry') }}</Button></template>
-        <Button v-if="showDebugTrigger" variant="text" :title="t('traceDebugDetails')" :aria-label="t('traceDebugDetails')" class="icon-button trace-debug-trigger" :data-run-id="runId" @click="emit('debug', runId)"><IconBug /></Button>
+      <div v-if="showStatus" class="trace-status-content">
+        <div class="trace-status-text">
+          <div v-if="overviewFailure" class="trace-overview-error">
+            <small role="alert">{{ t('traceOverviewUnavailable') }}</small><Button @click="loadOverview">{{ t('retry') }}</Button>
+          </div>
+          <Alert v-if="failure" type="error" :message="failure" />
+          <Button v-if="failure" @click="retryPage">{{ t('retry') }}</Button>
+          <p v-if="emptyReply" class="trace-empty-reply">{{ t('traceEmptyReply') }}</p>
+        </div>
+        <MessageActions v-if="canAttachDebug" :show-copy="false" show-debug :debug-run-id="runId" @debug="emit('debug', runId)" />
       </div>
-      <Alert v-if="failure" type="error" :message="failure" />
-      <Button v-if="failure" @click="retryPage">{{ t('retry') }}</Button>
-      <p v-if="emptyReply" class="trace-empty-reply">{{ t('traceEmptyReply') }}</p>
     </TimelineItem>
     <TraceSteps :items="items" :session-id="sessionId" :layout="layout" :paused="paused" :open="view.nodes" :node-loading="nodeLoading" :node-failure="nodeFailure" :node-id="nodeId" @expand="expandNode" @retry="node => loadNode(node.lastSequence)" @measure="element => emit('measure', element)">
       <template #actions="{ node }">
+        <MessageActions v-if="node.key === debugStepKey" class="trace-inline-debug" :show-copy="false" show-debug :debug-run-id="runId" @debug="emit('debug', runId)" />
         <template v-for="agent in stopTargets[node.key]" :key="agent.task.id">
           <small v-if="agent.task.background" class="trace-background-status">{{ t('traceAgentBackground') }}</small>
           <Button variant="text" class="trace-stop-agent" :data-stop-task="agent.task.id"
@@ -197,6 +206,6 @@ function retryPage() { emit('inspect'); void load() }
 .trace-background-status{font-size:12px;white-space:nowrap}
 .trace-stop-agent{font-size:13px;color:var(--text-secondary);padding-inline:.45rem;white-space:nowrap}
 .trace-agent-error{width:100%;min-width:0;margin:.25rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
-.trace-overview-error{display:flex;align-items:center;gap:.5rem}.trace-debug-trigger{margin-inline-start:auto}
+.trace-overview-error,.trace-status-content{display:flex;align-items:center;gap:.5rem}.trace-status-text{flex:1;min-width:0}
 .trace-status-row{padding:.5rem 0}.trace-loading,.trace-empty-reply{color:var(--muted)}
 </style>

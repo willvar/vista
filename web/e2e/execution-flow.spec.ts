@@ -2708,9 +2708,8 @@ test('execution tool results render once, keep useful summaries, and move metada
     '/sessions/execution-session/artifacts/artifact-search/output': source.searchFull,
   } })
   const trace = page.locator(`.run-trace[data-run-id="${runId}"]`)
-  const summary = trace
-  const diagnosticsButton = summary.getByRole('button', { name: 'Debug details', exact: true })
-  await scrollToConversationEntry(page, '.trace-debug-trigger')
+  const diagnosticsButton = page.locator('.conversation-execution').getByRole('button', { name: 'Debug details', exact: true })
+  await expect(trace.locator('.trace-debug-trigger')).toHaveCount(0)
   await expect(diagnosticsButton).toHaveCount(1)
   await diagnosticsButton.click()
   const closedDiagnostics = page.getByRole('dialog', { name: 'Debug details', exact: true })
@@ -2762,8 +2761,12 @@ test('execution tool results render once, keep useful summaries, and move metada
   await expect(failedNode.locator('p.tool-output-error')).toHaveCount(1)
   await expect(failedNode.locator('p.tool-output-error')).toHaveText(source.error)
   await expect(failedNode.locator('.tool-outputs pre.trace-output')).toHaveText('/synthetic\n')
-  await readFull(nodeTitle(trace, runId, 'tool/main/source-search'))
-  await expect(trace.locator('.trace-search-results li')).toHaveCount(1)
+  const searchTitle = nodeTitle(trace, runId, 'tool/main/source-search')
+  await scrollToTraceStep(page, trace, runId, 'tool/main/source-search')
+  await settleLayout(page)
+  await readFull(searchTitle)
+  await expect(stepNode(searchTitle).locator('button.ui-thought-chain-node-header')).toHaveAttribute('aria-expanded', 'true')
+  await expect(stepNode(searchTitle).locator('.trace-search-results li')).toHaveCount(1)
   await expect(trace.locator('.trace-search-path')).toHaveText('src/example.ts')
   await expect(trace.locator('.trace-search-line')).toHaveText('2')
   await expect(trace.locator('.trace-search-results')).toContainText('Search output preserved.')
@@ -3385,13 +3388,43 @@ test('token usage uses compact K and M values with exact hover counts in English
 })
 
 
+test('debug shares the existing execution status before a plain reply and moves to its footer @responsive', async ({ page, mockOrigin }) => {
+  const source = cleanToolOutputEvents().events.slice(0, 2)
+  const fixture = await mockExecution(page, mockOrigin, source, { debugMode: true })
+  const name = { name: 'Debug details', exact: true }
+  const buttons = page.getByRole('button', name)
+  const independent = page.locator('.trace-status-row')
+  const status = page.locator('.conversation-execution-current')
+  await expect(status.getByRole('button', name)).toBeVisible()
+  await expect(buttons).toHaveCount(1)
+  await expect(independent).toHaveCount(0)
+  await expect(page.locator('.trace-step-row')).toHaveCount(0)
+  await buttons.click()
+  const debug = page.getByRole('dialog', name)
+  await expect(debug).toContainText('model_request')
+  await page.keyboard.press('Escape')
+  await expect(debug).toBeHidden()
+
+  const reply: Message = {
+    id: 'diagnostic-plain-reply', role: 'assistant', sequence: fixture.events.at(-1)!.sequence + 1,
+    runId: fixture.runId, content: 'Reply without execution steps.', createdAt: new Date().toISOString(),
+  }
+  fixture.messages.push(reply)
+  fixture.session.executing = false
+  fixture.append('run_finished', { status: 'succeeded', message: reply })
+  await expect(page.locator('article.assistant .reply-footer').getByRole('button', name)).toBeVisible()
+  await expect(buttons).toHaveCount(1)
+  await expect(independent).toHaveCount(0)
+  await expect(status.getByRole('button', name)).toHaveCount(0)
+})
+
 test('debug mode defaults off and settings persist both diagnostic entrances across reloads @responsive', async ({ page, mockOrigin, hasTouch }, testInfo) => {
   test.setTimeout(60_000)
   const fixture = await mockExecution(page, mockOrigin, agentIdentityEvents())
   const trace = page.locator(`.run-trace[data-run-id="${fixture.runId}"]`)
   const worker = page.locator('.workspace:not(.modal-page) > .conversation-header .worker-status-trigger')
   const context = page.locator('.conversation-header .context-compaction')
-  const debug = trace.locator('.trace-debug-trigger')
+  const debug = page.locator('.conversation-execution .trace-debug-trigger')
   const main = trace.locator('.trace-task-group[data-task-id="main"]')
   const title = nodeTitle(main, fixture.runId, 'tool/main/read-main')
   const settings = page.locator('.settings-page:visible')
@@ -3426,8 +3459,8 @@ test('debug mode defaults off and settings persist both diagnostic entrances acr
     await expect(manager).toHaveCount(0)
   }
   const checkEntrances = async (enabled: boolean) => {
-    if (enabled) await scrollToConversationEntry(page, '.trace-debug-trigger')
     await expect(debug).toHaveCount(enabled ? 1 : 0)
+    await expect(trace.locator('.trace-status-row .trace-debug-trigger')).toHaveCount(0)
     await expect(worker).toHaveCount(enabled ? 1 : 0)
     await expect(context).toBeVisible()
     await checkLayout(page.locator('.workspace:not(.modal-page) > .conversation-header .conversation-header-tools'))
@@ -3458,14 +3491,6 @@ test('debug mode defaults off and settings persist both diagnostic entrances acr
   await checkEntrances(true)
   const scroller = page.locator('.messages')
   await expect(scroller).toHaveAttribute('aria-busy', 'false')
-  // Browser scrollIntoView alone does not release the live run's bottom follow.
-  // Navigate toward the run header before activating its diagnostic button.
-  const viewport = (await scroller.boundingBox())!
-  await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2)
-  await page.mouse.wheel(0, -(await scroller.evaluate(element => element.scrollHeight)))
-  await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeLessThanOrEqual(3)
-  await expect(scroller).toHaveAttribute('aria-busy', 'false')
-  await debug.scrollIntoViewIfNeeded()
   await expect(debug).toBeInViewport()
   if (hasTouch) await debug.tap()
   else await debug.click()
