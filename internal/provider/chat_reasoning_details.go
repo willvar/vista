@@ -141,12 +141,10 @@ type chatReasoningDetailDelta struct {
 // retained separately for replay; this selector only decides what visible
 // reasoning text should be emitted.
 type chatReasoningStream struct {
-	plainSeen          bool
-	detailTextSeen     bool
-	plainMirrorActive  bool
-	plainMirrorPos     int
-	detailMirrorActive bool
-	detailMirrorPos    int
+	plain, detail chatReasoningCursor
+	plainSeen     bool
+	detailSeen    bool
+	plainAhead    string
 }
 
 func (s *chatReasoningStream) next(emitted, plain string, details chatReasoningDetailDelta, replyStarted bool) string {
@@ -155,52 +153,106 @@ func (s *chatReasoningStream) next(emitted, plain string, details chatReasoningD
 	// reasoning_details[].text). Once reply text has started, late
 	// reasoning_details stay replay-only instead of rendering below the reply.
 	if !replyStarted && details.text != "" {
-		if !s.detailTextSeen && s.plainSeen {
-			s.detailMirrorActive = true
-			s.detailMirrorPos = 0
+		s.detailSeen = true
+		visible := s.detail.advance(emitted, details.text)
+		if plain != "" || s.plainAhead != "" {
+			s.syncSimultaneousPlain(emitted, visible, plain)
 		}
-		s.detailTextSeen = true
-		if s.detailMirrorActive {
-			return advanceCrossChannelMirror(emitted, details.text, &s.detailMirrorPos, &s.detailMirrorActive)
-		}
-		return details.text
+		return visible
 	}
 	if plain != "" {
-		if !s.plainSeen && (s.detailTextSeen || emitted != "") {
-			s.plainMirrorActive = true
-			s.plainMirrorPos = 0
-		}
 		s.plainSeen = true
-		if s.plainMirrorActive {
-			return advanceCrossChannelMirror(emitted, plain, &s.plainMirrorPos, &s.plainMirrorActive)
-		}
-		return plain
+		s.plainAhead = ""
+		return s.plain.advance(emitted, plain)
 	}
 	// Summary entries (reasoning.summary / summary) are fallback-only: suppress
 	// them once primary reasoning (plain text or reasoning.text) was emitted or
 	// after reply text has started.
-	if !replyStarted && details.summary != "" && !s.plainSeen && !s.detailTextSeen {
+	if !replyStarted && details.summary != "" && !s.plainSeen && !s.detailSeen {
 		return details.summary
 	}
 	return ""
 }
 
-func advanceCrossChannelMirror(emitted, incoming string, pos *int, active *bool) string {
-	if *pos >= len(emitted) {
-		*active = false
+// Account for a simultaneous plain mirror without emitting it. Keep its own
+// offset (and any buffered lead when plain splits ahead of detail) so later
+// switches do not duplicate or swallow legitimate repeats.
+func (s *chatReasoningStream) syncSimultaneousPlain(emitted, visible, plain string) {
+	head := emitted[s.plain.pos:]
+	match := func(candidate string) bool {
+		if hasPrefixConcat(head, visible, candidate) {
+			s.plain.reset(s.plain.pos + len(candidate))
+			s.plainAhead = ""
+			return true
+		}
+		if rest, ok := cutPrefixConcat(candidate, head, visible); ok {
+			s.plain.reset(len(emitted) + len(visible))
+			s.plainAhead = rest
+			return true
+		}
+		return false
+	}
+	if s.plainAhead != "" {
+		if match(s.plainAhead + plain) {
+			return
+		}
+		s.plainAhead = ""
+	}
+	if plain != "" {
+		match(plain)
+	}
+}
+
+// A channel compares new text only with visible bytes it has not yet accounted
+// for. A possible mirror can span chunks; its matched prefix is retained as
+// offsets until the complete overlap is confirmed or the text diverges.
+type chatReasoningCursor struct {
+	start, pos, end int
+}
+
+func (c *chatReasoningCursor) reset(pos int) {
+	*c = chatReasoningCursor{start: pos, pos: pos, end: pos}
+}
+
+func (c *chatReasoningCursor) advance(emitted, incoming string) string {
+	for incoming != "" {
+		if c.pos == c.end {
+			c.end = len(emitted)
+		}
+		remaining := emitted[c.pos:c.end]
+		if rest, ok := strings.CutPrefix(incoming, remaining); ok {
+			c.reset(c.end)
+			incoming = rest
+			if c.pos < len(emitted) {
+				// The other channel emitted more while this mirror was pending.
+				continue
+			}
+		} else if strings.HasPrefix(remaining, incoming) {
+			c.pos += len(incoming)
+			return ""
+		} else {
+			// A shared prefix alone was not proof of a duplicate.
+			incoming = emitted[c.start:c.pos] + incoming
+		}
+		c.reset(len(emitted) + len(incoming))
 		return incoming
 	}
-	remaining := emitted[*pos:]
-	if strings.HasPrefix(remaining, incoming) {
-		*pos += len(incoming)
-		return ""
+	return ""
+}
+
+func hasPrefixConcat(head, tail, prefix string) bool {
+	if len(prefix) <= len(head) {
+		return strings.HasPrefix(head, prefix)
 	}
-	*active = false
-	if strings.HasPrefix(incoming, remaining) {
-		*pos = len(emitted)
-		return incoming[len(remaining):]
+	return strings.HasPrefix(prefix, head) && strings.HasPrefix(tail, prefix[len(head):])
+}
+
+func cutPrefixConcat(s, head, tail string) (string, bool) {
+	rest, ok := strings.CutPrefix(s, head)
+	if !ok {
+		return "", false
 	}
-	return incoming
+	return strings.CutPrefix(rest, tail)
 }
 
 func (d *chatReasoningDetails) add(raw json.RawMessage) (chatReasoningDetailDelta, error) {
