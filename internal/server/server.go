@@ -526,6 +526,7 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("/api/drafts/", a.drafts)
 	mux.HandleFunc("/api/sessions", a.sessions)
 	mux.HandleFunc("/api/sessions/", a.session)
+	mux.HandleFunc("GET "+replyFramePath+"{mode}", desktopReplyFrame)
 	mux.HandleFunc("/assets/", a.asset)
 	mux.HandleFunc("/", a.root)
 	return cors(a.networkRequests(a.stateMutations(mux)))

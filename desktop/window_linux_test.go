@@ -27,7 +27,16 @@ import (
 const windowRecoveryChild = "VISTA_TEST_WINDOW_RECOVERY_CHILD"
 
 // Wails/GTK must run on the process's main OS thread, not a testing goroutine.
+func nativeWebViewTestHome(t *testing.T) string { return t.TempDir() }
+
 func TestMain(m *testing.M) {
+	if address := os.Getenv(nativeReplyChild); address != "" {
+		if err := checkNativeDesktopHTMLReplies(address); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if os.Getenv(windowRecoveryChild) == "1" {
 		if err := checkGTKWindowRecovery(); err != nil {
 			fmt.Fprintln(os.Stderr, err)

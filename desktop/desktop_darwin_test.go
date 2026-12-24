@@ -246,6 +246,13 @@ const macNavigationProbe = "VISTA_TEST_WK_NAVIGATION_CHILD"
 const macActivationProbe = "VISTA_TEST_MAC_ACTIVATION_ID"
 
 func TestMain(m *testing.M) {
+	if address := os.Getenv(nativeReplyChild); address != "" {
+		if err := checkNativeDesktopHTMLReplies(address); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if os.Getenv(captionOriginProbe) == "1" {
 		if err := checkDesktopCaptionOriginHop(); err != nil {
 			fmt.Fprintln(os.Stderr, err)

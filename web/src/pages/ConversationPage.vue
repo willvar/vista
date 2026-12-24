@@ -2,7 +2,7 @@
 import GenerationCard from '../GenerationCard.vue'
 import { generationCards, type GenerationCard as GenerationResult } from '../state/generationCards'
 import { markdownResourceImages } from '../ui/markdown'
-import { htmlReplyBody, htmlReplyResourceImages, htmlReplyText, parseHTMLReply, supportsHTMLReplyFrame } from '../ui/htmlReply'
+import { htmlReplyBody, htmlReplyResourceImages, htmlReplyText, parseHTMLReply, htmlReplyFrameMode } from '../ui/htmlReply'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Empty as VEmpty, Alert as VAlert, Button as VButton, Modal as VModal, Spin as VSpin } from '../ui'
@@ -272,7 +272,7 @@ const imagesInReplies = computed(() => {
       history.missing.value.has(item.displayKey) || needsFullDisplayText(item)) continue
     const html = htmlReplyBody(item.content)
     const hashes = html === undefined ? markdownResourceImages(item.content, resources, location.href)
-      : supportsHTMLReplyFrame() ? htmlReplyResourceImages(html, resources, location.href) : []
+      : htmlReplyFrameMode.value ? htmlReplyResourceImages(html, resources, location.href) : []
     for (const hash of hashes) images.add(`${item.runId}/${hash}`)
   }
   return images

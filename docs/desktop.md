@@ -49,6 +49,8 @@ Open `vista` without a command to show the window, or `vista web` to open the br
 
 Clicked external HTTP(S) links open in the system browser. The native window keeps the local service in its own WebView. Browser and WebView preferences remain separate. The **Host OS** in About describes the service's system, while **Runtime environment** describes the current client.
 
+The desktop window renders ordinary and interactive HTML replies inside the conversation. Partial interactive replies show a static preview until the reply is complete. If a reply preview cannot load, its text remains readable.
+
 On Linux, conversation attachments open the system save dialog without opening an empty window. If the chosen filename already exists, Vista saves the new file under a numbered name and reports where it was saved. Inline previews still open normally.
 
 The Windows executable and `Vista.app` use the Triad launcher icon. A bare Linux executable has no portable file icon; desktop package integrations can use `desktop/vista.png`. Tray icons are [separate from the launcher icon](./brand.md) and follow the desktop app’s appearance setting.

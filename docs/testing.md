@@ -78,6 +78,8 @@ VISTA_TEST_BINARY=/absolute/path/to/vista GOWORK=off go test ./internal/launch -
 
 On Windows, set the equivalent environment variables in PowerShell and use the `.exe` path. A cross-compiled `go test -c` executable can run without installing Go on that machine. The tests use temporary configuration and a simulated model, exercising real application Workers, shell/background work, cancellation, startup/shutdown, reset, and crash recovery. The Windows desktop-launch test uses a private Explorer-named parent and browser command to check startup, reopening, and the native startup-error dialog without opening the user's browser. Platform-specific tests also cover process ownership and cleanup.
 
+`TestNativeDesktopHTMLReplies` uses the packaged server and the platform’s protected WebView to check both hosted viewers, script separation, and opaque frame isolation.
+
 On Windows, the service checks (`VISTA_TEST_BINARY`) and desktop checks (`VISTA_TEST_DESKTOP`) use the same `vista.exe` from the archive.
 `desktop/build.py --test --output <file>` builds the test runner, not a second application.
 The tray test runs in an interactive Explorer session and checks that Vista registers a single tray icon, reopens the same window, reports service status, and can restart or stop the service.

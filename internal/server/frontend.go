@@ -43,9 +43,14 @@ func (a *App) serveFrontendFile(w http.ResponseWriter, r *http.Request, name str
 		http.Error(w, "asset unavailable", http.StatusInternalServerError)
 		return
 	}
-	if name == "index.html" && a.appHost != "" {
-		// Describe the server hosting the page before the WebUI or native bridge runs.
-		data = bytes.Replace(data, []byte(`data-vista-host="service"`), []byte(`data-vista-host="`+a.appHost+`"`), 1)
+	if name == "index.html" {
+		if a.appHost != "" {
+			// Describe the server hosting the page before the native bridge runs.
+			data = bytes.Replace(data, []byte(`data-vista-host="service"`), []byte(`data-vista-host="`+a.appHost+`"`), 1)
+		} else if origin := replyFrameOrigin(r); origin != "" {
+			policy := origin + replyFramePath
+			data = bytes.Replace(data, []byte(`content="frame-src 'none'"`), []byte(`content="frame-src `+policy+replyFrameStatic+` `+policy+replyFrameInteractive+`"`), 1)
+		}
 	}
 	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))

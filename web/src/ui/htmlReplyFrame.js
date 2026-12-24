@@ -2,7 +2,7 @@
   // This shell runs before any reply markup and never evaluates model code.
   const root = document.documentElement
   const content = document.getElementById('vista-reply-content')
-  const parentOrigin = document.querySelector('meta[name="vista-reply-parent"]').content
+  const parentOrigin = document.querySelector('meta[name="vista-reply-parent"]')?.content || location.origin
   let port, revision = 0, lastHeight = -1, animation = 0, links = new WeakMap()
   function measure() {
     if (animation || !port) return

@@ -80,20 +80,20 @@ test('HTML replies stream, fit the message, follow theme and keep sources usable
   const fitsContent = async () => {
     const assigned = await iframe.evaluate(node => node.clientHeight)
     const actual = await frame.locator('main').evaluate(node => ({ content: Math.ceil(node.getBoundingClientRect().height), scroll: document.scrollingElement!.scrollHeight }))
-    return assigned > 400 && Math.abs(assigned - actual.content) <= 1 && actual.scroll <= assigned + 1
+    return { fits: assigned > 400 && Math.abs(assigned - actual.content) <= 1 && actual.scroll <= assigned + 1, assigned, actual }
   }
   const viewport = page.viewportSize()!
   await expect.poll(columns).toBe(viewport.width >= 700 ? 2 : 1)
-  await expect.poll(fitsContent).toBe(true)
+  await expect.poll(fitsContent).toMatchObject({ fits: true })
   const overflow = await frame.locator('#wide-table').evaluate(node => ({ insideTable: node.scrollWidth > node.clientWidth, wholeDocument: document.documentElement.scrollWidth > document.documentElement.clientWidth }))
   expect(overflow).toEqual({ insideTable: true, wholeDocument: false })
   if (viewport.width >= 700) {
     await page.setViewportSize({ width: 564, height: viewport.height })
     await expect.poll(columns).toBe(1)
-    await expect.poll(fitsContent).toBe(true)
+    await expect.poll(fitsContent).toMatchObject({ fits: true })
     await page.setViewportSize(viewport)
     await expect.poll(columns).toBe(2)
-    await expect.poll(fitsContent).toBe(true)
+    await expect.poll(fitsContent).toMatchObject({ fits: true })
   }
 
   await expect(reply.locator('.message-html-tools a')).toHaveCount(0)
@@ -166,4 +166,77 @@ test('HTML replies stream, fit the message, follow theme and keep sources usable
   expect(effective).toMatch(/^Current instruction snapshot\./)
   expect(effective).toContain('Use Markdown for your final user-facing reply')
   expect(effective).not.toContain('<!--vista:html-->')
+})
+
+for (const mode of ['static', 'interactive'] as const) {
+  test(`desktop ${mode} HTML uses a hosted frame even without srcdoc`, async ({ page, context, vista }) => {
+    await page.addInitScript(mode => {
+      // Wails can supply its runtime flags only after the initial document.
+      if (mode === 'interactive') Object.assign(window, { _wails: { environment: { OS: 'linux' } } })
+      Reflect.deleteProperty(HTMLIFrameElement.prototype, 'srcdoc')
+    }, mode)
+    const { id } = await vista.api('/sessions', { method: 'POST', body: '{}' })
+    const path = `/sessions/${id}`
+    const { hash } = await vista.api(`${path}/resources?name=fixture.png`, {
+      method: 'POST', headers: { 'Content-Type': 'image/png' }, body: png,
+    })
+    const unexpected: string[] = []
+    await context.route('**/vista-hosted-reply-unused-image', route => {
+      unexpected.push(route.request().url())
+      return route.abort()
+    })
+    await page.goto(vista.origin + path)
+    const html = `<!--vista:${mode === 'static' ? 'html' : 'html-interactive'}-->
+      <p id="count">Initial value</p><button id="advance">Advance</button>
+      <img id="owned-image" src="/api${path}/resources/${hash}">
+      <img id="blocked-image" src="${vista.origin}/vista-hosted-reply-unused-image">
+      <script>document.querySelector('#advance').addEventListener('click', () => {
+        document.querySelector('#count').textContent = 'Advanced value';
+      });</script>`
+    await page.locator('.sender-card textarea').fill('Fixture HTML reply:' + JSON.stringify([html]))
+    await page.getByRole('button', { name: 'Send', exact: true }).click()
+    const reply = 'article.assistant:not(.main-output)'
+    if (mode === 'static') {
+      await expect(page.locator(`${reply} .message-html-text`)).toContainText('Initial value')
+      await page.evaluate(() => {
+        Object.assign(window, { _wails: { environment: { OS: 'linux' } } })
+        window.dispatchEvent(new Event('wails:runtime-config-ready'))
+      })
+    }
+    const iframe = await scrollToConversationEntry(page, `${reply} .message-html-frame`, Infinity)
+    await expect(iframe).toHaveAttribute('src', `${vista.origin}/assets/html-reply/${mode}?resources=${encodeURIComponent('/api' + path + '/resources/')}`)
+    await expect(iframe).not.toHaveAttribute('srcdoc', /./)
+    await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts')
+    expect(await iframe.evaluate((element: HTMLIFrameElement) => element.contentDocument)).toBeNull()
+    const frame = iframe.contentFrame()
+    await expect(frame.locator('#count')).toHaveText('Initial value')
+    await expect(frame.locator('#owned-image')).toHaveJSProperty('naturalWidth', 1)
+    await expect(frame.locator('#blocked-image')).toHaveJSProperty('complete', true)
+    await expect(frame.locator('#blocked-image')).toHaveJSProperty('naturalWidth', 0)
+    expect(unexpected).toEqual([])
+    await frame.getByRole('button', { name: 'Advance' }).click()
+    const value = mode === 'static' ? 'Initial value' : 'Advanced value'
+    const text = frame.locator('#count')
+    await expect(text).toHaveText(value)
+    await text.click()
+    await expect(iframe).toBeFocused()
+    await text.evaluate(node => window.getSelection()?.selectAllChildren(node))
+    await page.getByRole('button', { name: 'Quote selection', exact: true }).click()
+    await expect(page.locator('.sender-quote p')).toHaveText(value)
+  })
+}
+
+test('a reply stays readable if the hosted desktop viewer fails to load', async ({ page, vista }) => {
+  await page.addInitScript(() => { Object.assign(window, { _wails: { environment: { OS: 'linux' } } }) })
+  await page.route('**/assets/html-reply/**', route => route.fulfill({ status: 404, body: 'Preview is unavailable' }))
+  const { id } = await vista.api('/sessions', { method: 'POST', body: '{}' })
+  await page.goto(`${vista.origin}/sessions/${id}`)
+  await page.locator('.sender-card textarea').fill('Fixture HTML reply:' + JSON.stringify([
+    '<!--vista:html-interactive--><p>Readable without the frame.</p>',
+    '<script>document.querySelector("p").textContent = "Not run"</script>',
+  ]))
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const reply = page.locator('article.assistant:not(.main-output)')
+  await expect(reply.locator('.message-html-text')).toHaveText('Readable without the frame.')
+  await expect(reply.locator('iframe')).toHaveCount(0)
 })

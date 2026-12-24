@@ -353,7 +353,7 @@ def main():
                       "TestNativeLinuxWindowRecovery", "TestNativeLinuxX11Titlebar", "TestNativeLinuxDesktopNoCGO"],
             "darwin": ["TestNativeDarwinDesktop", "TestNativeMacEarlyActivation", "TestNativeMacNavigation", "TestMacLoginSetting", "TestNativeDesktopCaptionOriginHop"],
         }[system]
-        required = ["TestDesktopInstanceID", "TestLoginFileOwnsOnlyItsEntry", *platform_tests]
+        required = ["TestDesktopInstanceID", "TestLoginFileOwnsOnlyItsEntry", "TestNativeDesktopHTMLReplies", *platform_tests]
         pattern = "^(" + "|".join(required) + ")$"
         # Leave up to 240s for hosted ARM64 handoff before the tray test's reserved 135s.
         hosted_arm = (args.target == "windows/arm64" and env.get("RUNNER_ENVIRONMENT") == "github-hosted"

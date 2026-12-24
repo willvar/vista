@@ -78,6 +78,8 @@ VISTA_TEST_BINARY=/absolute/path/to/vista GOWORK=off go test ./internal/launch -
 
 Windows 在 PowerShell 设置对应环境变量，路径使用 `.exe`。也可运行交叉编译的 `go test -c` 测试程序，无需在目标机器安装 Go。测试使用临时配置和模拟模型，覆盖实际应用 Worker、shell／后台工作、取消、启停、重置及崩溃恢复。Windows 桌面启动测试使用独立的 Explorer 同名父进程及浏览器替身，验证启动、再次打开和原生启动错误对话框，不打开用户的浏览器。平台专用测试另行覆盖进程归属和清理。
 
+`TestNativeDesktopHTMLReplies` 使用解包后的服务端和原生窗口，验证两种 HTML 预览、静态与交互脚本分离，以及预览帧与主界面隔离。
+
 在 Windows 上，服务检查的 `VISTA_TEST_BINARY` 和桌面检查的 `VISTA_TEST_DESKTOP` 都指向从压缩包解出的同一个 `vista.exe`。
 `desktop/build.py --test --output <文件>` 构建的是测试程序，不是第二个应用。
 托盘测试在交互式资源管理器会话中运行，检查 Vista 是否只注册一个托盘图标、能否重新打开同一窗口、显示服务状态，以及重启或停止服务。

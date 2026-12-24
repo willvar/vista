@@ -6,22 +6,25 @@ import MessageInteractiveFrame from './MessageInteractiveFrame.vue'
 import { useWorkspace } from './composables/useWorkspace'
 import { useMessageFileRoute } from './composables/useMessageFileRoute'
 import { resolvedAppearance } from './ui/appearance'
-import { htmlReplyDocument, maxHTMLReplyHeight, prepareHTMLReply, supportsHTMLReplyFrame, type HTMLReplyLink } from './ui/htmlReply'
+import { hostedHTMLReplyURL, htmlReplyDocument, htmlReplyFrameMode, maxHTMLReplyHeight, prepareHTMLReply, type HTMLReplyLink } from './ui/htmlReply'
 
 const props = defineProps<{ body: string; sessionId: string; streaming?: boolean; interactive?: boolean }>()
 const { t, locale } = useI18n()
 const { client } = useWorkspace()
 const { openFileHref, resolveFileHref } = useMessageFileRoute()
-const canFrame = supportsHTMLReplyFrame()
-const textOnly = ref(!canFrame)
+const mode = htmlReplyFrameMode
 const frameFailed = ref(false)
+const textOnly = computed(() => !mode.value || frameFailed.value)
+function useTextFallback() { frameFailed.value = true }
+watch(mode, () => { frameFailed.value = false })
 const frame = ref<HTMLIFrameElement>()
 const height = ref(28)
 const manualLink = ref<HTMLReplyLink>()
 const resources = computed(() => new URL(client.url(`/sessions/${encodeURIComponent(props.sessionId)}/resources/`), location.href))
 const view = computed(() => prepareHTMLReply(props.body, resources.value, location.href))
-const active = computed(() => props.interactive && !props.streaming && canFrame && !frameFailed.value && !textOnly.value)
-const srcdoc = computed(() => htmlReplyDocument(resources.value))
+const active = computed(() => props.interactive && !props.streaming && !textOnly.value)
+const previewURL = computed(() => mode.value === 'hosted' ? hostedHTMLReplyURL('static', resources.value) : undefined)
+const srcdoc = computed(() => mode.value === 'inline' ? htmlReplyDocument(resources.value) : undefined)
 
 let port: MessagePort | undefined, ready = false, revision = 0
 let sentView: ReturnType<typeof prepareHTMLReply> | undefined, animation = 0, handshake: number | undefined
@@ -98,22 +101,26 @@ function connect(event: Event) {
   handshake = window.setTimeout(() => {
     if (port !== local || ready) return
     close()
-    frameFailed.value = true
-    textOnly.value = true
+    useTextFallback()
   }, 3000)
 }
 watch([() => props.body, resolvedAppearance, locale], schedule)
-watch(frame, next => { if (!next) close() })
+watch(frame, next => {
+  close()
+  // A blocked native navigation need not emit a load event.
+  if (next && mode.value === 'hosted') handshake = window.setTimeout(useTextFallback, 3000)
+})
 watch(() => props.body, () => { manualLink.value = undefined })
 onBeforeUnmount(close)
 </script>
 
 <template>
   <div class="message-html">
-    <MessageInteractiveFrame v-if="active" :html="view.html" :resources="resources" :links="view.links" @link="activateInteractive" />
+    <MessageInteractiveFrame v-if="active" :key="mode" :html="view.html" :resources="resources" :links="view.links"
+      :hosted="mode === 'hosted'" @link="activateInteractive" @failure="useTextFallback" />
     <div v-else-if="textOnly" class="markdown message-html-text" data-quote-role="assistant">{{ view.text || t('htmlReplyNoText') }}</div>
-    <iframe v-else ref="frame" :key="resources.href" class="message-html-frame" :data-quote-ready="streaming ? undefined : ''" sandbox="allow-scripts" referrerpolicy="no-referrer"
-      :title="t('htmlReplyPreview')" :srcdoc="srcdoc" :style="{ height: `${height}px` }" @load="connect" />
+    <iframe v-else ref="frame" :key="mode + resources.href" class="message-html-frame" :data-quote-ready="streaming ? undefined : ''" sandbox="allow-scripts" referrerpolicy="no-referrer"
+      :title="t('htmlReplyPreview')" :src="previewURL" :srcdoc="srcdoc" :style="{ height: `${height}px` }" @load="connect" />
     <small v-if="frameFailed" role="status">{{ t('messagePlainTextFallback') }}</small>
     <div v-if="!streaming && (textOnly && view.links.length || manualLink)" class="message-html-tools">
       <template v-for="link in textOnly ? view.links : manualLink ? [manualLink] : []" :key="link.href">

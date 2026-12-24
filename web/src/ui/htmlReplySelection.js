@@ -1,6 +1,6 @@
 (() => {
   const content = document.getElementById('vista-reply-content')
-  const app = document.querySelector('meta[name="vista-reply-parent"]').content
+  const app = document.querySelector('meta[name="vista-reply-parent"]')?.content || location.origin
   const send = parent.postMessage.bind(parent)
   const reportSelection = (text, rect, extent) => send({ kind: 'vista-html-reply-selection', text, rect, extent }, app)
   document.addEventListener('selectionchange', () => {

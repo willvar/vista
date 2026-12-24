@@ -1,0 +1,14 @@
+:where(:root){font:16px/1.55 system-ui,sans-serif;color:CanvasText;overflow-wrap:anywhere;scrollbar-width:none}
+/* Do not let a transient scrollbar change layout width during auto-height
+   measurement. At the height cap an internally scrollable reply needs it. */
+@media (min-height:32768px){:where(:root){scrollbar-width:auto}}
+:root[data-appearance=light]{color-scheme:light}:root[data-appearance=dark]{color-scheme:dark}
+:where(body){margin:0}
+:where(#vista-reply-content){display:flow-root;box-sizing:border-box;padding:2px;max-inline-size:100%}
+:where(#vista-reply-content> :first-child){margin-block-start:0}:where(#vista-reply-content> :last-child){margin-block-end:0}
+:where(img,svg){max-inline-size:100%;block-size:auto}
+:where(table,pre){max-inline-size:100%;overflow-x:auto}
+:where(table){display:block;inline-size:fit-content;border-collapse:collapse}
+:where(th,td){padding:.3em .55em;border:1px solid GrayText}
+:where(figure){margin-inline:0}:where(figcaption){margin-block-start:.35em}
+:where(a[data-vista-reply-link]){cursor:pointer;color:LinkText;text-decoration:underline}

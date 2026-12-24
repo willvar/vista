@@ -1,6 +1,8 @@
+import { shallowRef } from 'vue'
 import frameScript from './htmlReplyFrame.js?raw'
 import interactiveScript from './htmlInteractiveFrame.js?raw'
 import selectionScript from './htmlReplySelection.js?raw'
+import frameStyles from './htmlReply.css?raw'
 import { conversationResourceLink } from './messageFile.ts'
 import { hostCapabilities } from '../state/hostCapabilities.ts'
 import { readClientRuntime } from '../state/clientRuntime.ts'
@@ -9,7 +11,7 @@ const marker = '<!--vista:html-->'
 const interactiveMarker = '<!--vista:html-interactive-->'
 export const maxHTMLReplyHeight = 32_768
 const withSelection = (shell: string) => `${selectionScript}\n;\n${shell}`.replace(/\r\n?/g, '\n')
-export const frameScriptHash = 'sha256-9USPAcLibPpxwsOk6tPkB+JNVcGUdfujOM7c1p/Xco4='
+export const frameScriptHash = 'sha256-RDPJMBKdJ0J2br7TA78HJV+Gsu+e2/0S7VmyjXQtt+A='
 
 export function parseHTMLReply(content: string) {
   const start = content.trimStart()
@@ -19,11 +21,24 @@ export function parseHTMLReply(content: string) {
 
 export function htmlReplyBody(content: string) { return parseHTMLReply(content)?.body }
 
-// Restrictive native navigation delegates may reject about:srcdoc. Keep the
-// same text fallback there, without loosening native navigation permissions.
-export function supportsHTMLReplyFrame() {
-  return !hostCapabilities.iosApp && !hostCapabilities.androidApp && readClientRuntime()?.kind !== 'desktop' &&
-    typeof MessageChannel !== 'undefined' && 'srcdoc' in HTMLIFrameElement.prototype
+function detectFrameMode() {
+  if (hostCapabilities.iosApp || hostCapabilities.androidApp || typeof MessageChannel === 'undefined'
+    || !('sandbox' in HTMLIFrameElement.prototype)) return undefined
+  // Desktop navigation already permits the service's own HTTP documents, not
+  // about:srcdoc. The hosted document has its own CSP sandbox as well.
+  if (readClientRuntime()?.kind === 'desktop') return 'hosted'
+  return 'srcdoc' in HTMLIFrameElement.prototype ? 'inline' : undefined
+}
+
+// The native window injects runtime flags after navigation; keep this shared
+// with the timeline's image deduplication, not just the reply component.
+export const htmlReplyFrameMode = shallowRef(detectFrameMode())
+window.addEventListener('wails:runtime-config-ready', () => { htmlReplyFrameMode.value = detectFrameMode() })
+
+export function hostedHTMLReplyURL(mode: 'static' | 'interactive', resources: URL) {
+  const url = new URL(`/assets/html-reply/${mode}`, resources.origin)
+  url.searchParams.set('resources', resources.pathname)
+  return url.href
 }
 
 function inertTemplate(body: string) {
@@ -155,22 +170,7 @@ function replyDocument(resources: URL, scripts: string, body: string, linkProof 
 <meta name="vista-reply-parent" content="${escapeAttribute(resources.origin)}">
 ${linkProof ? `<meta name="vista-reply-link-proof" content="${escapeAttribute(linkProof)}">` : ''}
 <meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>
-:where(:root){font:16px/1.55 system-ui,sans-serif;color:CanvasText;overflow-wrap:anywhere;scrollbar-width:none}
-/* Do not let a transient scrollbar change layout width during auto-height
-   measurement. At the height cap an internally scrollable reply needs it. */
-@media (min-height:${maxHTMLReplyHeight}px){:where(:root){scrollbar-width:auto}}
-:root[data-appearance=light]{color-scheme:light}:root[data-appearance=dark]{color-scheme:dark}
-:where(body){margin:0}
-:where(#vista-reply-content){display:flow-root;box-sizing:border-box;padding:2px;max-inline-size:100%}
-:where(#vista-reply-content> :first-child){margin-block-start:0}:where(#vista-reply-content> :last-child){margin-block-end:0}
-:where(img,svg){max-inline-size:100%;block-size:auto}
-:where(table,pre){max-inline-size:100%;overflow-x:auto}
-:where(table){display:block;inline-size:fit-content;border-collapse:collapse}
-:where(th,td){padding:.3em .55em;border:1px solid GrayText}
-:where(figure){margin-inline:0}:where(figcaption){margin-block-start:.35em}
-:where(a[data-vista-reply-link]){cursor:pointer;color:LinkText;text-decoration:underline}
-</style></head><body>${body}</body></html>`
+<style>${frameStyles}</style></head><body>${body}</body></html>`
 }
 
 export function htmlReplyDocument(resources: URL) {
@@ -180,12 +180,16 @@ export function htmlReplyDocument(resources: URL) {
     `<main id="vista-reply-content"></main><script>${withSelection(frameScript)}</script>`)
 }
 
-export function htmlInteractiveReplyDocument(html: string, resources: URL, linkProof: string) {
+export function prepareHTMLInteraction(html: string) {
   const template = inertTemplate(html)
   // Keep inline link markers but no native navigation in the authored preview.
   for (const node of template.content.querySelectorAll('base,meta,link,frame,iframe,object,embed,portal,fencedframe')) node.remove()
+  return template.innerHTML
+}
+
+export function htmlInteractiveReplyDocument(markup: string, resources: URL, linkProof: string) {
   // The template stays inert until the prelude binds its links. This document
   // never connects to the static viewer's trusted bridge.
   return replyDocument(resources, "script-src 'unsafe-inline'",
-    `<main id="vista-reply-content"></main><template id="vista-reply-markup">${template.innerHTML}</template><script>${withSelection(interactiveScript)}</script>`, linkProof)
+    `<main id="vista-reply-content"></main><template id="vista-reply-markup">${markup}</template><script>${withSelection(interactiveScript)}</script>`, linkProof)
 }
